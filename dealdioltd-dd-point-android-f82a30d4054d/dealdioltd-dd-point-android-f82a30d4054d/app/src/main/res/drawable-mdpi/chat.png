@@ -1,0 +1,2316 @@
+acy mode.
+    checkNotNullable(isUtc, "isUtc");
+
+    return millisecondsSinceEpoch;
+  }
+
+  /// Whether [other] is a [DateTime] at the same moment and in the
+  /// same time zone (UTC or local).
+  ///
+  /// ```dart
+  /// final dDayUtc = DateTime.utc(1944, 6, 6);
+  /// final dDayLocal = dDayUtc.toLocal();
+  ///
+  /// // These two dates are at the same moment, but are in different zones.
+  /// assert(dDayUtc != dDayLocal);
+  /// print(dDayUtc != dDayLocal); // true
+  /// ```
+  ///
+  /// See [isAtSameMomentAs] for a comparison that compares moments in time
+  /// independently of their zones.
+  external bool operator ==(Object other);
+
+  external int get hashCode;
+
+  /// Whether this [DateTime] occurs before [other].
+  ///
+  /// The comparison is independent
+  /// of whether the time is in UTC or in the local time zone.
+  ///
+  /// ```dart
+  /// final now = DateTime.now();
+  /// final earlier = now.subtract(const Duration(seconds: 5));
+  /// print(earlier.isBefore(now)); // true
+  /// print(!now.isBefore(now)); // true
+  ///
+  /// // This relation stays the same, even when changing timezones.
+  /// print(earlier.isBefore(now.toUtc())); // true
+  /// print(earlier.toUtc().isBefore(now)); // true
+  ///
+  /// print(!now.toUtc().isBefore(now)); // true
+  /// print(!now.isBefore(now.toUtc())); // true
+  /// ```
+  external bool isBefore(DateTime other);
+
+  /// Whether this [DateTime] occurs after [other].
+  ///
+  /// The comparison is independent
+  /// of whether the time is in UTC or in the local time zone.
+  ///
+  /// ```dart
+  /// final now = DateTime.now();
+  /// final later = now.add(const Duration(seconds: 5));
+  /// print(later.isAfter(now)); // true
+  /// print(!now.isBefore(now)); // true
+  ///
+  /// // This relation stays the same, even when changing timezones.
+  /// print(later.isAfter(now.toUtc())); // true
+  /// print(later.toUtc().isAfter(now)); // true
+  ///
+  /// print(!now.toUtc().isAfter(now)); // true
+  /// print(!now.isAfter(now.toUtc())); // true
+  /// ```
+  external bool isAfter(DateTime other);
+
+  /// Whether this [DateTime] occurs at the same moment as [other].
+  ///
+  /// The comparison is independent of whether the time is in UTC or in the local
+  /// time zone.
+  ///
+  /// ```dart
+  /// final now = DateTime.now();
+  /// final later = now.add(const Duration(seconds: 5));
+  /// print(!later.isAtSameMomentAs(now)); // true
+  /// print(now.isAtSameMomentAs(now)); // true
+  ///
+  /// // This relation stays the same, even when changing timezones.
+  /// print(!later.isAtSameMomentAs(now.toUtc())); // true
+  /// print(!later.toUtc().isAtSameMomentAs(now)); // true
+  ///
+  /// print(now.toUtc().isAtSameMomentAs(now)); // true
+  /// print(now.isAtSameMomentAs(now.toUtc())); // true
+  /// ```
+  external bool isAtSameMomentAs(DateTime other);
+
+  /// Compares this DateTime object to [other],
+  /// returning zero if the values are equal.
+  ///
+  /// A [compareTo] function returns:
+  ///  * a negative value if this DateTime [isBefore] [other].
+  ///  * `0` if this DateTime [isAtSameMomentAs] [other], and
+  ///  * a positive value otherwise (when this DateTime [isAfter] [other]).
+  ///
+  /// ```dart
+  /// final now = DateTime.now();
+  /// final future = now.add(const Duration(days: 2));
+  /// final past = now.subtract(const Duration(days: 2));
+  /// final newDate = now.toUtc();
+  ///
+  /// print(now.compareTo(future)); // -1
+  /// print(now.compareTo(past)); // 1
+  /// print(now.compareTo(newDate)); // 0
+  /// ```
+  external int compareTo(DateTime other);
+
+  /// Returns this DateTime value in the local time zone.
+  ///
+  /// Returns this [DateTime] if it is already in the local time zone.
+  /// Otherwise this method is equivalent to:
+  ///
+  /// ```dart template:expression
+  /// DateTime.fromMicrosecondsSinceEpoch(microsecondsSinceEpoch,
+  ///                                     isUtc: false)
+  /// ```
+  DateTime toLocal() {
+    if (isUtc) {
+      return _withUtc(isUtc: false);
+    }
+    return this;
+  }
+
+  /// Returns this DateTime value in the UTC time zone.
+  ///
+  /// Returns this [DateTime] if it is already in UTC.
+  /// Otherwise this method is equivalent to:
+  ///
+  /// ```dart template:expression
+  /// DateTime.fromMicrosecondsSinceEpoch(microsecondsSinceEpoch,
+  ///                                     isUtc: true)
+  /// ```
+  DateTime toUtc() {
+    if (isUtc) return this;
+    return _withUtc(isUtc: true);
+  }
+
+  external DateTime _withUtc({required bool isUtc});
+
+  static String _fourDigits(int n) {
+    int absN = n.abs();
+    String sign = n < 0 ? "-" : "";
+    if (absN >= 1000) return "$n";
+    if (absN >= 100) return "${sign}0$absN";
+    if (absN >= 10) return "${sign}00$absN";
+    return "${sign}000$absN";
+  }
+
+  static String _sixDigits(int n) {
+    assert(n < -9999 || n > 9999);
+    int absN = n.abs();
+    String sign = n < 0 ? "-" : "+";
+    if (absN >= 100000) return "$sign$absN";
+    return "${sign}0$absN";
+  }
+
+  static String _threeDigits(int n) {
+    if (n >= 100) return "${n}";
+    if (n >= 10) return "0${n}";
+    return "00${n}";
+  }
+
+  static String _twoDigits(int n) {
+    if (n >= 10) return "${n}";
+    return "0${n}";
+  }
+
+  /// Returns a human-readable string for this instance.
+  ///
+  /// The returned string is constructed for the time zone of this instance.
+  /// The `toString()` method provides a simply formatted string.
+  /// It does not support internationalized strings.
+  /// Use the [intl](https://pub.dev/packages/intl) package
+  /// at the pub shared packages repo.
+  ///
+  /// The resulting string can be parsed back using [parse].
+  String toString() {
+    String y = _fourDigits(year);
+    String m = _twoDigits(month);
+    String d = _twoDigits(day);
+    String h = _twoDigits(hour);
+    String min = _twoDigits(minute);
+    String sec = _twoDigits(second);
+    String ms = _threeDigits(millisecond);
+    String us = microsecond == 0 ? "" : _threeDigits(microsecond);
+    if (isUtc) {
+      return "$y-$m-$d $h:$min:$sec.$ms${us}Z";
+    } else {
+      return "$y-$m-$d $h:$min:$sec.$ms$us";
+    }
+  }
+
+  /// Returns an ISO-8601 full-precision extended format representation.
+  ///
+  /// The format is `yyyy-MM-ddTHH:mm:ss.mmmuuuZ` for UTC time, and
+  /// `yyyy-MM-ddTHH:mm:ss.mmmuuu` (no trailing "Z") for local/non-UTC time,
+  /// where:
+  ///
+  /// * `yyyy` is a, possibly negative, four digit representation of the year,
+  ///   if the year is in the range -9999 to 9999,
+  ///   otherwise it is a signed six digit representation of the year.
+  /// * `MM` is the month in the range 01 to 12,
+  /// * `dd` is the day of the month in the range 01 to 31,
+  /// * `HH` are hours in the range 00 to 23,
+  /// * `mm` are minutes in the range 00 to 59,
+  /// * `ss` are seconds in the range 00 to 59 (no leap seconds),
+  /// * `mmm` are milliseconds in the range 000 to 999, and
+  /// * `uuu` are microseconds in the range 001 to 999. If [microsecond] equals
+  ///   0, then this part is omitted.
+  ///
+  /// The resulting string can be parsed back using [parse].
+  /// ```dart
+  /// final moonLanding = DateTime.utc(1969, 7, 20, 20, 18, 04);
+  /// final isoDate = moonLanding.toIso8601String();
+  /// print(isoDate); // 1969-07-20T20:18:04.000Z
+  /// ```
+  String toIso8601String() {
+    String y =
+        (year >= -9999 && year <= 9999) ? _fourDigits(year) : _sixDigits(year);
+    String m = _twoDigits(month);
+    String d = _twoDigits(day);
+    String h = _twoDigits(hour);
+    String min = _twoDigits(minute);
+    String sec = _twoDigits(second);
+    String ms = _threeDigits(millisecond);
+    String us = microsecond == 0 ? "" : _threeDigits(microsecond);
+    if (isUtc) {
+      return "$y-$m-${d}T$h:$min:$sec.$ms${us}Z";
+    } else {
+      return "$y-$m-${d}T$h:$min:$sec.$ms$us";
+    }
+  }
+
+  /// Returns a new [DateTime] instance with [duration] added to this [DateTime].
+  ///
+  /// ```dart
+  /// final today = DateTime.now();
+  /// final fiftyDaysFromNow = today.add(const Duration(days: 50));
+  /// ```
+  ///
+  /// Notice that the duration being added is actually 50 * 24 * 60 * 60
+  /// seconds. If the resulting `DateTime` has a different daylight saving offset
+  /// than `this`, then the result won't have the same time-of-day as `this`, and
+  /// may not even hit the calendar date 50 days later.
+  ///
+  /// Be careful when working with dates in local time.
+  external DateTime add(Duration duration);
+
+  /// Returns a new [DateTime] instance with [duration] subtracted from this
+  /// [DateTime].
+  ///
+  /// ```dart
+  /// final today = DateTime.now();
+  /// final fiftyDaysAgo = today.subtract(const Duration(days: 50));
+  /// ```
+  ///
+  /// Notice that the duration being subtracted is actually 50 * 24 * 60 * 60
+  /// seconds. If the resulting `DateTime` has a different daylight saving offset
+  /// than `this`, then the result won't have the same time-of-day as `this`, and
+  /// may not even hit the calendar date 50 days earlier.
+  ///
+  /// Be careful when working with dates in local time.
+  external DateTime subtract(Duration duration);
+
+  /// Returns a [Duration] with the difference when subtracting [other] from
+  /// this [DateTime].
+  ///
+  /// The returned [Duration] will be negative if [other] occurs after this
+  /// [DateTime].
+  ///
+  /// ```dart
+  /// final berlinWallFell = DateTime.utc(1989, DateTime.november, 9);
+  /// final dDay = DateTime.utc(1944, DateTime.june, 6);
+  ///
+  /// final difference = berlinWallFell.difference(dDay);
+  /// print(difference.inDays); // 16592
+  /// ```
+  ///
+  /// The difference is measured in seconds and fractions of seconds.
+  /// The difference above counts the number of fractional seconds between
+  /// midnight at the beginning of those dates.
+  /// If the dates above had been in local time, not UTC, then the difference
+  /// between two midnights may not be a multiple of 24 hours due to daylight
+  /// saving differences.
+  ///
+  /// For example, in Australia, similar code using local time instead of UTC:
+  ///
+  /// ```dart
+  /// final berlinWallFell = DateTime(1989, DateTime.november, 9);
+  /// final dDay = DateTime(1944, DateTime.june, 6);
+  /// final difference = berlinWallFell.difference(dDay);
+  /// print(difference.inDays); // 16591
+  /// assert(difference.inDays == 16592);
+  /// ```
+  /// will fail because the difference is actually 16591 days and 23 hours, and
+  /// [Duration.inDays] only returns the number of whole days.
+  external Duration difference(DateTime other);
+
+  external DateTime._internal(
+    int year,
+    int month,
+    int day,
+    int hour,
+    int minute,
+    int second,
+    int millisecond,
+    int microsecond,
+    bool isUtc,
+  );
+
+  external DateTime._now();
+
+  /// Returns the [DateTime] corresponding to the given components, or `null` if
+  /// the values are out of range.
+  external static DateTime? _finishParse(
+    int year,
+    int month,
+    int day,
+    int hour,
+    int minute,
+    int second,
+    int millisecond,
+    int microsecond,
+    bool isUtc,
+  );
+
+  /// The number of milliseconds since
+  /// the "Unix epoch" 1970-01-01T00:00:00Z (UTC).
+  ///
+  /// This value is independent of the time zone.
+  ///
+  /// This value is at most
+  /// 8,640,000,000,000,000ms (100,000,000 days) from the Unix epoch.
+  /// In other words: `millisecondsSinceEpoch.abs() <= 8640000000000000`.
+  external int get millisecondsSinceEpoch;
+
+  /// The number of microseconds since
+  /// the "Unix epoch" 1970-01-01T00:00:00Z (UTC).
+  ///
+  /// This value is independent of the time zone.
+  ///
+  /// This value is at most
+  /// 8,640,000,000,000,000,000us (100,000,000 days) from the Unix epoch.
+  /// In other words: `microsecondsSinceEpoch.abs() <= 8640000000000000000`.
+  ///
+  /// Note that this value does not always fit into 53 bits (the size of a IEEE
+  /// double).  On the web JavaScript platforms, there may be a rounding error
+  /// for DateTime values sufficiently far from the epoch. The year range close
+  /// to the epoch to avoid rounding is approximately 1685..2254.
+  external int get microsecondsSinceEpoch;
+
+  /// The time zone name.
+  ///
+  /// This value is provided by the operating system and may be an
+  /// abbreviation or a full name.
+  ///
+  /// In the browser or on Unix-like systems commonly returns abbreviations,
+  /// such as "CET" or "CEST". On Windows returns the full name, for example
+  /// "Pacific Standard Time".
+  external String get timeZoneName;
+
+  /// The time zone offset, which
+  /// is the difference between local time and UTC.
+  ///
+  /// The offset is positive for time zones east of UTC.
+  ///
+  /// Note, that JavaScript, Python and C return the difference between UTC and
+  /// local time. Java, C# and Ruby return the difference between local time and
+  /// UTC.
+  ///
+  /// For example, using local time in San Francisco, United States:
+  /// ```dart
+  /// final dateUS = DateTime.parse('2021-11-01 20:18:04Z').toLocal();
+  /// print(dateUS); // 2021-11-01 13:18:04.000
+  /// print(dateUS.timeZoneName); // PDT ( Pacific Daylight Time )
+  /// print(dateUS.timeZoneOffset.inHours); // -7
+  /// print(dateUS.timeZoneOffset.inMinutes); // -420
+  /// ```
+  ///
+  /// For example, using local time in Canberra, Australia:
+  /// ```dart
+  /// final dateAus = DateTime.parse('2021-11-01 20:18:04Z').toLocal();
+  /// print(dateAus); // 2021-11-02 07:18:04.000
+  /// print(dateAus.timeZoneName); // AEDT ( Australian Eastern Daylight Time )
+  /// print(dateAus.timeZoneOffset.inHours); // 11
+  /// print(dateAus.timeZoneOffset.inMinutes); // 660
+  /// ```
+  external Duration get timeZoneOffset;
+
+  /// The year.
+  ///
+  /// ```dart
+  /// final moonLanding = DateTime.parse('1969-07-20 20:18:04Z');
+  /// print(moonLanding.year); // 1969
+  /// ```
+  external int get year;
+
+  /// The month `[1..12]`.
+  ///
+  /// ```dart
+  /// final moonLanding = DateTime.parse('1969-07-20 20:18:04Z');
+  /// print(moonLanding.month); // 7
+  /// assert(moonLanding.month == DateTime.july);
+  /// ```
+  external int get month;
+
+  /// The day of the month `[1..31]`.
+  ///
+  /// ```dart
+  /// final moonLanding = DateTime.parse('1969-07-20 20:18:04Z');
+  /// print(moonLanding.day); // 20
+  /// ```
+  external int get day;
+
+  /// The hour of the day, expressed as in a 24-hour clock `[0..23]`.
+  ///
+  /// ```dart
+  /// final moonLanding = DateTime.parse('1969-07-20 20:18:04Z');
+  /// print(moonLanding.hour); // 20
+  /// ```
+  external int get hour;
+
+  /// The minute `[0...59]`.
+  ///
+  /// ```dart
+  /// final moonLanding = DateTime.parse('1969-07-20 20:18:04Z');
+  /// print(moonLanding.minute); // 18
+  /// ```
+  external int get minute;
+
+  /// The second `[0...59]`.
+  ///
+  /// ```dart
+  /// final moonLanding = DateTime.parse('1969-07-20 20:18:04Z');
+  /// print(moonLanding.second); // 4
+  /// ```
+  external int get second;
+
+  /// The millisecond `[0...999]`.
+  ///
+  /// ```dart
+  /// final date = DateTime.parse('1970-01-01 05:01:01.234567Z');
+  /// print(date.millisecond); // 234
+  /// ```
+  external int get millisecond;
+
+  /// The microsecond `[0...999]`.
+  ///
+  /// ```dart
+  /// final date = DateTime.parse('1970-01-01 05:01:01.234567Z');
+  /// print(date.microsecond); // 567
+  /// ```
+  external int get microsecond;
+
+  /// The day of the week [monday]..[sunday].
+  ///
+  /// In accordance with ISO 8601
+  /// a week starts with Monday, which has the value 1.
+  ///
+  /// ```dart
+  /// final moonLanding = DateTime.parse('1969-07-20 20:18:04Z');
+  /// print(moonLanding.weekday); // 7
+  /// assert(moonLanding.weekday == DateTime.sunday);
+  /// ```
+  external int get weekday;
+
+  /*
+   * date ::= yeardate time_opt timezone_opt
+   * yeardate ::= year colon_opt month colon_opt day
+   * year ::= sign_opt digit{4,6}
+   * colon_opt ::= <empty> | ':'
+   * sign ::= '+' | '-'
+   * sign_opt ::=  <empty> | sign
+   * month ::= digit{2}
+   * day ::= digit{2}
+   * time_opt ::= <empty> | (' ' | 'T') hour minutes_opt
+   * minutes_opt ::= <empty> | colon_opt digit{2} seconds_opt
+   * seconds_opt ::= <empty> | colon_opt digit{2} millis_opt
+   * micros_opt ::= <empty> | ('.' | ',') digit+
+   * timezone_opt ::= <empty> | space_opt timezone
+   * space_opt ::= ' ' | <empty>
+   * timezone ::= 'z' | 'Z' | sign digit{2} timezonemins_opt
+   * timezonemins_opt ::= <empty> | colon_opt digit{2}
+   */
+  static final RegExp _parseFormat = RegExp(
+    r'^([+-]?\d{4,6})-?(\d\d)-?(\d\d)' // Day part.
+    r'(?:[ T](\d\d)(?::?(\d\d)(?::?(\d\d)(?:[.,](\d+))?)?)?' // Time part.
+    r'( ?[zZ]| ?([-+])(\d\d)(?::?(\d\d))?)?)?$',
+  ); // Timezone part.
+}
+
+/// Adds [copyWith] method to [DateTime] objects.
+@Since("2.19")
+extension DateTimeCopyWith on DateTime {
+  /// Creates a new [DateTime] from this one by updating individual properties.
+  ///
+  /// The [copyWith] method creates a new [DateTime] object with values
+  /// for the properties [DateTime.year], [DateTime.hour], etc, provided by
+  /// similarly named arguments, or using the existing value of the property
+  /// if no argument, or `null`, is provided.
+  ///
+  /// Example:
+  /// ```dart
+  /// final now = DateTime.now();
+  /// final sameTimeOnMoonLandingDay =
+  ///     now.copyWith(year: 1969, month: 07, day: 20);
+  /// ```
+  ///
+  /// Like for the [DateTime] and [DateTime.utc] constructors,
+  /// which this operation uses to create the new value,
+  /// property values are allowed to overflow or underflow the range
+  /// of the property (like a [month] outside the 1 to 12 range),
+  /// which can affect the more significant properties
+  /// (for example, a month of 13 will result in the month of January
+  /// of the next year.)
+  ///
+  /// Notice also that if the result is a local-time DateTime,
+  /// seasonal time-zone adjustments (daylight saving) can cause some
+  /// combinations of dates, hours and minutes to not exist, or to exist
+  /// more than once.
+  /// In the former case, a corresponding time in one of the two adjacent time
+  /// zones is used instead. In the latter, one of the two options is chosen.
+  DateTime copyWith({
+    int? year,
+    int? month,
+    int? day,
+    int? hour,
+    int? minute,
+    int? second,
+    int? millisecond,
+    int? microsecond,
+    bool? isUtc,
+  }) {
+    return ((isUtc ?? this.isUtc) ? DateTime.utc : DateTime.new)(
+      year ?? this.year,
+      month ?? this.month,
+      day ?? this.day,
+      hour ?? this.hour,
+      minute ?? this.minute,
+      second ?? this.second,
+      millisecond ?? this.millisecond,
+      microsecond ?? this.microsecond,
+    );
+  }
+}
+ÉÛ NN<;JQ@0.4 6J@6 6+"1('$#%%H/=E$79J>'24J+,%*LE$G'C%.92;"DL8:4$B4G 6D5?&=F0N>5KK3-C(81> "!!$> !"!""'2-!*#
+IL?
+
+GA
+PN
+I"
+ B)
+)GG06)E?<Q+37FNE+9ML+>1OM898$ ++ 7GG8FEM9k>23,'#GJ=7'%&$4
+((&+--FGN#./6<3-
+'	EEGB56)
+%B0H+/C,F J6
+0"+/D,F M6
+0"O4 0B@? %$"	@!>	5&#D%0+M$+
+L$+5$?"@,)E4411
+*4$?"9))E1100
+)DR"930E;;88
+20.&?>L"7:#*'*
+*:G."B8
+%87."B7
+"5%$#--$#%-&!!$ 9MB5<'="" !%%+C0-IDMO3G1<.0B<P&=A52
+P" !%%+C2/R$D
+IRR88,M$E
+NRR:81MLG9:)
+FK0NNOC5:)*
+P?0Q#*'32FJ+'32JMPOPB+C#MM$"49PQEG0C26
+<H1P36
+(B'
+B%2
+&B$
+FB%
+B'
+B&
+#B&
+ #B&
+ ."8B'6
+-5"!"9>=13!=7-4K12)PHLM."'8
+?9EB7F?FIONB''dart:core/date_time.dartú¿ ir\org-dartlang-sdk:///flutter/third_party/dart/sdk/lib/_internal/vm_shared/lib/date_patch.dart¿ S// Copyright (c) 2012, the Dart project authors.  Please see the AUTHORS file
+// for details. All rights reserved. Use of this source code is governed by a
+// BSD-style license that can be found in the LICENSE file.
+
+import "dart:_internal" show checkNotNullable, patch, unsafeCast;
+
+// VM implementation of DateTime.
+@patch
+class DateTime {
+  // Natives.
+  // The natives have been moved up here to work around Issue 10401.
+  @pragma("vm:external-name", "DateTime_currentTimeMicros")
+  external static int _getCurrentMicros();
+
+  @pragma("vm:external-name", "DateTime_timeZoneName")
+  external static String _timeZoneNameForClampedSeconds(int secondsSinceEpoch);
+
+  @pragma("vm:external-name", "DateTime_timeZoneOffsetInSeconds")
+  external static int _timeZoneOffsetInSecondsForClampedSeconds(
+    int secondsSinceEpoch,
+  );
+
+  static const _MICROSECOND_INDEX = 0;
+  static const _MILLISECOND_INDEX = 1;
+  static const _SECOND_INDEX = 2;
+  static const _MINUTE_INDEX = 3;
+  static const _HOUR_INDEX = 4;
+  static const _DAY_INDEX = 5;
+  static const _WEEKDAY_INDEX = 6;
+  static const _MONTH_INDEX = 7;
+  static const _YEAR_INDEX = 8;
+
+  /// The value of this DateTime, equal to [microsecondsSinceEpoch].
+  final int _value;
+
+  List<int>? __parts;
+
+  /// Constructor for pre-validated components.
+  DateTime._(this._value, {required this.isUtc});
+
+  /// Constructs a new [DateTime] instance with the given value.
+  ///
+  /// If [isUtc] is false, then the date is in the local time zone.
+  DateTime._withValue(this._value, {required this.isUtc}) {
+    _validate(millisecondsSinceEpoch, microsecond, isUtc);
+  }
+
+  @patch
+  DateTime.fromMillisecondsSinceEpoch(
+    int millisecondsSinceEpoch, {
+    bool isUtc = false,
+  }) : this._withValue(
+         _validateMilliseconds(millisecondsSinceEpoch) *
+             Duration.microsecondsPerMillisecond,
+         isUtc: isUtc,
+       );
+
+  @patch
+  DateTime.fromMicrosecondsSinceEpoch(
+    int microsecondsSinceEpoch, {
+    bool isUtc = false,
+  }) : this._withValue(microsecondsSinceEpoch, isUtc: isUtc);
+
+  static const _sentinel = -_maxMicrosecondsSinceEpoch - 1;
+  static const _sentinelConstraint =
+      _sentinel < -_maxMicrosecondsSinceEpoch ||
+      _sentinel > _maxMicrosecondsSinceEpoch;
+  static const _sentinelAssertion = 1 ~/ (_sentinelConstraint ? 1 : 0);
+
+  @patch
+  DateTime._internal(
+    int year,
+    int month,
+    int day,
+    int hour,
+    int minute,
+    int second,
+    int millisecond,
+    int microsecond,
+    bool isUtc,
+  ) : this.isUtc = checkNotNullable(isUtc, "isUtc"),
+      this._value =
+          _brokenDownDateToValue(
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+            millisecond,
+            microsecond,
+            isUtc,
+          ) ??
+          _sentinel {
+    if (_value == _sentinel) {
+      throw ArgumentError(
+        '($year, $month, $day,'
+        ' $hour, $minute, $second, $millisecond, $microsecond)',
+      );
+    }
+  }
+
+  static int _validateMilliseconds(int millisecondsSinceEpoch) =>
+      RangeError.checkValueInInterval(
+        millisecondsSinceEpoch,
+        -_maxMillisecondsSinceEpoch,
+        _maxMillisecondsSinceEpoch,
+        "millisecondsSinceEpoch",
+      );
+
+  @patch
+  DateTime._now() : isUtc = false, _value = _getCurrentMicros();
+
+  @patch
+  DateTime._nowUtc() : isUtc = true, _value = _getCurrentMicros();
+
+  @patch
+  DateTime _withUtc({required bool isUtc}) {
+    return DateTime._(_value, isUtc: isUtc);
+  }
+
+  @patch
+  String get timeZoneName {
+    if (isUtc) return "UTC";
+    return _timeZoneName(microsecondsSinceEpoch);
+  }
+
+  @patch
+  Duration get timeZoneOffset {
+    if (isUtc) return Duration();
+    int offsetInSeconds = _timeZoneOffsetInSeconds(microsecondsSinceEpoch);
+    return Duration(seconds: offsetInSeconds);
+  }
+
+  @patch
+  bool operator ==(dynamic other) =>
+      other is DateTime &&
+      _value == other.microsecondsSinceEpoch &&
+      isUtc == other.isUtc;
+
+  @patch
+  int get hashCode => (_value ^ (_value >> 30)) & 0x3FFFFFFF;
+
+  @patch
+  bool isBefore(DateTime other) => _value < other.microsecondsSinceEpoch;
+
+  @patch
+  bool isAfter(DateTime other) => _value > other.microsecondsSinceEpoch;
+
+  @patch
+  bool isAtSameMomentAs(DateTime other) =>
+      _value == other.microsecondsSinceEpoch;
+
+  @patch
+  int compareTo(DateTime other) =>
+      _value.compareTo(other.microsecondsSinceEpoch);
+
+  /// The first list contains the days until each month in non-leap years. The
+  /// second list contains the days in leap years.
+  static const List<List<int>> _DAYS_UNTIL_MONTH = [
+    [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334],
+    [0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335],
+  ];
+
+  static List<int> _computeUpperPart(int localMicros) {
+    const int DAYS_IN_4_YEARS = 4 * 365 + 1;
+    const int DAYS_IN_100_YEARS = 25 * DAYS_IN_4_YEARS - 1;
+    const int DAYS_IN_400_YEARS = 4 * DAYS_IN_100_YEARS + 1;
+    const int DAYS_1970_TO_2000 = 30 * 365 + 7;
+    const int DAYS_OFFSET =
+        1000 * DAYS_IN_400_YEARS + 5 * DAYS_IN_400_YEARS - DAYS_1970_TO_2000;
+    const int YEARS_OFFSET = 400000;
+
+    int resultYear = 0;
+    int resultMonth = 0;
+    int resultDay = 0;
+
+    // Always round down.
+    final int daysSince1970 = _flooredDivision(
+      localMicros,
+      Duration.microsecondsPerDay,
+    );
+    int days = daysSince1970;
+    days += DAYS_OFFSET;
+    resultYear = 400 * (days ~/ DAYS_IN_400_YEARS) - YEARS_OFFSET;
+    days = unsafeCast<int>(days.remainder(DAYS_IN_400_YEARS));
+    days--;
+    int yd1 = days ~/ DAYS_IN_100_YEARS;
+    days = unsafeCast<int>(days.remainder(DAYS_IN_100_YEARS));
+    resultYear += 100 * yd1;
+    days++;
+    int yd2 = days ~/ DAYS_IN_4_YEARS;
+    days = unsafeCast<int>(days.remainder(DAYS_IN_4_YEARS));
+    resultYear += 4 * yd2;
+    days--;
+    int yd3 = days ~/ 365;
+    days = unsafeCast<int>(days.remainder(365));
+    resultYear += yd3;
+
+    bool isLeap = (yd1 == 0 || yd2 != 0) && yd3 == 0;
+    if (isLeap) days++;
+
+    List<int> daysUntilMonth = _DAYS_UNTIL_MONTH[isLeap ? 1 : 0];
+    for (
+      resultMonth = 12;
+      daysUntilMonth[resultMonth - 1] > days;
+      resultMonth--
+    ) {
+      // Do nothing.
+    }
+    resultDay = days - daysUntilMonth[resultMonth - 1] + 1;
+
+    int resultMicrosecond = localMicros % Duration.microsecondsPerMillisecond;
+    int resultMillisecond =
+        _flooredDivision(localMicros, Duration.microsecondsPerMillisecond) %
+        Duration.millisecondsPerSecond;
+    int resultSecond =
+        _flooredDivision(localMicros, Duration.microsecondsPerSecond) %
+        Duration.secondsPerMinute;
+
+    int resultMinute = _flooredDivision(
+      localMicros,
+      Duration.microsecondsPerMinute,
+    );
+    resultMinute %= Duration.minutesPerHour;
+
+    int resultHour = _flooredDivision(
+      localMicros,
+      Duration.microsecondsPerHour,
+    );
+    resultHour %= Duration.hoursPerDay;
+
+    // In accordance with ISO 8601 a week
+    // starts with Monday. Monday has the value 1 up to Sunday with 7.
+    // 1970-1-1 was a Thursday.
+    int resultWeekday =
+        ((daysSince1970 + DateTime.thursday - DateTime.monday) %
+            DateTime.daysPerWeek) +
+        DateTime.monday;
+
+    List<int> list = List<int>.filled(_YEAR_INDEX + 1, 0);
+    list[_MICROSECOND_INDEX] = resultMicrosecond;
+    list[_MILLISECOND_INDEX] = resultMillisecond;
+    list[_SECOND_INDEX] = resultSecond;
+    list[_MINUTE_INDEX] = resultMinute;
+    list[_HOUR_INDEX] = resultHour;
+    list[_DAY_INDEX] = resultDay;
+    list[_WEEKDAY_INDEX] = resultWeekday;
+    list[_MONTH_INDEX] = resultMonth;
+    list[_YEAR_INDEX] = resultYear;
+    return list;
+  }
+
+  List<int> get _parts {
+    return __parts ??= _computeUpperPart(_localDateInUtcMicros);
+  }
+
+  @patch
+  DateTime add(Duration duration) {
+    return DateTime._withValue(_value + duration.inMicroseconds, isUtc: isUtc);
+  }
+
+  @patch
+  DateTime subtract(Duration duration) {
+    return DateTime._withValue(_value - duration.inMicroseconds, isUtc: isUtc);
+  }
+
+  @patch
+  Duration difference(DateTime other) {
+    return Duration(microseconds: _value - other.microsecondsSinceEpoch);
+  }
+
+  @patch
+  int get millisecondsSinceEpoch =>
+      _flooredDivision(_value, Duration.microsecondsPerMillisecond);
+
+  @patch
+  int get microsecondsSinceEpoch => _value;
+
+  @patch
+  int get microsecond => _parts[_MICROSECOND_INDEX];
+
+  @patch
+  int get millisecond => _parts[_MILLISECOND_INDEX];
+
+  @patch
+  int get second => _parts[_SECOND_INDEX];
+
+  @patch
+  int get minute => _parts[_MINUTE_INDEX];
+
+  @patch
+  int get hour => _parts[_HOUR_INDEX];
+
+  @patch
+  int get day => _parts[_DAY_INDEX];
+
+  @patch
+  int get weekday => _parts[_WEEKDAY_INDEX];
+
+  @patch
+  int get month => _parts[_MONTH_INDEX];
+
+  @patch
+  int get year => _parts[_YEAR_INDEX];
+
+  /// Returns the amount of microseconds in UTC that represent the same values
+  /// as this [DateTime].
+  ///
+  /// Say `t` is the result of this function, then
+  /// * `this.year == new DateTime.fromMicrosecondsSinceEpoch(t, true).year`,
+  /// * `this.month == new DateTime.fromMicrosecondsSinceEpoch(t, true).month`,
+  /// * `this.day == new DateTime.fromMicrosecondsSinceEpoch(t, true).day`,
+  /// * `this.hour == new DateTime.fromMicrosecondsSinceEpoch(t, true).hour`,
+  /// * ...
+  ///
+  /// Daylight savings is computed as if the date was computed in [1970..2037].
+  /// If this [DateTime] lies outside this range then a year with similar
+  /// properties (leap year, weekdays) is used instead.
+  int get _localDateInUtcMicros {
+    int micros = _value;
+    if (isUtc) return micros;
+    int offset =
+        _timeZoneOffsetInSeconds(micros) * Duration.microsecondsPerSecond;
+    return micros + offset;
+  }
+
+  static int _flooredDivision(int a, int b) {
+    return (a - (a < 0 ? b - 1 : 0)) ~/ b;
+  }
+
+  // Returns the days since 1970 for the start of the given [year].
+  // [year] may be before epoch.
+  static int _dayFromYear(int year) {
+    return 365 * (year - 1970) +
+        _flooredDivision(year - 1969, 4) -
+        _flooredDivision(year - 1901, 100) +
+        _flooredDivision(year - 1601, 400);
+  }
+
+  static bool _isLeapYear(int y) {
+    // (y % 16 == 0) matches multiples of 400, and is faster than % 400.
+    return (y % 4 == 0) && ((y % 16 == 0) || (y % 100 != 0));
+  }
+
+  /// Converts the given broken down date to microseconds.
+  static int? _brokenDownDateToValue(
+    int year,
+    int month,
+    int day,
+    int hour,
+    int minute,
+    int second,
+    int millisecond,
+    int microsecond,
+    bool isUtc,
+  ) {
+    // Simplify calculations by working with zero-based month.
+    --month;
+    // Deal with under and overflow.
+    if (month >= 12) {
+      year += month ~/ 12;
+      month = month % 12;
+    } else if (month < 0) {
+      int realMonth = month % 12;
+      year += (month - realMonth) ~/ 12;
+      month = realMonth;
+    }
+
+    // First compute the seconds in UTC, independent of the [isUtc] flag. If
+    // necessary we will add the time-zone offset later on.
+    int days = day - 1;
+    days += _DAYS_UNTIL_MONTH[_isLeapYear(year) ? 1 : 0][month];
+    days += _dayFromYear(year);
+    int microsecondsSinceEpoch =
+        days * Duration.microsecondsPerDay +
+        hour * Duration.microsecondsPerHour +
+        minute * Duration.microsecondsPerMinute +
+        second * Duration.microsecondsPerSecond +
+        millisecond * Duration.microsecondsPerMillisecond +
+        microsecond;
+
+    if (!isUtc) {
+      // Since [_timeZoneOffsetInSeconds] will crash if the input is far out of
+      // the valid range we do a preliminary test that weeds out values that can
+      // not become valid even with timezone adjustments.
+      // The timezone adjustment is always less than a day, so adding a security
+      // margin of one day should be enough.
+      if (microsecondsSinceEpoch.abs() >
+          _maxMillisecondsSinceEpoch * Duration.microsecondsPerMillisecond +
+              Duration.microsecondsPerDay) {
+        return null;
+      }
+
+      microsecondsSinceEpoch -= _toLocalTimeOffset(microsecondsSinceEpoch);
+    }
+    if (microsecondsSinceEpoch.abs() >
+        _maxMillisecondsSinceEpoch * Duration.microsecondsPerMillisecond) {
+      return null;
+    }
+    return microsecondsSinceEpoch;
+  }
+
+  @patch
+  static DateTime? _finishParse(
+    int year,
+    int month,
+    int day,
+    int hour,
+    int minute,
+    int second,
+    int millisecond,
+    int microsecond,
+    bool isUtc,
+  ) {
+    final value = _brokenDownDateToValue(
+      year,
+      month,
+      day,
+      hour,
+      minute,
+      second,
+      millisecond,
+      microsecond,
+      isUtc,
+    );
+    if (value == null) return null;
+    return DateTime._withValue(value, isUtc: isUtc);
+  }
+
+  static int _weekDay(y) {
+    // 1/1/1970 was a Thursday.
+    return (_dayFromYear(y) + 4) % 7;
+  }
+
+  /// Returns a year in the range 2008-2035 matching
+  /// * leap year, and
+  /// * week day of first day.
+  ///
+  /// Leap seconds are ignored.
+  /// Adapted from V8's date implementation. See ECMA 262 - 15.9.1.9.
+  static int _equivalentYear(int year) {
+    // Returns year y so that _weekDay(y) == _weekDay(year).
+    // _weekDay returns the week day (in range 0 - 6).
+    // 1/1/1956 was a Sunday (i.e. weekday 0). 1956 was a leap-year.
+    // 1/1/1967 was a Sunday (i.e. weekday 0).
+    // Without leap years a subsequent year has a week day + 1 (for example
+    // 1/1/1968 was a Monday). With leap-years it jumps over one week day
+    // (e.g. 1/1/1957 was a Tuesday).
+    // After 12 years the weekdays have advanced by 12 days + 3 leap days =
+    // 15 days. 15 % 7 = 1. So after 12 years the week day has always
+    // (now independently of leap-years) advanced by one.
+    // weekDay * 12 gives thus a year starting with the wanted weekDay.
+    int recentYear = (_isLeapYear(year) ? 1956 : 1967) + (_weekDay(year) * 12);
+    // Close to the year 2008 the calendar cycles every 4 * 7 years (4 for the
+    // leap years, 7 for the weekdays).
+    // Find the year in the range 2008..2037 that is equivalent mod 28.
+    return 2008 + (recentYear - 2008) % 28;
+  }
+
+  /// Returns the UTC year for the corresponding [secondsSinceEpoch].
+  /// It is relatively fast for values in the range 0 to year 2098.
+  ///
+  /// Code is adapted from V8.
+  static int _yearsFromSecondsSinceEpoch(int secondsSinceEpoch) {
+    const int DAYS_IN_4_YEARS = 4 * 365 + 1;
+    const int DAYS_IN_100_YEARS = 25 * DAYS_IN_4_YEARS - 1;
+    const int DAYS_YEAR_2098 = DAYS_IN_100_YEARS + 6 * DAYS_IN_4_YEARS;
+
+    int days = secondsSinceEpoch ~/ Duration.secondsPerDay;
+    if (days > 0 && days < DAYS_YEAR_2098) {
+      // According to V8 this fast case works for dates from 1970 to 2099.
+      return 1970 + (4 * days + 2) ~/ DAYS_IN_4_YEARS;
+    }
+    int micros = secondsSinceEpoch * Duration.microsecondsPerSecond;
+    return _computeUpperPart(micros)[_YEAR_INDEX];
+  }
+
+  /// Returns a date in seconds that is equivalent to the given
+  /// date in microseconds [microsecondsSinceEpoch]. An equivalent
+  /// date has the same fields (`month`, `day`, etc.) as the given
+  /// date, but the `year` is in the range [1901..2038].
+  ///
+  /// * The time since the beginning of the year is the same.
+  /// * If the given date is in a leap year then the returned
+  ///   seconds are in a leap year, too.
+  /// * The week day of given date is the same as the one for the
+  ///   returned date.
+  static int _equivalentSeconds(int microsecondsSinceEpoch) {
+    const int CUT_OFF_SECONDS = 0x7FFFFFFF;
+
+    int secondsSinceEpoch = _flooredDivision(
+      microsecondsSinceEpoch,
+      Duration.microsecondsPerSecond,
+    );
+
+    if (secondsSinceEpoch.abs() > CUT_OFF_SECONDS) {
+      int year = _yearsFromSecondsSinceEpoch(secondsSinceEpoch);
+      int days = _dayFromYear(year);
+      int equivalentYear = _equivalentYear(year);
+      int equivalentDays = _dayFromYear(equivalentYear);
+      int diffDays = equivalentDays - days;
+      secondsSinceEpoch += diffDays * Duration.secondsPerDay;
+    }
+    return secondsSinceEpoch;
+  }
+
+  static int _timeZoneOffsetInSeconds(int microsecondsSinceEpoch) {
+    int equivalentSeconds = _equivalentSeconds(microsecondsSinceEpoch);
+    return _timeZoneOffsetInSecondsForClampedSeconds(equivalentSeconds);
+  }
+
+  static String _timeZoneName(int microsecondsSinceEpoch) {
+    int equivalentSeconds = _equivalentSeconds(microsecondsSinceEpoch);
+    return _timeZoneNameForClampedSeconds(equivalentSeconds);
+  }
+
+  /// Finds the local time corresponding to a UTC date and time.
+  ///
+  /// The [microsecondsSinceEpoch] represents a particular
+  /// calendar date and clock time in UTC.
+  /// This methods returns a (usually different) point in time
+  /// where the local time had the same calendar date and clock
+  /// time (if such a time exists, otherwise it finds the "best"
+  /// substitute).
+  ///
+  /// A valid result is a point in time `microsecondsSinceEpoch - offset`
+  /// where the local time zone offset is `+offset`.
+  ///
+  /// In some cases there are two valid results, due to a time zone
+  /// change setting the clock back (for example exiting from daylight
+  /// saving time). In that case, we return the *earliest* valid result.
+  ///
+  /// In some cases there are no valid results, due to a time zone
+  /// change setting the clock forward (for example entering daylight
+  /// saving time). In that case, we return the time which would have
+  /// been correct in the earlier time zone (so asking for 2:30 AM
+  /// when clocks move directly from 2:00 to 3:00 will give the
+  /// time that *would have been* 2:30 in the earlier time zone,
+  /// which is now 3:30 in the local time zone).
+  ///
+  /// Returns the point in time as a number of microseconds since epoch.
+  static int _toLocalTimeOffset(int microsecondsSinceEpoch) {
+    // Argument is the UTC time corresponding to the desired
+    // calendar date/wall time.
+    // We now need to find an UTC time where the difference
+    // from `microsecondsSinceEpoch` is the same as the
+    // local time offset at that time. That is, we want to
+    // find `adjustment` in microseconds such that:
+    //
+    //  _timeZoneOffsetInSeconds(microsecondsSinceEpoch - offset)
+    //      * Duration.microsecondsPerSecond == offset
+    //
+    // Such an offset might not exist, if that wall time
+    // is skipped when a time zone change moves the clock forwards.
+    // In that case we pick a time after the switch which would be
+    // correct in the previous time zone.
+    // Also, there might be more than one solution if a time zone
+    // change moves the clock backwards and the same wall clock
+    // time occurs twice in the same day.
+    // In that case we pick the one in the time zone prior to
+    // the switch.
+
+    // Start with the time zone at the current microseconds since
+    // epoch. It's within one day of the real time we're looking for.
+
+    int offset =
+        _timeZoneOffsetInSeconds(microsecondsSinceEpoch) *
+        Duration.microsecondsPerSecond;
+
+    // If offset is 0 (we're right around the UTC+0, and)
+    // we have found one solution.
+    if (offset != 0) {
+      // If not, try to find an actual solution in the time zone
+      // we just discovered.
+      int offset2 =
+          _timeZoneOffsetInSeconds(microsecondsSinceEpoch - offset) *
+          Duration.microsecondsPerSecond;
+      if (offset2 != offset) {
+        // Also not a solution. We have found a second time zone
+        // within the same day. We assume that's all there are.
+        // Try again with the new time zone.
+        int offset3 =
+            _timeZoneOffsetInSeconds(microsecondsSinceEpoch - offset2) *
+            Duration.microsecondsPerSecond;
+        // Either offset3 is a solution (equal to offset2),
+        // or we have found two different time zones and no solution.
+        // In the latter case we choose the lower offset (latter time).
+        return (offset2 <= offset3 ? offset2 : offset3);
+      }
+      // We have found one solution and one time zone.
+      offset = offset2;
+    }
+    // Try to see if there is an earlier time zone which also
+    // has a solution.
+    // Pretends time zone changes are always at most two hours.
+    // (Double daylight saving happened, fx, in part of Canada in 1988).
+    int offset4 =
+        _timeZoneOffsetInSeconds(
+          microsecondsSinceEpoch - offset - 2 * Duration.microsecondsPerHour,
+        ) *
+        Duration.microsecondsPerSecond;
+    if (offset4 > offset) {
+      // The time zone at the earlier time had a greater
+      // offset, so it's possible that the desired wall clock
+      // occurs in that time zone too.
+      if (offset4 == offset + 2 * Duration.microsecondsPerHour) {
+        // A second and earlier solution, so use that.
+        return offset4;
+      }
+      // The time zone differs one hour earlier, but not by one
+      // hour, so check again in that time zone.
+      int offset5 =
+          _timeZoneOffsetInSeconds(microsecondsSinceEpoch - offset4) *
+          Duration.microsecondsPerSecond;
+      if (offset5 == offset4) {
+        // Found a second solution earlier than the first solution, so use that.
+        return offset4;
+      }
+    }
+    // Did not find a solution in the earlier time
+    // zone, so just use the original result.
+    return offset;
+  }
+}
+Çs NN<B"E<+7PBA''"" #! E02AD<;	'"92
+	'"><%1.H	5" A	B' %$"		A	C	--	2	 "L/	%0	>	J	I	+.	#6O35==8-<=0N%0#C?)?'=16B
+.<OM(H#)&-'$(*G A$;22(($"*&$A	$P	)P	(J	$E	,	5	5	+	+	'	%	-	)	'O3NPLNPJ8"K.+D!&!+-,#I>;&?%")M<A !-.22<PQ:Q-)M-L'L#	!*$5 &5 F)=7E/LJ&LF:HPO(H,FDB-<H<-K7E3@CC9>>)B>,.&5A%29,>DHI<H>A;+?@AJ5DGICFFC@A1I>= <8;4B79DC*B@*>BF;(:#AF*A@-I,<FH97>@I"N(9>'B7@1G* Q3.dart:core-patch/date_patch.dart¿ e∆¿ irEorg-dartlang-sdk:///flutter/third_party/dart/sdk/lib/core/double.dart§&// Copyright (c) 2012, the Dart project authors.  Please see the AUTHORS file
+// for details. All rights reserved. Use of this source code is governed by a
+// BSD-style license that can be found in the LICENSE file.
+
+part of dart.core;
+
+/// A double-precision floating point number.
+///
+/// Representation of Dart doubles containing double specific constants
+/// and operations and specializations of operations inherited from
+/// [num]. Dart doubles are 64-bit floating-point numbers as specified in the
+/// IEEE 754 standard.
+///
+/// The [double] type is contagious. Operations on [double]s return
+/// [double] results.
+///
+/// It is a compile-time error for a class to attempt to extend or implement
+/// double.
+///
+/// **See also:**
+/// * [num] the super class for [double].
+/// * [Numbers](https://dart.dev/guides/language/numbers) in
+/// [A tour of the Dart language](https://dart.dev/guides/language/language-tour).
+abstract final class double extends num {
+  static const double nan = 0.0 / 0.0;
+  static const double infinity = 1.0 / 0.0;
+  static const double negativeInfinity = -infinity;
+  static const double minPositive = 5e-324;
+  static const double maxFinite = 1.7976931348623157e+308;
+
+  double remainder(num other);
+
+  double operator +(num other);
+
+  double operator -(num other);
+
+  double operator *(num other);
+
+  double operator %(num other);
+
+  double operator /(num other);
+
+  int operator ~/(num other);
+
+  double operator -();
+
+  double abs();
+
+  /// The sign of the double's numerical value.
+  ///
+  /// Returns -1.0 if the value is less than zero,
+  /// +1.0 if the value is greater than zero,
+  /// and the value itself if it is -0.0, 0.0 or NaN.
+  double get sign;
+
+  /// Returns the integer closest to this number.
+  ///
+  /// Rounds away from zero when there is no closest integer:
+  ///  `(3.5).round() == 4` and `(-3.5).round() == -4`.
+  ///
+  /// Throws an [UnsupportedError] if this number is not finite
+  /// (NaN or an infinity).
+  /// ```dart
+  /// print(3.0.round()); // 3
+  /// print(3.25.round()); // 3
+  /// print(3.5.round()); // 4
+  /// print(3.75.round()); // 4
+  /// print((-3.5).round()); // -4
+  /// ```
+  int round();
+
+  /// Returns the greatest integer no greater than this number.
+  ///
+  /// Rounds the number towards negative infinity.
+  ///
+  /// Throws an [UnsupportedError] if this number is not finite
+  /// (NaN or infinity).
+  /// ```dart
+  /// print(1.99999.floor()); // 1
+  /// print(2.0.floor()); // 2
+  /// print(2.99999.floor()); // 2
+  /// print((-1.99999).floor()); // -2
+  /// print((-2.0).floor()); // -2
+  /// print((-2.00001).floor()); // -3
+  /// ```
+  int floor();
+
+  /// Returns the least integer that is not smaller than this number.
+  ///
+  /// Rounds the number towards infinity.
+  ///
+  /// Throws an [UnsupportedError] if this number is not finite
+  /// (NaN or an infinity).
+  /// ```dart
+  /// print(1.99999.ceil()); // 2
+  /// print(2.0.ceil()); // 2
+  /// print(2.00001.ceil()); // 3
+  /// print((-1.99999).ceil()); // -1
+  /// print((-2.0).ceil()); // -2
+  /// print((-2.00001).ceil()); // -2
+  /// ```
+  int ceil();
+
+  /// Returns the integer obtained by discarding any fractional
+  /// part of this number.
+  ///
+  /// Rounds the number towards zero.
+  ///
+  /// Throws an [UnsupportedError] if this number is not finite
+  /// (NaN or an infinity).
+  /// ```dart
+  /// print(2.00001.truncate()); // 2
+  /// print(1.99999.truncate()); // 1
+  /// print(0.5.truncate()); // 0
+  /// print((-0.5).truncate()); // 0
+  /// print((-1.5).truncate()); // -1
+  /// print((-2.5).truncate()); // -2
+  /// ```
+  int truncate();
+
+  /// Returns the integer double value closest to `this`.
+  ///
+  /// Rounds away from zero when there is no closest integer:
+  ///  `(3.5).roundToDouble() == 4` and `(-3.5).roundToDouble() == -4`.
+  ///
+  /// If this is already an integer valued double, including `-0.0`, or it is not
+  /// a finite value, the value is returned unmodified.
+  ///
+  /// For the purpose of rounding, `-0.0` is considered to be below `0.0`,
+  /// and `-0.0` is therefore considered closer to negative numbers than `0.0`.
+  /// This means that for a value `d` in the range `-0.5 < d < 0.0`,
+  /// the result is `-0.0`.
+  /// ```dart
+  /// print(3.0.roundToDouble()); // 3.0
+  /// print(3.25.roundToDouble()); // 3.0
+  /// print(3.5.roundToDouble()); // 4.0
+  /// print(3.75.roundToDouble()); // 4.0
+  /// print((-3.5).roundToDouble()); // -4.0
+  /// ```
+  double roundToDouble();
+
+  /// Returns the greatest integer double value no greater than `this`.
+  ///
+  /// If this is already an integer valued double, including `-0.0`, or it is not
+  /// a finite value, the value is returned unmodified.
+  ///
+  /// For the purpose of rounding, `-0.0` is considered to be below `0.0`.
+  /// A number `d` in the range `0.0 < d < 1.0` will return `0.0`.
+  /// ```dart
+  /// print(1.99999.floorToDouble()); // 1.0
+  /// print(2.0.floorToDouble()); // 2.0
+  /// print(2.99999.floorToDouble()); // 2.0
+  /// print((-1.99999).floorToDouble()); // -2.0
+  /// print((-2.0).floorToDouble()); // -2.0
+  /// print((-2.00001).floorToDouble()); // -3.0
+  /// ```
+  double floorToDouble();
+
+  /// Returns the least integer double value no smaller than `this`.
+  ///
+  /// If this is already an integer valued double, including `-0.0`, or it is not
+  /// a finite value, the value is returned unmodified.
+  ///
+  /// For the purpose of rounding, `-0.0` is considered to be below `0.0`.
+  /// A number `d` in the range `-1.0 < d < 0.0` will return `-0.0`.
+  /// ```dart
+  /// print(1.99999.ceilToDouble()); // 2.0
+  /// print(2.0.ceilToDouble()); // 2.0
+  /// print(2.00001.ceilToDouble()); // 3.0
+  /// print((-1.99999).ceilToDouble()); // -1.0
+  /// print((-2.0).ceilToDouble()); // -2.0
+  /// print((-2.00001).ceilToDouble()); // -2.0
+  /// ```
+  double ceilToDouble();
+
+  /// Returns the integer double value obtained by discarding any fractional
+  /// digits from `this`.
+  ///
+  /// If this is already an integer valued double, including `-0.0`, or it is not
+  /// a finite value, the value is returned unmodified.
+  ///
+  /// For the purpose of rounding, `-0.0` is considered to be below `0.0`.
+  /// A number `d` in the range `-1.0 < d < 0.0` will return `-0.0`, and
+  /// in the range `0.0 < d < 1.0` it will return 0.0.
+  /// ```dart
+  /// print(2.5.truncateToDouble()); // 2.0
+  /// print(2.00001.truncateToDouble()); // 2.0
+  /// print(1.99999.truncateToDouble()); // 1.0
+  /// print(0.5.truncateToDouble()); // 0.0
+  /// print((-0.5).truncateToDouble()); // -0.0
+  /// print((-1.5).truncateToDouble()); // -1.0
+  /// print((-2.5).truncateToDouble()); // -2.0
+  /// ```
+  double truncateToDouble();
+
+  /// Provide a representation of this [double] value.
+  ///
+  /// The representation is a number literal such that the closest double value
+  /// to the representation's mathematical value is this [double].
+  ///
+  /// Returns "NaN" for the Not-a-Number value.
+  /// Returns "Infinity" and "-Infinity" for positive and negative Infinity.
+  /// Returns "-0.0" for negative zero.
+  ///
+  /// For all doubles, `d`, converting to a string and parsing the string back
+  /// gives the same value again: `d == double.parse(d.toString())` (except when
+  /// `d` is NaN).
+  String toString();
+
+  /// Parse [source] as a double literal and return its value.
+  ///
+  /// Accepts an optional sign (`+` or `-`) followed by either the characters
+  /// "Infinity", the characters "NaN" or a floating-point representation.
+  /// A floating-point representation is composed of a mantissa and an optional
+  /// exponent part. The mantissa is either a decimal point (`.`) followed by a
+  /// sequence of (decimal) digits, or a sequence of digits
+  /// optionally followed by a decimal point and optionally more digits. The
+  /// (optional) exponent part consists of the character "e" or "E", an optional
+  /// sign, and one or more digits.
+  /// The [source] must not be `null`.
+  ///
+  /// Leading and trailing whitespace is ignored.
+  ///
+  /// Throws a [FormatException] if the [source] string is not
+  /// a valid double literal.
+  ///
+  /// Rather than throwing and immediately catching the [FormatException],
+  /// instead use [tryParse] to handle a potential parsing error.
+  ///
+  /// Examples of accepted strings:
+  /// ```
+  /// "3.14"
+  /// "  3.14 \xA0"
+  /// "0."
+  /// ".0"
+  /// "-1.e3"
+  /// "1234E+7"
+  /// "+.12e-9"
+  /// "-NaN"
+  /// ```
+  external static double parse(String source);
+
+  /// Parse [source] as a double literal and return its value.
+  ///
+  /// Like [parse], except that this function returns `null` for invalid inputs
+  /// instead of throwing.
+  ///
+  /// Example:
+  /// ```dart
+  /// var value = double.tryParse('3.14'); // 3.14
+  /// value = double.tryParse('  3.14 \xA0'); // 3.14
+  /// value = double.tryParse('0.'); // 0.0
+  /// value = double.tryParse('.0'); // 0.0
+  /// value = double.tryParse('-1.e3'); // -1000.0
+  /// value = double.tryParse('1234E+7'); // 12340000000.0
+  /// value = double.tryParse('+.12e-9'); // 1.2e-10
+  /// value = double.tryParse('-NaN'); // NaN
+  /// value = double.tryParse('0xFF'); // null
+  /// value = double.tryParse(double.infinity.toString()); // Infinity
+  /// ```
+  external static double? tryParse(String source);
+}
+Å NN<.HDNDM*=S*',4,;     03.62>8@  #
+@3@##'#'
+F*@""&"&
+@&@&&"%&&
+:>HR8KPE)*)*-
+HR8KC-)-1-1
+ER8KE,(,0,0
+MR8KI7,00,000
+7PC0M(OQ?NKPP<MQ$'2?KB$
+
+/?P36,,3;5./G
+3dart:core/double.dart Worg-dartlang-sdk:///flutter/third_party/dart/sdk/lib/_internal/vm/lib/double_patch.dartéÿ// Copyright (c) 2012, the Dart project authors.  Please see the AUTHORS file
+// for details. All rights reserved. Use of this source code is governed by a
+// BSD-style license that can be found in the LICENSE file.
+
+part of "core_patch.dart";
+
+// VM implementation of double.
+
+@patch
+@pragma('vm:deeply-immutable')
+@pragma("vm:entry-point")
+class double {
+  @pragma("vm:external-name", "Double_parse")
+  external static double? _nativeParse(String str, int start, int end);
+
+  static double? _tryParseDouble(String str, int start, int end) {
+    assert(start < end);
+    const int _DOT = 0x2e; // '.'
+    const int _ZERO = 0x30; // '0'
+    const int _MINUS = 0x2d; // '-'
+    const int _N = 0x4e; // 'N'
+    const int _a = 0x61; // 'a'
+    const int _I = 0x49; // 'I'
+    const int _e = 0x65; // 'e'
+    int exponent = 0;
+    // Set to non-zero if a digit is seen. Avoids accepting ".".
+    bool digitsSeen = false;
+    // Added to exponent for each digit. Set to -1 when seeing '.'.
+    int exponentDelta = 0;
+    double doubleValue = 0.0;
+    double sign = 1.0;
+    int firstChar = str.codeUnitAt(start);
+    if (firstChar == _MINUS) {
+      sign = -1.0;
+      start++;
+      if (start == end) return null;
+      firstChar = str.codeUnitAt(start);
+    }
+    if (firstChar == _I) {
+      if (end == start + 8 && str.startsWith("nfinity", start + 1)) {
+        return sign * double.infinity;
+      }
+      return null;
+    }
+    if (firstChar == _N) {
+      if (end == start + 3 &&
+          str.codeUnitAt(start + 1) == _a &&
+          str.codeUnitAt(start + 2) == _N) {
+        return double.nan;
+      }
+      return null;
+    }
+
+    int firstDigit = firstChar ^ _ZERO;
+    if (firstDigit <= 9) {
+      start++;
+      doubleValue = firstDigit.toDouble();
+      digitsSeen = true;
+    }
+    for (int i = start; i < end; i++) {
+      int c = str.codeUnitAt(i);
+      int digit = c ^ _ZERO; // '0'-'9' characters are now 0-9 integers.
+      if (digit <= 9) {
+        doubleValue = 10.0 * doubleValue + digit;
+        // Doubles at or above this value (2**53) might have lost precision.
+        const double MAX_EXACT_DOUBLE = 9007199254740992.0;
+        if (doubleValue >= MAX_EXACT_DOUBLE) return null;
+        exponent += exponentDelta;
+        digitsSeen = true;
+      } else if (c == _DOT && exponentDelta == 0) {
+        exponentDelta = -1;
+      } else if ((c | 0x20) == _e) {
+        i++;
+        if (i == end) return null;
+        // int._tryParseSmi treats its end argument as inclusive.
+        final int? expPart = int._tryParseSmi(str, i, end - 1);
+        if (expPart == null) return null;
+        exponent += expPart;
+        break;
+      } else {
+        return null;
+      }
+    }
+    if (!digitsSeen) return null; // No digits.
+    if (exponent == 0) return sign * doubleValue;
+    const P10 = POWERS_OF_TEN; // From shared library
+    if (exponent < 0) {
+      int negExponent = -exponent;
+      if (negExponent >= P10.length) return null;
+      return sign * (doubleValue / P10[negExponent]);
+    }
+    if (exponent >= P10.length) return null;
+    return sign * (doubleValue * P10[exponent]);
+  }
+
+  static double? _parse(String str) {
+    int len = str.length;
+    final strbase = str as _StringBase;
+    int start = strbase._firstNonWhitespace();
+    if (start == len) return null; // All whitespace.
+    int end = strbase._lastNonWhitespace() + 1;
+    assert(start < end);
+    var result = _tryParseDouble(str, start, end);
+    if (result != null) return result;
+    return _nativeParse(str, start, end);
+  }
+
+  @patch
+  static double parse(String source) {
+    var result = _parse(source);
+    if (result == null) {
+      throw new FormatException("Invalid double", source);
+    }
+    return result;
+  }
+
+  @patch
+  static double? tryParse(String source) => _parse(source);
+}
+y NN< .HC"#$    AD+%)F'--(+(!I2M<:#4%#B@*026#26-1&(/603'*	'!;	<!dart:core-patch/double_patch.dart¿ e∆¿ irGorg-dartlang-sdk:///flutter/third_party/dart/sdk/lib/core/duration.dart∫§// Copyright (c) 2011, the Dart project authors.  Please see the AUTHORS file
+// for details. All rights reserved. Use of this source code is governed by a
+// BSD-style license that can be found in the LICENSE file.
+
+part of dart.core;
+
+/// A span of time, such as 27 days, 4 hours, 12 minutes, and 3 seconds.
+///
+/// A `Duration` represents a difference from one point in time to another. The
+/// duration may be "negative" if the difference is from a later time to an
+/// earlier.
+///
+/// Durations are context independent. For example, a duration of 2 days is
+/// always 48 hours, even when it is added to a `DateTime` just when the
+/// time zone is about to make a daylight-savings switch. (See [DateTime.add]).
+///
+/// Despite the same name, a `Duration` object does not implement "Durations"
+/// as specified by ISO 8601. In particular, a duration object does not keep
+/// track of the individually provided members (such as "days" or "hours"), but
+/// only uses these arguments to compute the length of the corresponding time
+/// interval.
+///
+/// To create a new `Duration` object, use this class's single constructor
+/// giving the appropriate arguments:
+/// ```dart
+/// const fastestMarathon = Duration(hours: 2, minutes: 3, seconds: 2);
+/// ```
+/// The [Duration] represents a single number of microseconds,
+/// which is the sum of all the individual arguments to the constructor.
+///
+/// Properties can access that single number in different ways.
+/// For example the [inMinutes] gives the number of whole minutes
+/// in the total duration, which includes the minutes that were provided
+/// as "hours" to the constructor, and can be larger than 59.
+///
+/// ```dart
+/// const fastestMarathon = Duration(hours: 2, minutes: 0, seconds: 35);
+/// print(fastestMarathon.inDays); // 0
+/// print(fastestMarathon.inHours); // 2
+/// print(fastestMarathon.inMinutes); // 120
+/// print(fastestMarathon.inSeconds); // 7235
+/// print(fastestMarathon.inMilliseconds); // 7235000
+/// ```
+/// The duration can be negative, in which case
+/// all the properties derived from the duration are also non-positive.
+/// ```dart
+/// const overDayAgo = Duration(days: -1, hours: -10);
+/// print(overDayAgo.inDays); // -1
+/// print(overDayAgo.inHours); // -34
+/// print(overDayAgo.inMinutes); // -2040
+/// ```
+/// Use one of the properties, such as [inDays],
+/// to retrieve the integer value of the `Duration` in the specified time unit.
+/// Note that the returned value is rounded down.
+/// For example,
+/// ```dart
+/// const aLongWeekend = Duration(hours: 88);
+/// print(aLongWeekend.inDays); // 3
+/// ```
+/// This class provides a collection of arithmetic
+/// and comparison operators,
+/// plus a set of constants useful for converting time units.
+/// ```dart
+/// const firstHalf = Duration(minutes: 45); // 00:45:00.000000
+/// const secondHalf = Duration(minutes: 45); // 00:45:00.000000
+/// const overTime = Duration(minutes: 30); // 00:30:00.000000
+/// final maxGameTime = firstHalf + secondHalf + overTime;
+/// print(maxGameTime.inMinutes); // 120
+///
+/// // The duration of the firstHalf and secondHalf is the same, returns 0.
+/// var result = firstHalf.compareTo(secondHalf);
+/// print(result); // 0
+///
+/// // Duration of overTime is shorter than firstHalf, returns < 0.
+/// result = overTime.compareTo(firstHalf);
+/// print(result); // < 0
+///
+/// // Duration of secondHalf is longer than overTime, returns > 0.
+/// result = secondHalf.compareTo(overTime);
+/// print(result); // > 0
+/// ```
+///
+/// **See also:**
+/// * [DateTime] to represent a point in time.
+/// * [Stopwatch] to measure time-spans.
+class Duration implements Comparable<Duration> {
+  /// The number of microseconds per millisecond.
+  static const int microsecondsPerMillisecond = 1000;
+
+  /// The number of milliseconds per second.
+  static const int millisecondsPerSecond = 1000;
+
+  /// The number of seconds per minute.
+  ///
+  /// Notice that some minutes of official clock time might
+  /// differ in length because of leap seconds.
+  /// The [Duration] and [DateTime] classes ignore leap seconds
+  /// and consider all minutes to have 60 seconds.
+  static const int secondsPerMinute = 60;
+
+  /// The number of minutes per hour.
+  static const int minutesPerHour = 60;
+
+  /// The number of hours per day.
+  ///
+  /// Notice that some days may differ in length because
+  /// of time zone changes due to daylight saving.
+  /// The [Duration] class is time zone agnostic and
+  /// considers all days to have 24 hours.
+  static const int hoursPerDay = 24;
+
+  /// The number of microseconds per second.
+  static const int microsecondsPerSecond =
+      microsecondsPerMillisecond * millisecondsPerSecond;
+
+  /// The number of microseconds per minute.
+  static const int microsecondsPerMinute =
+      microsecondsPerSecond * secondsPerMinute;
+
+  /// The number of microseconds per hour.
+  static const int microsecondsPerHour = microsecondsPerMinute * minutesPerHour;
+
+  /// The number of microseconds per day.
+  static const int microsecondsPerDay = microsecondsPerHour * hoursPerDay;
+
+  /// The number of milliseconds per minute.
+  static const int millisecondsPerMinute =
+      millisecondsPerSecond * secondsPerMinute;
+
+  /// The number of milliseconds per hour.
+  static const int millisecondsPerHour = millisecondsPerMinute * minutesPerHour;
+
+  /// The number of milliseconds per day.
+  static const int millisecondsPerDay = millisecondsPerHour * hoursPerDay;
+
+  /// The number of seconds per hour.
+  static const int secondsPerHour = secondsPerMinute * minutesPerHour;
+
+  /// The number of seconds per day.
+  static const int secondsPerDay = secondsPerHour * hoursPerDay;
+
+  /// The number of minutes per day.
+  static const int minutesPerDay = minutesPerHour * hoursPerDay;
+
+  /// An empty duration, representing zero time.
+  static const Duration zero = Duration(seconds: 0);
+
+  /// The total microseconds of this [Duration] object.
+  final int _duration;
+
+  /// Creates a new [Duration] object whose value
+  /// is the sum of all individual parts.
+  ///
+  /// Individual parts can be larger than the number of those
+  /// parts in the next larger unit.
+  /// For example, [hours] can be greater than 23.
+  /// If this happens, the value overflows into the next larger
+  /// unit, so 26 [hours] is the same as 2 [hours] and
+  /// one more [days].
+  /// Likewise, values can be negative, in which case they
+  /// underflow and subtract from the next larger unit.
+  ///
+  /// If the total number of microseconds cannot be represented
+  /// as an integer value, the number of microseconds might overflow
+  /// and be truncated to a smaller number of bits,
+  /// or it might lose precision.
+  ///
+  /// All arguments are 0 by default.
+  /// ```dart
+  /// const duration = Duration(days: 1, hours: 8, minutes: 56, seconds: 59,
+  ///   milliseconds: 30, microseconds: 10);
+  /// print(duration); // 32:56:59.030010
+  /// ```
+  const Duration({
+    int days = 0,
+    int hours = 0,
+    int minutes = 0,
+    int seconds = 0,
+    int milliseconds = 0,
+    int microseconds = 0,
+  }) : this._microseconds(
+         microseconds +
+             microsecondsPerMillisecond * milliseconds +
+             microsecondsPerSecond * seconds +
+             microsecondsPerMinute * minutes +
+             microsecondsPerHour * hours +
+             microsecondsPerDay * days,
+       );
+
+  // Fast path internal direct constructor to avoids the optional arguments
+  // and [_microseconds] recomputation.
+  // The `+ 0` prevents -0.0 on the web, if the incoming duration happens to be -0.0.
+  const Duration._microseconds(int duration) : _duration = duration + 0;
+
+  /// Adds this Duration and [other] and
+  /// returns the sum as a new Duration object.
+  Duration operator +(Duration other) {
+    return Duration._microseconds(_duration + other._duration);
+  }
+
+  /// Subtracts [other] from this Duration and
+  /// returns the difference as a new Duration object.
+  Duration operator -(Duration other) {
+    return Duration._microseconds(_duration - other._duration);
+  }
+
+  /// Multiplies this Duration by the given [factor] and returns the result
+  /// as a new Duration object.
+  ///
+  /// Note that when [factor] is a double, and the duration is greater than
+  /// 53 bits, precision is lost because of double-precision arithmetic.
+  Duration operator *(num factor) {
+    return Duration._microseconds((_duration * factor).round());
+  }
+
+  /// Divides this Duration by the given [quotient] and returns the truncated
+  /// result as a new Duration object.
+  ///
+  /// The [quotient] must not be `0`.
+  Duration operator ~/(int quotient) {
+    // By doing the check here instead of relying on "~/" below we get the
+    // exception even with dart2js.
+    if (quotient == 0) throw IntegerDivisionByZeroException();
+    return Duration._microseconds(_duration ~/ quotient);
+  }
+
+  /// Whether this [Duration] is shorter than [other].
+  bool operator <(Duration other) => this._duration < other._duration;
+
+  /// Whether this [Duration] is longer than [other].
+  bool operator >(Duration other) => this._duration > other._duration;
+
+  /// Whether this [Duration] is shorter than or equal to [other].
+  bool operator <=(Duration other) => this._duration <= other._duration;
+
+  /// Whether this [Duration] is longer than or equal to [other].
+  bool operator >=(Duration other) => this._duration >= other._duration;
+
+  /// The number of entire days spanned by this [Duration].
+  ///
+  /// For example, a duration of four days and three hours
+  /// has four entire days.
+  /// ```dart
+  /// const duration = Duration(days: 4, hours: 3);
+  /// print(duration.inDays); // 4
+  /// ```
+  int get inDays => _duration ~/ Duration.microsecondsPerDay;
+
+  /// The number of entire hours spanned by this [Duration].
+  ///
+  /// The returned value can be greater than 23.
+  /// For example, a duration of four days and three hours
+  /// has 99 entire hours.
+  /// ```dart
+  /// const duration = Duration(days: 4, hours: 3);
+  /// print(duration.inHours); // 99
+  /// ```
+  int get inHours => _duration ~/ Duration.microsecondsPerHour;
+
+  /// The number of whole minutes spanned by this [Duration].
+  ///
+  /// The returned value can be greater than 59.
+  /// For example, a duration of three hours and 12 minutes
+  /// has 192 minutes.
+  /// ```dart
+  /// const duration = Duration(hours: 3, minutes: 12);
+  /// print(duration.inMinutes); // 192
+  /// ```
+  int get inMinutes => _duration ~/ Duration.microsecondsPerMinute;
+
+  /// The number of whole seconds spanned by this [Duration].
+  ///
+  /// The returned value can be greater than 59.
+  /// For example, a duration of three minutes and 12 seconds
+  /// has 192 seconds.
+  /// ```dart
+  /// const duration = Duration(minutes: 3, seconds: 12);
+  /// print(duration.inSeconds); // 192
+  /// ```
+  int get inSeconds => _duration ~/ Duration.microsecondsPerSecond;
+
+  /// The number of whole milliseconds spanned by this [Duration].
+  ///
+  /// The returned value can be greater than 999.
+  /// For example, a duration of three seconds and 125 milliseconds
+  /// has 3125 milliseconds.
+  /// ```dart
+  /// const duration = Duration(seconds: 3, milliseconds: 125);
+  /// print(duration.inMilliseconds); // 3125
+  /// ```
+  int get inMilliseconds => _duration ~/ Duration.microsecondsPerMillisecond;
+
+  /// The number of whole microseconds spanned by this [Duration].
+  ///
+  /// The returned value can be greater than 999999.
+  /// For example, a duration of three seconds, 125 milliseconds and
+  /// 369 microseconds has 3125369 microseconds.
+  /// ```dart
+  /// const duration = Duration(seconds: 3, milliseconds: 125,
+  ///     microseconds: 369);
+  /// print(duration.inMicroseconds); // 3125369
+  /// ```
+  int get inMicroseconds => _duration;
+
+  /// Whether this [Duration] has the same length as [other].
+  ///
+  /// Durations have the same length if they have the same number
+  /// of microseconds, as reported by [inMicroseconds].
+  bool operator ==(Object other) =>
+      other is Duration && _duration == other.inMicroseconds;
+
+  int get hashCode => _duration.hashCode;
+
+  /// Compares this [Duration] to [other], returning zero if the values are equal.
+  ///
+  /// Returns a negative integer if this [Duration] is shorter than
+  /// [other], or a positive integer if it is longer.
+  ///
+  /// A negative [Duration] is always considered shorter than a positive one.
+  ///
+  /// It is always the case that `duration1.compareTo(duration2) < 0` iff
+  /// `(someDate + duration1).compareTo(someDate + duration2) < 0`.
+  int compareTo(Duration other) => _duration.compareTo(other._duration);
+
+  /// Returns a string representation of this [Duration].
+  ///
+  /// Returns a string with hours, minutes, seconds, and microseconds, in the
+  /// following format: `H:MM:SS.mmmmmm`. For example,
+  /// ```dart
+  /// var d = const Duration(days: 1, hours: 1, minutes: 33, microseconds: 500);
+  /// print(d.toString()); // 25:33:00.000500
+  ///
+  /// d = const Duration(hours: 1, minutes: 10, microseconds: 500);
+  /// print(d.toString()); // 1:10:00.000500
+  /// ```
+  String toString() {
+    var microseconds = inMicroseconds;
+    var sign = "";
+    var negative = microseconds < 0;
+
+    var hours = microseconds ~/ microsecondsPerHour;
+    microseconds = microseconds.remainder(microsecondsPerHour);
+
+    // Correcting for being negative after first division, instead of before,
+    // to avoid negating min-int, -(2^31-1), of a native int64.
+    if (negative) {
+      hours = 0 - hours; // Not using `-hours` to avoid creating -0.0 on web.
+      microseconds = 0 - microseconds;
+      sign = "-";
+    }
+
+    var minutes = microseconds ~/ microsecondsPerMinute;
+    microseconds = microseconds.remainder(microsecondsPerMinute);
+
+    var minutesPadding = minutes < 10 ? "0" : "";
+
+    var seconds = microseconds ~/ microsecondsPerSecond;
+    microseconds = microseconds.remainder(microsecondsPerSecond);
+
+    var secondsPadding = seconds < 10 ? "0" : "";
+
+    // Padding up to six digits for microseconds.
+    var microsecondsText = microseconds.toString().padLeft(6, "0");
+
+    return "$sign$hours:"
+        "$minutesPadding$minutes:"
+        "$secondsPadding$seconds."
+        "$microsecondsText";
+  }
+
+  /// Whether this [Duration] is negative.
+  ///
+  /// A negative [Duration] represents the difference from a later time to an
+  /// earlier time.
+  bool get isNegative => _duration < 0;
+
+  /// Creates a new [Duration] representing the absolute length of this
+  /// [Duration].
+  ///
+  /// The returned [Duration] has the same length as this one, but is always
+  /// positive where possible.
+  Duration abs() => Duration._microseconds(_duration.abs());
+
+  /// Creates a new [Duration] with the opposite direction of this [Duration].
+  ///
+  /// The returned [Duration] has the same length as this one, but will have the
+  /// opposite sign (as reported by [isNegative]) as this one where possible.
+  // Using subtraction helps dart2js avoid negative zeros.
+  Duration operator -() => Duration._microseconds(0 - _duration);
+}
+Åà NN<IPLLIPNMPNK&H?I@BI>I()-.60H7$&*1P2.%3>@A?;)L2D,D-/)126-1(<0@3*&(#935+%-+:-+0+Q*K-+0+Q*K&G%A%A1582*>%3@7;8@E4"&M-*
+9//+(
+L(VI)0(@/7(@L LI$AN'&'K$?:7G6GCIBI<;4#
+>=1;4%
+@>1<8(
+D>1>:(
+DC2D@.
+NC5E1?1
+'>B8$>*SD6NJDI:N7Q.D-
+'%5@N@N'9B29B22D##+N(HM=OQN;Bdart:core/duration.dart¿ g¿ g¿ irCorg-dartlang-sdk:///flutter/third_party/dart/sdk/lib/core/enum.dartò8// Copyright (c) 2021, the Dart project authors.  Please see the AUTHORS file
+// for details. All rights reserved. Use of this source code is governed by a
+// BSD-style license that can be found in the LICENSE file.
+
+part of dart.core;
+
+/// An enumerated value.
+///
+/// This class is implemented by all types and values
+/// introduced using an `enum` declaration.
+/// Non-platform classes cannot extend or mix in this class.
+/// Concrete classes cannot implement the interface.
+///
+/// The identifier used to name an `enum` value is available as a [String],
+/// via the [EnumName.name] extension property on the `enum` value.
+@Since("2.14")
+abstract interface class Enum {
+  /// A numeric identifier for the enumerated value.
+  ///
+  /// The values of a single enumeration are numbered
+  /// consecutively from zero to one less than the
+  /// number of values.
+  /// This is also the index of the value in the
+  /// enumerated type's static `values` list.
+  int get index;
+
+  /// The value's "name".
+  ///
+  /// The name of a value is a string containing the
+  /// source identifier used to declare the value.
+  ///
+  /// The name occurs in the [toString] of the
+  /// enum value, after the enum class name and a `.`.
+  /// It is exposed by then [EnumName.name] extension getter,
+  /// which is an extension to allow `enum` declarations to have
+  /// an element named `name` without causing a name conflict.
+  ///
+  /// Given an enum declaration like
+  /// ```dart
+  /// enum MyEnum {
+  ///   value1,
+  ///   value2
+  /// }
+  /// ```
+  /// the `toString` method of that class may be implemented
+  /// as
+  /// ```dart
+  ///   String toString() => "MyEnum.$_name";
+  /// ```
+  String get _name;
+
+  /// Compares two enum values by their [index].
+  ///
+  /// A generic [Comparator] function for enum types which
+  /// orders enum values by their [index] value, which corresponds
+  /// to the source order of the enum element declarations in
+  /// the `enum` declaration.
+  ///
+  /// Example:
+  /// ```dart
+  /// enum Season { spring, summer, autumn, winter }
+  ///
+  /// void main() {
+  ///   var relationByIndex =
+  ///       Enum.compareByIndex(Season.spring, Season.summer); // < 0
+  ///   relationByIndex =
+  ///       Enum.compareByIndex(Season.summer, Season.spring); // > 0
+  ///   relationByIndex =
+  ///       Enum.compareByIndex(Season.spring, Season.winter); // < 0
+  ///   relationByIndex =
+  ///       Enum.compareByIndex(Season.winter, Season.spring); // > 0
+  /// }
+  /// ```
+  @Since("2.15")
+  static int compareByIndex<T extends Enum>(T value1, T value2) =>
+      value1.index - value2.index;
+
+  /// Compares enum values by name.
+  ///
+  /// The [EnumName.name] of an enum value is a string
+  /// representing the source name used to declare that enum value.
+  ///
+  /// This [Comparator] compares two enum values by comparing their names,
+  /// and can be used to sort enum values by their names.
+  /// The comparison uses [String.compareTo], and is therefore case sensitive.
+  ///
+  /// Example:
+  /// ```dart
+  /// enum Season { spring, summer, autumn, winter }
+  ///
+  /// void main() {
+  ///   var seasons = [...Season.values]..sort(Enum.compareByName);
+  ///   print(seasons);
+  ///   // [Season.autumn, Season.spring, Season.summer, Season.winter]
+  /// }
+  /// ```
+  @Since("2.15")
+  static int compareByName<T extends Enum>(T value1, T value2) =>
+      value1.name.compareTo(value2.name);
+}
+
+/// Superclass of all enum class implementations.
+abstract class _Enum implements Enum {
+  final int index;
+  final String _name;
+  const _Enum(this.index, this._name);
+
+  /// The result of [toString].
+  ///
+  /// Each enum class can override this method to provide the
+  /// string returned by toString, rather than overriding toString itself.
+  @Since("2.19")
+  String _enumToString();
+
+  @override
+  String toString() => _enumToString();
+}
+
+/// Access to the name of an enum value.
+///
+/// This method is declared as an extension method
+/// instead of an instance method in order to allow
+/// enum values to have the name `name`.
+@Since("2.15")
+extension EnumName on Enum {
+  /// The name of the enum value.
+  ///
+  /// The name is a string containing the source identifier used
+  /// to declare the enum value.
+  ///
+  /// For example, given a declaration like:
+  /// ```dart
+  /// enum MyEnum {
+  ///   value1,
+  ///   value2
+  /// }
+  /// ```
+  /// the result of `MyEnum.value1.name` is the string `"value1"`.
+  String get name => _name;
+}
+
+/// Access enum values by name.
+///
+/// Extensions on a collection of enum values,
+/// intended for use on the `values` list of an enum type,
+/// which allows looking up a value by its name.
+///
+/// Since enum classes are expected to be relatively small,
+/// lookup of [byName] is performed by linearly iterating through the values
+/// and comparing their name to the provided name.
+/// If a more efficient lookup is needed, perhaps because the lookup operation
+/// happens very often, consider building a map instead using [asNameMap]:
+/// ```dart
+/// static myEnumNameMap = MyEnum.values.asNameMap();
+/// ```
+/// and then use that for lookups.
+@Since("2.15")
+extension EnumByName<T extends Enum> on Iterable<T> {
+  /// Finds the enum value in this list with name [name].
+  ///
+  /// Goes through this collection looking for an enum with
+  /// name [name], as reported by [EnumName.name].
+  /// Returns the first value with the given name. Such a value must be found.
+  T byName(String name) {
+    for (var value in this) {
+      if (value._name == name) return value;
+    }
+    throw ArgumentError.value(name, "name", "No enum value with that name");
+  }
+
+  /// Creates a map from the names of enum values to the values.
+  ///
+  /// The collection that this method is called on is expected to have
+  /// enums with distinct names, like the `values` list of an enum class.
+  /// Only one value for each name can occur in the created map,
+  /// so if two or more enum values have the same name (either being the
+  /// same value, or being values of different enum type), at most one of
+  /// them will be represented in the returned map.
+  Map<String, T> asNameMap() => <String, T>{
+    for (var value in this) value._name: value,
+  };
+}
+Ä∏ NN<6,=5LD 5631.53/7>A?%
+=	.
+1;C>5FFFF
+C#$7DK:O5DH
+B*2'' >K()34)"A!-
+C /;1<M3OK6#6:<3O-MAGJAIJ4-0dart:core/enum.dartú¿ irEorg-dartlang-sdk:///flutter/third_party/dart/sdk/lib/core/errors.dart¿ Z◊// Copyright (c) 2012, the Dart project authors.  Please see the AUTHORS file
+// for details. All rights reserved. Use of this source code is governed by a
+// BSD-style license that can be found in the LICENSE file.
+
+part of dart.core;
+
+/// Error objects thrown in the case of a program failure.
+///
+/// An `Error` object represents a program failure that the programmer
+/// should have avoided.
+///
+/// Examples include calling a function with invalid arguments,
+/// or even with the wrong number of arguments,
+/// or calling it at a time when it is not allowed.
+///
+/// These are not errors that a caller should expect or catch &mdash;
+/// if they occur, the program is erroneous,
+/// and terminating the program may be the safest response.
+///
+/// When deciding that a function should throw an error,
+/// the conditions where it happens should be clearly described,
+/// and they should be detectable and predictable,
+/// so the programmer using the function can avoid triggering the error.
+///
+/// Such descriptions often uses words like
+/// "must" or "must not" to describe the condition,
+/// and if you see words like that in a function's documentation,
+/// then not satisfying the requirement
+/// is very likely to cause an error to be thrown.
+///
+/// Example (from [String.contains]):
+/// ```plaintext
+/// `startIndex` must not be negative or greater than `length`.
+/// ```
+/// In this case, an error will be thrown if `startIndex` is negative
+/// or too large.
+///
+/// If the conditions are not detectable before calling a function,
+/// the called function should not throw an `Error`.
+/// It may still throw,
+/// but the caller will have to catch the thrown value,
+/// effectively making it an alternative result rather than an error.
+/// If so, we consider the thrown object an *exception* rather than an error.
+/// The thrown object can choose to implement [Exception]
+/// to document that it represents an exceptional, but not erroneous,
+/// occurrence, but being an [Exception] has no other effect
+/// than documentation.
+///
+/// All non-`null` values can be thrown in Dart.
+/// Objects *extending* the `Error` class are handled specially:
+/// The first time they are thrown,
+/// the stack trace at the throw point is recorded
+/// and stored in the error object.
+/// It can be retrieved using the [stackTrace] getter.
+/// An error object that merely implements `Error`, and doesn't extend it,
+/// will not store the stack trace automatically.
+///
+/// Error objects are also used for system wide failures
+/// like stack overflow or an out-of-memory situation,
+/// which the user is also not expected to catch or handle.
+///
+/// Since errors are not created to be caught,
+/// there is no need for subclasses to distinguish the errors.
+/// Instead subclasses have been created in order to make groups
+/// of related errors easy to create with consistent error messages.
+/// For example, the [String.contains] method will use a [RangeError]
+/// if its `startIndex` isn't in the range `0..length`,
+/// which is easily created by `RangeError.range(startIndex, 0, length)`.
+/// Catching specific subclasses of [Error] is not intended,
+/// and shouldn't happen outside of testing your own code.
+@pragma('flutter:keep-to-string-in-subtypes')
+class Error {
+  Error(); // Prevent use as mixin.
+
+  /// Safely convert a value to a [String] description.
+  ///
+  /// The conversion is guaranteed to not throw, so it won't use the object's
+  /// toString method except for specific known and trusted types.
+  static String safeToString(Object? object) {
+    if (object is num || object is bool || null == object) {
+      return object.toString();
+    }
+    if (object is String) {
+      return _stringToSafeString(object);
+    }
+    return _objectToString(object);
+  }
+
+  /// Convert string to a valid string literal with no control characters.
+  external static String _stringToSafeString(String string);
+
+  external static String _objectToString(Object object);
+
+  /// The stack trace at the point where this error was first thrown.
+  ///
+  /// Classes which *extend* `Error` will automatically have a stack
+  /// trace filled in the first time they are thrown by a `throw`
+  /// expression.
+  external StackTrace? get stackTrace;
+
+  /// Throws [error] with associated stack trace [stackTrace].
+  ///
+  /// Behaves like `throw error` would
+  /// if the [current stack trace][StackTrace.current] was [stackTrace]
+  /// at the time of the `throw`.
+  ///
+  /// Like for a `throw`, if [error] extends [Error], and it has not been
+  /// thrown before, its [Error.stackTrace] property will be set to
+  /// the [stackTrace].
+  ///
+  /// This function does not guarantee to preserve the identity of [stackTrace].
+  /// The [StackTrace] object that is caught by a `try`/`catch` of
+  /// this error, or which is set as the [Error.stackTrace] of an [error],
+  /// may not be the same [stackTrace] object provided as argument,
+  /// but it will have the same contents according to [StackTrace.toString].
+  @Since("2.16")
+  static Never throwWithStackTrace(Object error, StackTrace stackTrace) {
+    checkNotNullable(error, "error");
+    checkNotNullable(stackTrace, "stackTrace");
+    _throw(error, stackTrace);
+  }
+
+  @pragma("wasm:entry-point")
+  external static Never _throw(Object error, StackTrace stackTrace);
+}
+
+/// Error thrown by the runtime system when an assert statement fails.
+class AssertionError extends Error {
+  /// Message describing the assertion error.
+  final Object? message;
+
+  /// Creates an assertion error with the provided [message].
+  As

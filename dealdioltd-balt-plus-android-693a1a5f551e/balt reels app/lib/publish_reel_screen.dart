@@ -1,0 +1,951 @@
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:video_player/video_player.dart';
+import 'package:audioplayers/audioplayers.dart';
+import 'home_screen.dart';
+import 'edit_reel_screen.dart';
+
+class PublishReelScreen extends StatefulWidget {
+  final String mediaPath;
+  final bool isVideo;
+  final String? filterName;
+  final String? audioTitle;
+  final String? audioUrl;
+  final String? audioPath;
+  final List<Map<String, dynamic>>? videoClips;
+  final List<Map<String, dynamic>>? textClips;
+  final List<Map<String, dynamic>>? audioClips;
+  final List<String>? stickers;
+  final int trimStartMs;
+  final int trimEndMs;
+  final bool isMuted;
+
+  const PublishReelScreen({
+    super.key,
+    required this.mediaPath,
+    required this.isVideo,
+    this.filterName,
+    this.audioTitle,
+    this.audioUrl,
+    this.audioPath,
+    this.videoClips,
+    this.textClips,
+    this.audioClips,
+    this.stickers,
+    this.trimStartMs = 0,
+    this.trimEndMs = 0,
+    this.isMuted = false,
+  });
+
+  @override
+  State<PublishReelScreen> createState() => _PublishReelScreenState();
+}
+
+class _PublishReelScreenState extends State<PublishReelScreen> {
+  final TextEditingController _captionController = TextEditingController();
+  String? _selectedLocation;
+  bool _isPublishing = false;
+  VideoPlayerController? _videoPlayerController;
+  AudioPlayer? _previewAudioPlayer;
+  bool _isVideoInitialized = false;
+
+  List<Map<String, dynamic>> _videoClipsData = [];
+  int _currentClipIndex = 0;
+  List<Map<String, dynamic>> _audioClipsData = [];
+  List<AudioPlayer> _audioPlayersList = [];
+
+  final List<String> _suggestedLocations = [
+    'Chennai, India',
+    'Chennai, Tamilnadu',
+    'Kodambakkam',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    final rawClips = widget.videoClips;
+    if (rawClips != null && rawClips.isNotEmpty) {
+      _videoClipsData = List<Map<String, dynamic>>.from(rawClips);
+    }
+    if (widget.isVideo) {
+      _initVideoThumbnail();
+    }
+    _initPreviewAudio();
+  }
+
+  void _initPreviewAudio() async {
+    final rawAudioClips = widget.audioClips;
+    if (rawAudioClips != null && rawAudioClips.isNotEmpty) {
+      _audioClipsData = List<Map<String, dynamic>>.from(rawAudioClips);
+      for (final ac in _audioClipsData) {
+        final player = AudioPlayer();
+        final urlStr = ac['audioUrl'] ?? ac['localPath'] ?? widget.audioUrl ?? widget.audioPath;
+        if (urlStr != null && urlStr.toString().isNotEmpty) {
+          try {
+            await player.setAudioContext(AudioContext(
+              android: const AudioContextAndroid(
+                contentType: AndroidContentType.music,
+                usageType: AndroidUsageType.media,
+                audioFocus: AndroidAudioFocus.none,
+              ),
+              iOS: AudioContextIOS(
+                category: AVAudioSessionCategory.ambient,
+                options: const {},
+              ),
+            ));
+
+            final source = urlStr.toString().startsWith('http')
+                ? UrlSource(urlStr.toString())
+                : (File(urlStr.toString()).existsSync() ? DeviceFileSource(urlStr.toString()) : UrlSource('https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3'));
+
+            final int clipTrimStartMs = (ac['trimStartMs'] as num?)?.toInt() ?? 0;
+            await player.play(source, position: Duration(milliseconds: clipTrimStartMs));
+            final vol = (ac['volume'] as num?)?.toDouble() ?? 1.0;
+            await player.setVolume(vol);
+            _audioPlayersList.add(player);
+          } catch (e) {
+            print('Multi-audio preview clip init error: $e');
+          }
+        }
+      }
+    } else {
+      final hasAudioClips = widget.audioClips != null && widget.audioClips!.isNotEmpty;
+      String? urlStr = widget.audioUrl ?? widget.audioPath;
+      if ((urlStr == null || urlStr.isEmpty) && hasAudioClips) {
+        final first = widget.audioClips!.first;
+        urlStr = first['audioUrl'] ?? first['localPath'];
+      }
+      if ((urlStr == null || urlStr.isEmpty) && widget.audioTitle != null && widget.audioTitle!.isNotEmpty) {
+        urlStr = 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3';
+      }
+
+      if (urlStr != null && urlStr.isNotEmpty) {
+        try {
+          _previewAudioPlayer = AudioPlayer();
+          await _previewAudioPlayer!.setAudioContext(AudioContext(
+            android: const AudioContextAndroid(
+              contentType: AndroidContentType.music,
+              usageType: AndroidUsageType.media,
+              audioFocus: AndroidAudioFocus.none,
+            ),
+            iOS: AudioContextIOS(
+              category: AVAudioSessionCategory.ambient,
+              options: const {},
+            ),
+          ));
+
+          final int trimStartMs = (hasAudioClips && widget.audioClips!.first['trimStartMs'] != null)
+              ? (widget.audioClips!.first['trimStartMs'] as num).toInt()
+              : widget.trimStartMs;
+
+          final source = urlStr.startsWith('http')
+              ? UrlSource(urlStr)
+              : (File(urlStr).existsSync() ? DeviceFileSource(urlStr) : UrlSource('https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3'));
+
+          await _previewAudioPlayer!.play(source, position: Duration(milliseconds: trimStartMs));
+          await _previewAudioPlayer!.setVolume(1.0);
+          _previewAudioPlayer!.setReleaseMode(ReleaseMode.loop);
+        } catch (e) {
+          print('Preview audio init error: $e');
+        }
+      }
+    }
+  }
+
+  Future<void> _initVideoThumbnail() async {
+    if (_videoClipsData.isNotEmpty) {
+      await _loadClipAtIndex(_currentClipIndex);
+    } else if (widget.mediaPath.isNotEmpty) {
+      final file = File(widget.mediaPath);
+      if (file.existsSync() && file.lengthSync() > 1000) {
+        await _loadVideoFromUrlOrPath(widget.mediaPath, null);
+      } else {
+        backgroundExportNotifier.addListener(_onBackgroundExportComplete);
+      }
+    }
+  }
+
+  void _onBackgroundExportComplete() {
+    if (backgroundExportNotifier.value != null) {
+      backgroundExportNotifier.removeListener(_onBackgroundExportComplete);
+      _loadVideoFromUrlOrPath(backgroundExportNotifier.value!, null);
+    }
+  }
+
+  Future<void> _loadClipAtIndex(int index) async {
+    if (index < 0 || index >= _videoClipsData.length) return;
+    final clip = _videoClipsData[index];
+    final path = clip['mediaPath'] ?? clip['mockUrl'] ?? widget.mediaPath;
+    await _loadVideoFromUrlOrPath(path.toString(), clip);
+  }
+
+  Future<void> _loadVideoFromUrlOrPath(String path, Map<String, dynamic>? clipData) async {
+    if (path.isEmpty) return;
+    final oldController = _videoPlayerController;
+    oldController?.removeListener(_videoListener);
+
+    try {
+      if (path.startsWith('http')) {
+        _videoPlayerController = VideoPlayerController.networkUrl(Uri.parse(path));
+      } else {
+        _videoPlayerController = VideoPlayerController.file(File(path));
+      }
+
+      await _videoPlayerController!.initialize();
+      _videoPlayerController!.setLooping(false);
+      _videoPlayerController!.addListener(_videoListener);
+
+      // Speed
+      final speed = (clipData?['speed'] as num?)?.toDouble() ?? 1.0;
+      if (speed != 1.0 && speed > 0) {
+        await _videoPlayerController!.setPlaybackSpeed(speed);
+      }
+
+      // Volume
+      final isMuted = widget.isMuted;
+      final vol = isMuted ? 0.0 : ((clipData?['volume'] as num?)?.toDouble() ?? 1.0);
+      await _videoPlayerController!.setVolume(vol);
+
+      // Trim start
+      final trimStartMs = (clipData?['trimStartMs'] as num?)?.toInt() ?? widget.trimStartMs;
+      if (trimStartMs > 0) {
+        await _videoPlayerController!.seekTo(Duration(milliseconds: trimStartMs));
+      }
+
+      await _videoPlayerController!.play();
+
+      if (mounted) {
+        setState(() {
+          _isVideoInitialized = true;
+        });
+      }
+
+      oldController?.dispose();
+    } catch (e) {
+      print('Thumbnail video error: $e');
+    }
+  }
+
+  void _videoListener() {
+    if (_videoPlayerController != null && _videoPlayerController!.value.isInitialized && mounted) {
+      final int videoPosMs = _videoPlayerController!.value.position.inMilliseconds;
+      if (!_videoPlayerController!.value.isPlaying) {
+        for (final p in _audioPlayersList) {
+          p.pause();
+        }
+        _previewAudioPlayer?.pause();
+      } else {
+        if (_audioPlayersList.isNotEmpty && _audioClipsData.isNotEmpty) {
+          for (int i = 0; i < _audioClipsData.length && i < _audioPlayersList.length; i++) {
+            final ac = _audioClipsData[i];
+            final p = _audioPlayersList[i];
+            final startMs = (ac['startTimeMs'] as num?)?.toInt() ?? 0;
+            final durationMs = (ac['durationMs'] as num?)?.toInt() ?? 15000;
+            final trimStartMs = (ac['trimStartMs'] as num?)?.toInt() ?? 0;
+
+            final isWithinWindow = videoPosMs >= startMs && videoPosMs < (startMs + durationMs);
+
+            if (isWithinWindow) {
+              if (p.state != PlayerState.playing) {
+                final offsetMs = trimStartMs + (videoPosMs - startMs);
+                p.seek(Duration(milliseconds: offsetMs.clamp(0, 300000))).then((_) {
+                  p.resume();
+                });
+              }
+            } else {
+              if (p.state == PlayerState.playing) {
+                p.pause();
+              }
+            }
+          }
+        } else if (_previewAudioPlayer != null && _previewAudioPlayer!.state != PlayerState.playing) {
+          _previewAudioPlayer!.resume();
+        }
+      }
+
+      final clipData = _videoClipsData.isNotEmpty ? _videoClipsData[_currentClipIndex] : null;
+      final trimStartMs = (clipData?['trimStartMs'] as num?)?.toInt() ?? widget.trimStartMs;
+      final trimEndMs = (clipData?['trimEndMs'] as num?)?.toInt() ?? widget.trimEndMs;
+
+      final isAtEnd = (trimEndMs > 0 && videoPosMs >= trimEndMs) ||
+          (_videoPlayerController!.value.position >= _videoPlayerController!.value.duration);
+
+      if (isAtEnd) {
+        if (_videoClipsData.length > 1) {
+          _currentClipIndex = (_currentClipIndex + 1) % _videoClipsData.length;
+          _loadClipAtIndex(_currentClipIndex);
+        } else {
+          _videoPlayerController!.seekTo(Duration(milliseconds: trimStartMs)).then((_) {
+            _videoPlayerController!.play();
+          });
+        }
+      }
+    }
+  }
+
+  void _toggleVideoPlayback() {
+    if (_videoPlayerController == null || !_isVideoInitialized) return;
+    setState(() {
+      if (_videoPlayerController!.value.isPlaying) {
+        _videoPlayerController!.pause();
+        _previewAudioPlayer?.pause();
+        for (final p in _audioPlayersList) {
+          p.pause();
+        }
+      } else {
+        _videoPlayerController!.play();
+        _previewAudioPlayer?.resume();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    backgroundExportNotifier.removeListener(_onBackgroundExportComplete);
+    _captionController.dispose();
+    _videoPlayerController?.removeListener(_videoListener);
+    _videoPlayerController?.dispose();
+    _previewAudioPlayer?.stop();
+    _previewAudioPlayer?.dispose();
+    for (final p in _audioPlayersList) {
+      p.stop();
+      p.dispose();
+    }
+    super.dispose();
+  }
+
+  void _addHashtagPrompt() {
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        final controller = TextEditingController();
+        return AlertDialog(
+          backgroundColor: const Color(0xFF262626),
+          title: const Text('Add Hashtag', style: TextStyle(color: Colors.white)),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            style: const TextStyle(color: Colors.white),
+            decoration: const InputDecoration(
+              hintText: 'e.g. #balt #reels',
+              hintStyle: TextStyle(color: Colors.white54),
+              enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Colors.white38)),
+              focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFF007AFF))),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel', style: TextStyle(color: Colors.white70)),
+            ),
+            TextButton(
+              onPressed: () {
+                final tag = controller.text.trim();
+                if (tag.isNotEmpty) {
+                  setState(() {
+                    _captionController.text = '${_captionController.text} ${tag.startsWith('#') ? tag : '#$tag'}'.trim();
+                  });
+                }
+                Navigator.pop(ctx);
+              },
+              child: const Text('Add', style: TextStyle(color: Color(0xFF007AFF), fontWeight: FontWeight.bold)),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  void _onSharePressed() async {
+    if (widget.isVideo && backgroundExportNotifier.value == null && !File(widget.mediaPath).existsSync()) {
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => AlertDialog(
+          backgroundColor: const Color(0xFF1C1C1E),
+          content: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: const [
+              SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(color: Color(0xFFFFD60A), strokeWidth: 2),
+              ),
+              SizedBox(width: 20),
+              Expanded(
+                child: Text(
+                  'Finalizing video compilation...',
+                  style: TextStyle(color: Colors.white, fontSize: 14),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      await Future.doWhile(() async {
+        if (backgroundExportNotifier.value != null || File(widget.mediaPath).existsSync()) {
+          return false;
+        }
+        await Future.delayed(const Duration(milliseconds: 300));
+        return true;
+      });
+      if (mounted) Navigator.pop(context);
+    }
+
+    setState(() {
+      _isPublishing = true;
+    });
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: const Color(0xFF007AFF),
+        behavior: SnackBarBehavior.floating,
+        content: Row(
+          children: const [
+            SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+            ),
+            SizedBox(width: 12),
+            Text('Sharing your post to Balt...', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+          ],
+        ),
+        duration: const Duration(milliseconds: 1000),
+      ),
+    );
+
+    await Future.delayed(const Duration(milliseconds: 1000));
+
+    final newFeedItem = {
+      'id': DateTime.now().millisecondsSinceEpoch,
+      'type': widget.isVideo ? 'REEL' : 'POST',
+      'videoUrl': widget.isVideo ? widget.mediaPath : null,
+      'imageUrl': widget.mediaPath,
+      'username': 'balt.user',
+      'caption': _captionController.text.trim().isNotEmpty
+          ? _captionController.text.trim()
+          : (widget.isVideo ? 'My new Reel 🔥 #balt' : 'My new Post 📸 #balt'),
+      'musicName': widget.audioTitle ?? 'Original Sound - balt.user',
+      'audioUrl': widget.audioUrl ?? widget.audioPath ?? 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3',
+      'audioPath': widget.audioPath ?? widget.audioUrl,
+      'filterName': widget.filterName,
+      'videoClips': widget.videoClips,
+      'textClips': widget.textClips,
+      'audioClips': widget.audioClips,
+      'stickers': widget.stickers,
+      'trimStartMs': widget.trimStartMs,
+      'trimEndMs': widget.trimEndMs,
+      'isMuted': widget.isMuted,
+      'likes': '0',
+      'comments': '0',
+      'shares': '0',
+      'isLiked': false,
+      'userPhoto': 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png',
+    };
+
+    HomeScreen.newPostNotifier.value = newFeedItem;
+
+    if (!mounted) return;
+    Navigator.of(context).popUntil((route) => route.isFirst);
+  }
+
+  void _onSaveDraftPressed() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Saved to drafts'),
+        backgroundColor: Color(0xFF2C2C2E),
+      ),
+    );
+    Navigator.of(context).popUntil((route) => route.isFirst);
+  }
+
+  Widget _buildFallbackThumbnail() {
+    final bool isBackgroundProcessing = widget.isVideo && 
+        backgroundExportNotifier.value == null && 
+        (widget.mediaPath.isNotEmpty && !File(widget.mediaPath).existsSync());
+
+    return Container(
+      color: const Color(0xFF262626),
+      child: Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (isBackgroundProcessing) ...[
+              const SizedBox(
+                width: 24,
+                height: 24,
+                child: CircularProgressIndicator(color: Colors.white70, strokeWidth: 2),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Processing...',
+                style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600),
+              ),
+            ] else ...[
+              Icon(widget.isVideo ? Icons.movie_rounded : Icons.image_rounded, color: Colors.white70, size: 36),
+              const SizedBox(height: 8),
+              Text(
+                widget.isVideo ? 'Reel Cover' : 'Post Cover',
+                style: const TextStyle(color: Colors.white54, fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  ColorFilter? _getFilterByName(String? name) {
+    if (name == null || name == 'Normal' || name == 'No effect') return null;
+    final n = name.toLowerCase();
+    if (n.contains('aqua') || n.contains('glitter')) {
+      return const ColorFilter.mode(Color(0x4400BFFF), BlendMode.color);
+    } else if (n.contains('tiny') || n.contains('army')) {
+      return const ColorFilter.mode(Color(0x330000FF), BlendMode.color);
+    } else if (n.contains('fisheye')) {
+      return const ColorFilter.mode(Color(0x3300E5FF), BlendMode.color);
+    } else if (n.contains('bloom')) {
+      return const ColorFilter.mode(Color(0x44FF1493), BlendMode.color);
+    } else if (n.contains('black') || n.contains('mono') || n.contains('bw')) {
+      return const ColorFilter.matrix(<double>[
+        0.33, 0.59, 0.11, 0.0, 0.0,
+        0.33, 0.59, 0.11, 0.0, 0.0,
+        0.33, 0.59, 0.11, 0.0, 0.0,
+        0.0,  0.0,  0.0,  1.0, 0.0,
+      ]);
+    } else if (n.contains('dazzling') || n.contains('sepia') || n.contains('warm') || n.contains('classic')) {
+      return const ColorFilter.matrix(<double>[
+        0.393, 0.769, 0.189, 0.0, 0.0,
+        0.349, 0.686, 0.168, 0.0, 0.0,
+        0.272, 0.534, 0.131, 0.0, 0.0,
+        0.0,   0.0,   0.0,   1.0, 0.0,
+      ]);
+    } else if (n.contains('summer') || n.contains('sun')) {
+      return const ColorFilter.mode(Color(0x33FFA500), BlendMode.color);
+    } else if (n.contains('twilight')) {
+      return const ColorFilter.mode(Color(0x444B0082), BlendMode.color);
+    } else if (n.contains('idyllic')) {
+      return const ColorFilter.mode(Color(0x33FFB6C1), BlendMode.color);
+    } else if (n.contains('flame') || n.contains('fire')) {
+      return const ColorFilter.mode(Color(0x33FF4500), BlendMode.color);
+    } else if (n.contains('vintage')) {
+      return const ColorFilter.matrix(<double>[
+        0.9, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.8, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.5, 0.0, 0.0,
+        0.0, 0.0, 0.0, 1.0, 0.0,
+      ]);
+    } else if (n.contains('neon')) {
+      return const ColorFilter.mode(Color(0x3300FFFF), BlendMode.color);
+    } else if (n.contains('cyberpunk')) {
+      return const ColorFilter.mode(Color(0x339400D3), BlendMode.color);
+    } else if (n.contains('golden')) {
+      return const ColorFilter.mode(Color(0x33FF8C00), BlendMode.color);
+    }
+    return const ColorFilter.matrix(<double>[
+      0.393, 0.769, 0.189, 0.0, 0.0,
+      0.349, 0.686, 0.168, 0.0, 0.0,
+      0.272, 0.534, 0.131, 0.0, 0.0,
+      0.0,   0.0,   0.0,   1.0, 0.0,
+    ]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final clipData = _videoClipsData.isNotEmpty ? _videoClipsData[_currentClipIndex] : null;
+    final isFitMode = clipData?['isFitMode'] == true;
+    final activeFilterName = clipData?['filterName'] ?? widget.filterName;
+
+    Widget previewMedia = widget.isVideo
+        ? (_isVideoInitialized && _videoPlayerController != null
+            ? FittedBox(
+                fit: isFitMode ? BoxFit.contain : BoxFit.cover,
+                child: SizedBox(
+                  width: _videoPlayerController!.value.size.width > 0
+                      ? _videoPlayerController!.value.size.width
+                      : 1080,
+                  height: _videoPlayerController!.value.size.height > 0
+                      ? _videoPlayerController!.value.size.height
+                      : 1920,
+                  child: VideoPlayer(_videoPlayerController!),
+                ),
+              )
+            : _buildFallbackThumbnail())
+        : (widget.mediaPath.startsWith('http')
+            ? Image.network(
+                widget.mediaPath,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => _buildFallbackThumbnail(),
+              )
+            : (File(widget.mediaPath).existsSync()
+                ? Image.file(
+                    File(widget.mediaPath),
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => _buildFallbackThumbnail(),
+                  )
+                : _buildFallbackThumbnail()));
+
+    final filter = _getFilterByName(activeFilterName);
+    if (filter != null) {
+      previewMedia = ColorFiltered(
+        colorFilter: filter,
+        child: previewMedia,
+      );
+    }
+
+    Widget thumbnailWidget = Stack(
+      fit: StackFit.expand,
+      children: [
+        previewMedia,
+        if (widget.textClips != null && widget.textClips!.isNotEmpty)
+          for (final tc in widget.textClips!)
+            Positioned(
+              left: (tc['positionDx'] as num? ?? 0.3).toDouble() * 160,
+              top: (tc['positionDy'] as num? ?? 0.4).toDouble() * 240,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                decoration: BoxDecoration(
+                  color: tc['hasBackground'] == true
+                      ? (tc['color'] != null ? Color(tc['color'] as int) : Colors.black)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  tc['text']?.toString() ?? '',
+                  style: TextStyle(
+                    color: tc['hasBackground'] == true
+                        ? Colors.black
+                        : (tc['color'] != null ? Color(tc['color'] as int) : Colors.white),
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ),
+        if (widget.stickers != null && widget.stickers!.isNotEmpty)
+          for (int i = 0; i < widget.stickers!.length; i++)
+            Positioned(
+              left: 20.0 + (i * 20),
+              top: 60.0 + (i * 20),
+              child: Text(
+                widget.stickers![i],
+                style: const TextStyle(fontSize: 24),
+              ),
+            ),
+      ],
+    );
+
+    return Scaffold(
+      backgroundColor: const Color(0xFF121418), // Dark Instagram background
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF121418),
+        elevation: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back, color: Colors.white, size: 24),
+          onPressed: () => Navigator.pop(context),
+        ),
+        title: Text(
+          widget.isVideo ? 'New reel' : 'New post',
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 20,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      ),
+      body: SafeArea(
+        child: Column(
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const SizedBox(height: 12),
+
+                    // Top Media Thumbnail Card (Playing saved video live)
+                    Center(
+                      child: GestureDetector(
+                        onTap: _toggleVideoPlayback,
+                        child: Stack(
+                          alignment: Alignment.bottomCenter,
+                          children: [
+                            Container(
+                              width: 160,
+                              height: 240,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF262626),
+                                borderRadius: BorderRadius.circular(20),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withOpacity(0.4),
+                                    blurRadius: 10,
+                                    offset: const Offset(0, 4),
+                                  ),
+                                ],
+                              ),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(20),
+                                child: thumbnailWidget,
+                              ),
+                            ),
+                            if (widget.isVideo && _videoPlayerController != null && !_videoPlayerController!.value.isPlaying)
+                              Positioned.fill(
+                                child: Center(
+                                  child: Container(
+                                    width: 44,
+                                    height: 44,
+                                    decoration: BoxDecoration(
+                                      color: Colors.black.withOpacity(0.6),
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 28),
+                                  ),
+                                ),
+                              ),
+                            // "Edit cover" pill button
+                            Positioned(
+                              bottom: 12,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withOpacity(0.75),
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(color: Colors.white24, width: 0.8),
+                                ),
+                                child: const Text(
+                                  'Edit cover',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+
+                    const SizedBox(height: 24),
+
+                    // Write Caption Text Field
+                    TextField(
+                      controller: _captionController,
+                      maxLines: 4,
+                      minLines: 2,
+                      style: const TextStyle(color: Colors.white, fontSize: 15),
+                      decoration: const InputDecoration(
+                        hintText: 'Write a caption and add hashtags...',
+                        hintStyle: TextStyle(color: Colors.white38, fontSize: 15),
+                        border: InputBorder.none,
+                      ),
+                    ),
+
+                    const SizedBox(height: 12),
+
+                    // Quick Action Chips (# Hashtags | Poll | Prompt)
+                    Row(
+                      children: [
+                        _buildQuickChip('# Hashtags', Icons.tag, onTap: _addHashtagPrompt),
+                        const SizedBox(width: 8),
+                        _buildQuickChip('Poll', Icons.poll_outlined, onTap: () {}),
+                        const SizedBox(width: 8),
+                        _buildQuickChip('Prompt', Icons.chat_bubble_outline, onTap: () {}),
+                      ],
+                    ),
+
+                    const SizedBox(height: 24),
+
+                    // List Options (Tag people | Add location)
+                    _buildOptionRow(
+                      icon: Icons.person_outline,
+                      title: 'Tag people',
+                      onTap: () {},
+                    ),
+                    const Divider(color: Colors.white10, height: 1),
+                    _buildOptionRow(
+                      icon: Icons.location_on_outlined,
+                      title: 'Add location',
+                      onTap: () {},
+                    ),
+
+                    const SizedBox(height: 12),
+
+                    // Suggested Location Chips
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: _suggestedLocations.map((loc) {
+                          final isSelected = _selectedLocation == loc;
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: ChoiceChip(
+                              label: Text(loc),
+                              selected: isSelected,
+                              onSelected: (selected) {
+                                setState(() {
+                                  _selectedLocation = selected ? loc : null;
+                                });
+                              },
+                              backgroundColor: const Color(0xFF262626),
+                              selectedColor: const Color(0xFF007AFF),
+                              labelStyle: TextStyle(
+                                color: isSelected ? Colors.white : Colors.white70,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                                side: BorderSide.none,
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+
+                    const SizedBox(height: 10),
+
+                    const Text(
+                      'People you share this content with can see the location you tagged or added.',
+                      style: TextStyle(color: Colors.white38, fontSize: 12),
+                    ),
+
+                    const SizedBox(height: 24),
+                  ],
+                ),
+              ),
+            ),
+
+            // Bottom Action Buttons (Save draft | Share)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              decoration: const BoxDecoration(
+                color: Color(0xFF121418),
+                border: Border(top: BorderSide(color: Colors.white10)),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      // Save draft button
+                      Expanded(
+                        child: SizedBox(
+                          height: 48,
+                          child: ElevatedButton(
+                            onPressed: _isPublishing ? null : _onSaveDraftPressed,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF2C2C2E),
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            child: const Text(
+                              'Save draft',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 15,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+
+                      // Share button
+                      Expanded(
+                        child: SizedBox(
+                          height: 48,
+                          child: ElevatedButton(
+                            onPressed: _isPublishing ? null : _onSharePressed,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF007AFF),
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            child: const Text(
+                              'Share',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 15,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Learn more about Reels.',
+                    style: TextStyle(
+                      color: Color(0xFF007AFF),
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildQuickChip(String label, IconData icon, {required VoidCallback onTap}) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: const Color(0xFF262626),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, color: Colors.white, size: 16),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOptionRow({
+    required IconData icon,
+    required String title,
+    required VoidCallback onTap,
+  }) {
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      onTap: onTap,
+      leading: Icon(icon, color: Colors.white, size: 24),
+      title: Text(
+        title,
+        style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w500),
+      ),
+      trailing: const Icon(Icons.chevron_right, color: Colors.white38, size: 22),
+    );
+  }
+}

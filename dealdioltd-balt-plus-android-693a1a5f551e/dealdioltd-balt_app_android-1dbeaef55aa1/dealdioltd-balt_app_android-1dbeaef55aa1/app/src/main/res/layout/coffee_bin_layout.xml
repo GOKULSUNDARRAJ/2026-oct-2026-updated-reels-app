@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layout>
+
+
+    <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+        xmlns:tools="http://schemas.android.com/tools"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@android:color/white"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <!-- Top text -->
+
+        <TextView
+            android:id="@+id/tv_visitAgentPointsFAQ"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="24dp"
+            android:fontFamily="@font/volte_semibold"
+            android:text="9 Visits = 1 Free Coffee"
+            android:textColor="@color/colorPrimary"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <!-- Coffee bean stamps grid -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/beanGrid"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="2"
+              />
+
+            <!-- Coffee cup image -->
+            <ImageView
+                android:id="@+id/agentUserFreeDealImage"
+                android:layout_width="0dp"
+                android:layout_height="120dp"
+                android:layout_weight="1.2"
+                android:src="@drawable/tea_cup" />
+        </LinearLayout>
+        <!-- Progress text -->
+        <TextView
+            android:id="@+id/tvVisitsLeft"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="start"
+            android:layout_marginTop="@dimen/_10sdp"
+            android:layout_marginBottom="12dp"
+            android:fontFamily="@font/volte_semibold"
+            android:gravity="center"
+            android:textColor="@color/colorPrimary"
+            android:textSize="@dimen/_16sdp"
+            tools:text="6 Visits to go" />
+
+        <!-- Info text -->
+        <TextView
+            android:id="@+id/tvInfo"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:layout_marginVertical="@dimen/_10sdp"
+            android:layout_marginBottom="16dp"
+            android:fontFamily="@font/volte_medium"
+            android:gravity="center"
+            android:textColor="@color/colorPrimary"
+            android:textSize="@dimen/_14sdp"
+            tools:text="Earn a visit when you spend minimum £10 or more" />
+
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_ticket_redeem"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:id="@+id/main_bean_layout"
+            android:padding="12dp">
+
+            <!-- Coffee Cup Icon -->
+            <ImageView
+                android:id="@+id/agentUserFreeDealImage_image"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_marginEnd="12dp"
+                android:layout_weight="1"
+                android:contentDescription="Coffee Cup"
+                android:src="@drawable/tea_cup" />
+
+            <!-- Offer Text -->
+            <TextView
+                android:id="@+id/tvOfferText"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="3"
+                android:fontFamily="@font/volte_semibold"
+                android:text="Enjoy 2 free coffee deals"
+                android:textColor="@android:color/black"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <!-- Redeem Button -->
+            <Button
+                android:id="@+id/btnRedeem"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginRight="@dimen/_5sdp"
+                android:layout_weight="2"
+                android:background="@drawable/btn_selected"
+                android:fontFamily="@font/volte_semibold"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:padding="10dp"
+                android:text="Redeem"
+                android:textColor="@android:color/white"
+                android:textSize="@dimen/_12sdp" />
+
+        </LinearLayout>
+
+
+    </LinearLayout>
+</layout>

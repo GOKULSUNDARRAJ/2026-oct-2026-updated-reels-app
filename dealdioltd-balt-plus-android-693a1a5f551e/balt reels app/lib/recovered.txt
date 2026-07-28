@@ -1,0 +1,32 @@
+                ],
+              ),
+            ),
+                  
+            // Timeline Mode (Foreground sliding panel)
+            SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, 1), // start hidden at bottom
+                end: Offset.zero,
+              ).animate(CurvedAnimation(
+                parent: _slideController,
+                curve: Curves.easeOutCubic,
+                reverseCurve: Curves.easeInCubic,
+              )),
+              child: GestureDetector(
+                onVerticalDragUpdate: (details) {
+                  _slideController.value -= details.primaryDelta! / MediaQuery.of(context).size.height;
+                },
+                onVerticalDragEnd: (details) {
+                  if (details.primaryVelocity! > 300 || _slideController.value < 0.5) {
+                    _slideController.reverse();
+                    setState(() => _isTimelineMode = false);
+                  } else {
+                    _slideController.forward();
+                    setState(() => _isTimelineMode = true);
+                  }
+                },
+                child: Container(
+                  color: Colors.black,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [

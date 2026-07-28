@@ -1,0 +1,55 @@
+package com.ddextra.app.models.Basket_Validation_Confirm_Order;
+
+import com.google.gson.annotations.Expose;
+import com.google.gson.annotations.SerializedName;
+
+import java.io.Serializable;
+
+public class Error implements Serializable {
+
+    @SerializedName("productId")
+    @Expose
+    private Integer productId;
+    @SerializedName("productName")
+    @Expose
+    private String productName;
+    @SerializedName("productCode")
+    @Expose
+    private String productCode;
+    @SerializedName("productImage")
+    @Expose
+    private String productImage;
+    @SerializedName("message")
+    @Expose
+    private String message;
+
+    public Integer getProductId() {
+        return productId;
+    }
+
+    public void setProductId(Integer productId) {
+        this.productId = productId;
+    }
+
+    public String getProductName() {
+        return productName;
+    }
+
+    public void setProductName(String productName) {
+        this.productName = productName;
+    }
+
+    public String getProductCode() {
+        return productCode;
+    }
+
+    public void setProductCode(String productCode) {
+        this.productCode = productCode;
+    }
+
+    public String getProductImage() {
+        return productImage;
+    }
+
+    public void setProductImage(String productImage) {
+        this.p

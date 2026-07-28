@@ -1,0 +1,1007 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:card_view="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+
+    android:forceDarkAllowed="false">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/colorPrimary"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:id="@+id/ll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#f5f7fa"
+            android:orientation="horizontal"
+            android:padding="@dimen/padding_10dp"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="left|center"
+                android:layout_weight="1"
+                android:gravity="left|center"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:id="@+id/ivMenu"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="left|center"
+                    app:srcCompat="@drawable/ic_side_menu" />
+
+            </LinearLayout>
+
+
+            <FrameLayout
+
+                android:layout_width="@dimen/_40sdp"
+                android:layout_height="wrap_content">
+
+                <ImageView
+                    android:id="@+id/ivNoti"
+                    android:layout_width="@dimen/_30sdp"
+                    android:layout_height="@dimen/_30sdp"
+                    android:layout_gravity="left|center"
+                    app:srcCompat="@drawable/ic_notification" />
+
+
+                <LinearLayout
+                    android:layout_width="@dimen/_16sdp"
+                    android:layout_height="@dimen/_16sdp"
+                    android:layout_gravity="top|right"
+                    android:background="@drawable/llredcircele"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tvNotiCounts"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="center"
+                        android:fontFamily="@font/volte_medium"
+                        android:gravity="center"
+                        android:orientation="vertical"
+                        android:textColor="@color/white"
+                        android:textSize="@dimen/_7sdp"
+                        android:visibility="visible"
+                        tools:text="45" />
+
+                </LinearLayout>
+
+            </FrameLayout>
+
+        </LinearLayout>
+
+        <com.facebook.shimmer.ShimmerFrameLayout
+            android:id="@+id/shimmer_view_container"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:layout_marginTop="@dimen/_2sdp"
+            android:layout_marginBottom="@dimen/padding_10dp"
+            android:orientation="vertical"
+            app:duration="800">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:gravity="center"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:id="@+id/llImage"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="start"
+                    android:gravity="center"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="horizontal">
+
+                        <LinearLayout
+                            android:layout_width="@dimen/_48sdp"
+                            android:layout_height="@dimen/_48sdp"
+                            android:layout_gravity="center"
+                            android:backgroundTint="@color/colorPrimary"
+                            android:gravity="center">
+
+                            <de.hdodenhof.circleimageview.CircleImageView
+                                android:id="@+id/iv"
+                                android:layout_width="43dp"
+                                android:layout_height="@dimen/_38sdp"
+                                android:layout_gravity="center"
+                                android:src="@drawable/userplaceholder"
+                                app:civ_border_color="@color/white"
+                                app:civ_border_width="@dimen/_1sdp" />
+
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_gravity="center_vertical"
+                            android:orientation="vertical">
+
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_gravity="bottom"
+                                android:fontFamily="@font/volte_medium"
+                                android:gravity="left|bottom"
+                                android:text="Hi "
+                                android:textColor="@color/white"
+                                android:textSize="16sp" />
+
+
+                            <TextView
+                                android:id="@+id/tvUserName"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_gravity="bottom"
+                                android:fontFamily="@font/volte_semibold"
+                                android:gravity="left|bottom"
+                                android:textColor="@color/white"
+                                android:textSize="16sp"
+                                tools:text="Niruban Param" />
+                            <!-- <TextView
+                                 android:layout_width="wrap_content"
+                                 android:layout_height="wrap_content"
+                                 android:layout_gravity="bottom"
+                                 android:fontFamily="@font/volte_medium"
+                                 android:gravity="left|bottom"
+                                 android:text="Let's make this day productive"
+                                 android:textColor="@color/white"
+                                 android:textSize="13sp" />-->
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <RelativeLayout
+                        android:layout_width="@dimen/_100sdp"
+                        android:layout_height="@dimen/_60sdp"
+                        android:layout_gravity="right"
+                        android:id="@+id/available_points_layout"
+                        android:layout_marginRight="@dimen/_10sdp"
+                        android:gravity="right">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_alignParentBottom="true"
+                            android:layout_marginBottom="@dimen/_10sdp"
+                            android:background="@drawable/bg_card_white_rounded"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:padding="8dp">
+
+                            <!-- Score: 4/10 -->
+                            <TextView
+                                android:id="@+id/product_target_visit_point_tv"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
+                                tools:text="4"
+                                android:textColor="#000000"
+                                android:textSize="@dimen/_16sdp"
+                                android:fontFamily="@font/volte_semibold" />
+                            <TextView
+                                android:id="@+id/product_target_visit_count_tv"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
+                                tools:text="/10"
+                                android:textColor="#000000"
+                                android:textSize="16sp"
+                                android:fontFamily="@font/volte_medium" />
+
+
+                            <!-- Coffee bean icon -->
+                            <ImageView
+                                android:id="@+id/iv_bean"
+                                android:layout_width="20dp"
+                                android:layout_height="20dp"
+                                android:layout_marginEnd="6dp"
+                                android:contentDescription="Bean Icon"
+                                android:src="@drawable/bean_coffee" />
+
+                            <!-- Number (0) -->
+                            <TextView
+                                android:id="@+id/available_free_deal_count_tv"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="8dp"
+                                tools:text="0"
+                                android:textColor="#000000"
+                                android:textSize="16sp"
+                                android:textStyle="bold" />
+
+                            <!-- Cup image with label -->
+
+                        </LinearLayout>
+
+                        <ImageView
+                            android:id="@+id/availableFreeDealIcon_img"
+                            android:layout_width="40dp"
+                            android:layout_height="60dp"
+                            android:layout_alignParentRight="true"
+                            android:src="@drawable/coffee_hand" />
+                    </RelativeLayout>
+
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/menuLayout"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@android:color/black"
+                    android:orientation="horizontal"
+                    android:padding="16dp"
+                    android:visibility="gone"
+                    android:weightSum="4">
+
+                    <!-- My Wallet -->
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:gravity="center"
+                        android:id="@+id/my_wallet_layout"
+                        android:orientation="vertical">
+
+                        <ImageView
+                            android:layout_width="40dp"
+                            android:layout_height="40dp"
+                            android:src="@drawable/ic_store_points"
+                             />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="My Wallet"
+                            android:textColor="@android:color/white"
+                            android:textSize="14sp"
+                            android:fontFamily="@font/volte_semibold"
+                            android:layout_marginTop="8dp" />
+                    </LinearLayout>
+
+                    <!-- My Deals -->
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:gravity="center"
+                        android:id="@+id/my_deal_layout"
+                        android:orientation="vertical">
+
+                        <ImageView
+                            android:layout_width="40dp"
+                            android:layout_height="40dp"
+                            android:src="@drawable/our_rewards"
+                            />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="My Rewards"
+                            android:textColor="@android:color/white"
+                            android:textSize="14sp"
+                            android:fontFamily="@font/volte_semibold"
+                            android:layout_marginTop="8dp" />
+                    </LinearLayout>
+
+                    <!-- Our Stores -->
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:gravity="center"
+                        android:id="@+id/our_store_layout"
+                        android:orientation="vertical">
+
+                        <ImageView
+                            android:layout_width="40dp"
+                            android:layout_height="40dp"
+                            android:src="@drawable/ic_near_me_dd"
+                            />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Our Stores"
+                            android:textColor="@android:color/white"
+                            android:textSize="14sp"
+                            android:fontFamily="@font/volte_semibold"
+                            android:layout_marginTop="8dp" />
+                    </LinearLayout>
+
+                    <!-- Order Online -->
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:gravity="center"
+                        android:id="@+id/order_online_layout"
+                        android:orientation="vertical">
+
+                        <ImageView
+                            android:layout_width="40dp"
+                            android:layout_height="40dp"
+                            android:src="@drawable/order_online"
+                             />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Order Online"
+                            android:textColor="@android:color/white"
+                            android:textSize="14sp"
+                            android:fontFamily="@font/volte_semibold"
+                            android:layout_marginTop="8dp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+            </LinearLayout>
+        </com.facebook.shimmer.ShimmerFrameLayout>
+
+        <!-- <ScrollView
+             android:layout_width="match_parent"
+             android:layout_height="0dp"
+             android:layout_weight="1"
+             android:fillViewport="true">-->
+        <androidx.core.widget.NestedScrollView
+            android:id="@+id/nestedScolling"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:layout_marginBottom="@dimen/_5sdp"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:id="@+id/top_card_layout"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="@dimen/_100sdp"
+                        android:layout_margin="@dimen/_5sdp"
+                        android:orientation="horizontal"
+                        android:weightSum="2">
+
+
+                        <LinearLayout
+                            android:id="@+id/llStorePoints"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_gravity="center"
+                            android:layout_marginLeft="@dimen/_7sdp"
+                            android:layout_marginRight="@dimen/_7sdp"
+                            android:layout_weight="1"
+                            android:background="@drawable/corners"
+                            android:elevation="4dp"
+                            android:gravity="center"
+                            android:orientation="vertical"
+                           >
+<RelativeLayout
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_weight="3">
+    <ImageView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitXY"
+        android:src="@drawable/card_shadaw_bg"
+        />
+    <ImageView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:tint="@color/colorPrimary"
+        android:layout_centerInParent="true"
+        android:layout_marginBottom="@dimen/_5sdp"
+        app:srcCompat="@drawable/ic_store_points" />
+
+</RelativeLayout>
+
+
+
+                            <RelativeLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="0dp"
+                                android:layout_weight="1">
+
+                                <TextView
+                                    android:id="@+id/tvPoints"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_centerInParent="true"
+                                    android:fontFamily="@font/volte_semibold"
+                                    android:gravity="center"
+                                    android:text="My Wallet"
+                                    android:textAllCaps="false"
+                                    android:textColor="#101010"
+                                    android:textSize="16sp" />
+
+                                <TextView
+                                    android:id="@+id/tvStorePoints"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_alignBottom="@id/tvPoints"
+                                    android:layout_centerHorizontal="true"
+                                    android:fontFamily="@font/volte_medium"
+                                    android:textColor="#ff4a0b"
+                                    android:textSize="12sp"
+                                    android:translationY="10dp"
+                                    android:visibility="gone"
+                                    tools:text="123" />
+
+                            </RelativeLayout>
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/llDeals"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_gravity="center"
+                            android:layout_marginLeft="@dimen/_7sdp"
+                            android:layout_marginRight="@dimen/_7sdp"
+                            android:layout_weight="1"
+                            android:background="@drawable/corners"
+                            android:elevation="4dp"
+                            android:gravity="center"
+                            android:orientation="vertical"
+                            >
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="0dp"
+                                android:layout_gravity="center"
+                                android:layout_weight="3"
+                                android:gravity="center">
+                                <RelativeLayout
+                                    android:layout_width="match_parent"
+                                    android:layout_height="match_parent"
+                                   >
+                                <ImageView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="match_parent"
+                                    android:scaleType="fitXY"
+                                    android:src="@drawable/card_shadaw_bg"
+                                    />
+                                <ImageView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_gravity="center"
+                                    android:layout_centerInParent="true"
+                                    android:tint="@color/colorPrimary"
+                                    app:srcCompat="@drawable/our_rewards" />
+                                </RelativeLayout>
+                            </LinearLayout>
+
+                            <RelativeLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="0dp"
+                                android:layout_gravity="center"
+                                android:layout_weight="1"
+                                android:gravity="center_vertical">
+
+                                <TextView
+                                    android:id="@+id/tvNotiCount"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_gravity="right"
+                                    android:background="@drawable/llredcircele"
+                                    android:gravity="center|center_vertical"
+                                    android:text="15"
+                                    android:textColor="@color/white"
+                                    android:textSize="8sp"
+                                    android:visibility="gone" />
+
+
+                                <TextView
+                                    android:id="@+id/tvDeals"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_gravity="center|center_vertical"
+                                    android:layout_weight="1"
+                                    android:fontFamily="@font/volte_semibold"
+                                    android:gravity="center|center_vertical"
+                                    android:text="My Rewards"
+                                    android:textAllCaps="false"
+                                    android:textColor="#101010"
+                                    android:textSize="16sp" />
+                            </RelativeLayout>
+                        </LinearLayout>
+
+
+
+                    </LinearLayout>
+
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="@dimen/_100sdp"
+                        android:layout_margin="@dimen/_5sdp"
+                        android:orientation="horizontal"
+                        android:weightSum="2">
+
+
+                        <LinearLayout
+                            android:id="@+id/llNearMe"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_gravity="center"
+                            android:layout_marginLeft="@dimen/_7sdp"
+                            android:layout_marginRight="@dimen/_7sdp"
+                            android:layout_weight="1"
+                            android:background="@drawable/corners"
+                            android:elevation="4dp"
+                            android:gravity="center"
+                            android:orientation="vertical"
+                            >
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="0dp"
+                                android:layout_gravity="center"
+                                android:layout_weight="3"
+                                android:gravity="center">
+                                <RelativeLayout
+                                    android:layout_width="match_parent"
+                                    android:layout_height="match_parent"
+                                    >
+                                <ImageView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="match_parent"
+                                    android:scaleType="fitXY"
+                                    android:src="@drawable/card_shadaw_bg"
+                                    />
+                                <ImageView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_gravity="center"
+                                    android:adjustViewBounds="true"
+                                    android:layout_centerInParent="true"
+                                    android:tint="@color/colorPrimary"
+                                    app:srcCompat="@drawable/ic_near_me_dd" />
+                                </RelativeLayout>
+                            </LinearLayout>
+
+                            <RelativeLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="0dp"
+                                android:layout_gravity="bottom"
+                                android:layout_weight="1"
+                                android:gravity="center_vertical">
+
+                                <TextView
+                                    android:id="@+id/tvBnousVoucher"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_gravity="center"
+                                    android:fontFamily="@font/volte_semibold"
+                                    android:gravity="center"
+                                    android:text="Our Stores"
+                                    android:textAllCaps="false"
+                                    android:textColor="#101010"
+                                    android:textSize="16sp" />
+
+                            </RelativeLayout>
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/llStoreVoucher"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_gravity="center"
+                            android:layout_marginLeft="@dimen/_7sdp"
+                            android:layout_marginRight="@dimen/_7sdp"
+                            android:layout_weight="1"
+                            android:background="@drawable/corners"
+                            android:elevation="4dp"
+                            android:gravity="center"
+                            android:orientation="vertical"
+                            >
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="0dp"
+                                android:layout_gravity="center"
+                                android:layout_weight="3"
+                                android:gravity="center"
+                                android:orientation="vertical">
+
+
+                                <RelativeLayout
+                                    android:layout_width="match_parent"
+                                    android:layout_height="match_parent">
+                                <ImageView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="match_parent"
+                                    android:scaleType="fitXY"
+                                    android:src="@drawable/card_shadaw_bg"
+                                    />
+                                <ImageView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_gravity="center"
+                                    android:layout_marginTop="@dimen/_5sdp"
+                                    android:scaleType="fitXY"
+                                    android:layout_centerInParent="true"
+                                    android:tint="@color/colorPrimary"
+                                    app:srcCompat="@drawable/order_online" />
+                                </RelativeLayout>
+
+                            </LinearLayout>
+
+                            <FrameLayout
+                                android:layout_width="wrap_content"
+                                android:layout_height="@dimen/_60sdp"
+                                android:layout_weight="1.1"
+                                android:visibility="gone">
+
+
+                                <LinearLayout
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_gravity="center"
+                                    android:orientation="vertical"
+                                    android:visibility="gone">
+
+                                    <LinearLayout
+                                        android:id="@+id/llAvailable"
+                                        android:layout_width="@dimen/_10sdp"
+                                        android:layout_height="@dimen/_10sdp"
+                                        android:layout_alignParentTop="true"
+                                        android:layout_gravity="center"
+                                        android:background="@drawable/llgreencircle"
+                                        android:orientation="vertical"
+                                        android:visibility="visible" />
+
+                                    <ImageView
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="@dimen/_50sdp"
+                                        android:layout_gravity="center"
+                                        android:layout_marginTop="@dimen/_4sdp"
+                                        android:visibility="invisible"
+                                        app:srcCompat="@drawable/ic_gift" />
+
+                                </LinearLayout>
+
+
+                            </FrameLayout>
+
+
+                            <RelativeLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="0dp"
+                                android:layout_weight="1"
+                                android:gravity="center_vertical">
+
+                                <TextView
+                                    android:id="@+id/tvVoucher"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_centerInParent="true"
+                                    android:layout_gravity="top|center_vertical"
+                                    android:fontFamily="@font/volte_semibold"
+                                    android:gravity="center|center_vertical"
+                                    android:text="Order Online"
+                                    android:textAllCaps="false"
+                                    android:textColor="#101010"
+                                    android:textSize="16sp" />
+
+                                <TextView
+                                    android:id="@+id/voucher_points_tv"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_alignBottom="@+id/tvVoucher"
+                                    android:layout_centerHorizontal="true"
+                                    android:layout_gravity="center|top"
+                                    android:layout_marginBottom="-15dp"
+                                    android:fontFamily="@font/volte_medium"
+                                    android:textColor="#ff4a0b"
+                                    android:textSize="12sp"
+                                    android:visibility="gone"
+                                    tools:text="123" />
+
+
+                            </RelativeLayout>
+
+                        </LinearLayout>
+
+
+
+                    </LinearLayout>
+
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
+                        android:layout_margin="@dimen/_5sdp"
+                        android:layout_weight="1"
+                        android:orientation="horizontal"
+                        android:visibility="gone"
+                        android:weightSum="2">
+
+
+                        <LinearLayout
+                            android:id="@+id/llDDKitchen"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_gravity="center"
+                            android:layout_marginLeft="@dimen/_7sdp"
+                            android:layout_marginRight="@dimen/_7sdp"
+                            android:layout_weight="1"
+                            android:background="@drawable/corners"
+                            android:elevation="4dp"
+                            android:gravity="center"
+                            android:orientation="vertical"
+                            android:padding="@dimen/_10sdp"
+                            android:visibility="invisible">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="0dp"
+                                android:layout_gravity="center"
+                                android:layout_weight="2"
+                                android:gravity="center">
+
+                                <ImageView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="@dimen/_50sdp"
+                                    android:layout_gravity="center"
+                                    app:srcCompat="@drawable/click_to_buy" />
+                            </LinearLayout>
+
+                            <RelativeLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="0dp"
+                                android:layout_gravity="center"
+                                android:layout_weight="1"
+                                android:gravity="center_vertical">
+
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_gravity="center"
+                                    android:fontFamily="@font/volte_semibold"
+                                    android:gravity="center"
+                                    android:maxLines="2"
+                                    android:text="Hillingdon\nMarket Place"
+                                    android:textAlignment="center"
+                                    android:textAllCaps="false"
+                                    android:textColor="#101010"
+                                    android:textSize="16sp" />
+                            </RelativeLayout>
+                        </LinearLayout>
+
+
+                        <LinearLayout
+                            android:id="@+id/rewardClub_layout"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_gravity="center"
+                            android:layout_marginLeft="@dimen/_7sdp"
+                            android:layout_marginRight="@dimen/_7sdp"
+                            android:layout_weight="1"
+                            android:background="@drawable/corners"
+                            android:elevation="4dp"
+                            android:gravity="center"
+                            android:orientation="vertical"
+                            android:padding="@dimen/_10sdp"
+                            android:visibility="invisible">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="0dp"
+                                android:layout_gravity="center"
+                                android:layout_weight="2"
+                                android:gravity="center">
+
+                                <ImageView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="@dimen/_50sdp"
+                                    android:layout_gravity="center"
+                                    android:tint="@color/colorPrimary"
+                                    app:srcCompat="@drawable/ic_reward_clubs" />
+                            </LinearLayout>
+
+                            <RelativeLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="0dp"
+                                android:layout_gravity="bottom"
+                                android:layout_weight="1"
+                                android:gravity="center_vertical">
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_gravity="center"
+                                    android:fontFamily="@font/volte_semibold"
+                                    android:gravity="center"
+                                    android:maxLines="2"
+                                    android:text="Hillingdon\nReward Club"
+                                    android:textAllCaps="false"
+                                    android:textColor="#101010"
+                                    android:textSize="16sp" />
+                            </RelativeLayout>
+
+                        </LinearLayout>
+
+
+                    </LinearLayout>
+
+
+                    <androidx.cardview.widget.CardView
+                        android:id="@+id/llRefer"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="center"
+                        android:layout_marginLeft="@dimen/padding_12dp"
+                        android:layout_marginTop="@dimen/padding_5dp"
+                        android:layout_marginRight="@dimen/padding_12dp"
+                        android:layout_marginBottom="@dimen/padding_5dp"
+                        android:visibility="gone"
+                        app:cardBackgroundColor="@color/white"
+                        app:cardCornerRadius="@dimen/padding_10dp"
+                        app:cardElevation="0dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="50dp"
+                            android:layout_gravity="center"
+                            android:gravity="center"
+                            android:orientation="horizontal"
+                            android:visibility="visible">
+
+                            <ImageView
+                                android:layout_width="@dimen/padding25"
+                                android:layout_height="@dimen/padding25"
+                                android:layout_gravity="left|center"
+                                android:layout_marginRight="@dimen/padding_15dp"
+                                app:srcCompat="@drawable/home_refer_store" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_gravity="center"
+                                android:fontFamily="@font/volte_bold"
+                                android:gravity="center"
+                                android:text="Refer your local businesses"
+                                android:textColor="#101010" />
+
+                            <ImageView
+                                android:layout_width="@dimen/padding_15dp"
+                                android:layout_height="@dimen/padding_15dp"
+                                android:layout_gravity="left|center"
+                                android:paddingStart="5dp"
+                                android:src="@drawable/rightarrow"
+                                app:tint="#101010" />
+
+
+                        </LinearLayout>
+                    </androidx.cardview.widget.CardView>
+
+                    <androidx.cardview.widget.CardView
+                        android:id="@+id/llLink"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="center"
+                        android:layout_marginLeft="@dimen/padding_12dp"
+                        android:layout_marginTop="@dimen/padding_5dp"
+                        android:layout_marginRight="@dimen/padding_12dp"
+                        android:layout_marginBottom="@dimen/padding_5dp"
+                        android:visibility="gone"
+                        app:cardBackgroundColor="@color/white"
+                        app:cardCornerRadius="@dimen/padding_10dp"
+                        app:cardElevation="0dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="50dp"
+                            android:layout_gravity="center"
+                            android:gravity="center"
+                            android:orientation="horizontal"
+                            android:visibility="visible">
+
+
+                            <ImageView
+                                android:layout_width="@dimen/padding25"
+                                android:layout_height="@dimen/padding25"
+                                android:layout_gravity="left|center"
+                                android:layout_marginRight="@dimen/padding_20dp"
+                                android:src="@drawable/homeqr" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_gravity="center"
+                                android:fontFamily="@font/volte_bold"
+                                android:gravity="center"
+                                android:text="Link your Card"
+                                android:textColor="#101010" />
+
+                            <ImageView
+                                android:layout_width="@dimen/padding_15dp"
+                                android:layout_height="@dimen/padding_15dp"
+                                android:layout_gravity="left|center"
+                                android:paddingStart="5dp"
+                                android:src="@drawable/rightarrow"
+                                app:tint="#101010" />
+
+                        </LinearLayout>
+
+                    </androidx.cardview.widget.CardView>
+
+                </LinearLayout>
+
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="@dimen/_10sdp"
+                    android:fontFamily="@font/volte_medium"
+                    android:text="My Deals"
+                    android:textColor="@color/white"
+                    android:textSize="@dimen/_14sdp" />
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/sign_up_list_rcv"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:layout_margin="@dimen/_5sdp"
+                    tools:itemCount="1"
+                    tools:listitem="@layout/sign_up_deal_item" />
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/deal_list_rcv"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:layout_margin="@dimen/_5sdp"
+                    tools:itemCount="1"
+                    tools:listitem="@layout/home_page_deal_item" />
+
+                <LinearLayout
+                    android:id="@+id/btnMoreDeals"
+                    android:layout_width="match_parent"
+                    android:layout_height="@dimen/_110sdp"
+                    android:layout_marginVertical="5dp"
+                    android:layout_marginHorizontal="15dp"
+                    android:background="@drawable/bg_more_deals_button"
+                    android:gravity="center"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="More Deals →"
+                        android:textColor="#000000"
+                        android:textSize="@dimen/_18sdp"
+                        android:fontFamily="@font/volte_semibold" />
+                </LinearLayout>
+
+
+            </LinearLayout>
+
+
+        </androidx.core.widget.NestedScrollView>
+        <!--</ScrollView>-->
+    </LinearLayout>
+</layout>

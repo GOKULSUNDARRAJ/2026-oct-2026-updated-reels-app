@@ -1,0 +1,18 @@
+'	J<6HC/LRQO?OU- "->:eK($!?"#"\:^'""41#'"OOCZF60PELQRNQORFNWA,EJ'9aG +IG,CZ3YYR"JA0"'-=K/Z2$0?G 2.)package:flutter/src/foundation/print.dart³FÀ¥À¥AÀ¦À¬|file:///C:/Users/user/Documents/flutter_windows_3.29.3-stable/flutter/packages/flutter/lib/src/foundation/serialization.dart ²// Copyright 2014 The Flutter Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+export 'dart:typed_data'
+    show ByteData, Endian, Float32List, Float64List, Int32List, Int64List, Uint8List;
+
+/// Write-only buffer for incrementally building a [ByteData] instance.
+///
+/// A WriteBuffer instance can be used only once. Attempts to reuse will result
+/// in [StateError]s being thrown.
+///
+/// The byte order used is [Endian.host] throughout.
+class WriteBuffer {
+  /// Creates an interface for incrementally building a [ByteData] instance.
