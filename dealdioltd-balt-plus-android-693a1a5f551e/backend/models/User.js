@@ -39,6 +39,16 @@ const User = sequelize.define('User', {
     type: DataTypes.STRING(255),
     allowNull: true,
     defaultValue: 'Welcome to our restaurant profile!'
+  },
+  category: {
+    type: DataTypes.STRING(100),
+    allowNull: true,
+    defaultValue: 'American - Chicken Burger'
+  },
+  website: {
+    type: DataTypes.STRING(255),
+    allowNull: true,
+    defaultValue: 'www.mcdonalds.com'
   }
 }, {
   tableName: 'reels_users',

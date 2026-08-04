@@ -58,7 +58,7 @@ app.use((err, req, res, next) => {
 app.listen(PORT, () => {
   console.log(`Balt Reels API running on port ${PORT}`);
   
-  sequelize.sync()
+  sequelize.sync({ alter: true })
     .then(async () => {
       console.log('MySQL database connected and synced');
       try {

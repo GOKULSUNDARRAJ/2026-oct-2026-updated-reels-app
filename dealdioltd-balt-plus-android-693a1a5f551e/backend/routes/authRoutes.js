@@ -274,10 +274,10 @@ router.get('/restaurants', async (req, res) => {
   }
 });
 
-// POST /api/user/update-profile — Update username, bio, phone number
+// POST /api/user/update-profile — Update username, bio, phone number, category, website
 router.post('/update-profile', authenticateJWT, async (req, res) => {
   try {
-    const { username, bio, phoneNumber } = req.body;
+    const { username, bio, phoneNumber, category, website } = req.body;
     const user = await User.findByPk(req.user.id);
     if (!user) {
       return res.status(404).json({ error: 'User not found' });
@@ -286,6 +286,8 @@ router.post('/update-profile', authenticateJWT, async (req, res) => {
     if (username !== undefined) user.username = username;
     if (bio !== undefined) user.bio = bio;
     if (phoneNumber !== undefined) user.phoneNumber = phoneNumber;
+    if (category !== undefined) user.category = category;
+    if (website !== undefined) user.website = website;
 
     await user.save();
 
@@ -298,7 +300,9 @@ router.post('/update-profile', authenticateJWT, async (req, res) => {
         email: user.email,
         phoneNumber: user.phoneNumber,
         role: user.role,
-        bio: user.bio
+        bio: user.bio,
+        category: user.category,
+        website: user.website
       }
     });
   } catch (err) {
@@ -319,7 +323,7 @@ router.get('/profile-stats', authenticateJWT, async (req, res) => {
 
     // Fetch user bio & details too
     const user = await User.findByPk(userId, {
-      attributes: ['username', 'email', 'phoneNumber', 'bio', 'role']
+      attributes: ['username', 'email', 'phoneNumber', 'bio', 'role', 'category', 'website']
     });
 
     res.json({
@@ -330,7 +334,9 @@ router.get('/profile-stats', authenticateJWT, async (req, res) => {
       email: user?.email,
       phoneNumber: user?.phoneNumber,
       bio: user?.bio,
-      role: user?.role
+      role: user?.role,
+      category: user?.category,
+      website: user?.website
     });
   } catch (err) {
     console.error('Profile stats error:', err);
