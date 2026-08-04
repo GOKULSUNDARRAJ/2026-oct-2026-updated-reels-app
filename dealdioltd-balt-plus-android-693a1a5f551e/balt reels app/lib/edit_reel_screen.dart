@@ -4769,20 +4769,20 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     }
     renderLog.writeln('-----------------------------------');
 
-    print('========================================');
-    print('--- EDIT REEL RENDER PIPELINE START ---');
-    print('========================================');
-    print('Global Mute Voice State: $_isMuted');
-    print('Total Video Clips to Process: ${_videoClips.length}');
+    debugPrint('LOGCAT_DEBUG: ========================================');
+    debugPrint('LOGCAT_DEBUG: --- EDIT REEL RENDER PIPELINE START ---');
+    debugPrint('LOGCAT_DEBUG: ========================================');
+    debugPrint('LOGCAT_DEBUG: Global Mute Voice State: $_isMuted');
+    debugPrint('LOGCAT_DEBUG: Total Video Clips to Process: ${_videoClips.length}');
     for (int i = 0; i < _videoClips.length; i++) {
       final clip = _videoClips[i];
-      print('  -> Video Clip #$i [ID: ${clip.id}]:');
-      print('     - Media Path: ${clip.mediaPath ?? widget.mediaPath}');
-      print('     - Trim Start: ${clip.trimStart}');
-      print('     - Timeline Duration: ${clip.timelineDuration}');
-      print('     - Speed Multiplier: ${clip.speed}x');
-      print('     - Original Volume: ${clip.volume}');
-      print('     - Applied Filter: ${clip.filterName}');
+      debugPrint('LOGCAT_DEBUG:   -> Video Clip #$i [ID: ${clip.id}]:');
+      debugPrint('LOGCAT_DEBUG:      - Media Path: ${clip.mediaPath ?? widget.mediaPath}');
+      debugPrint('LOGCAT_DEBUG:      - Trim Start: ${clip.trimStart}');
+      debugPrint('LOGCAT_DEBUG:      - Timeline Duration: ${clip.timelineDuration}');
+      debugPrint('LOGCAT_DEBUG:      - Speed Multiplier: ${clip.speed}x');
+      debugPrint('LOGCAT_DEBUG:      - Original Volume: ${clip.volume}');
+      debugPrint('LOGCAT_DEBUG:      - Applied Filter: ${clip.filterName}');
     }
     print('Total Background Audio Clips: ${_audioClips.length}');
     for (int i = 0; i < _audioClips.length; i++) {
@@ -4914,20 +4914,20 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
         final cmd = '-ss $startSec -t $durationSec -i "$inputPath" -filter_complex "[0:v]$videoFilter[v];[0:a]$audioFilter[a]" -map "[v]" -map "[a]" -preset superfast -y "$outputPath"';
         renderLog.writeln('Step 1 Clip #$i Primary Command: $cmd');
-        print('Executing FFmpeg command for Clip #$i:');
-        print('  Command: $cmd');
+        debugPrint('LOGCAT_DEBUG: Executing FFmpeg command for Clip #$i:');
+        debugPrint('LOGCAT_DEBUG:   Command: $cmd');
         final session = await FFmpegKit.execute(cmd);
         final returnCode = await session.getReturnCode();
         renderLog.writeln('Step 1 Clip #$i Primary Return Code: $returnCode');
-        print('  Return Code: $returnCode');
+        debugPrint('LOGCAT_DEBUG:   Return Code: $returnCode');
  
         if (ReturnCode.isSuccess(returnCode)) {
           renderLog.writeln('Step 1 Clip #$i Primary Success: $outputPath');
-          print('  Clip #$i processed successfully. Output: $outputPath');
+          debugPrint('LOGCAT_DEBUG:   Clip #$i processed successfully. Output: $outputPath');
           processedClipPaths.add(outputPath);
         } else {
           renderLog.writeln('Step 1 Clip #$i Primary Failed ($returnCode). Trying fallback command...');
-          print('  Failed with audio filter. Trying fallback command without audio...');
+          debugPrint('LOGCAT_DEBUG:   Failed with audio filter. Trying fallback command without audio...');
           final fallbackCmd = '-ss $startSec -t $durationSec -i "$inputPath" -filter_complex "[0:v]$videoFilter[v]" -map "[v]" -an -preset superfast -y "$outputPath"';
           renderLog.writeln('Step 1 Clip #$i Fallback Command: $fallbackCmd');
           print('  Fallback Command: $fallbackCmd');
@@ -5336,10 +5336,11 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           duration: const Duration(seconds: 4),
         ),
       );
+      debugPrint("LOGCAT_DEBUG: [FFmpeg] Export successfully completed! Path: $finalOutputPath");
       backgroundExportNotifier.value = finalOutputPath;
 
     } catch (e) {
-      print('Rendering error: $e');
+      debugPrint("LOGCAT_DEBUG: [FFmpeg] Rendering exception occurred: $e");
       setState(() {
         _isExportingVideo = false;
       });
