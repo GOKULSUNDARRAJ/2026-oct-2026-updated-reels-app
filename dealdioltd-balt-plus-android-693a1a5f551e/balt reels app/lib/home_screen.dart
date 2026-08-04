@@ -1949,7 +1949,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
           _controller = VideoPlayerController.file(localFile);
         } else {
           debugPrint("Local reel file missing: $path, using network fallback");
-          _controller = VideoPlayerController.networkUrl(Uri.parse('https://assets.mixkit.co/videos/preview/mixkit-girl-in-neon-sign-light-in-a-wet-street-40182-large.mp4'));
+          _controller = VideoPlayerController.networkUrl(Uri.parse('https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4'));
         }
       }
 
@@ -2630,7 +2630,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
         _controller = VideoPlayerController.file(localFile);
       } else {
         debugPrint("Local feed video file missing: $path, using network fallback");
-        _controller = VideoPlayerController.networkUrl(Uri.parse('https://assets.mixkit.co/videos/preview/mixkit-girl-in-neon-sign-light-in-a-wet-street-40182-large.mp4'));
+        _controller = VideoPlayerController.networkUrl(Uri.parse('https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4'));
       }
     }
 

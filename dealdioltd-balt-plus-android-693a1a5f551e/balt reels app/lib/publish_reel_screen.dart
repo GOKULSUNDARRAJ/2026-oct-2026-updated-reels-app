@@ -431,6 +431,19 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
 
     debugPrint("LOGCAT_DEBUG: [ShareScreen] Share clicked. Path: ${widget.mediaPath}, IsVideo: ${widget.isVideo}");
 
+    if (widget.isVideo && widget.mediaPath.startsWith('/') && !File(widget.mediaPath).existsSync()) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Wait! Video is still compiling. Please wait for rendering to finish.'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+      setState(() {
+        _isPublishing = false;
+      });
+      return;
+    }
+
     String mediaUrl = widget.mediaPath;
     if (widget.mediaPath.isNotEmpty && File(widget.mediaPath).existsSync()) {
       try {
