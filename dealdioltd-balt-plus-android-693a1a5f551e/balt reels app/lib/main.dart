@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'splash_screen.dart';
 
-const String apiBaseUrl = 'http://192.168.0.188:3001';
+const String apiBaseUrl = 'https://reels-app-service.onrender.com';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();

@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'home_screen.dart';
 import 'new_media_screen.dart';
+import 'api_config.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -44,13 +45,13 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       // 1. Direct MySQL Login check for Admin-created Shop Owners
       final mysqlLoginResponse = await http.post(
-        Uri.parse('http://192.168.0.188:3001/api/auth/login'),
+        Uri.parse('${ApiConfig.baseUrl}/auth/login'),
         headers: {'Content-Type': 'application/x-www-form-urlencoded'},
         body: {
           'email': _emailController.text.trim(),
           'password': _passwordController.text,
         },
-      ).timeout(const Duration(seconds: 5));
+      ).timeout(const Duration(seconds: 25));
 
       if (mysqlLoginResponse.statusCode == 200) {
         final data = json.decode(mysqlLoginResponse.body);
@@ -211,7 +212,7 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       // Connect to the local Music App API backend on port 3001
       final response = await http.post(
-        Uri.parse('http://192.168.0.188:3001/api/user/checkRegister'),
+        Uri.parse('${ApiConfig.baseUrl}/user/checkRegister'),
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
         },
@@ -227,7 +228,7 @@ class _LoginScreenState extends State<LoginScreen> {
           "name": _nameController.text.trim(),
           "referalCode": _referralController.text.trim(),
         },
-      ).timeout(const Duration(seconds: 10));
+      ).timeout(const Duration(seconds: 30));
 
       if (response.statusCode == 200) {
         final data = json.decode(response.body);

@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'home_screen.dart';
+import 'api_config.dart';
 
 class OtpScreen extends StatefulWidget {
   final String phoneNumber;
@@ -85,7 +86,7 @@ class _OtpScreenState extends State<OtpScreen> {
         // 2. Send token to Node backend
         // Note: 10.0.2.2 is the localhost alias for Android Emulator
         final response = await http.post(
-          Uri.parse('http://10.0.2.2:3000/api/auth/login'),
+          Uri.parse('${ApiConfig.baseUrl}/auth/login'),
           headers: {'Content-Type': 'application/json'},
           body: jsonEncode({
             'idToken': idToken,

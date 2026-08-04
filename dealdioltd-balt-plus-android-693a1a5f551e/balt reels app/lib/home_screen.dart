@@ -11,6 +11,7 @@ import 'new_media_screen.dart';
 import 'brand_profile_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'login_screen.dart';
+import 'api_config.dart';
 
 
 class HomeScreen extends StatefulWidget {
@@ -60,7 +61,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _fetchRestaurants() async {
     try {
-      final response = await http.get(Uri.parse('http://192.168.0.188:3001/api/auth/restaurants'));
+      final response = await http.get(Uri.parse('${ApiConfig.baseUrl}/auth/restaurants'));
       if (response.statusCode == 200) {
         setState(() {
           _registeredRestaurants = jsonDecode(response.body);
@@ -78,7 +79,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (token == null) return;
 
       final response = await http.get(
-        Uri.parse('http://192.168.0.188:3001/api/user/profile-stats'),
+        Uri.parse('${ApiConfig.baseUrl}/user/profile-stats'),
         headers: {'Authorization': 'Bearer $token'},
       );
 
@@ -115,7 +116,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (_myUserId == null) return;
 
       final response = await http.get(
-        Uri.parse('http://192.168.0.188:3001/api/user/following/$_myUserId'),
+        Uri.parse('${ApiConfig.baseUrl}/user/following/$_myUserId'),
         headers: {'Authorization': 'Bearer $token'},
       );
 
@@ -137,7 +138,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (token == null) return false;
 
       final response = await http.post(
-        Uri.parse('http://192.168.0.188:3001/api/user/update-profile'),
+        Uri.parse('${ApiConfig.baseUrl}/user/update-profile'),
         headers: {
           'Content-Type': 'application/json',
           'Authorization': 'Bearer $token',
@@ -276,7 +277,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       if (token == null) return [];
 
                       final response = await http.get(
-                        Uri.parse('http://192.168.0.188:3001/api/user/$type/$targetId'),
+                        Uri.parse('${ApiConfig.baseUrl}/user/$type/$targetId'),
                         headers: {'Authorization': 'Bearer $token'},
                       );
 
@@ -361,10 +362,10 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final user = FirebaseAuth.instance.currentUser;
       if (user != null) {
-        debugPrint("MYSQL_LOG: [HomeScreen] Auto-syncing user to MySQL backend (Aruvi style)...");
-        debugPrint("MYSQL_LOG: [HomeScreen] URL: http://192.168.0.188:3001/api/user/checkRegister");
+        debugPrint("MYSQL_LOG: [HomeScreen] Auto-syncing user to MySQL backend...");
+        debugPrint("MYSQL_LOG: [HomeScreen] URL: ${ApiConfig.baseUrl}/user/checkRegister");
         final response = await http.post(
-          Uri.parse('http://192.168.0.188:3001/api/user/checkRegister'),
+          Uri.parse('${ApiConfig.baseUrl}/user/checkRegister'),
           headers: {
             'Content-Type': 'application/x-www-form-urlencoded',
           },
@@ -468,7 +469,7 @@ class _HomeScreenState extends State<HomeScreen> {
       // Fetch shared reels from the Node server endpoint
       List<dynamic> backendReels = [];
       try {
-        final url = 'http://192.168.0.188:3001/api/user/reels?limit=5&offset=$_reelsOffset';
+        final url = '${ApiConfig.baseUrl}/user/reels?limit=5&offset=$_reelsOffset';
         final response = await http.get(Uri.parse(url));
         if (response.statusCode == 200) {
           backendReels = jsonDecode(response.body);

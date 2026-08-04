@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'api_config.dart';
 
 class BrandProfileScreen extends StatefulWidget {
   final String brandName;
@@ -103,7 +104,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
 
       // 1. Resolve brandName to user ID in the backend
       final userResponse = await http.get(
-        Uri.parse('http://192.168.0.188:3001/api/auth/user-by-name/${Uri.encodeComponent(widget.brandName)}'),
+        Uri.parse('${ApiConfig.baseUrl}/auth/user-by-name/${Uri.encodeComponent(widget.brandName)}'),
       );
 
       if (userResponse.statusCode == 200) {
@@ -114,7 +115,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
         if (_targetUserId != null) {
           // 2. Fetch current follow status
           final statusResponse = await http.get(
-            Uri.parse('http://192.168.0.188:3001/api/auth/follow-status/$_targetUserId'),
+            Uri.parse('${ApiConfig.baseUrl}/auth/follow-status/$_targetUserId'),
             headers: {'Authorization': 'Bearer $token'},
           );
 
@@ -155,8 +156,8 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
       if (token == null) return;
 
       final url = _isFollowing
-          ? 'http://192.168.0.188:3001/api/auth/unfollow'
-          : 'http://192.168.0.188:3001/api/auth/follow';
+          ? '${ApiConfig.baseUrl}/auth/unfollow'
+          : '${ApiConfig.baseUrl}/auth/follow';
 
       final response = await http.post(
         Uri.parse(url),
@@ -243,7 +244,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
                       if (token == null) return [];
 
                       final response = await http.get(
-                        Uri.parse('http://192.168.0.188:3001/api/user/$type/$targetId'),
+                        Uri.parse('${ApiConfig.baseUrl}/user/$type/$targetId'),
                         headers: {'Authorization': 'Bearer $token'},
                       );
 

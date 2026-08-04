@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'home_screen.dart';
 import 'edit_reel_screen.dart';
+import 'api_config.dart';
 import 'package:path_provider/path_provider.dart';
 
 class PublishReelScreen extends StatefulWidget {
@@ -482,7 +483,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
 
     try {
       final response = await http.post(
-        Uri.parse('http://192.168.0.188:3001/api/user/share-reel'),
+        Uri.parse('${ApiConfig.baseUrl}/user/share-reel'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode(newFeedItem),
       );
