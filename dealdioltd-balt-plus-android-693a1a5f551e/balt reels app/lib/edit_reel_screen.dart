@@ -6792,7 +6792,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       });
 
       if (_videoClips.isNotEmpty) {
-        await _switchVideoClip(_videoClips.first);
+        await _initializeVideo();
       }
     }
   }
