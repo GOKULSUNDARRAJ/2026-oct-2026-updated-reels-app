@@ -430,6 +430,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
 
     final prefs = await SharedPreferences.getInstance();
     final currentShopName = prefs.getString('userName') ?? 'balt.user';
+    final currentUserPhoto = prefs.getString('userPhoto') ?? '';
 
     debugPrint("LOGCAT_DEBUG: [ShareScreen] Share clicked. Path: ${widget.mediaPath}, IsVideo: ${widget.isVideo}");
 
@@ -554,7 +555,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       'comments': '0',
       'shares': '0',
       'isLiked': false,
-      'userPhoto': 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png',
+      'userPhoto': currentUserPhoto,
     };
 
     debugPrint("LOGCAT_DEBUG: [ShareScreen] Posting reel metadata to database...");

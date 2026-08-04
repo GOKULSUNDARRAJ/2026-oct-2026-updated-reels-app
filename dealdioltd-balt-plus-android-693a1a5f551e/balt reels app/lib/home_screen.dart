@@ -174,6 +174,9 @@ class _HomeScreenState extends State<HomeScreen> {
           _userRole = data['role'] ?? _userRole;
           
           prefs.setString('userRole', _userRole);
+          if (data['userPhoto'] != null) {
+            prefs.setString('userPhoto', data['userPhoto']);
+          }
           if (data['username'] != null) {
             prefs.setString('userName', data['username']);
           }

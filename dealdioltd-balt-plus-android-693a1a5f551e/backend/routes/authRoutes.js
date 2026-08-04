@@ -432,12 +432,16 @@ router.get('/user/reels', async (req, res) => {
     // Look up current userPhoto from User table for each reel author
     const reelsJson = reels.map(r => r.toJSON());
     const uniqueUsernames = [...new Set(reelsJson.map(r => r.username).filter(Boolean))];
+    console.log('[reels] Looking up userPhotos for usernames:', uniqueUsernames);
+
+    const { Op } = require('sequelize');
     const users = await User.findAll({
-      where: { username: uniqueUsernames },
+      where: { username: { [Op.in]: uniqueUsernames } },
       attributes: ['username', 'userPhoto']
     });
     const userPhotoMap = {};
     users.forEach(u => { userPhotoMap[u.username] = u.userPhoto; });
+    console.log('[reels] userPhotoMap:', JSON.stringify(userPhotoMap));
 
     // Override each reel's userPhoto with the latest from User table
     reelsJson.forEach(r => {
