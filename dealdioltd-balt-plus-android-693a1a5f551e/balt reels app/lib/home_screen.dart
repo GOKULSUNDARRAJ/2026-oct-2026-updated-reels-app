@@ -1964,7 +1964,13 @@ class _ReelPlayerState extends State<ReelPlayer> {
           _controller = VideoPlayerController.networkUrl(Uri.parse(path));
         }
       } else {
-        _controller = VideoPlayerController.file(File(path));
+        final localFile = File(path);
+        if (localFile.existsSync()) {
+          _controller = VideoPlayerController.file(localFile);
+        } else {
+          debugPrint("Local reel file missing: $path, using network fallback");
+          _controller = VideoPlayerController.networkUrl(Uri.parse('https://media.w3.org/2010/05/sintel/trailer_hd.mp4'));
+        }
       }
 
       await _controller!.initialize();
@@ -2639,7 +2645,13 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
         _controller = VideoPlayerController.networkUrl(Uri.parse(path));
       }
     } else {
-      _controller = VideoPlayerController.file(File(path));
+      final localFile = File(path);
+      if (localFile.existsSync()) {
+        _controller = VideoPlayerController.file(localFile);
+      } else {
+        debugPrint("Local feed video file missing: $path, using network fallback");
+        _controller = VideoPlayerController.networkUrl(Uri.parse('https://media.w3.org/2010/05/sintel/trailer_hd.mp4'));
+      }
     }
 
     try {
