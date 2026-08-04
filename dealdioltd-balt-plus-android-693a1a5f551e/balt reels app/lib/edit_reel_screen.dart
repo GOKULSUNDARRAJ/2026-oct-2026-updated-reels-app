@@ -4818,7 +4818,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     );
 
     try {
-      final tempDir = await getTemporaryDirectory();
+      final tempDir = Directory.systemTemp;
       final List<String> processedClipPaths = [];
 
       // 1. Process each video clip (trim, speed, volume, filters)
