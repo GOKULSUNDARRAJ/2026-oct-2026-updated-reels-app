@@ -43,8 +43,20 @@ const adminRoutes = require('./routes/admin')(db);
 app.use('/api/auth', authRoutes);
 app.use('/api/admin', adminRoutes);
 
-app.get('/', (req, res) => {
+// Serve Static Frontend (Admin Panel)
+const path = require('path');
+const adminPanelPath = path.join(__dirname, '../admin-panel/dist');
+app.use(express.static(adminPanelPath));
+
+app.get('/api', (req, res) => {
   res.send('Reels App API is running');
+});
+
+app.get('*', (req, res, next) => {
+  if (req.url.startsWith('/api')) return next();
+  res.sendFile(path.join(adminPanelPath, 'index.html'), (err) => {
+    if (err) res.send('Reels App API is running');
+  });
 });
 
 const PORT = process.env.PORT || 3000;

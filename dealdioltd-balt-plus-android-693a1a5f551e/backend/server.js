@@ -33,9 +33,19 @@ app.use('/api/user', authRoutes); // Supports /api/user/checkRegister
 app.use('/api', authRoutes);      // Supports /api/checkRegister directly
 app.use('/api/admin', adminRoutes);
 
-// 404 handler
-app.use((req, res) => {
-  res.status(404).json({ error: 'Route not found' });
+// Serve Static Frontend (Admin Panel)
+const adminPanelPath = path.join(__dirname, '../admin-panel/dist');
+app.use(express.static(adminPanelPath));
+
+app.get('*', (req, res, next) => {
+  if (req.url.startsWith('/api')) {
+    return res.status(404).json({ error: 'Route not found' });
+  }
+  res.sendFile(path.join(adminPanelPath, 'index.html'), (err) => {
+    if (err) {
+      res.status(404).json({ error: 'Route not found' });
+    }
+  });
 });
 
 // Error handler
