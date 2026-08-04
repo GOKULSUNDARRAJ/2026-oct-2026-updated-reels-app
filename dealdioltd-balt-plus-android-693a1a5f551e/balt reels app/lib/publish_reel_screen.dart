@@ -10,6 +10,8 @@ import 'home_screen.dart';
 import 'edit_reel_screen.dart';
 import 'api_config.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 
 class PublishReelScreen extends StatefulWidget {
   final String mediaPath;
@@ -445,6 +447,8 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     }
 
     String mediaUrl = widget.mediaPath;
+    String? thumbUrl;
+
     if (widget.mediaPath.isNotEmpty && File(widget.mediaPath).existsSync()) {
       try {
         final file = File(widget.mediaPath);
@@ -480,6 +484,46 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
         } else {
           debugPrint("LOGCAT_DEBUG: [ShareScreen] Failed to upload media: ${response.body}");
         }
+
+        // Generate and upload thumbnail if it is a video (REEL)
+        if (widget.isVideo) {
+          try {
+            final tempDir = Directory.systemTemp.path;
+            final thumbPath = '$tempDir/thumb_$timestamp.jpg';
+            final thumbCmd = '-y -i "${widget.mediaPath}" -ss 00:00:00 -vframes 1 -f image2 "$thumbPath"';
+            debugPrint("LOGCAT_DEBUG: [ShareScreen] Generating video cover thumbnail with FFmpeg: $thumbCmd");
+            final session = await FFmpegKit.execute(thumbCmd);
+            final returnCode = await session.getReturnCode();
+            if (returnCode != null && ReturnCode.isSuccess(returnCode)) {
+              final thumbFile = File(thumbPath);
+              if (thumbFile.existsSync()) {
+                final thumbBytes = await thumbFile.readAsBytes();
+                final thumbFileName = "thumb_${cleanShopName}_$timestamp.jpg";
+                debugPrint("LOGCAT_DEBUG: [ShareScreen] Uploading video thumbnail to server...");
+                final thumbResponse = await http.post(
+                  Uri.parse(uploadUrl),
+                  headers: {
+                    'Content-Type': 'application/octet-stream',
+                    'X-File-Name': thumbFileName,
+                  },
+                  body: thumbBytes,
+                );
+                if (thumbResponse.statusCode == 200) {
+                  final thumbData = jsonDecode(thumbResponse.body);
+                  if (thumbData['status'] == 'success') {
+                    thumbUrl = thumbData['url'];
+                    debugPrint("LOGCAT_DEBUG: [ShareScreen] Video thumbnail uploaded successfully! URL: $thumbUrl");
+                  }
+                }
+                try { thumbFile.deleteSync(); } catch (_) {}
+              }
+            } else {
+              debugPrint("LOGCAT_DEBUG: [ShareScreen] FFmpeg thumbnail return code failed: $returnCode");
+            }
+          } catch (te) {
+            debugPrint("LOGCAT_DEBUG: [ShareScreen] Exception generating thumbnail: $te");
+          }
+        }
       } catch (e) {
         debugPrint("LOGCAT_DEBUG: [ShareScreen] Exception during media upload: $e");
       }
@@ -489,7 +533,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       'id': DateTime.now().millisecondsSinceEpoch,
       'type': widget.isVideo ? 'REEL' : 'POST',
       'videoUrl': widget.isVideo ? mediaUrl : null,
-      'imageUrl': mediaUrl,
+      'imageUrl': widget.isVideo ? (thumbUrl ?? 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=500') : mediaUrl,
       'username': currentShopName,
       'caption': _captionController.text.trim().isNotEmpty
           ? _captionController.text.trim()
