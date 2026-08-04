@@ -55,6 +55,10 @@ class _HomeScreenState extends State<HomeScreen> {
   int _reelsOffset = 0;
   bool _hasMoreReels = true;
   bool _isFetchingMore = false;
+  List<Map<String, dynamic>> _profileReels = [];
+  List<Map<String, dynamic>> _profilePosts = [];
+  bool _isLoadingProfileMedia = false;
+  int _selectedProfileTab = 1; // 0 = Reels, 1 = Posts, 2 = Tagged (Default is 1 to show posts grid initially)
 
   @override
   void initState() {
@@ -66,6 +70,63 @@ class _HomeScreenState extends State<HomeScreen> {
     _syncUserWithBackend();
     _fetchRestaurants();
     _fetchProfileStats();
+    _fetchUserReelsAndPosts();
+  }
+
+  Future<void> _fetchUserReelsAndPosts() async {
+    final prefs = await SharedPreferences.getInstance();
+    final name = _profileName.isNotEmpty ? _profileName : (prefs.getString('userName') ?? '');
+    if (name.isEmpty) return;
+
+    setState(() {
+      _isLoadingProfileMedia = true;
+    });
+
+    try {
+      final url = '${ApiConfig.baseUrl}/user/reels?limit=50&username=$name';
+      debugPrint("LOGCAT_DEBUG: [Profile] Fetching profile media for user: $name");
+      final response = await http.get(Uri.parse(url));
+      if (response.statusCode == 200) {
+        final List<dynamic> rawMedia = jsonDecode(response.body);
+        final List<Map<String, dynamic>> parsedReels = [];
+        final List<Map<String, dynamic>> parsedPosts = [];
+
+        for (final item in rawMedia) {
+          final rawType = (item['type'] ?? 'REEL').toString().toUpperCase();
+          final isPost = rawType == 'POST' || rawType == 'POSE' || rawType == 'PHOTO';
+          final id = item['id'];
+          final videoUrl = item['videoUrl'] ?? item['dealVideo'] ?? item['mediaUrl'] ?? '';
+          final imageUrl = item['imageUrl'] ?? item['productImage'] ?? item['dealImage'] ?? '';
+          
+          final mediaItem = {
+            'id': id,
+            'type': isPost ? 'POST' : 'REEL',
+            'videoUrl': videoUrl,
+            'imageUrl': imageUrl,
+            'caption': item['caption'] ?? '',
+            'likes': item['likesCount'] ?? item['likes'] ?? '0',
+          };
+
+          if (isPost) {
+            parsedPosts.add(mediaItem);
+          } else {
+            parsedReels.add(mediaItem);
+          }
+        }
+
+        setState(() {
+          _profileReels = parsedReels;
+          _profilePosts = parsedPosts;
+        });
+        debugPrint("LOGCAT_DEBUG: [Profile] Loaded ${_profileReels.length} reels and ${_profilePosts.length} posts.");
+      }
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG: [Profile] Error fetching media: $e");
+    } finally {
+      setState(() {
+        _isLoadingProfileMedia = false;
+      });
+    }
   }
 
   Future<void> _fetchRestaurants() async {
@@ -1073,13 +1134,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
         if (role == 'shopowner') {
           // --- Shop Owner Profile (Dark Theme) ---
-          final List<String> userPosts = [
-            'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=500',
-            'https://images.unsplash.com/photo-1550547660-d9450f859349?w=500',
-            'https://images.unsplash.com/photo-1571066811602-71683a3f680d?w=500',
-            'https://images.unsplash.com/photo-1606755962773-d324e0a13086?w=500',
-          ];
-
           return Scaffold(
             backgroundColor: Colors.black,
             appBar: AppBar(
@@ -1134,7 +1188,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               Column(
                                 children: [
                                   Text(
-                                    '${userPosts.length}',
+                                    '${_profilePosts.length + _profileReels.length}',
                                     style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
                                   ),
                                   const SizedBox(height: 4),
@@ -1233,27 +1287,138 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   const SizedBox(height: 20),
                   Container(height: 1, color: Colors.white12),
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 12.0),
-                    child: Center(
-                      child: Icon(Icons.grid_on, color: Colors.white, size: 28),
-                    ),
+                  
+                  // Tab selection row
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceAround,
+                    children: [
+                      IconButton(
+                        icon: Icon(
+                          Icons.video_library_outlined,
+                          color: _selectedProfileTab == 0 ? const Color(0xFFFFB800) : Colors.white54,
+                          size: 26,
+                        ),
+                        onPressed: () {
+                          setState(() {
+                            _selectedProfileTab = 0;
+                          });
+                        },
+                      ),
+                      IconButton(
+                        icon: Icon(
+                          Icons.grid_on,
+                          color: _selectedProfileTab == 1 ? const Color(0xFFFFB800) : Colors.white54,
+                          size: 26,
+                        ),
+                        onPressed: () {
+                          setState(() {
+                            _selectedProfileTab = 1;
+                          });
+                        },
+                      ),
+                      IconButton(
+                        icon: Icon(
+                          Icons.person_pin_outlined,
+                          color: _selectedProfileTab == 2 ? const Color(0xFFFFB800) : Colors.white54,
+                          size: 26,
+                        ),
+                        onPressed: () {
+                          setState(() {
+                            _selectedProfileTab = 2;
+                          });
+                        },
+                      ),
+                    ],
                   ),
-                  GridView.builder(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    padding: const EdgeInsets.all(2.0),
-                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 3,
-                      crossAxisSpacing: 2.0,
-                      mainAxisSpacing: 2.0,
-                      childAspectRatio: 1.0,
-                    ),
-                    itemCount: userPosts.length,
-                    itemBuilder: (context, index) {
-                      return Image.network(
-                        userPosts[index],
-                        fit: BoxFit.cover,
+                  Container(height: 1, color: Colors.white12),
+
+                  Builder(
+                    builder: (context) {
+                      if (_isLoadingProfileMedia) {
+                        return const Center(
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(vertical: 40.0),
+                            child: CircularProgressIndicator(color: Color(0xFFFFB800)),
+                          ),
+                        );
+                      }
+
+                      if (_selectedProfileTab == 2) {
+                        return const Center(
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(vertical: 60.0),
+                            child: Text(
+                              'Photos and videos of you',
+                              style: TextStyle(color: Colors.white30, fontSize: 15),
+                            ),
+                          ),
+                        );
+                      }
+
+                      final activeList = _selectedProfileTab == 0 ? _profileReels : _profilePosts;
+                      if (activeList.isEmpty) {
+                        return Center(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 60.0),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  _selectedProfileTab == 0 ? Icons.video_library_outlined : Icons.grid_on_outlined,
+                                  color: Colors.white24,
+                                  size: 48,
+                                ),
+                                const SizedBox(height: 12),
+                                Text(
+                                  _selectedProfileTab == 0 ? 'No Reels shared yet' : 'No Posts shared yet',
+                                  style: const TextStyle(color: Colors.white54, fontSize: 15),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }
+
+                      return GridView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        padding: const EdgeInsets.all(2.0),
+                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 3,
+                          crossAxisSpacing: 2.0,
+                          mainAxisSpacing: 2.0,
+                          childAspectRatio: 1.0,
+                        ),
+                        itemCount: activeList.length,
+                        itemBuilder: (context, index) {
+                          final item = activeList[index];
+                          final url = item['imageUrl']?.toString() ?? '';
+                          final hasVideo = item['type'] == 'REEL';
+
+                          return Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              Image.network(
+                                url.isNotEmpty ? url : 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=200',
+                                fit: BoxFit.cover,
+                                errorBuilder: (context, error, stackTrace) {
+                                  return Container(
+                                    color: Colors.grey[900],
+                                    child: const Center(
+                                      child: Icon(Icons.broken_image, color: Colors.white24, size: 24),
+                                    ),
+                                  );
+                                },
+                              ),
+                              if (hasVideo)
+                                const Positioned(
+                                  top: 8,
+                                  right: 8,
+                                  child: Icon(Icons.play_arrow, color: Colors.white, size: 20),
+                                ),
+                            ],
+                          );
+                        },
                       );
                     },
                   ),
@@ -1511,6 +1676,7 @@ class _HomeScreenState extends State<HomeScreen> {
         });
         if (index == 3) {
           _fetchProfileStats();
+          _fetchUserReelsAndPosts();
         }
       },
       child: Padding(
