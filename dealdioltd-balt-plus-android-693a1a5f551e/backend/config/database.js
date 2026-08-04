@@ -8,6 +8,12 @@ const sequelize = new Sequelize(
     host: process.env.DB_HOST || 'localhost',
     port: Number(process.env.DB_PORT || 3306),
     dialect: 'mysql',
+    dialectOptions: process.env.DB_HOST ? {
+      ssl: {
+        require: true,
+        rejectUnauthorized: false
+      }
+    } : {},
     logging: false,
   }
 );
