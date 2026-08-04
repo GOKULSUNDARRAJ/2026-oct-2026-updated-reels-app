@@ -12,7 +12,16 @@ import 'brand_profile_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'login_screen.dart';
 import 'api_config.dart';
-
+class ReelsCacheManager {
+  static const key = 'reelsCacheKey';
+  static final CacheManager instance = CacheManager(
+    Config(
+      key,
+      stalePeriod: const Duration(days: 3),
+      maxNrOfCacheObjects: 50,
+    ),
+  );
+}
 
 class HomeScreen extends StatefulWidget {
   static final ValueNotifier<Map<String, dynamic>?> newPostNotifier = ValueNotifier(null);
@@ -771,7 +780,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     final nextVideoUrl = nextReel['videoUrl']?.toString() ?? '';
                     if (nextVideoUrl.isNotEmpty && nextVideoUrl.startsWith('http')) {
                       debugPrint("LOGCAT_DEBUG: [Preload] Pre-caching next video URL in background: $nextVideoUrl");
-                      DefaultCacheManager().downloadFile(nextVideoUrl).catchError((e) {
+                      ReelsCacheManager.instance.downloadFile(nextVideoUrl).catchError((e) {
                         debugPrint("LOGCAT_DEBUG: [Preload] Pre-cache download error: $e");
                         return null;
                       });
@@ -1950,7 +1959,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
     try {
       if (path.startsWith('http')) {
         try {
-          final file = await DefaultCacheManager().getSingleFile(path);
+          final file = await ReelsCacheManager.instance.getSingleFile(path);
           _controller = VideoPlayerController.file(file);
         } catch (e) {
           debugPrint("Cache failed for Reels tab, playing from network: $e");
@@ -2631,7 +2640,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     final path = widget.videoUrl;
     if (path.startsWith('http')) {
       try {
-        final file = await DefaultCacheManager().getSingleFile(path);
+        final file = await ReelsCacheManager.instance.getSingleFile(path);
         _controller = VideoPlayerController.file(file);
       } catch (e) {
         debugPrint("Cache failed for Feed card, playing from network: $e");
