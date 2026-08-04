@@ -274,10 +274,10 @@ router.get('/restaurants', async (req, res) => {
   }
 });
 
-// POST /api/user/update-profile — Update username, bio, phone number, category, website
+// POST /api/user/update-profile — Update username, bio, phone number, category, website, userPhoto
 router.post('/update-profile', authenticateJWT, async (req, res) => {
   try {
-    const { username, bio, phoneNumber, category, website } = req.body;
+    const { username, bio, phoneNumber, category, website, userPhoto } = req.body;
     const user = await User.findByPk(req.user.id);
     if (!user) {
       return res.status(404).json({ error: 'User not found' });
@@ -288,6 +288,7 @@ router.post('/update-profile', authenticateJWT, async (req, res) => {
     if (phoneNumber !== undefined) user.phoneNumber = phoneNumber;
     if (category !== undefined) user.category = category;
     if (website !== undefined) user.website = website;
+    if (userPhoto !== undefined) user.userPhoto = userPhoto;
 
     await user.save();
 
@@ -302,7 +303,8 @@ router.post('/update-profile', authenticateJWT, async (req, res) => {
         role: user.role,
         bio: user.bio,
         category: user.category,
-        website: user.website
+        website: user.website,
+        userPhoto: user.userPhoto
       }
     });
   } catch (err) {
@@ -323,7 +325,7 @@ router.get('/profile-stats', authenticateJWT, async (req, res) => {
 
     // Fetch user bio & details too
     const user = await User.findByPk(userId, {
-      attributes: ['username', 'email', 'phoneNumber', 'bio', 'role', 'category', 'website']
+      attributes: ['username', 'email', 'phoneNumber', 'bio', 'role', 'category', 'website', 'userPhoto']
     });
 
     res.json({
@@ -336,7 +338,8 @@ router.get('/profile-stats', authenticateJWT, async (req, res) => {
       bio: user?.bio,
       role: user?.role,
       category: user?.category,
-      website: user?.website
+      website: user?.website,
+      userPhoto: user?.userPhoto
     });
   } catch (err) {
     console.error('Profile stats error:', err);

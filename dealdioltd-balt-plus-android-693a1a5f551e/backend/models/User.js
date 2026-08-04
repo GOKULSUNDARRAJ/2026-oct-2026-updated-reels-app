@@ -49,6 +49,11 @@ const User = sequelize.define('User', {
     type: DataTypes.STRING(255),
     allowNull: true,
     defaultValue: 'www.mcdonalds.com'
+  },
+  userPhoto: {
+    type: DataTypes.STRING(255),
+    allowNull: true,
+    defaultValue: 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=150'
   }
 }, {
   tableName: 'reels_users',

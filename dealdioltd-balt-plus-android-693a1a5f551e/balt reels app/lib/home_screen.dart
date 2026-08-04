@@ -12,6 +12,7 @@ import 'brand_profile_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'login_screen.dart';
 import 'api_config.dart';
+import 'package:image_picker/image_picker.dart';
 class ReelsCacheManager {
   static const key = 'reelsCacheKey';
   static final CacheManager instance = CacheManager(
@@ -45,6 +46,7 @@ class _HomeScreenState extends State<HomeScreen> {
   String _shopownerPhone = '';
   String _shopownerCategory = 'American - Chicken Burger';
   String _shopownerWebsite = 'www.mcdonalds.com';
+  String _profilePhotoUrl = '';
   String _profileName = '';
   String _profileEmail = '';
   String _profileRole = 'user';
@@ -165,6 +167,7 @@ class _HomeScreenState extends State<HomeScreen> {
           _shopownerPhone = data['phoneNumber'] ?? '';
           _shopownerCategory = data['category'] ?? 'American - Chicken Burger';
           _shopownerWebsite = data['website'] ?? 'www.mcdonalds.com';
+          _profilePhotoUrl = data['userPhoto'] ?? '';
           _profileName = data['username'] ?? _profileName;
           _profileEmail = data['email'] ?? _profileEmail;
           _profileRole = data['role'] ?? _profileRole;
@@ -205,7 +208,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<bool> _updateProfile(String username, String bio, String phone, String category, String website) async {
+  Future<bool> _updateProfile(String username, String bio, String phone, String category, String website, String userPhoto) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
@@ -223,6 +226,7 @@ class _HomeScreenState extends State<HomeScreen> {
           'phoneNumber': phone,
           'category': category,
           'website': website,
+          'userPhoto': userPhoto,
         }),
       );
 
@@ -256,8 +260,9 @@ class _HomeScreenState extends State<HomeScreen> {
           currentPhone: currentPhone,
           currentCategory: currentCategory,
           currentWebsite: currentWebsite,
-          onSave: (name, bio, phone, category, website) async {
-            final success = await _updateProfile(name, bio, phone, category, website);
+          currentPhotoUrl: _profilePhotoUrl,
+          onSave: (name, bio, phone, category, website, userPhoto) async {
+            final success = await _updateProfile(name, bio, phone, category, website, userPhoto);
             return success;
           },
         ),
@@ -1136,8 +1141,12 @@ class _HomeScreenState extends State<HomeScreen> {
                             shape: BoxShape.circle,
                             color: Colors.white24,
                             border: Border.all(color: const Color(0xFFFFB800), width: 2),
-                            image: const DecorationImage(
-                              image: NetworkImage('https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=150'),
+                            image: DecorationImage(
+                              image: NetworkImage(
+                                _profilePhotoUrl.isNotEmpty
+                                    ? _profilePhotoUrl
+                                    : 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=150',
+                              ),
                               fit: BoxFit.cover,
                             ),
                           ),
@@ -3023,7 +3032,8 @@ class EditProfileScreen extends StatefulWidget {
   final String currentPhone;
   final String currentCategory;
   final String currentWebsite;
-  final Future<bool> Function(String name, String bio, String phone, String category, String website) onSave;
+  final String currentPhotoUrl;
+  final Future<bool> Function(String name, String bio, String phone, String category, String website, String userPhoto) onSave;
 
   const EditProfileScreen({
     Key? key,
@@ -3032,6 +3042,7 @@ class EditProfileScreen extends StatefulWidget {
     required this.currentPhone,
     required this.currentCategory,
     required this.currentWebsite,
+    required this.currentPhotoUrl,
     required this.onSave,
   }) : super(key: key);
 
@@ -3045,6 +3056,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   late TextEditingController _categoryController;
   late TextEditingController _phoneController;
   late TextEditingController _websiteController;
+  late String _avatarUrl;
+  bool _isUploadingAvatar = false;
   bool _isSaving = false;
 
   @override
@@ -3055,6 +3068,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     _categoryController = TextEditingController(text: widget.currentCategory);
     _phoneController = TextEditingController(text: widget.currentPhone);
     _websiteController = TextEditingController(text: widget.currentWebsite);
+    _avatarUrl = widget.currentPhotoUrl;
   }
 
   @override
@@ -3065,6 +3079,50 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     _phoneController.dispose();
     _websiteController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickAndUploadAvatar() async {
+    try {
+      final picker = ImagePicker();
+      final pickedFile = await picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
+      if (pickedFile == null) return;
+
+      setState(() {
+        _isUploadingAvatar = true;
+      });
+
+      final file = File(pickedFile.path);
+      final fileBytes = await file.readAsBytes();
+      final timestamp = DateTime.now().millisecondsSinceEpoch;
+      final fileName = "avatar_${timestamp}.jpg";
+
+      final uploadUrl = '${ApiConfig.baseUrl}/user/upload-media';
+      debugPrint("LOGCAT_DEBUG: [EditProfile] Uploading avatar to: $uploadUrl");
+      final response = await http.post(
+        Uri.parse(uploadUrl),
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'X-File-Name': fileName,
+        },
+        body: fileBytes,
+      );
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        if (data['status'] == 'success') {
+          setState(() {
+            _avatarUrl = data['url'];
+          });
+          debugPrint("LOGCAT_DEBUG: [EditProfile] Avatar uploaded successfully: $_avatarUrl");
+        }
+      }
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG: [EditProfile] Error picking/uploading avatar: $e");
+    } finally {
+      setState(() {
+        _isUploadingAvatar = false;
+      });
+    }
   }
 
   @override
@@ -3105,6 +3163,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                   _phoneController.text.trim(),
                   _categoryController.text.trim(),
                   _websiteController.text.trim(),
+                  _avatarUrl,
                 );
                 setState(() => _isSaving = false);
                 if (success && mounted) {
@@ -3124,25 +3183,39 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             Center(
               child: Column(
                 children: [
-                  Container(
-                    width: 90,
-                    height: 90,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white24, width: 1),
-                      image: const DecorationImage(
-                        image: NetworkImage('https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=150'),
-                        fit: BoxFit.cover,
+                  GestureDetector(
+                    onTap: _pickAndUploadAvatar,
+                    child: Container(
+                      width: 90,
+                      height: 90,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white24, width: 1),
+                        image: DecorationImage(
+                          image: NetworkImage(
+                            _avatarUrl.isNotEmpty
+                                ? _avatarUrl
+                                : 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=150',
+                          ),
+                          fit: BoxFit.cover,
+                        ),
                       ),
+                      child: _isUploadingAvatar
+                          ? Container(
+                              decoration: const BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: Colors.black54,
+                              ),
+                              child: const Center(
+                                child: CircularProgressIndicator(color: Color(0xFFE9610B)),
+                              ),
+                            )
+                          : null,
                     ),
                   ),
                   const SizedBox(height: 12),
                   GestureDetector(
-                    onTap: () {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Avatar editing is simulated.')),
-                      );
-                    },
+                    onTap: _pickAndUploadAvatar,
                     child: const Text(
                       'Edit picture or avatar',
                       style: TextStyle(
