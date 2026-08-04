@@ -826,43 +826,40 @@ class _HomeScreenState extends State<HomeScreen> {
                 },
               ),
         
-        // Top Header Overlay Tabs
+        // Top Header Overlay Bar (Back Arrow, Reels Title, Camera Icon)
         SafeArea(
           child: Align(
             alignment: Alignment.topCenter,
             child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 4.0),
               child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  TextButton(
-                    onPressed: () {},
-                    child: Text(
-                      'Following',
-                      style: TextStyle(
-                        color: Colors.white.withOpacity(0.6),
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                      ),
+                  IconButton(
+                    icon: const Icon(Icons.arrow_back, color: Colors.white, size: 28),
+                    onPressed: () {
+                      setState(() {
+                        _activeNavIndex = 0; // Navigate back to Home feed tab
+                      });
+                    },
+                  ),
+                  const Text(
+                    'Reels',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 22,
+                      fontWeight: FontWeight.bold,
+                      shadows: [Shadow(color: Colors.black54, blurRadius: 4)],
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Container(
-                    width: 1,
-                    height: 12,
-                    color: Colors.white24,
-                  ),
-                  const SizedBox(width: 8),
-                  TextButton(
-                    onPressed: () {},
-                    child: const Text(
-                      'For You',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
+                  IconButton(
+                    icon: const Icon(Icons.camera_alt_outlined, color: Colors.white, size: 26),
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (context) => const NewMediaScreen()),
+                      );
+                    },
                   ),
                 ],
               ),
@@ -2410,16 +2407,13 @@ class _ReelPlayerState extends State<ReelPlayer> {
         ),
       );
     } else if (_isInitialized && _controller != null) {
-      mediaContent = Center(
-        child: AspectRatio(
-          aspectRatio: _controller!.value.aspectRatio > 0 ? _controller!.value.aspectRatio : 9 / 16,
-          child: FittedBox(
-            fit: BoxFit.contain, // Contain the video to show black letterbox bars like the screenshot
-            child: SizedBox(
-              width: _controller!.value.size.width > 0 ? _controller!.value.size.width : 1080,
-              height: _controller!.value.size.height > 0 ? _controller!.value.size.height : 1920,
-              child: VideoPlayer(_controller!),
-            ),
+      mediaContent = SizedBox.expand(
+        child: FittedBox(
+          fit: isFitMode ? BoxFit.contain : BoxFit.cover,
+          child: SizedBox(
+            width: _controller!.value.size.width > 0 ? _controller!.value.size.width : 1080,
+            height: _controller!.value.size.height > 0 ? _controller!.value.size.height : 1920,
+            child: VideoPlayer(_controller!),
           ),
         ),
       );
@@ -3004,9 +2998,29 @@ class _ProfileReelsPlayerScreenState extends State<ProfileReelsPlayerScreen> {
         backgroundColor: Colors.transparent,
         elevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.white),
+          icon: const Icon(Icons.arrow_back, color: Colors.white, size: 28),
           onPressed: () => Navigator.pop(context),
         ),
+        title: const Text(
+          'Reels',
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: 22,
+            fontWeight: FontWeight.bold,
+            shadows: [Shadow(color: Colors.black54, blurRadius: 4)],
+          ),
+        ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.camera_alt_outlined, color: Colors.white, size: 26),
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (context) => const NewMediaScreen()),
+              );
+            },
+          ),
+        ],
       ),
       extendBodyBehindAppBar: true,
       body: PageView.builder(
