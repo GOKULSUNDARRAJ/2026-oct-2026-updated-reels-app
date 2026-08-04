@@ -764,6 +764,19 @@ class _HomeScreenState extends State<HomeScreen> {
                   if (index >= _reelsData.length - 2) {
                     _fetchFeedFromApi(loadMore: true);
                   }
+                  
+                  // Pre-cache the next reel in the background to make scrolling instant
+                  if (index + 1 < _reelsData.length) {
+                    final nextReel = _reelsData[index + 1];
+                    final nextVideoUrl = nextReel['videoUrl']?.toString() ?? '';
+                    if (nextVideoUrl.isNotEmpty && nextVideoUrl.startsWith('http')) {
+                      debugPrint("LOGCAT_DEBUG: [Preload] Pre-caching next video URL in background: $nextVideoUrl");
+                      DefaultCacheManager().downloadFile(nextVideoUrl).catchError((e) {
+                        debugPrint("LOGCAT_DEBUG: [Preload] Pre-cache download error: $e");
+                        return null;
+                      });
+                    }
+                  }
                 },
                 itemBuilder: (context, index) {
                   return ReelPlayer(
