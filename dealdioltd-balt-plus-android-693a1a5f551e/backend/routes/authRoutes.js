@@ -428,7 +428,25 @@ router.get('/user/reels', async (req, res) => {
       limit: limit,
       offset: offset
     });
-    res.json(reels);
+
+    // Look up current userPhoto from User table for each reel author
+    const reelsJson = reels.map(r => r.toJSON());
+    const uniqueUsernames = [...new Set(reelsJson.map(r => r.username).filter(Boolean))];
+    const users = await User.findAll({
+      where: { username: uniqueUsernames },
+      attributes: ['username', 'userPhoto']
+    });
+    const userPhotoMap = {};
+    users.forEach(u => { userPhotoMap[u.username] = u.userPhoto; });
+
+    // Override each reel's userPhoto with the latest from User table
+    reelsJson.forEach(r => {
+      if (r.username && userPhotoMap[r.username]) {
+        r.userPhoto = userPhotoMap[r.username];
+      }
+    });
+
+    res.json(reelsJson);
   } catch (err) {
     console.error('Fetch reels error:', err);
     res.status(500).json({ error: 'Internal server error' });
