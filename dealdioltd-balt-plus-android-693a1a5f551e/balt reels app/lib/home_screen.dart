@@ -235,71 +235,20 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _showEditProfileDialog(String currentName, String currentBio, String currentPhone) {
-    final nameController = TextEditingController(text: currentName);
-    final bioController = TextEditingController(text: currentBio);
-    final phoneController = TextEditingController(text: currentPhone);
-
-    showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          backgroundColor: const Color(0xFF2A2D36),
-          title: const Text('Edit Profile', style: TextStyle(color: Colors.white)),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameController,
-                  style: const TextStyle(color: Colors.white),
-                  decoration: const InputDecoration(
-                    labelText: 'Restaurant Name',
-                    labelStyle: TextStyle(color: Colors.white70),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: bioController,
-                  style: const TextStyle(color: Colors.white),
-                  decoration: const InputDecoration(
-                    labelText: 'Bio',
-                    labelStyle: TextStyle(color: Colors.white70),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: phoneController,
-                  style: const TextStyle(color: Colors.white),
-                  decoration: const InputDecoration(
-                    labelText: 'Phone Number',
-                    labelStyle: TextStyle(color: Colors.white70),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFE9610B)),
-              onPressed: () async {
-                final success = await _updateProfile(
-                  nameController.text.trim(),
-                  bioController.text.trim(),
-                  phoneController.text.trim(),
-                );
-                if (success && mounted) {
-                  Navigator.pop(context);
-                }
-              },
-              child: const Text('Save', style: TextStyle(color: Colors.white)),
-            ),
-          ],
-        );
-      },
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => EditProfileScreen(
+          currentName: currentName,
+          currentBio: currentBio,
+          currentPhone: currentPhone,
+          currentEmail: _profileEmail,
+          onSave: (name, bio, phone) async {
+            final success = await _updateProfile(name, bio, phone);
+            return success;
+          },
+        ),
+      ),
     );
   }
 
@@ -3024,6 +2973,353 @@ class _ProfileReelsPlayerScreenState extends State<ProfileReelsPlayerScreen> {
             isFocused: _currentIndex == index,
           );
         },
+      ),
+    );
+  }
+}
+
+class EditProfileScreen extends StatefulWidget {
+  final String currentName;
+  final String currentBio;
+  final String currentPhone;
+  final String currentEmail;
+  final Future<bool> Function(String name, String bio, String phone) onSave;
+
+  const EditProfileScreen({
+    Key? key,
+    required this.currentName,
+    required this.currentBio,
+    required this.currentPhone,
+    required this.currentEmail,
+    required this.onSave,
+  }) : super(key: key);
+
+  @override
+  State<EditProfileScreen> createState() => _EditProfileScreenState();
+}
+
+class _EditProfileScreenState extends State<EditProfileScreen> {
+  late TextEditingController _nameController;
+  late TextEditingController _usernameController;
+  late TextEditingController _pronounsController;
+  late TextEditingController _bioController;
+  late TextEditingController _phoneController;
+  String _selectedGender = 'Male';
+  bool _isAiCreator = false;
+  bool _isSaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameController = TextEditingController(text: widget.currentName);
+    _usernameController = TextEditingController(
+      text: widget.currentName.toLowerCase().replaceAll(' ', '_'),
+    );
+    _pronounsController = TextEditingController();
+    _bioController = TextEditingController(text: widget.currentBio);
+    _phoneController = TextEditingController(text: widget.currentPhone);
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _usernameController.dispose();
+    _pronounsController.dispose();
+    _bioController.dispose();
+    _phoneController.dispose();
+    super.dispose();
+  }
+
+  void _selectGender() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF1E1E1E),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (context) {
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 16.0),
+                child: Text(
+                  'Gender',
+                  style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                ),
+              ),
+              ListTile(
+                title: const Text('Male', style: TextStyle(color: Colors.white)),
+                trailing: _selectedGender == 'Male' ? const Icon(Icons.check, color: Color(0xFFE9610B)) : null,
+                onTap: () {
+                  setState(() => _selectedGender = 'Male');
+                  Navigator.pop(context);
+                },
+              ),
+              ListTile(
+                title: const Text('Female', style: TextStyle(color: Colors.white)),
+                trailing: _selectedGender == 'Female' ? const Icon(Icons.check, color: Color(0xFFE9610B)) : null,
+                onTap: () {
+                  setState(() => _selectedGender = 'Female');
+                  Navigator.pop(context);
+                },
+              ),
+              ListTile(
+                title: const Text('Prefer not to say', style: TextStyle(color: Colors.white)),
+                trailing: _selectedGender == 'Prefer not to say' ? const Icon(Icons.check, color: Color(0xFFE9610B)) : null,
+                onTap: () {
+                  setState(() => _selectedGender = 'Prefer not to say');
+                  Navigator.pop(context);
+                },
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        elevation: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.close, color: Colors.white, size: 28),
+          onPressed: () => Navigator.pop(context),
+        ),
+        title: const Text(
+          'Edit profile',
+          style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold),
+        ),
+        actions: [
+          if (_isSaving)
+            const Center(
+              child: Padding(
+                padding: EdgeInsets.only(right: 16.0),
+                child: SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(color: Color(0xFFE9610B), strokeWidth: 2),
+                ),
+              ),
+            )
+          else
+            IconButton(
+              icon: const Icon(Icons.check, color: Color(0xFFE9610B), size: 28),
+              onPressed: () async {
+                setState(() => _isSaving = true);
+                final success = await widget.onSave(
+                  _nameController.text.trim(),
+                  _bioController.text.trim(),
+                  _phoneController.text.trim(),
+                );
+                setState(() => _isSaving = false);
+                if (success && mounted) {
+                  Navigator.pop(context);
+                }
+              },
+            ),
+        ],
+      ),
+      body: SingleChildScrollView(
+        physics: const BouncingScrollPhysics(),
+        padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Profile image section
+            Center(
+              child: Column(
+                children: [
+                  Container(
+                    width: 90,
+                    height: 90,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white24, width: 1),
+                      image: const DecorationImage(
+                        image: NetworkImage('https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=150'),
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  GestureDetector(
+                    onTap: () {
+                      // Profile image change simulation
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Avatar editing is simulated.')),
+                      );
+                    },
+                    child: const Text(
+                      'Edit picture or avatar',
+                      style: TextStyle(
+                        color: Color(0xFF3897F0),
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
+
+            // Name Field
+            _buildInstagramTextField('Name', _nameController),
+
+            // Username Field
+            _buildInstagramTextField('Username', _usernameController),
+
+            // Pronouns Field
+            _buildInstagramTextField('Pronouns', _pronounsController),
+
+            // Bio Field
+            _buildInstagramTextField('Bio', _bioController, maxLines: 3),
+
+            // Phone Field
+            _buildInstagramTextField('Phone Number', _phoneController),
+
+            const SizedBox(height: 16),
+
+            // Add link row
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Add link', style: TextStyle(color: Colors.white, fontSize: 16)),
+              trailing: const Icon(Icons.chevron_right, color: Colors.white30),
+              onTap: () {},
+            ),
+
+            // Add banners row
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Add banners', style: TextStyle(color: Colors.white, fontSize: 16)),
+              subtitle: const Text('Add music, profiles and more.', style: TextStyle(color: Colors.white54, fontSize: 12)),
+              trailing: const Icon(Icons.chevron_right, color: Colors.white30),
+              onTap: () {},
+            ),
+
+            const SizedBox(height: 8),
+
+            // Gender selector field
+            GestureDetector(
+              onTap: _selectGender,
+              child: Container(
+                margin: const EdgeInsets.symmetric(vertical: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1C1C1E),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: Colors.white10),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text("Gender", style: TextStyle(color: Colors.white54, fontSize: 11)),
+                        const SizedBox(height: 4),
+                        Text(_selectedGender, style: const TextStyle(color: Colors.white, fontSize: 16)),
+                      ],
+                    ),
+                    const Icon(Icons.keyboard_arrow_down, color: Colors.white54),
+                  ],
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 8),
+
+            // Reorder grid row
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Reorder grid', style: TextStyle(color: Colors.white, fontSize: 16)),
+              trailing: const Icon(Icons.chevron_right, color: Colors.white30),
+              onTap: () {},
+            ),
+
+            const SizedBox(height: 12),
+
+            // AI Creator row
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Text('AI creator', style: TextStyle(color: Colors.white, fontSize: 16)),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF3897F0).withOpacity(0.2),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: const Text('New', style: TextStyle(color: Color(0xFF3897F0), fontSize: 10, fontWeight: FontWeight.bold)),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Add this label to your profile if your content often uses AI. Learn more',
+                        style: TextStyle(color: Colors.white54, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+                Switch(
+                  value: _isAiCreator,
+                  activeColor: const Color(0xFFE9610B),
+                  onChanged: (val) {
+                    setState(() {
+                      _isAiCreator = val;
+                    });
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 40),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildInstagramTextField(String label, TextEditingController controller, {int maxLines = 1}) {
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1C1C1E),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.white10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(color: Colors.white54, fontSize: 11),
+          ),
+          const SizedBox(height: 2),
+          TextField(
+            controller: controller,
+            style: const TextStyle(color: Colors.white, fontSize: 16),
+            maxLines: maxLines,
+            decoration: const InputDecoration(
+              isDense: true,
+              contentPadding: EdgeInsets.zero,
+              border: InputBorder.none,
+            ),
+          ),
+        ],
       ),
     );
   }
