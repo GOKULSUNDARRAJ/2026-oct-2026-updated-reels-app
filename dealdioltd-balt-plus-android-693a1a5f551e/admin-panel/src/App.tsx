@@ -4,7 +4,7 @@ import axios from 'axios';
 import { Users, LayoutDashboard, LogOut, Plus, X } from 'lucide-react';
 import './App.css';
 
-const API_BASE = 'http://localhost:3001/api';
+const API_BASE = window.location.hostname === 'localhost' ? 'http://localhost:3000/api' : '/api';
 
 // --- Login Component ---
 function Login({ onLogin }: { onLogin: (token: string) => void }) {
