@@ -106,6 +106,9 @@ class _HomeScreenState extends State<HomeScreen> {
           _userRole = data['role'] ?? _userRole;
           
           prefs.setString('userRole', _userRole);
+          if (_userRole == 'shopowner' && _activeNavIndex == 0) {
+            _activeNavIndex = 3;
+          }
           if (data['username'] != null) {
             prefs.setString('userName', data['username']);
           }
@@ -364,6 +367,9 @@ class _HomeScreenState extends State<HomeScreen> {
       _profileName = prefs.getString('userName') ?? '';
       _profileEmail = prefs.getString('userEmail') ?? '';
       _profileRole = prefs.getString('userRole') ?? 'user';
+      if (_userRole == 'shopowner') {
+        _activeNavIndex = 3;
+      }
     });
   }
 
