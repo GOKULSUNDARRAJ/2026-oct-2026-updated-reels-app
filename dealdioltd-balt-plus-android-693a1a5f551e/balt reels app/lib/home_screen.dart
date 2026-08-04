@@ -454,6 +454,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _fetchFeedFromApi({bool loadMore = false}) async {
+    debugPrint("LOGCAT_DEBUG: [HomeScreen] Fetching feed from API. LoadMore: $loadMore, Offset: $_reelsOffset");
     if (loadMore) {
       if (!_hasMoreReels || _isFetchingMore) return;
       _isFetchingMore = true;
@@ -470,12 +471,18 @@ class _HomeScreenState extends State<HomeScreen> {
       List<dynamic> backendReels = [];
       try {
         final url = '${ApiConfig.baseUrl}/user/reels?limit=5&offset=$_reelsOffset';
+        debugPrint("LOGCAT_DEBUG: [HomeScreen] GET request to: $url");
         final response = await http.get(Uri.parse(url));
+        debugPrint("LOGCAT_DEBUG: [HomeScreen] API response code: ${response.statusCode}");
         if (response.statusCode == 200) {
           backendReels = jsonDecode(response.body);
+          debugPrint("LOGCAT_DEBUG: [HomeScreen] Fetched ${backendReels.length} reels from server.");
+          debugPrint("LOGCAT_DEBUG: [HomeScreen] Server response body: ${response.body}");
+        } else {
+          debugPrint("LOGCAT_DEBUG: [HomeScreen] API call failed: ${response.body}");
         }
       } catch (err) {
-        debugPrint("Error fetching reels from backend: $err");
+        debugPrint("LOGCAT_DEBUG: [HomeScreen] Connection/Parsing error: $err");
       }
 
       if (backendReels.length < 5) {

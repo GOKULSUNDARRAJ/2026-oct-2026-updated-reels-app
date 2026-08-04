@@ -429,20 +429,25 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     final prefs = await SharedPreferences.getInstance();
     final currentShopName = prefs.getString('userName') ?? 'balt.user';
 
+    debugPrint("LOGCAT_DEBUG: [ShareScreen] Share clicked. Path: ${widget.mediaPath}, IsVideo: ${widget.isVideo}");
+
     String mediaUrl = widget.mediaPath;
     if (widget.mediaPath.isNotEmpty && File(widget.mediaPath).existsSync()) {
       try {
         final file = File(widget.mediaPath);
+        final fileSize = file.lengthSync();
         final timestamp = DateTime.now().millisecondsSinceEpoch;
         final cleanShopName = currentShopName.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_');
         final originalName = widget.mediaPath.split('/').last;
         final uniqueFileName = "${cleanShopName}_${timestamp}_$originalName";
         
-        debugPrint("Uploading file to backend server uploads directory...");
+        debugPrint("LOGCAT_DEBUG: [ShareScreen] Uploading file size: $fileSize bytes to Render server...");
         final fileBytes = await file.readAsBytes();
         
+        final uploadUrl = '${ApiConfig.baseUrl}/user/upload-media';
+        debugPrint("LOGCAT_DEBUG: [ShareScreen] POSTing raw bytes to: $uploadUrl");
         final response = await http.post(
-          Uri.parse('${ApiConfig.baseUrl}/user/upload-media'),
+          Uri.parse(uploadUrl),
           headers: {
             'Content-Type': 'application/octet-stream',
             'X-File-Name': uniqueFileName,
@@ -450,17 +455,20 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
           body: fileBytes,
         );
 
+        debugPrint("LOGCAT_DEBUG: [ShareScreen] Media upload response status: ${response.statusCode}");
         if (response.statusCode == 200) {
           final responseData = jsonDecode(response.body);
           if (responseData['status'] == 'success') {
             mediaUrl = responseData['url'];
-            debugPrint("Media file uploaded successfully! Server URL: $mediaUrl");
+            debugPrint("LOGCAT_DEBUG: [ShareScreen] Upload successful. Server URL: $mediaUrl");
+          } else {
+            debugPrint("LOGCAT_DEBUG: [ShareScreen] Server returned error: ${response.body}");
           }
         } else {
-          debugPrint("Failed to upload media to backend: ${response.statusCode}");
+          debugPrint("LOGCAT_DEBUG: [ShareScreen] Failed to upload media: ${response.body}");
         }
       } catch (e) {
-        debugPrint("Error uploading media file to backend: $e");
+        debugPrint("LOGCAT_DEBUG: [ShareScreen] Exception during media upload: $e");
       }
     }
 
@@ -492,17 +500,25 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       'userPhoto': 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png',
     };
 
+    debugPrint("LOGCAT_DEBUG: [ShareScreen] Posting reel metadata to database...");
+    debugPrint("LOGCAT_DEBUG: [ShareScreen] Metadata Payload: ${jsonEncode(newFeedItem)}");
+
     try {
+      final shareUrl = '${ApiConfig.baseUrl}/user/share-reel';
+      debugPrint("LOGCAT_DEBUG: [ShareScreen] POSTing metadata to: $shareUrl");
       final response = await http.post(
-        Uri.parse('${ApiConfig.baseUrl}/user/share-reel'),
+        Uri.parse(shareUrl),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode(newFeedItem),
       );
+      debugPrint("LOGCAT_DEBUG: [ShareScreen] Share reel response status: ${response.statusCode}");
       if (response.statusCode == 201) {
-        debugPrint("Reel posted to backend API successfully!");
+        debugPrint("LOGCAT_DEBUG: [ShareScreen] Reel posted to backend database successfully! Body: ${response.body}");
+      } else {
+        debugPrint("LOGCAT_DEBUG: [ShareScreen] Failed to share reel: ${response.body}");
       }
     } catch (e) {
-      debugPrint("Error posting reel to backend API: $e");
+      debugPrint("LOGCAT_DEBUG: [ShareScreen] Exception during sharing metadata: $e");
     }
 
     // Save to SharedPreferences local persistence backup
