@@ -524,6 +524,7 @@ class _HomeScreenState extends State<HomeScreen> {
         final imageUrl = item['imageUrl'] ?? item['productImage'] ?? item['dealImage'];
         
         apiItems.add({
+          'id': item['id'],
           'type': isPost ? 'POST' : 'REEL',
           'videoUrl': isPost ? null : (videoUrl ?? 'https://vjs.zencdn.net/v/oceans.mp4'),
           'imageUrl': imageUrl ?? 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_200/product/8e84d22af5a169fc.png',
@@ -1600,6 +1601,71 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  void _showPostOptions(BuildContext context, Map<String, dynamic> post) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF1C1C1E),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (context) {
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.delete_outline, color: Colors.redAccent),
+                title: const Text('Delete Post', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+                onTap: () async {
+                  Navigator.pop(context);
+                  final id = post['id'];
+                  if (id == null) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Cannot delete: Missing post ID')),
+                    );
+                    return;
+                  }
+                  
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Deleting post...'), duration: Duration(seconds: 1)),
+                  );
+
+                  try {
+                    final response = await http.delete(
+                      Uri.parse('${ApiConfig.baseUrl}/user/reels/$id'),
+                    );
+                    if (response.statusCode == 200) {
+                      setState(() {
+                        _homeFeedData.removeWhere((item) => item['id'] == id);
+                        _reelsData.removeWhere((item) => item['id'] == id);
+                      });
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Post deleted successfully')),
+                      );
+                    } else {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Failed to delete post: ${response.statusCode}')),
+                      );
+                    }
+                  } catch (e) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Error: $e')),
+                    );
+                  }
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.close, color: Colors.white70),
+                title: const Text('Cancel', style: TextStyle(color: Colors.white70)),
+                onTap: () => Navigator.pop(context),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildDynamicFeedPost(Map<String, dynamic> post) {
     final username = post['username'] ?? 'balt.user';
     final captionText = post['caption'] ?? '';
@@ -1637,7 +1703,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
               const Spacer(),
-              const Icon(Icons.more_horiz, color: Colors.black),
+              IconButton(
+                icon: const Icon(Icons.more_horiz, color: Colors.black),
+                onPressed: () => _showPostOptions(context, post),
+              ),
             ],
           ),
         ),

@@ -453,4 +453,20 @@ router.delete('/user/reels', async (req, res) => {
   }
 });
 
+// DELETE /api/user/reels/:id - Delete a specific reel by ID
+router.delete('/user/reels/:id', async (req, res) => {
+  try {
+    const id = req.params.id;
+    const deletedCount = await Reel.destroy({ where: { id } });
+    if (deletedCount > 0) {
+      res.json({ status: 'success', message: 'Reel deleted successfully' });
+    } else {
+      res.status(404).json({ error: 'Reel not found' });
+    }
+  } catch (err) {
+    console.error('Delete specific reel error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
 module.exports = router;
