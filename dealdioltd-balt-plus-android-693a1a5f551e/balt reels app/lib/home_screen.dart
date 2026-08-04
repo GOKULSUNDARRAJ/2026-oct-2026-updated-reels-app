@@ -1199,18 +1199,6 @@ class _HomeScreenState extends State<HomeScreen> {
                           name,
                           style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
                         ),
-                        const SizedBox(height: 4),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFFFB800).withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: Text(
-                            role.toUpperCase(),
-                            style: const TextStyle(color: Color(0xFFFFB800), fontSize: 10, fontWeight: FontWeight.bold),
-                          ),
-                        ),
                         const SizedBox(height: 8),
                         Text(
                           _shopownerBio,
