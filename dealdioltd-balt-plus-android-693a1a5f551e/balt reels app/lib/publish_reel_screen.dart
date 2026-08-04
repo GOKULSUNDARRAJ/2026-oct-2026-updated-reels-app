@@ -438,18 +438,29 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
         final originalName = widget.mediaPath.split('/').last;
         final uniqueFileName = "${cleanShopName}_${timestamp}_$originalName";
         
-        debugPrint("Uploading file to Firebase Storage bucket thirai-tv inside folder music_app_uploads...");
-        final storage = FirebaseStorage.instanceFor(bucket: 'thirai-tv.firebasestorage.app');
-        final ref = storage.ref().child('music_app_uploads/$uniqueFileName');
-        final uploadTask = ref.putFile(file);
+        debugPrint("Uploading file to backend server uploads directory...");
+        final fileBytes = await file.readAsBytes();
         
-        final snapshot = await uploadTask;
-        final downloadUrl = await snapshot.ref.getDownloadURL();
-        
-        mediaUrl = downloadUrl;
-        debugPrint("Media file uploaded successfully! Firebase URL: $mediaUrl");
+        final response = await http.post(
+          Uri.parse('${ApiConfig.baseUrl}/user/upload-media'),
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'X-File-Name': uniqueFileName,
+          },
+          body: fileBytes,
+        );
+
+        if (response.statusCode == 200) {
+          final responseData = jsonDecode(response.body);
+          if (responseData['status'] == 'success') {
+            mediaUrl = responseData['url'];
+            debugPrint("Media file uploaded successfully! Server URL: $mediaUrl");
+          }
+        } else {
+          debugPrint("Failed to upload media to backend: ${response.statusCode}");
+        }
       } catch (e) {
-        debugPrint("Error uploading media file to Firebase Storage: $e");
+        debugPrint("Error uploading media file to backend: $e");
       }
     }
 

@@ -434,7 +434,9 @@ router.post('/user/upload-media', express.raw({ type: 'application/octet-stream'
     const filePath = path.join(uploadsDir, fileName);
     fs.writeFileSync(filePath, req.body);
     
-    const publicUrl = `http://192.168.0.188:3001/uploads/${fileName}`;
+    const protocol = req.secure || req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
+    const host = req.get('host');
+    const publicUrl = `${protocol}://${host}/uploads/${fileName}`;
     res.status(200).json({ status: 'success', url: publicUrl });
   } catch (err) {
     console.error('Upload media error:', err);
