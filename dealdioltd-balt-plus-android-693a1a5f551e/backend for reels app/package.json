@@ -4,8 +4,8 @@
   "main": "index.js",
   "scripts": {
     "start": "node server.js",
-    "build": "cd ../admin-panel && npm install && npm run build",
-    "postinstall": "cd ../admin-panel && npm install && npm run build"
+    "build": "cd ../admin-panel && npm install --include=dev && npm run build",
+    "postinstall": "cd ../admin-panel && npm install --include=dev && npm run build"
   },
   "keywords": [],
   "author": "",
