@@ -633,144 +633,27 @@ class _HomeScreenState extends State<HomeScreen> {
           if (_homeFeedData.isNotEmpty)
             ..._homeFeedData.map((post) => _buildDynamicFeedPost(post)).toList(),
 
-          // 3. Post Feed Item (Licious Foods example from screenshot)
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // Post Header
-              GestureDetector(
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => const BrandProfileScreen(
-                        brandName: 'Licious Foods',
-                        brandLogo: 'https://images.unsplash.com/photo-1607623814075-e51df1bdc82f?w=150',
-                        bio: 'Fresh, premium-quality meats & seafood. Delightfully fresh, vacuum-packed, and delivered to your doorstep.',
-                        category: 'Meat - Fresh & Frozen',
-                        phone: '044 77 666 5554',
-                        website: 'www.licious.in',
-                      ),
-                    ),
-                  );
-                },
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 40,
-                        height: 40,
-                        decoration: const BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Color(0xFFEB1C24),
-                          image: DecorationImage(
-                            image: NetworkImage('https://images.unsplash.com/photo-1607623814075-e51df1bdc82f?w=150'),
-                            fit: BoxFit.cover,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      const Text(
-                        'Licious Foods',
-                        style: TextStyle(
-                          color: Colors.black,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 16,
-                        ),
-                      ),
-                      const Spacer(),
-                      OutlinedButton(
-                        onPressed: () {},
-                        style: OutlinedButton.styleFrom(
-                          side: const BorderSide(color: Colors.black26),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                        ),
-                        child: const Text(
-                          'Follow',
-                          style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                    ],
+          if (_homeFeedData.isEmpty)
+            Container(
+              height: 300,
+              alignment: Alignment.center,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.video_library_outlined, size: 64, color: Colors.grey[400]),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'No posts available yet.',
+                    style: TextStyle(color: Colors.black54, fontSize: 16, fontWeight: FontWeight.bold),
                   ),
-                ),
-              ),
-
-              // Post Media (Stunning fish deal image representation)
-              AspectRatio(
-                aspectRatio: 1.0,
-                child: Image.network(
-                  'https://images.unsplash.com/photo-1615147342761-9238e15d8b96?w=800',
-                  fit: BoxFit.cover,
-                ),
-              ),
-
-              // Orange "Claim Offer" Banner
-              InkWell(
-                onTap: () {},
-                child: Container(
-                  width: double.infinity,
-                  color: const Color(0xFFE9610B),
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: const Center(
-                    child: Text(
-                      'Claim Offer',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Be the first to share a post!',
+                    style: TextStyle(color: Colors.black38, fontSize: 13),
                   ),
-                ),
+                ],
               ),
-
-              // Action Buttons Row
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
-                child: Row(
-                  children: [
-                    const Icon(Icons.favorite_border, color: Colors.black, size: 28),
-                    const SizedBox(width: 6),
-                    const Text('20', style: TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.bold)),
-                    const SizedBox(width: 20),
-                    const Icon(Icons.remove_red_eye_outlined, color: Colors.black, size: 28),
-                    const SizedBox(width: 6),
-                    const Text('730', style: TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.bold)),
-                    const SizedBox(width: 20),
-                    const Icon(Icons.send_outlined, color: Colors.black, size: 28),
-                    const SizedBox(width: 6),
-                    const Text('87', style: TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.bold)),
-                    const Spacer(),
-                    const Icon(Icons.bookmark_border, color: Colors.black, size: 28),
-                  ],
-                ),
-              ),
-
-              // Caption
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                child: RichText(
-                  text: const TextSpan(
-                    style: TextStyle(color: Colors.black87, fontSize: 14, height: 1.3),
-                    children: [
-                      TextSpan(
-                        text: 'licious_foods ',
-                        style: TextStyle(fontWeight: FontWeight.bold, color: Colors.black),
-                      ),
-                      TextSpan(
-                        text: 'Tha perfect fish fry starts with the perfect cut. Ours is precision-cut for perfect curries & flawless...',
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 20),
-            ],
-          ),
+            ),
         ],
       ),
     );
@@ -841,25 +724,46 @@ class _HomeScreenState extends State<HomeScreen> {
     return Stack(
       children: [
         // Vertical PageView of Reels
-        PageView.builder(
-          controller: _feedPageController,
-          scrollDirection: Axis.vertical,
-          itemCount: _reelsData.length,
-          onPageChanged: (index) {
-            setState(() {
-              _focusedReelIndex = index;
-            });
-            if (index >= _reelsData.length - 2) {
-              _fetchFeedFromApi(loadMore: true);
-            }
-          },
-          itemBuilder: (context, index) {
-            return ReelPlayer(
-              reelData: _reelsData[index],
-              isFocused: _focusedReelIndex == index,
-            );
-          },
-        ),
+        _reelsData.isEmpty
+            ? Container(
+                color: Colors.black,
+                alignment: Alignment.center,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.movie_creation_outlined, size: 64, color: Colors.grey[800]),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'No Reels available.',
+                      style: TextStyle(color: Colors.white70, fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Tap + to record and share a new reel!',
+                      style: TextStyle(color: Colors.white38, fontSize: 13),
+                    ),
+                  ],
+                ),
+              )
+            : PageView.builder(
+                controller: _feedPageController,
+                scrollDirection: Axis.vertical,
+                itemCount: _reelsData.length,
+                onPageChanged: (index) {
+                  setState(() {
+                    _focusedReelIndex = index;
+                  });
+                  if (index >= _reelsData.length - 2) {
+                    _fetchFeedFromApi(loadMore: true);
+                  }
+                },
+                itemBuilder: (context, index) {
+                  return ReelPlayer(
+                    reelData: _reelsData[index],
+                    isFocused: _focusedReelIndex == index,
+                  );
+                },
+              ),
         
         // Top Header Overlay Tabs
         SafeArea(

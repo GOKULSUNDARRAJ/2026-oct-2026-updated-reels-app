@@ -5,6 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "seed": "node seed_reels.js",
     "build": "cd ../admin-panel && npm install --include=dev && npm run build",
     "postinstall": "cd ../admin-panel && npm install --include=dev && npm run build"
   },
