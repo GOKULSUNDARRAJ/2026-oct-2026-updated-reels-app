@@ -505,4 +505,27 @@ router.delete('/user/reels/:id', async (req, res) => {
   }
 });
 
+// POST /api/user/reels/:id/like - Toggle / update like count for a reel
+router.post('/user/reels/:id/like', async (req, res) => {
+  try {
+    const id = req.params.id;
+    const { likes } = req.body;
+    const reel = await Reel.findByPk(id);
+    if (reel) {
+      if (likes !== undefined) {
+        reel.likes = likes.toString();
+      } else {
+        const currentLikes = parseInt(reel.likes) || 0;
+        reel.likes = (currentLikes + 1).toString();
+      }
+      await reel.save();
+      return res.json({ status: 'success', likes: reel.likes });
+    }
+    res.status(404).json({ error: 'Reel not found' });
+  } catch (err) {
+    console.error('Like reel error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
 module.exports = router;
