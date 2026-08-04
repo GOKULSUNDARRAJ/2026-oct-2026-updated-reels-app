@@ -1391,32 +1391,60 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                         itemCount: activeList.length,
                         itemBuilder: (context, index) {
+                          final List<String> foodPlaceholders = [
+                            'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=300', // Burger
+                            'https://images.unsplash.com/photo-1513104890138-7c749659a591?w=300', // Pizza
+                            'https://images.unsplash.com/photo-1473093295043-cdd812d0e601?w=300', // Pasta
+                            'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?w=300', // Salad
+                            'https://images.unsplash.com/photo-1551024601-bec78aea704b?w=300', // Dessert
+                          ];
+
                           final item = activeList[index];
                           final url = item['imageUrl']?.toString() ?? '';
                           final hasVideo = item['type'] == 'REEL';
 
-                          return Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              Image.network(
-                                url.isNotEmpty ? url : 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=200',
-                                fit: BoxFit.cover,
-                                errorBuilder: (context, error, stackTrace) {
-                                  return Container(
-                                    color: Colors.grey[900],
-                                    child: const Center(
-                                      child: Icon(Icons.broken_image, color: Colors.white24, size: 24),
-                                    ),
-                                  );
-                                },
-                              ),
-                              if (hasVideo)
-                                const Positioned(
-                                  top: 8,
-                                  right: 8,
-                                  child: Icon(Icons.play_arrow, color: Colors.white, size: 20),
+                          final isMp4 = url.toLowerCase().endsWith('.mp4') || 
+                                        url.toLowerCase().contains('/uploads/') || 
+                                        url.contains('final_output');
+                          final displayUrl = (url.isEmpty || isMp4)
+                              ? foodPlaceholders[index % foodPlaceholders.length]
+                              : url;
+
+                          return GestureDetector(
+                            onTap: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) => ProfileReelsPlayerScreen(
+                                    reels: activeList,
+                                    initialIndex: index,
+                                  ),
                                 ),
-                            ],
+                              );
+                            },
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                Image.network(
+                                  displayUrl,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (context, error, stackTrace) {
+                                    return Container(
+                                      color: Colors.grey[900],
+                                      child: const Center(
+                                        child: Icon(Icons.broken_image, color: Colors.white24, size: 24),
+                                      ),
+                                    );
+                                  },
+                                ),
+                                if (hasVideo)
+                                  const Positioned(
+                                    top: 8,
+                                    right: 8,
+                                    child: Icon(Icons.play_arrow, color: Colors.white, size: 20),
+                                  ),
+                              ],
+                            ),
                           );
                         },
                       );
@@ -2932,6 +2960,70 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class ProfileReelsPlayerScreen extends StatefulWidget {
+  final List<Map<String, dynamic>> reels;
+  final int initialIndex;
+
+  const ProfileReelsPlayerScreen({
+    Key? key,
+    required this.reels,
+    required this.initialIndex,
+  }) : super(key: key);
+
+  @override
+  State<ProfileReelsPlayerScreen> createState() => _ProfileReelsPlayerScreenState();
+}
+
+class _ProfileReelsPlayerScreenState extends State<ProfileReelsPlayerScreen> {
+  late PageController _pageController;
+  late int _currentIndex;
+
+  @override
+  void initState() {
+    super.initState();
+    _currentIndex = widget.initialIndex;
+    _pageController = PageController(initialPage: widget.initialIndex);
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back, color: Colors.white),
+          onPressed: () => Navigator.pop(context),
+        ),
+      ),
+      extendBodyBehindAppBar: true,
+      body: PageView.builder(
+        controller: _pageController,
+        scrollDirection: Axis.vertical,
+        itemCount: widget.reels.length,
+        onPageChanged: (index) {
+          setState(() {
+            _currentIndex = index;
+          });
+        },
+        itemBuilder: (context, index) {
+          return ReelPlayer(
+            reelData: widget.reels[index],
+            isFocused: _currentIndex == index,
+          );
+        },
       ),
     );
   }
