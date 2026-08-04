@@ -1,0 +1,456 @@
+const express = require('express');
+const router = express.Router();
+const fs = require('fs');
+const path = require('path');
+const jwt = require('jsonwebtoken');
+const { User, Reel } = require('../models');
+
+// POST /api/auth/login — Handles Firebase login for customers OR email/password login for Shop Owners
+router.post('/login', async (req, res) => {
+  try {
+    const { firebaseUid, email, username, password } = req.body;
+
+    // Direct email/password login for Shop Owners
+    if (password && email && !firebaseUid) {
+      const user = await User.findOne({ where: { email } });
+      if (!user || user.password !== password) {
+        return res.status(401).json({ error: 'Invalid email or password' });
+      }
+
+      // Generate JWT token
+      const token = jwt.sign(
+        { id: user.id, email: user.email, role: user.role },
+        process.env.JWT_SECRET || 'balt_reels_secret',
+        { expiresIn: '30d' }
+      );
+
+      return res.json({
+        token,
+        user: {
+          id: user.id,
+          email: user.email,
+          username: user.username,
+          role: user.role
+        }
+      });
+    }
+
+    if (!firebaseUid || !email) {
+      return res.status(400).json({ error: 'firebaseUid and email are required' });
+    }
+
+    // Check if user already exists
+    let user = await User.findOne({ where: { firebaseUid } });
+
+    if (!user) {
+      // Create new user
+      user = await User.create({
+        firebaseUid,
+        email,
+        username: username || email.split('@')[0],
+        role: 'user'
+      });
+      console.log(`New user created: ${email}`);
+    } else {
+      // Update last login
+      user.username = username || user.username;
+      await user.save();
+      console.log(`User logged in: ${email}`);
+    }
+
+    // Generate JWT token
+    const token = jwt.sign(
+      { id: user.id, email: user.email, role: user.role },
+      process.env.JWT_SECRET || 'balt_reels_secret',
+      { expiresIn: '30d' }
+    );
+
+    res.json({
+      token,
+      user: {
+        id: user.id,
+        email: user.email,
+        username: user.username,
+        role: user.role
+      }
+    });
+  } catch (err) {
+    console.error('Login error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// POST /api/auth/admin-login — Admin Panel login with username/password
+router.post('/admin-login', async (req, res) => {
+  try {
+    const { username, password } = req.body;
+    
+    const adminUser = process.env.ADMIN_USER || 'admin';
+    const adminPass = process.env.ADMIN_PASS || 'admin124';
+
+    if (username !== adminUser || password !== adminPass) {
+      return res.status(401).json({ error: 'Invalid admin credentials' });
+    }
+
+    const token = jwt.sign(
+      { role: 'admin', username: adminUser },
+      process.env.JWT_SECRET || 'balt_reels_secret',
+      { expiresIn: '7d' }
+    );
+
+    res.json({ token });
+  } catch (err) {
+    console.error('Admin login error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// POST /checkRegister (Aruvi style)
+router.post('/checkRegister', async (req, res) => {
+  try {
+    const { email, password, name, deviceID } = req.body;
+
+    if (!email) {
+      return res.status(400).json({ status: false, message: 'email is required' });
+    }
+
+    let user = await User.findOne({ where: { email } });
+
+    if (!user) {
+      user = await User.create({
+        email,
+        username: name || email.split('@')[0],
+        role: 'user'
+      });
+      console.log(`New user created via checkRegister: ${email}`);
+    }
+
+    const token = jwt.sign(
+      { id: user.id, email: user.email, role: user.role },
+      process.env.JWT_SECRET || 'balt_reels_secret_key_2026',
+      { expiresIn: '365d' }
+    );
+
+    res.json({
+      status: true,
+      message: 'Successfully processed',
+      response: {
+        access_token: token
+      }
+    });
+  } catch (err) {
+    console.error('checkRegister error:', err);
+    res.status(500).json({ status: false, message: 'Internal server error' });
+  }
+});
+
+// JWT Authentication Middleware
+const authenticateJWT = (req, res, next) => {
+  const authHeader = req.headers.authorization;
+  if (authHeader) {
+    const token = authHeader.split(' ')[1];
+    jwt.verify(token, process.env.JWT_SECRET || 'balt_reels_secret_key_2026', (err, decoded) => {
+      if (err) {
+        // Try fallback secret if needed
+        jwt.verify(token, 'balt_reels_secret', (errFallback, decodedFallback) => {
+          if (errFallback) {
+            return res.status(403).json({ error: 'Forbidden' });
+          }
+          req.user = decodedFallback;
+          next();
+        });
+      } else {
+        req.user = decoded;
+        next();
+      }
+    });
+  } else {
+    res.status(401).json({ error: 'Unauthorized' });
+  }
+};
+
+// Expose models
+const { Follower } = require('../models');
+
+// GET /api/auth/user-by-name/:name — Resolves username/brandName to ID and Role
+router.get('/user-by-name/:name', async (req, res) => {
+  try {
+    const user = await User.findOne({ where: { username: req.params.name } });
+    if (!user) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+    res.json({ id: user.id, username: user.username, role: user.role });
+  } catch (err) {
+    console.error('user-by-name error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// POST /api/auth/follow — Follow a restaurant/user
+router.post('/follow', authenticateJWT, async (req, res) => {
+  try {
+    const { followingId } = req.body;
+    const followerId = req.user.id;
+
+    if (!followingId) {
+      return res.status(400).json({ error: 'followingId is required' });
+    }
+
+    if (parseInt(followingId) === parseInt(followerId)) {
+      return res.status(400).json({ error: 'You cannot follow yourself' });
+    }
+
+    const targetUser = await User.findByPk(followingId);
+    if (!targetUser) {
+      return res.status(404).json({ error: 'Target user not found' });
+    }
+
+    // Restriction rule: shopowner (restaurant) cannot follow a user (customer)
+    if (req.user.role === 'shopowner' && targetUser.role === 'user') {
+      return res.status(403).json({ error: 'Restaurants cannot follow regular users' });
+    }
+
+    await Follower.findOrCreate({
+      where: { followerId, followingId }
+    });
+
+    res.json({ success: true, message: 'Successfully followed' });
+  } catch (err) {
+    console.error('Follow error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// POST /api/auth/unfollow — Unfollow a restaurant/user
+router.post('/unfollow', authenticateJWT, async (req, res) => {
+  try {
+    const { followingId } = req.body;
+    const followerId = req.user.id;
+
+    if (!followingId) {
+      return res.status(400).json({ error: 'followingId is required' });
+    }
+
+    await Follower.destroy({
+      where: { followerId, followingId }
+    });
+
+    res.json({ success: true, message: 'Successfully unfollowed' });
+  } catch (err) {
+    console.error('Unfollow error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// GET /api/auth/follow-status/:followingId — Fetch active follow status
+router.get('/follow-status/:followingId', authenticateJWT, async (req, res) => {
+  try {
+    const followerId = req.user.id;
+    const followingId = req.params.followingId;
+
+    const followRecord = await Follower.findOne({
+      where: { followerId, followingId }
+    });
+
+    res.json({ following: !!followRecord });
+  } catch (err) {
+    console.error('Follow status error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// GET /api/auth/restaurants — List all registered restaurants (shopowners)
+router.get('/restaurants', async (req, res) => {
+  try {
+    const restaurants = await User.findAll({
+      where: { role: 'shopowner' },
+      attributes: ['id', 'username', 'email', 'phoneNumber', 'role', 'bio', 'created_at'],
+      order: [['created_at', 'DESC']]
+    });
+    res.json(restaurants);
+  } catch (err) {
+    console.error('Get restaurants error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// POST /api/user/update-profile — Update username, bio, phone number
+router.post('/update-profile', authenticateJWT, async (req, res) => {
+  try {
+    const { username, bio, phoneNumber } = req.body;
+    const user = await User.findByPk(req.user.id);
+    if (!user) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+
+    if (username !== undefined) user.username = username;
+    if (bio !== undefined) user.bio = bio;
+    if (phoneNumber !== undefined) user.phoneNumber = phoneNumber;
+
+    await user.save();
+
+    res.json({
+      success: true,
+      message: 'Profile updated successfully',
+      user: {
+        id: user.id,
+        username: user.username,
+        email: user.email,
+        phoneNumber: user.phoneNumber,
+        role: user.role,
+        bio: user.bio
+      }
+    });
+  } catch (err) {
+    console.error('Update profile error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// GET /api/user/profile-stats — Fetch dynamic followers & following counts
+router.get('/profile-stats', authenticateJWT, async (req, res) => {
+  try {
+    const userId = req.user.id;
+
+    const [followersCount, followingCount] = await Promise.all([
+      Follower.count({ where: { followingId: userId } }),
+      Follower.count({ where: { followerId: userId } })
+    ]);
+
+    // Fetch user bio & details too
+    const user = await User.findByPk(userId, {
+      attributes: ['username', 'email', 'phoneNumber', 'bio', 'role']
+    });
+
+    res.json({
+      id: userId,
+      followersCount,
+      followingCount,
+      username: user?.username,
+      email: user?.email,
+      phoneNumber: user?.phoneNumber,
+      bio: user?.bio,
+      role: user?.role
+    });
+  } catch (err) {
+    console.error('Profile stats error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// GET /api/user/followers/:userId — Get followers list
+router.get('/user/followers/:userId', authenticateJWT, async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const user = await User.findByPk(userId, {
+      include: [{
+        model: User,
+        as: 'Followers',
+        attributes: ['id', 'username', 'email', 'phoneNumber', 'bio'],
+        through: { attributes: [] }
+      }]
+    });
+    res.json(user ? (user.Followers || []) : []);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// GET /api/user/following/:userId — Get following list
+router.get('/user/following/:userId', authenticateJWT, async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const user = await User.findByPk(userId, {
+      include: [{
+        model: User,
+        as: 'Following',
+        attributes: ['id', 'username', 'email', 'phoneNumber', 'bio'],
+        through: { attributes: [] }
+      }]
+    });
+    res.json(user ? (user.Following || []) : []);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// POST /api/user/share-reel - Share/save a new reel to MySQL database
+router.post('/user/share-reel', async (req, res) => {
+  try {
+    const payload = req.body;
+    
+    // Create new Reel record in the database
+    const reel = await Reel.create({
+      type: payload.type || 'REEL',
+      videoUrl: payload.videoUrl,
+      imageUrl: payload.imageUrl,
+      username: payload.username,
+      caption: payload.caption,
+      musicName: payload.musicName,
+      audioUrl: payload.audioUrl,
+      audioPath: payload.audioPath,
+      filterName: payload.filterName,
+      isMuted: payload.isMuted === true || payload.isMuted === 'true',
+      likes: payload.likes || '0',
+      comments: payload.comments || '0',
+      shares: payload.shares || '0',
+      userPhoto: payload.userPhoto
+    });
+
+    res.status(201).json({ status: 'success', data: reel });
+  } catch (err) {
+    console.error('Share reel error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// GET /api/user/reels - Fetch shared reels from MySQL database with pagination (limit & offset)
+router.get('/user/reels', async (req, res) => {
+  try {
+    const limit = parseInt(req.query.limit) || 5;
+    const offset = parseInt(req.query.offset) || 0;
+    const reels = await Reel.findAll({
+      order: [['created_at', 'DESC']],
+      limit: limit,
+      offset: offset
+    });
+    res.json(reels);
+  } catch (err) {
+    console.error('Fetch reels error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// POST /api/user/upload-media - Upload raw video/image file buffer
+router.post('/user/upload-media', express.raw({ type: 'application/octet-stream', limit: '100mb' }), async (req, res) => {
+  try {
+    const fileName = req.headers['x-file-name'] || `upload_${Date.now()}.mp4`;
+    const uploadsDir = path.join(__dirname, '..', 'uploads');
+    if (!fs.existsSync(uploadsDir)) {
+      fs.mkdirSync(uploadsDir);
+    }
+    const filePath = path.join(uploadsDir, fileName);
+    fs.writeFileSync(filePath, req.body);
+    
+    const publicUrl = `http://192.168.0.188:3001/uploads/${fileName}`;
+    res.status(200).json({ status: 'success', url: publicUrl });
+  } catch (err) {
+    console.error('Upload media error:', err);
+    res.status(500).json({ error: 'Failed to upload media file' });
+  }
+});
+
+// DELETE /api/user/reels - Delete all shared reels from MySQL database
+router.delete('/user/reels', async (req, res) => {
+  try {
+    const count = await Reel.destroy({ where: {}, truncate: true });
+    res.json({ status: 'success', message: `Deleted all reels`, count });
+  } catch (err) {
+    console.error('Delete reels error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+module.exports = router;

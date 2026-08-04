@@ -14,6 +14,8 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'publish_reel_screen.dart';
+import 'ai_chat_editor_screen.dart';
+import 'ai_generation_screen.dart';
 
 class VoiceoverProgressPainter extends CustomPainter {
   final double progress;
@@ -65,11 +67,37 @@ class VoiceoverProgressPainter extends CustomPainter {
   }
 }
 
+enum TransitionType {
+  none,
+  crossFade,
+  fadeToBlack,
+  fadeToWhite,
+  slideLeft,
+  slideRight,
+  slideUp,
+  slideDown,
+  push,
+  zoomIn,
+  zoomOut,
+  blur,
+  flash,
+  spin,
+  wipe,
+  circleReveal
+}
+
+class TransitionInfo {
+  TransitionType type;
+  double durationSec; // 0.2, 0.5, 1.0, 2.0
+  TransitionInfo({required this.type, this.durationSec = 0.5});
+}
+
 class VideoClip {
   final String id;
   final String? mediaPath;
   final String? mockUrl;
   Uint8List? thumbnailBytes;
+  final bool isVideo;
 
   Duration sourceDuration;
   Duration trimStart;
@@ -79,6 +107,7 @@ class VideoClip {
   double volume;
   String? filterName;
   ColorFilter? colorFilter;
+  TransitionInfo? transition; // Transition from previous clip to this clip
 
   VideoClip({
     required this.id,
@@ -93,6 +122,8 @@ class VideoClip {
     this.volume = 1.0,
     this.filterName,
     this.colorFilter,
+    this.transition,
+    this.isVideo = true,
   });
 
   Duration get timelineDuration => Duration(
@@ -230,6 +261,10 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   VideoClip? _currentPlayingVideoClip;
   bool _isVideoInitializing = false;
   bool _isSeekingVideo = false;
+  VideoPlayerController? _preloadedVideoController;
+  String? _preloadedVideoClipId;
+  bool _isPreloadingNextVideo = false;
+  bool _isHoldingTransitionOverlay = false;
   bool _isInitialized = false;
   bool _isPlaying = false;
   bool _isFitMode = false;
@@ -259,6 +294,9 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   DateTime _lastSeekTime = DateTime.fromMillisecondsSinceEpoch(0);
   String _currentTime = '0:00';
   String _totalTime = '0:00';
+  double _transitionProgress = 0.0;
+  TransitionType? _activeTransitionType;
+  Timer? _transitionSmoothTimer;
 
   // Multi-Track Collections & Selection State
   final List<VideoClip> _videoClips = [];
@@ -279,17 +317,8 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   ColorFilter? _activeColorFilter;
 
   ColorFilter? get _effectiveColorFilter {
-    if (_selectedVideoClipId != null) {
-      final idx = _videoClips.indexWhere((c) => c.id == _selectedVideoClipId);
-      if (idx != -1) {
-        final clip = _videoClips[idx];
-        return clip.colorFilter ?? _activeColorFilter;
-      }
-    }
-    final active = _getActiveClipAt(_playheadTime);
-    final VideoClip? clip = active['clip'];
-    if (clip != null && clip.colorFilter != null) {
-      return clip.colorFilter;
+    if (_currentPlayingVideoClip != null) {
+      return _currentPlayingVideoClip!.colorFilter ?? _activeColorFilter;
     }
     return _activeColorFilter;
   }
@@ -652,6 +681,12 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       // Load Video Clips
       if (draft['videoClips'] != null) {
         for (final c in draft['videoClips']) {
+          final String? path = c['mediaPath'];
+          final bool isVid = c['isVideo'] ?? (path != null
+              ? !(path.toLowerCase().endsWith('.png') ||
+                  path.toLowerCase().endsWith('.jpg') ||
+                  path.toLowerCase().endsWith('.jpeg'))
+              : true);
           _videoClips.add(VideoClip(
             id: c['id'],
             mediaPath: c['mediaPath'],
@@ -664,6 +699,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             volume: c['volume'] ?? 1.0,
             filterName: c['filterName'],
             colorFilter: _getFilterByName(c['filterName']),
+            isVideo: isVid,
           ));
         }
       }
@@ -827,9 +863,11 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           trimEnd: const Duration(seconds: 5),
           filterName: (widget.initialFilterName != 'Normal' && widget.initialFilterName != 'No effect') ? widget.initialFilterName : null,
           colorFilter: _getFilterByName(widget.initialFilterName),
+          isVideo: false,
         );
         _videoClips.add(clip);
         _selectedVideoClipId = clip.id;
+        _currentPlayingVideoClip = clip;
       }
       _isInitialized = true;
       _totalTime = _formatDuration(_totalDuration);
@@ -888,6 +926,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             trimEnd: _videoController!.value.duration,
             filterName: (widget.initialFilterName != 'Normal' && widget.initialFilterName != 'No effect') ? widget.initialFilterName : null,
             colorFilter: _getFilterByName(widget.initialFilterName),
+            isVideo: true,
           );
           _videoClips.add(clip);
           _selectedVideoClipId = clip.id;
@@ -963,24 +1002,65 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     }
 
     // Check if current clip has ended
-    if (currentSourceMs >= trimEndMs - 100) {
+    if (currentSourceMs >= trimEndMs - 10) {
       final nextPlayhead = clipStart + clip.timelineDuration;
+      // Do NOT clear transition here — clear it atomically inside _playActiveVideoClip
+      // to avoid a render frame with no overlay and no new controller (causing flash).
       if (nextPlayhead >= _totalDuration) {
         _playheadTime = Duration.zero;
         if (_isPlaying) {
-          _playActiveVideoClip();
+          _playActiveVideoClip(clearTransition: true);
         } else {
+          setState(() {
+            _transitionProgress = 0.0;
+            _activeTransitionType = null;
+          });
           _seekTimeline(Duration.zero);
         }
       } else {
         _playheadTime = nextPlayhead;
-        _playActiveVideoClip();
+        _playActiveVideoClip(clearTransition: true);
       }
     } else {
+      final activeIndex = _videoClips.indexOf(clip);
+      double tempTransProgress = 0.0;
+      TransitionType? tempTransType;
+      bool isTransitionActive = false;
+
+      if (activeIndex != -1 && activeIndex < _videoClips.length - 1) {
+        final nextClip = _videoClips[activeIndex + 1];
+        if (nextClip.transition != null && nextClip.transition!.type != TransitionType.none) {
+          final double transDurMs = nextClip.transition!.durationSec * 1000.0;
+          final double msRemaining = (trimEndMs - currentSourceMs).toDouble();
+          if (msRemaining <= transDurMs && msRemaining > 0) {
+            tempTransType = nextClip.transition!.type;
+            isTransitionActive = true;
+            _activeTransitionType = tempTransType;
+            if (nextClip.isVideo) {
+              _preloadNextVideoClip(nextClip);
+            }
+            if (_transitionSmoothTimer == null || !_transitionSmoothTimer!.isActive) {
+              final double initialProgress = 1.0 - (msRemaining / transDurMs).clamp(0.0, 1.0);
+              _startTransitionSmoothTimer(tempTransType, initialProgress, msRemaining);
+            }
+          }
+        }
+      }
+
+      if (!isTransitionActive) {
+        _transitionSmoothTimer?.cancel();
+      }
+
       final elapsedInClipMs = ((currentSourceMs - trimStartMs) / clip.speed).round();
       setState(() {
         _playheadTime = clipStart + Duration(milliseconds: elapsedInClipMs);
         _currentTime = _formatDuration(_playheadTime);
+        if (!isTransitionActive) {
+          _transitionProgress = 0.0;
+          _activeTransitionType = null;
+        } else {
+          _activeTransitionType = tempTransType;
+        }
       });
       _syncAudioTracks();
       _syncTimelineScrollPosition();
@@ -1096,7 +1176,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         final elapsedInClip = _playheadTime - clip.startTime;
         final targetSourceMs = clip.trimStart.inMilliseconds + elapsedInClip.inMilliseconds;
 
-        if (clip.isDownloading || clip.isPlayerLoading) {
+        if (clip.isPlayerLoading) {
           if (clip.isPlaying) {
             clip.audioPlayer.pause().catchError((_) {});
             clip.isPlaying = false;
@@ -1135,7 +1215,41 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     }
   }
 
-  Future<void> _playActiveVideoClip() async {
+  Future<void> _preloadNextVideoClip(VideoClip clip) async {
+    if (_preloadedVideoClipId == clip.id || _isPreloadingNextVideo || _isDisposed) return;
+    _isPreloadingNextVideo = true;
+    _preloadedVideoClipId = clip.id;
+    
+    VideoPlayerController? controller;
+    if (clip.mediaPath != null) {
+      controller = VideoPlayerController.file(File(clip.mediaPath!));
+    } else if (clip.mockUrl != null) {
+      controller = VideoPlayerController.networkUrl(Uri.parse(clip.mockUrl!));
+    }
+    
+    if (controller != null) {
+      try {
+        await controller.initialize();
+        await controller.seekTo(clip.trimStart);
+        await controller.setVolume(clip.volume * (_isMuted ? 0.0 : 1.0));
+        await controller.setPlaybackSpeed(clip.speed);
+        if (_isPlaying && !_isDisposed) {
+          await controller.play();
+        }
+        if (!_isDisposed && _preloadedVideoClipId == clip.id) {
+          _preloadedVideoController = controller;
+        } else {
+          controller.dispose();
+        }
+      } catch (e) {
+        print('Error preloading next video clip: $e');
+        controller.dispose();
+      }
+    }
+    _isPreloadingNextVideo = false;
+  }
+
+  Future<void> _playActiveVideoClip({bool clearTransition = false}) async {
     if (_isDisposed || !_isPlaying || _isVideoInitializing || _isSeekingVideo) return;
 
     final active = _getActiveClipAt(_playheadTime);
@@ -1144,20 +1258,92 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
     if (clip == null) return;
 
-    final bool isSameSource = _videoController != null &&
-        _currentPlayingVideoClip != null &&
-        ((clip.mediaPath != null && clip.mediaPath == _currentPlayingVideoClip!.mediaPath) ||
-         (clip.mockUrl != null && clip.mockUrl == _currentPlayingVideoClip!.mockUrl));
-
-    if (!isSameSource) {
+    if (!clip.isVideo) {
+      _isVideoInitializing = false;
       _selectedVideoClipId = clip.id;
       _currentPlayingVideoClip = clip;
-      
-      _isVideoInitializing = true;
+      _isFitMode = clip.isFitMode;
       if (_videoController != null) {
         _videoController!.removeListener(_videoListener);
         await _videoController!.pause();
         await _videoController!.dispose();
+        _videoController = null;
+      }
+      if (clearTransition) {
+        setState(() {
+          _transitionProgress = 0.0;
+          _activeTransitionType = null;
+        });
+      }
+      _startPlaybackTimer();
+      return;
+    }
+
+    final bool isSameSource = _videoController != null &&
+        _currentPlayingVideoClip != null &&
+        _currentPlayingVideoClip!.isVideo &&
+        ((clip.mediaPath != null && clip.mediaPath == _currentPlayingVideoClip!.mediaPath) ||
+         (clip.mockUrl != null && clip.mockUrl == _currentPlayingVideoClip!.mockUrl));
+
+    if (!isSameSource) {
+      if (_preloadedVideoController != null && _preloadedVideoClipId == clip.id) {
+        final preloaded = _preloadedVideoController!;
+        if (_videoController != null) {
+          _videoController!.removeListener(_videoListener);
+          _videoController!.pause();
+          _videoController!.dispose();
+        }
+        // Step 1: Swap the main controller but KEEP the transition overlay alive at
+        // progress=1.0 so it covers the VideoPlayer while it warms up its first frame.
+        // Point _preloadedVideoController at the SAME new controller so the overlay
+        // widget still renders live video (not a thumbnail).
+        setState(() {
+          _videoController = preloaded;
+          // Keep _preloadedVideoController = preloaded (same ref) so overlay shows live video
+          _preloadedVideoController = preloaded;
+          _preloadedVideoClipId = clip.id;
+          _selectedVideoClipId = clip.id;
+          _currentPlayingVideoClip = clip;
+          _isFitMode = clip.isFitMode;
+          _isVideoInitializing = false;
+          _isInitialized = true;
+          // Keep _activeTransitionType and set progress=1.0 so overlay stays fully covering
+          if (clearTransition && _activeTransitionType != null) {
+            _transitionProgress = 1.0;
+            _isHoldingTransitionOverlay = true;
+          }
+        });
+        _videoController!.addListener(_videoListener);
+        if (_isPlaying && !_isDisposed) {
+          _videoController!.play().catchError((_) {});
+        }
+        // Step 2: After 2 render frames the VideoPlayer has painted real pixels.
+        // Now we safely clear the overlay — no thumbnail flash.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!_isDisposed && mounted) {
+              setState(() {
+                _preloadedVideoController = null;
+                _preloadedVideoClipId = null;
+                _transitionProgress = 0.0;
+                _activeTransitionType = null;
+                _isHoldingTransitionOverlay = false;
+              });
+            }
+          });
+        });
+        return;
+      }
+
+      setState(() {
+        _selectedVideoClipId = clip.id;
+        _currentPlayingVideoClip = clip;
+        _isVideoInitializing = true;
+      });
+      if (_videoController != null) {
+        _videoController!.removeListener(_videoListener);
+        _videoController!.pause();
+        _videoController!.dispose();
         _videoController = null;
       }
 
@@ -1176,19 +1362,27 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           _videoController!.addListener(_videoListener);
           _videoController!.setVolume(clip.volume * (_isMuted ? 0.0 : 1.0));
           _videoController!.setPlaybackSpeed(clip.speed);
-          _isFitMode = clip.isFitMode;
+          setState(() {
+            _isFitMode = clip.isFitMode;
+          });
         } catch (e) {
           print('Error switching video clip: $e');
         } finally {
-          _isVideoInitializing = false;
+          setState(() {
+            _isVideoInitializing = false;
+          });
         }
       } else {
-        _isVideoInitializing = false;
+        setState(() {
+          _isVideoInitializing = false;
+        });
       }
     } else {
-      _selectedVideoClipId = clip.id;
-      _currentPlayingVideoClip = clip;
-      _isFitMode = clip.isFitMode;
+      setState(() {
+        _selectedVideoClipId = clip.id;
+        _currentPlayingVideoClip = clip;
+        _isFitMode = clip.isFitMode;
+      });
       if (_videoController != null) {
         _videoController!.setVolume(clip.volume * (_isMuted ? 0.0 : 1.0));
         _videoController!.setPlaybackSpeed(clip.speed);
@@ -1237,10 +1431,26 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       final elapsedInClip = _playheadTime - clipStart;
       final targetSourceMs = clip.trimStart.inMilliseconds + (elapsedInClip.inMilliseconds * clip.speed).round();
       
-      if (_videoController != null && _selectedVideoClipId == clip.id && !_isVideoInitializing) {
-        _videoController!.seekTo(Duration(milliseconds: targetSourceMs));
-      } else if (!_isVideoInitializing) {
-        _playActiveVideoClip();
+      if (_currentPlayingVideoClip?.id != clip.id) {
+        setState(() {
+          _selectedVideoClipId = clip.id;
+          _currentPlayingVideoClip = clip;
+        });
+      }
+
+      if (clip.isVideo) {
+        if (_videoController != null && _selectedVideoClipId == clip.id && !_isVideoInitializing) {
+          _videoController!.seekTo(Duration(milliseconds: targetSourceMs));
+        } else if (!_isVideoInitializing) {
+          _playActiveVideoClip();
+        }
+      } else {
+        if (_videoController != null) {
+          _videoController!.removeListener(_videoListener);
+          _videoController!.pause();
+          _videoController!.dispose();
+          _videoController = null;
+        }
       }
     }
 
@@ -1313,7 +1523,11 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         _playheadTime = Duration.zero;
       }
       
-      if (widget.isVideo) {
+      final active = _getActiveClipAt(_playheadTime);
+      final VideoClip? clip = active['clip'];
+      final bool activeIsVideo = clip?.isVideo ?? widget.isVideo;
+
+      if (activeIsVideo) {
         _playActiveVideoClip();
       } else {
         _startPlaybackTimer();
@@ -1331,6 +1545,18 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         timer.cancel();
         return;
       }
+      
+      final active = _getActiveClipAt(_playheadTime);
+      final VideoClip? clip = active['clip'];
+      final Duration clipStart = active['clipStart'];
+      if (clip != null && clip.isVideo) {
+        timer.cancel();
+        // Pass clearTransition:true so _playActiveVideoClip keeps the overlay alive
+        // for 2 render frames while the VideoPlayer warms up its surface.
+        _playActiveVideoClip(clearTransition: true);
+        return;
+      }
+
       setState(() {
         _playheadTime += const Duration(milliseconds: 30);
         if (_playheadTime >= _totalDuration) {
@@ -1340,12 +1566,67 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           } else {
             _playheadTime = Duration.zero;
             _pauseAllAudioClips();
+            _activeTransitionType = null;
+            _transitionProgress = 0.0;
+          }
+        } else {
+          if (clip != null) {
+            final activeIndex = _videoClips.indexOf(clip);
+            if (activeIndex != -1 && activeIndex < _videoClips.length - 1) {
+              final nextClip = _videoClips[activeIndex + 1];
+              if (nextClip.transition != null && nextClip.transition!.type != TransitionType.none) {
+                final double transDurMs = nextClip.transition!.durationSec * 1000.0;
+                final double elapsedInClipMs = (_playheadTime - clipStart).inMilliseconds.toDouble();
+                final double msRemaining = clip.timelineDuration.inMilliseconds - elapsedInClipMs;
+                if (msRemaining <= transDurMs && msRemaining > 0) {
+                  _activeTransitionType = nextClip.transition!.type;
+                  _transitionProgress = (1.0 - (msRemaining / transDurMs)).clamp(0.0, 1.0);
+                  if (nextClip.isVideo) {
+                    _preloadNextVideoClip(nextClip);
+                  }
+                } else if (msRemaining <= 0 && nextClip.isVideo) {
+                  // Image clip ended with a transition to a video.
+                  // Keep overlay fully opaque and retain the transition type.
+                  _activeTransitionType = nextClip.transition!.type;
+                  _transitionProgress = 1.0;
+                } else {
+                  _activeTransitionType = null;
+                  _transitionProgress = 0.0;
+                }
+              } else {
+                _activeTransitionType = null;
+                _transitionProgress = 0.0;
+              }
+            } else {
+              _activeTransitionType = null;
+              _transitionProgress = 0.0;
+            }
           }
         }
         _currentTime = _formatDuration(_playheadTime);
       });
       _syncAudioTracks();
       _syncTimelineScrollPosition();
+    });
+  }
+
+  void _startTransitionSmoothTimer(TransitionType type, double initialProgress, double durationMs) {
+    _transitionSmoothTimer?.cancel();
+    _activeTransitionType = type;
+    final startTime = DateTime.now();
+    _transitionSmoothTimer = Timer.periodic(const Duration(milliseconds: 16), (timer) {
+      if (!_isPlaying || _activeTransitionType == null) {
+        timer.cancel();
+        return;
+      }
+      final elapsed = DateTime.now().difference(startTime).inMilliseconds;
+      final progress = (initialProgress + (elapsed / durationMs)).clamp(0.0, 1.0);
+      setState(() {
+        _transitionProgress = progress;
+      });
+      if (progress >= 1.0) {
+        timer.cancel();
+      }
     });
   }
 
@@ -1552,6 +1833,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           volume: clip.volume,
           filterName: clip.filterName,
           colorFilter: clip.colorFilter,
+          isVideo: clip.isVideo,
         );
 
         final rightClip = VideoClip(
@@ -1567,6 +1849,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           volume: clip.volume,
           filterName: clip.filterName,
           colorFilter: clip.colorFilter,
+          isVideo: clip.isVideo,
         );
 
         setState(() {
@@ -1941,7 +2224,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         sourceDuration: sourceDuration,
         trimStart: Duration.zero,
         trimEnd: sourceDuration,
-        thumbnailBytes: _videoClips.isNotEmpty ? null : null,
+        thumbnailBytes: null,
       );
 
       setState(() {
@@ -1949,6 +2232,14 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         _videoClips.insert(idx, newClip);
         _selectedVideoClipId = newClip.id;
         _totalTime = _formatDuration(_totalDuration);
+      });
+
+      _generateThumbnail(newClip.mediaPath!).then((bytes) {
+        if (bytes != null && !_isDisposed) {
+          setState(() {
+            newClip.thumbnailBytes = bytes;
+          });
+        }
       });
 
       // Seek playhead to the start of the newly inserted clip so it
@@ -1967,11 +2258,56 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     }
   }
 
+  Future<void> _insertImageClipAt(int insertIndex) async {
+    final wasPaused = !_isPlaying;
+    if (_isPlaying) {
+      setState(() => _isPlaying = false);
+      await _videoController?.pause();
+    }
+
+    try {
+      final picker = ImagePicker();
+      final XFile? picked = await picker.pickImage(
+        source: ImageSource.gallery,
+      );
+      if (picked == null || _isDisposed) return;
+
+      final newClip = VideoClip(
+        id: 'clip_${DateTime.now().millisecondsSinceEpoch}',
+        mediaPath: picked.path,
+        sourceDuration: const Duration(seconds: 5),
+        trimStart: Duration.zero,
+        trimEnd: const Duration(seconds: 5),
+        isVideo: false,
+      );
+
+      setState(() {
+        final idx = insertIndex.clamp(0, _videoClips.length);
+        _videoClips.insert(idx, newClip);
+        _selectedVideoClipId = newClip.id;
+        _totalTime = _formatDuration(_totalDuration);
+      });
+
+      Duration insertedStart = Duration.zero;
+      for (int i = 0; i < _videoClips.indexOf(newClip); i++) {
+        insertedStart += _videoClips[i].timelineDuration;
+      }
+      setState(() {
+        _playheadTime = insertedStart;
+        _isPlaying = !wasPaused;
+      });
+      _playActiveVideoClip();
+    } catch (e) {
+      debugPrint('_insertImageClipAt error: $e');
+    }
+  }
+
   @override
   void dispose() {
     _isDisposed = true;
     _slideController.dispose();
     _playbackTimer?.cancel();
+    _transitionSmoothTimer?.cancel();
     _timelineScrollController.dispose();
     _trimScrollController.dispose();
     final cp = _catalogPlayer;
@@ -2027,10 +2363,10 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       _isLoadingSongs = true;
     });
     try {
-      final response = await http.get(Uri.parse('http://aruvi.thirai.net/api/search?q=${Uri.encodeComponent(query)}&page=1&limit=20')).timeout(const Duration(milliseconds: 1500));
+      final response = await http.get(Uri.parse('http://aruvi.thirai.net/api/search?q=${Uri.encodeComponent(query)}&page=1&limit=20')).timeout(const Duration(seconds: 8));
       if (response.statusCode == 200) {
         final decoded = json.decode(response.body);
-        if (decoded['status'] == true && decoded['songs'] != null) {
+        if (decoded['status'] == true && decoded['songs'] != null && (decoded['songs'] as List).isNotEmpty) {
           setState(() {
             _modalSongs = decoded['songs'];
           });
@@ -2049,15 +2385,21 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
               }
             }
           }
+          setState(() {
+            _isLoadingSongs = false;
+          });
+          return;
         }
       }
     } catch (e) {
       print('Error fetching music: $e');
-    } finally {
-      setState(() {
-        _isLoadingSongs = false;
-      });
     }
+
+    // Fallback if API fails or returns no results
+    setState(() {
+      _modalSongs = List.from(_musicCatalog);
+      _isLoadingSongs = false;
+    });
   }
 
   Future<void> _playCatalogAudio(String url, {Duration? seekTo}) async {
@@ -2167,7 +2509,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       }
 
       final url = Uri.parse('http://aruvi.thirai.net/api/search?q=${Uri.encodeComponent(searchTerm)}&page=1&limit=30');
-      final response = await http.get(url).timeout(const Duration(milliseconds: 1500));
+      final response = await http.get(url).timeout(const Duration(seconds: 8));
 
       if (response.statusCode == 200) {
         final decoded = jsonDecode(response.body);
@@ -2210,7 +2552,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     try {
       String searchTerm = query.trim().isEmpty ? 'trending hindi punjabi' : query.trim();
       final url = Uri.parse('https://itunes.apple.com/search?term=${Uri.encodeComponent(searchTerm)}&media=music&limit=30');
-      final response = await http.get(url).timeout(const Duration(milliseconds: 1500));
+      final response = await http.get(url).timeout(const Duration(seconds: 8));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
@@ -2249,7 +2591,9 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       print('Error fetching fallback iTunes songs: $e');
     }
 
+    // Secondary fallback: use local _musicCatalog if all else fails
     setModalState(() {
+      _apiSongs = List.from(_musicCatalog);
       _isLoadingApiSongs = false;
     });
   }
@@ -5310,60 +5654,106 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                           ..translate(_videoOffset.dx, _videoOffset.dy)
                                           ..scale(_videoScale)
                                           ..rotateZ(_videoRotation),
-                                        child: SizedBox.expand(
-                                          child: widget.isVideo
-                                              ? (_isInitialized
-                                                  ? FittedBox(
-                                                      fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
-                                                      child: SizedBox(
-                                                        width: 1000,
-                                                        height: 1000 / _videoController!.value.aspectRatio,
-                                                        child: _effectiveColorFilter != null
-                                                            ? ColorFiltered(
-                                                                colorFilter: _effectiveColorFilter!,
+                                        child: _effectiveColorFilter != null
+                                            ? ColorFiltered(
+                                                colorFilter: _effectiveColorFilter!,
+                                                child: SizedBox.expand(
+                                                  child: (_currentPlayingVideoClip?.isVideo ?? widget.isVideo)
+                                                      ? (_isInitialized && _videoController != null && !_isVideoInitializing
+                                                          ? FittedBox(
+                                                              fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
+                                                              child: SizedBox(
+                                                                width: 1000,
+                                                                height: 1000 / _videoController!.value.aspectRatio,
                                                                 child: VideoPlayer(_videoController!),
-                                                              )
-                                                            : VideoPlayer(_videoController!),
-                                                      ),
-                                                    )
-                                                  : const Center(
-                                                      child: CircularProgressIndicator(
-                                                        valueColor: AlwaysStoppedAnimation<Color>(Colors.white38),
-                                                      ),
-                                                    ))
-                                              : Center(
-                                                  child: _effectiveColorFilter != null
-                                                      ? ColorFiltered(
-                                                          colorFilter: _effectiveColorFilter!,
-                                                          child: widget.mediaPath != null
+                                                              ),
+                                                            )
+                                                          : (_preloadedVideoController != null
+                                                              ? FittedBox(
+                                                                  fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
+                                                                  child: SizedBox(
+                                                                    width: 1000,
+                                                                    height: 1000 / _preloadedVideoController!.value.aspectRatio,
+                                                                    child: VideoPlayer(_preloadedVideoController!),
+                                                                  ),
+                                                                )
+                                                              : (_currentPlayingVideoClip?.thumbnailBytes != null
+                                                                  ? Image.memory(
+                                                                      _currentPlayingVideoClip!.thumbnailBytes!,
+                                                                      fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
+                                                                      width: double.infinity,
+                                                                      height: double.infinity,
+                                                                    )
+                                                                  : const Center(
+                                                                      child: CircularProgressIndicator(
+                                                                        valueColor: AlwaysStoppedAnimation<Color>(Colors.white38),
+                                                                      ),
+                                                                    ))))
+                                                      : Center(
+                                                          child: (_currentPlayingVideoClip?.mediaPath ?? widget.mediaPath) != null
                                                               ? Image.file(
-                                                                  File(widget.mediaPath!),
+                                                                  File(_currentPlayingVideoClip?.mediaPath ?? widget.mediaPath!),
                                                                   fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
                                                                   width: double.infinity,
                                                                   height: double.infinity,
                                                                 )
                                                               : Image.network(
-                                                                  widget.mockUrl!,
+                                                                  _currentPlayingVideoClip?.mockUrl ?? widget.mockUrl!,
                                                                   fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
                                                                   width: double.infinity,
                                                                   height: double.infinity,
                                                                 ),
-                                                        )
-                                                      : widget.mediaPath != null
-                                                          ? Image.file(
-                                                              File(widget.mediaPath!),
-                                                              fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
-                                                              width: double.infinity,
-                                                              height: double.infinity,
-                                                            )
-                                                          : Image.network(
-                                                              widget.mockUrl!,
-                                                              fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
-                                                              width: double.infinity,
-                                                              height: double.infinity,
-                                                            ),
+                                                        ),
                                                 ),
-                                        ),
+                                              )
+                                            : SizedBox.expand(
+                                                child: (_currentPlayingVideoClip?.isVideo ?? widget.isVideo)
+                                                    ? (_isInitialized && _videoController != null && !_isVideoInitializing
+                                                        ? FittedBox(
+                                                            fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
+                                                            child: SizedBox(
+                                                              width: 1000,
+                                                              height: 1000 / _videoController!.value.aspectRatio,
+                                                              child: VideoPlayer(_videoController!),
+                                                            ),
+                                                          )
+                                                        : (_preloadedVideoController != null
+                                                            ? FittedBox(
+                                                                fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
+                                                                child: SizedBox(
+                                                                  width: 1000,
+                                                                  height: 1000 / _preloadedVideoController!.value.aspectRatio,
+                                                                  child: VideoPlayer(_preloadedVideoController!),
+                                                                ),
+                                                              )
+                                                            : (_currentPlayingVideoClip?.thumbnailBytes != null
+                                                                ? Image.memory(
+                                                                    _currentPlayingVideoClip!.thumbnailBytes!,
+                                                                    fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
+                                                                    width: double.infinity,
+                                                                    height: double.infinity,
+                                                                  )
+                                                                : const Center(
+                                                                    child: CircularProgressIndicator(
+                                                                      valueColor: AlwaysStoppedAnimation<Color>(Colors.white38),
+                                                                    ),
+                                                                  ))))
+                                                    : Center(
+                                                        child: (_currentPlayingVideoClip?.mediaPath ?? widget.mediaPath) != null
+                                                            ? Image.file(
+                                                                File(_currentPlayingVideoClip?.mediaPath ?? widget.mediaPath!),
+                                                                fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
+                                                                width: double.infinity,
+                                                                height: double.infinity,
+                                                              )
+                                                            : Image.network(
+                                                                _currentPlayingVideoClip?.mockUrl ?? widget.mockUrl!,
+                                                                fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
+                                                                width: double.infinity,
+                                                                height: double.infinity,
+                                                              ),
+                                                      ),
+                                              ),
                                       ),
                                     ),
 
@@ -5371,6 +5761,14 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                               Positioned.fill(
                                 child: Container(
                                   color: Colors.black.withOpacity(0.55),
+                                ),
+                              ),
+
+                            // Transition Overlay
+                            if (_activeTransitionType != null && _transitionProgress > 0.0)
+                              Positioned.fill(
+                                child: IgnorePointer(
+                                  child: _buildTransitionOverlayWidget(_activeTransitionType!, _transitionProgress),
                                 ),
                               ),
 
@@ -6229,8 +6627,210 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           },
         ),
         _buildToolButton(Icons.emoji_emotions_outlined, 'Stickers', onTap: _openStickersDialog),
+        _buildToolButton(
+          Icons.chat_bubble_outline_rounded,
+          'AI Chat',
+          onTap: _openAIChatEditor,
+        ),
+        _buildToolButton(
+          Icons.auto_awesome,
+          'AI Gen/Edit',
+          onTap: _openAIGenerationScreen,
+        ),
         _buildToolButton(Icons.color_lens_outlined, 'Filters', onTap: _openFiltersDialog),
       ];
+    }
+  }
+
+  void _openAIChatEditor() async {
+    // Pause playback before opening chat screen
+    _pausePlayback();
+
+    // Find active background music clip
+    final activeBGM = _audioClips.firstWhere(
+      (c) => !c.isVoiceover && !c.audioName.startsWith('Voiceover'),
+      orElse: () => AudioClip(
+        id: '',
+        audioName: '',
+        artistName: '',
+        audioUrl: '',
+        startTime: Duration.zero,
+        sourceDuration: Duration.zero,
+        trimStart: Duration.zero,
+        duration: Duration.zero,
+        audioPlayer: AudioPlayer(),
+      ),
+    );
+    final bool hasBGM = activeBGM.id.isNotEmpty;
+    final double trimStartRatio = hasBGM && activeBGM.sourceDuration.inMilliseconds > 0
+        ? (activeBGM.trimStart.inMilliseconds / activeBGM.sourceDuration.inMilliseconds).clamp(0.0, 1.0)
+        : 0.0;
+
+    final result = await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => AIChatEditorScreen(
+          videoClips: _videoClips,
+          textClips: _textClips,
+          selectedStickers: _selectedStickers,
+          stickerPositions: _stickerPositions,
+          stickerStartTimes: List.generate(_selectedStickers.length, (_) => Duration.zero),
+          stickerDurations: List.generate(_selectedStickers.length, (_) => const Duration(seconds: 15)),
+          stickerScales: _stickerScales,
+          initialAudioName: hasBGM ? activeBGM.audioName : null,
+          initialAudioArtist: hasBGM ? activeBGM.artistName : null,
+          initialAudioImageUrl: hasBGM ? activeBGM.imageUrl : null,
+          initialAudioUrl: hasBGM ? activeBGM.audioUrl : null,
+          initialAudioTrimStart: trimStartRatio,
+          initialAudioVideoStart: hasBGM ? (activeBGM.startTime.inMilliseconds / 1000.0) : 0.0,
+          initialAudioTrimDuration: hasBGM ? (activeBGM.duration.inMilliseconds / 1000.0) : 15.0,
+          initialChatAudioDurationMs: hasBGM ? activeBGM.sourceDuration.inMilliseconds.toDouble() : 0.0,
+        ),
+      ),
+    );
+
+    if (result != null && result is Map<String, dynamic>) {
+      _pausePlayback();
+      if (_videoController != null) {
+        _videoController!.removeListener(_videoListener);
+        _videoController!.dispose();
+        _videoController = null;
+      }
+      _preloadedVideoController?.dispose();
+      _preloadedVideoController = null;
+      _preloadedVideoClipId = null;
+
+      setState(() {
+        _videoClips.clear();
+        if (result['clips'] != null) {
+          _videoClips.addAll(result['clips'] as List<VideoClip>);
+        }
+
+        _textClips.clear();
+        if (result['texts'] != null) {
+          _textClips.addAll(result['texts'] as List<TextClip>);
+        }
+
+        _selectedStickers.clear();
+        if (result['stickers'] != null) {
+          _selectedStickers.addAll(result['stickers'] as List<String>);
+        }
+
+        _stickerPositions.clear();
+        if (result['positions'] != null) {
+          _stickerPositions.addAll(result['positions'] as List<Offset>);
+        }
+
+        // Add or update background audio clip if returned
+        if (result['selectedAudioUrl'] != null && (result['selectedAudioUrl'] as String).isNotEmpty) {
+          final String title = result['selectedAudioName'] ?? 'Selected Audio';
+          final String artist = result['selectedAudioArtist'] ?? 'Artist';
+          final String? imgUrl = result['selectedAudioImageUrl'];
+          final String url = result['selectedAudioUrl'];
+          
+          final double videoStartSec = result['audioVideoStart'] ?? 0.0;
+          final double trimStartRatio = result['audioTrimStart'] ?? 0.0;
+          final double trimDurationSec = result['audioTrimDuration'] ?? 15.0;
+          final double chatAudioDurationMs = (result['chatAudioDurationMs'] ?? 0.0).toDouble();
+
+          // Calculate exact trim start in milliseconds
+          double maxSeekableMs = chatAudioDurationMs - (trimDurationSec * 1000.0);
+          if (maxSeekableMs < 0) maxSeekableMs = 0;
+          final double calculatedTrimStartMs = trimStartRatio * maxSeekableMs;
+
+          // Remove any previous non-voiceover music clips to replace it
+          _audioClips.removeWhere((c) => !c.isVoiceover && !c.audioName.startsWith('Voiceover'));
+
+          final clipId = 'audio_${DateTime.now().millisecondsSinceEpoch}';
+          final newClip = AudioClip(
+            id: clipId,
+            audioName: title,
+            artistName: artist,
+            imageUrl: imgUrl,
+            audioUrl: url,
+            startTime: Duration(milliseconds: (videoStartSec * 1000).round()),
+            sourceDuration: Duration(milliseconds: chatAudioDurationMs.round() > 0 ? chatAudioDurationMs.round() : 300000),
+            trimStart: Duration(milliseconds: calculatedTrimStartMs.round()),
+            duration: Duration(milliseconds: (trimDurationSec * 1000).round()),
+            audioPlayer: AudioPlayer(),
+          );
+
+          newClip.audioPlayer.setAudioContext(AudioContext(
+            android: const AudioContextAndroid(
+              contentType: AndroidContentType.music,
+              usageType: AndroidUsageType.media,
+              audioFocus: AndroidAudioFocus.none,
+            ),
+            iOS: AudioContextIOS(
+              category: AVAudioSessionCategory.ambient,
+              options: const {},
+            ),
+          )).catchError((_) {});
+
+          newClip.isDownloading = true;
+          _getOrCreateCachedAudio(newClip.audioUrl).then((path) {
+            if (path != null) {
+              setState(() {
+                newClip.localPath = path;
+                newClip.isDownloading = false;
+              });
+            }
+          });
+
+          _audioClips.add(newClip);
+          _selectedAudioClipId = clipId;
+          _selectedAudioName = title;
+          _selectedAudioArtist = artist;
+          _selectedAudioUrl = url;
+        }
+
+        _playheadTime = Duration.zero;
+        _isVideoInitializing = false;
+        _isInitialized = true;
+        _isPlaying = false;
+        _totalTime = _formatDuration(_totalDuration);
+      });
+
+      if (_videoClips.isNotEmpty) {
+        await _switchVideoClip(_videoClips.first);
+      }
+    }
+  }
+
+  void _openAIGenerationScreen() async {
+    _pausePlayback();
+
+    final result = await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => AIGenerationScreen(
+          videoClips: _videoClips,
+          textClips: _textClips,
+          selectedStickers: _selectedStickers,
+          stickerPositions: _stickerPositions,
+        ),
+      ),
+    );
+
+    if (result != null && result is Map<String, dynamic>) {
+      setState(() {
+        _videoClips.clear();
+        if (result['clips'] != null) {
+          _videoClips.addAll(result['clips'] as List<VideoClip>);
+        }
+
+        _textClips.clear();
+        if (result['texts'] != null) {
+          _textClips.addAll(result['texts'] as List<TextClip>);
+        }
+
+        _selectedStickers.clear();
+        if (result['stickers'] != null) {
+          _selectedStickers.addAll(result['stickers'] as List<String>);
+        }
+
+        _initializeVideo();
+      });
     }
   }
 
@@ -6353,28 +6953,306 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     );
   }
 
+  void _openTransitionSelectorSheet(int targetClipIndex) {
+    if (targetClipIndex <= 0 || targetClipIndex >= _videoClips.length) return;
+    final clip = _videoClips[targetClipIndex];
+    
+    // Initialize default transition state
+    TransitionType selectedType = clip.transition?.type ?? TransitionType.none;
+    double selectedDuration = clip.transition?.durationSec ?? 0.5;
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF1C1C1E),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.only(
+          topLeft: Radius.circular(16),
+          topRight: Radius.circular(16),
+        ),
+      ),
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            return Container(
+              padding: const EdgeInsets.all(16),
+              height: 380,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Select Transition',
+                        style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close, color: Colors.white70),
+                        onPressed: () => Navigator.pop(context),
+                      )
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  // Duration Picker Row
+                  Row(
+                    children: [
+                      const Text(
+                        'Duration: ',
+                        style: TextStyle(color: Colors.white70, fontSize: 12),
+                      ),
+                      const SizedBox(width: 8),
+                      ...[0.2, 0.5, 1.0, 2.0].map((d) {
+                        final isSel = selectedDuration == d;
+                        return GestureDetector(
+                          onTap: () {
+                            setModalState(() {
+                              selectedDuration = d;
+                            });
+                          },
+                          child: Container(
+                            margin: const EdgeInsets.only(right: 6),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: isSel ? const Color(0xFFFFD60A) : Colors.white10,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              '${d}s',
+                              style: TextStyle(
+                                color: isSel ? Colors.black : Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  // Grid of transitions
+                  Expanded(
+                    child: GridView.builder(
+                      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 4,
+                        mainAxisSpacing: 8,
+                        crossAxisSpacing: 8,
+                        childAspectRatio: 1.3,
+                      ),
+                      itemCount: TransitionType.values.length,
+                      itemBuilder: (context, index) {
+                        final type = TransitionType.values[index];
+                        final isSel = selectedType == type;
+                        final String name = type.toString().split('.').last.replaceAll('slide', 'Slide ').replaceAll('zoom', 'Zoom ').replaceAll('circle', 'Circle ').replaceAll('fade', 'Fade ');
+                        
+                        return GestureDetector(
+                          onTap: () {
+                            setModalState(() {
+                              selectedType = type;
+                            });
+                          },
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: isSel ? const Color(0xFFFFD60A).withOpacity(0.15) : Colors.white.withOpacity(0.04),
+                              border: Border.all(
+                                color: isSel ? const Color(0xFFFFD60A) : Colors.white12,
+                                width: isSel ? 2 : 1,
+                              ),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  _getTransitionIcon(type),
+                                  color: isSel ? const Color(0xFFFFD60A) : Colors.white70,
+                                  size: 18,
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  name.substring(0, name.length > 10 ? 10 : name.length),
+                                  style: TextStyle(
+                                    color: isSel ? const Color(0xFFFFD60A) : Colors.white70,
+                                    fontSize: 8,
+                                  ),
+                                  textAlign: TextAlign.center,
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  // Save Button
+                  SizedBox(
+                    width: double.infinity,
+                    height: 44,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFFFFD60A),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                      onPressed: () {
+                        setState(() {
+                          if (selectedType == TransitionType.none) {
+                            clip.transition = null;
+                          } else {
+                            clip.transition = TransitionInfo(type: selectedType, durationSec: selectedDuration);
+                          }
+                        });
+                        Navigator.pop(context);
+                      },
+                      child: const Text(
+                        'Apply Transition',
+                        style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 13),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  IconData _getTransitionIcon(TransitionType type) {
+    switch (type) {
+      case TransitionType.none:
+        return Icons.block;
+      case TransitionType.crossFade:
+        return Icons.blur_linear_rounded;
+      case TransitionType.fadeToBlack:
+        return Icons.brightness_3_rounded;
+      case TransitionType.fadeToWhite:
+        return Icons.wb_sunny_rounded;
+      case TransitionType.slideLeft:
+        return Icons.arrow_back_rounded;
+      case TransitionType.slideRight:
+        return Icons.arrow_forward_rounded;
+      case TransitionType.slideUp:
+        return Icons.arrow_upward_rounded;
+      case TransitionType.slideDown:
+        return Icons.arrow_downward_rounded;
+      case TransitionType.push:
+        return Icons.exit_to_app_rounded;
+      case TransitionType.zoomIn:
+        return Icons.zoom_in_rounded;
+      case TransitionType.zoomOut:
+        return Icons.zoom_out_rounded;
+      case TransitionType.blur:
+        return Icons.blur_on_rounded;
+      case TransitionType.flash:
+        return Icons.flash_on_rounded;
+      case TransitionType.spin:
+        return Icons.autorenew_rounded;
+      case TransitionType.wipe:
+        return Icons.border_vertical_rounded;
+      case TransitionType.circleReveal:
+        return Icons.motion_photos_on_rounded;
+    }
+  }
+
+  void _openSeparatorActionSheet(int insertIndex) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF1E1F20),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (context) {
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 16),
+                child: Text(
+                  'Timeline Intersection Options',
+                  style: TextStyle(color: Colors.white70, fontSize: 14, fontWeight: FontWeight.bold),
+                ),
+              ),
+              const Divider(color: Colors.white10, height: 1),
+              ListTile(
+                leading: const Icon(Icons.movie_creation_rounded, color: Color(0xFFFFD60A)),
+                title: const Text('Insert local Video', style: TextStyle(color: Colors.white)),
+                onTap: () {
+                  Navigator.pop(context);
+                  _insertVideoClipAt(insertIndex);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.image_rounded, color: Color(0xFFFFD60A)),
+                title: const Text('Insert local Image', style: TextStyle(color: Colors.white)),
+                onTap: () {
+                  Navigator.pop(context);
+                  _insertImageClipAt(insertIndex);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.transform_rounded, color: Colors.blueAccent),
+                title: const Text('Apply Transition Effect', style: TextStyle(color: Colors.white)),
+                onTap: () {
+                  Navigator.pop(context);
+                  _openTransitionSelectorSheet(insertIndex);
+                },
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildMidAddSeparator(int insertIndex) {
+    if (insertIndex <= 0 || insertIndex >= _videoClips.length) {
+      return const SizedBox(width: 8);
+    }
+    final clip = _videoClips[insertIndex];
+    final transition = clip.transition;
+    final bool hasTransition = transition != null && transition.type != TransitionType.none;
+
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => _insertVideoClipAt(insertIndex),
+      onTap: () => _openSeparatorActionSheet(insertIndex),
       child: Container(
         height: 48,
-        width: 24, // slightly larger hit area for easier tapping
+        width: 32,
         alignment: Alignment.center,
-        child: Container(
-          width: 14,
-          height: 28,
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: Center(
-            child: Container(
-              width: 1.5,
-              height: 12,
-              color: Colors.black,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              width: 22,
+              height: 22,
+              decoration: BoxDecoration(
+                color: hasTransition ? const Color(0xFFFFD60A) : Colors.white24,
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: 1.0),
+              ),
+              child: Center(
+                child: Icon(
+                  hasTransition ? _getTransitionIcon(transition.type) : Icons.transform_rounded,
+                  color: hasTransition ? Colors.black : Colors.white,
+                  size: 11,
+                ),
+              ),
             ),
-          ),
+            if (hasTransition)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  '${transition.durationSec}s',
+                  style: const TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.bold),
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -7682,6 +8560,162 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       ),
     );
   }
+
+  Widget _buildTransitionTargetWidget(VideoClip clip) {
+    if (clip.mediaPath != null) {
+      if (clip.isVideo) {
+        // After the controller swap, _preloadedVideoController is kept pointing at the
+        // same controller as _videoController for 2 frames so the overlay renders live video.
+        if (_preloadedVideoController != null && _preloadedVideoClipId == clip.id) {
+          return FittedBox(
+            fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
+            child: SizedBox(
+              width: 1000,
+              height: 1000 / _preloadedVideoController!.value.aspectRatio,
+              child: VideoPlayer(_preloadedVideoController!),
+            ),
+          );
+        }
+        // Fallback: if the main controller is already playing this clip, show it
+        if (_videoController != null && _isInitialized && _currentPlayingVideoClip?.id == clip.id) {
+          return FittedBox(
+            fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
+            child: SizedBox(
+              width: 1000,
+              height: 1000 / _videoController!.value.aspectRatio,
+              child: VideoPlayer(_videoController!),
+            ),
+          );
+        }
+        if (clip.thumbnailBytes != null) {
+          return Image.memory(clip.thumbnailBytes!, fit: _isFitMode ? BoxFit.contain : BoxFit.cover, width: double.infinity, height: double.infinity);
+        } else {
+          return Container(color: Colors.black);
+        }
+      } else {
+        return Image.file(File(clip.mediaPath!), fit: _isFitMode ? BoxFit.contain : BoxFit.cover, width: double.infinity, height: double.infinity);
+      }
+    } else if (clip.mockUrl != null) {
+      return Image.network(clip.mockUrl!, fit: _isFitMode ? BoxFit.contain : BoxFit.cover, width: double.infinity, height: double.infinity);
+    }
+    return Container(color: Colors.black);
+  }
+
+  Widget _buildTransitionOverlayWidget(TransitionType type, double progress) {
+    if (_currentPlayingVideoClip == null) return const SizedBox.shrink();
+    
+    // When we just swapped clips and are holding the overlay at progress=1.0 to mask the VideoPlayer warmup,
+    // _currentPlayingVideoClip is ALREADY the target clip. In this case, we draw the target clip itself.
+    // Otherwise, we draw the NEXT clip in the sequence.
+    final targetClip = _isHoldingTransitionOverlay ? _currentPlayingVideoClip! : (() {
+      final activeIndex = _videoClips.indexOf(_currentPlayingVideoClip!);
+      if (activeIndex == -1 || activeIndex >= _videoClips.length - 1) {
+        return null;
+      }
+      return _videoClips[activeIndex + 1];
+    })();
+
+    if (targetClip == null) return const SizedBox.shrink();
+
+    switch (type) {
+      case TransitionType.none:
+        return const SizedBox.shrink();
+      case TransitionType.crossFade:
+        return Opacity(
+          opacity: progress.clamp(0.0, 1.0),
+          child: _buildTransitionTargetWidget(targetClip),
+        );
+      case TransitionType.fadeToBlack:
+        final double opacity = progress < 0.5 ? (progress * 2.0) : ((1.0 - progress) * 2.0);
+        return Container(
+          color: Colors.black.withOpacity(opacity.clamp(0.0, 1.0)),
+        );
+      case TransitionType.fadeToWhite:
+        final double opacity = progress < 0.5 ? (progress * 2.0) : ((1.0 - progress) * 2.0);
+        return Container(
+          color: Colors.white.withOpacity(opacity.clamp(0.0, 1.0)),
+        );
+      case TransitionType.slideLeft:
+        return FractionalTranslation(
+          translation: Offset(1.0 - progress, 0.0),
+          child: _buildTransitionTargetWidget(targetClip),
+        );
+      case TransitionType.slideRight:
+        return FractionalTranslation(
+          translation: Offset(progress - 1.0, 0.0),
+          child: _buildTransitionTargetWidget(targetClip),
+        );
+      case TransitionType.slideUp:
+        return FractionalTranslation(
+          translation: Offset(0.0, 1.0 - progress),
+          child: _buildTransitionTargetWidget(targetClip),
+        );
+      case TransitionType.slideDown:
+        return FractionalTranslation(
+          translation: Offset(0.0, progress - 1.0),
+          child: _buildTransitionTargetWidget(targetClip),
+        );
+      case TransitionType.push:
+        return FractionalTranslation(
+          translation: Offset(1.0 - progress, 0.0),
+          child: _buildTransitionTargetWidget(targetClip),
+        );
+      case TransitionType.zoomIn:
+        return Opacity(
+          opacity: progress.clamp(0.0, 1.0),
+          child: Transform.scale(
+            scale: 0.8 + (progress * 0.2),
+            child: _buildTransitionTargetWidget(targetClip),
+          ),
+        );
+      case TransitionType.zoomOut:
+        return Opacity(
+          opacity: progress.clamp(0.0, 1.0),
+          child: Transform.scale(
+            scale: 1.2 - (progress * 0.2),
+            child: _buildTransitionTargetWidget(targetClip),
+          ),
+        );
+      case TransitionType.blur:
+        return Opacity(
+          opacity: progress.clamp(0.0, 1.0),
+          child: ClipRect(
+            child: BackdropFilter(
+              filter: ui.ImageFilter.blur(sigmaX: (1.0 - progress) * 15.0, sigmaY: (1.0 - progress) * 15.0),
+              child: _buildTransitionTargetWidget(targetClip),
+            ),
+          ),
+        );
+      case TransitionType.flash:
+        final double opacity = progress < 0.2 ? (progress * 5.0) : ((1.0 - progress) * 1.25);
+        return Container(
+          color: Colors.white.withOpacity(opacity.clamp(0.0, 1.0)),
+        );
+      case TransitionType.spin:
+        return Transform.rotate(
+          angle: progress * 2.0 * 3.14159,
+          child: _buildTransitionTargetWidget(targetClip),
+        );
+      case TransitionType.wipe:
+        return Align(
+          alignment: Alignment.centerLeft,
+          child: FractionallySizedBox(
+            widthFactor: progress,
+            child: _buildTransitionTargetWidget(targetClip),
+          ),
+        );
+      case TransitionType.circleReveal:
+        return ClipOval(
+          child: Center(
+            child: FractionallySizedBox(
+              widthFactor: progress,
+              heightFactor: progress,
+              child: _buildTransitionTargetWidget(targetClip),
+            ),
+          ),
+        );
+    }
+  }
 }
 
 const List<String> _textFonts = [
@@ -8013,8 +9047,7 @@ class StyledTextEditingController extends TextEditingController {
       baseFontFamily: baseFontFamily,
       globalEffect: globalEffect,
     );
-  }
-}
+  }  }
 
 class LiveTextAnimationPreview extends StatefulWidget {
   final Widget child;

@@ -1,9 +1,14 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:video_player/video_player.dart';
 import 'package:audioplayers/audioplayers.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:http/http.dart' as http;
+import 'dart:convert';
 import 'home_screen.dart';
 import 'edit_reel_screen.dart';
+import 'package:path_provider/path_provider.dart';
 
 class PublishReelScreen extends StatefulWidget {
   final String mediaPath;
@@ -48,6 +53,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
   VideoPlayerController? _videoPlayerController;
   AudioPlayer? _previewAudioPlayer;
   bool _isVideoInitialized = false;
+  bool _alsoShareToFeed = true;
 
   List<Map<String, dynamic>> _videoClipsData = [];
   int _currentClipIndex = 0;
@@ -201,9 +207,11 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
         await _videoPlayerController!.setPlaybackSpeed(speed);
       }
 
-      // Volume
+      // Volume: If it is a locally rendered video (which already has the correct mix and mute logic applied to the file itself),
+      // play it at 1.0 volume so the background music is audible.
+      final bool isLocalRender = path.contains('final_output.mp4') || path.contains('cache/');
       final isMuted = widget.isMuted;
-      final vol = isMuted ? 0.0 : ((clipData?['volume'] as num?)?.toDouble() ?? 1.0);
+      final vol = isLocalRender ? 1.0 : (isMuted ? 0.0 : ((clipData?['volume'] as num?)?.toDouble() ?? 1.0));
       await _videoPlayerController!.setVolume(vol);
 
       // Trim start
@@ -417,12 +425,39 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
 
     await Future.delayed(const Duration(milliseconds: 1000));
 
+    final prefs = await SharedPreferences.getInstance();
+    final currentShopName = prefs.getString('userName') ?? 'balt.user';
+
+    String mediaUrl = widget.mediaPath;
+    if (widget.mediaPath.isNotEmpty && File(widget.mediaPath).existsSync()) {
+      try {
+        final file = File(widget.mediaPath);
+        final timestamp = DateTime.now().millisecondsSinceEpoch;
+        final cleanShopName = currentShopName.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_');
+        final originalName = widget.mediaPath.split('/').last;
+        final uniqueFileName = "${cleanShopName}_${timestamp}_$originalName";
+        
+        debugPrint("Uploading file to Firebase Storage bucket thirai-tv inside folder music_app_uploads...");
+        final storage = FirebaseStorage.instanceFor(bucket: 'thirai-tv.firebasestorage.app');
+        final ref = storage.ref().child('music_app_uploads/$uniqueFileName');
+        final uploadTask = ref.putFile(file);
+        
+        final snapshot = await uploadTask;
+        final downloadUrl = await snapshot.ref.getDownloadURL();
+        
+        mediaUrl = downloadUrl;
+        debugPrint("Media file uploaded successfully! Firebase URL: $mediaUrl");
+      } catch (e) {
+        debugPrint("Error uploading media file to Firebase Storage: $e");
+      }
+    }
+
     final newFeedItem = {
       'id': DateTime.now().millisecondsSinceEpoch,
       'type': widget.isVideo ? 'REEL' : 'POST',
-      'videoUrl': widget.isVideo ? widget.mediaPath : null,
-      'imageUrl': widget.mediaPath,
-      'username': 'balt.user',
+      'videoUrl': widget.isVideo ? mediaUrl : null,
+      'imageUrl': mediaUrl,
+      'username': currentShopName,
       'caption': _captionController.text.trim().isNotEmpty
           ? _captionController.text.trim()
           : (widget.isVideo ? 'My new Reel 🔥 #balt' : 'My new Post 📸 #balt'),
@@ -437,6 +472,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       'trimStartMs': widget.trimStartMs,
       'trimEndMs': widget.trimEndMs,
       'isMuted': widget.isMuted,
+      'alsoShareToFeed': _alsoShareToFeed,
       'likes': '0',
       'comments': '0',
       'shares': '0',
@@ -444,20 +480,80 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       'userPhoto': 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png',
     };
 
+    try {
+      final response = await http.post(
+        Uri.parse('http://192.168.0.188:3001/api/user/share-reel'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(newFeedItem),
+      );
+      if (response.statusCode == 201) {
+        debugPrint("Reel posted to backend API successfully!");
+      }
+    } catch (e) {
+      debugPrint("Error posting reel to backend API: $e");
+    }
+
+    // Save to SharedPreferences local persistence backup
+    try {
+      final savedReels = prefs.getStringList('local_shared_reels') ?? [];
+      savedReels.insert(0, jsonEncode(newFeedItem));
+      await prefs.setStringList('local_shared_reels', savedReels);
+      debugPrint("Reel saved to SharedPreferences local persistence successfully!");
+    } catch (e) {
+      debugPrint("Error saving reel to SharedPreferences: $e");
+    }
+
     HomeScreen.newPostNotifier.value = newFeedItem;
 
     if (!mounted) return;
     Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
-  void _onSaveDraftPressed() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Saved to drafts'),
-        backgroundColor: Color(0xFF2C2C2E),
-      ),
-    );
-    Navigator.of(context).popUntil((route) => route.isFirst);
+  Future<void> _onSaveDraftPressed() async {
+    try {
+      final directory = await getApplicationDocumentsDirectory();
+      final file = File('${directory.path}/drafts.json');
+
+      List<dynamic> drafts = [];
+      if (file.existsSync()) {
+        final content = file.readAsStringSync();
+        if (content.isNotEmpty) {
+          drafts = json.decode(content);
+        }
+      }
+
+      final draftMap = {
+        'id': 'draft_${DateTime.now().millisecondsSinceEpoch}',
+        'isVideo': widget.isVideo,
+        'mediaPath': widget.mediaPath,
+        'selectedFilterName': widget.filterName,
+        'isMuted': widget.isMuted,
+        'videoClips': widget.videoClips ?? [],
+        'audioClips': widget.audioClips ?? [],
+        'textClips': widget.textClips ?? [],
+        'stickers': widget.stickers ?? [],
+        'dateCreated': DateTime.now().toIso8601String(),
+      };
+
+      drafts.insert(0, draftMap);
+      await file.writeAsString(json.encode(drafts));
+      debugPrint("Draft successfully saved to drafts.json from PublishReelScreen!");
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Saved to drafts'),
+            backgroundColor: Color(0xFF2C2C2E),
+          ),
+        );
+      }
+    } catch (e) {
+      debugPrint("Error saving draft: $e");
+    }
+
+    if (mounted) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    }
   }
 
   Widget _buildFallbackThumbnail() {
@@ -808,6 +904,31 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                       ),
                     ),
 
+                    const SizedBox(height: 10),
+
+                    SwitchListTile(
+                      value: _alsoShareToFeed,
+                      onChanged: (val) {
+                        setState(() {
+                          _alsoShareToFeed = val;
+                        });
+                      },
+                      title: const Text(
+                        'Also share to Feed',
+                        style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: const Text(
+                        'This reel will also be visible on the home feed page.',
+                        style: TextStyle(color: Colors.white54, fontSize: 12),
+                      ),
+                      activeColor: const Color(0xFF007AFF),
+                      activeTrackColor: const Color(0xFF007AFF).withOpacity(0.3),
+                      inactiveThumbColor: Colors.grey,
+                      inactiveTrackColor: Colors.white12,
+                      contentPadding: EdgeInsets.zero,
+                    ),
+
+                    const Divider(color: Colors.white10, height: 1),
                     const SizedBox(height: 10),
 
                     const Text(

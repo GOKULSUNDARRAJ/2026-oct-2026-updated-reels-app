@@ -9,7 +9,8 @@ import 'package:http/http.dart' as http;
 import 'edit_reel_screen.dart';
 
 class InstagramCameraScreen extends StatefulWidget {
-  const InstagramCameraScreen({super.key});
+  final String initialMode;
+  const InstagramCameraScreen({super.key, this.initialMode = 'REEL'});
 
   @override
   State<InstagramCameraScreen> createState() => _InstagramCameraScreenState();
@@ -183,6 +184,7 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
   @override
   void initState() {
     super.initState();
+    _activeMode = widget.initialMode;
     _initRealCamera();
     _cameraAudioPlayer = AudioPlayer();
     _cameraAudioPlayer!.onPlayerStateChanged.listen((state) {
@@ -208,7 +210,7 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
     )).catchError((_) {});
     _effectPageController = PageController(
       initialPage: _selectedEffectIndex,
-      viewportFraction: 0.18,
+      viewportFraction: 0.23, // Increased spacing between circular thumbnails
     );
     _trimScrollController.addListener(() {
       if (_trimScrollController.hasClients && _trimScrollController.position.maxScrollExtent > 0) {
@@ -1353,113 +1355,152 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
       body: SafeArea(
         child: Stack(
           children: [
-            // Real Device Camera Preview
-            Positioned.fill(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(20),
-                child: Container(
-                  color: const Color(0xFF2C2C2E),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      if (_isCameraInitialized && _cameraController != null && _cameraController!.value.isInitialized)
-                        CameraPreview(_cameraController!)
-                      else
-                        Image.network(
-                          _isFrontCamera
-                              ? 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=800'
-                              : 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=800',
-                          fit: BoxFit.cover,
-                        ),
-                      // Active Effect Color Overlay
-                      if (activeEffect['color'] != Colors.transparent)
-                        Container(
-                          color: activeEffect['color'],
-                        ),
-                    ],
+            // Thin horizontal recording progress indicator bar at the top of the viewport
+            if (_isRecording)
+              Positioned(
+                top: 4,
+                left: 12,
+                right: 12,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: SizedBox(
+                    height: 5,
+                    child: LinearProgressIndicator(
+                      value: _recordingProgress,
+                      backgroundColor: Colors.white24,
+                      valueColor: const AlwaysStoppedAnimation<Color>(Colors.redAccent),
+                    ),
                   ),
                 ),
               ),
-            ),
 
-            // Top Bar Overlay (X | Flash, Speed, Timer | Settings)
+            // Real Device Camera Preview
+            // Camera Preview Area
+            _activeMode == 'POST'
+                ? Center(
+                    child: ClipRect(
+                      child: Container(
+                        width: MediaQuery.of(context).size.width,
+                        height: MediaQuery.of(context).size.width, // 1:1 Aspect Ratio
+                        color: const Color(0xFF2C2C2E),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            if (_isCameraInitialized && _cameraController != null && _cameraController!.value.isInitialized)
+                              CameraPreview(_cameraController!)
+                            else
+                              Image.network(
+                                _isFrontCamera
+                                    ? 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=800'
+                                    : 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=800',
+                                fit: BoxFit.cover,
+                              ),
+                            if (activeEffect['color'] != Colors.transparent)
+                              Container(
+                                color: activeEffect['color'],
+                              ),
+                            // Thin 3x3 White Grid overlay lines
+                            CustomPaint(
+                              painter: CameraGridPainter(),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  )
+                : Positioned.fill(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(20),
+                      child: Container(
+                        color: const Color(0xFF2C2C2E),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            if (_isCameraInitialized && _cameraController != null && _cameraController!.value.isInitialized)
+                              CameraPreview(_cameraController!)
+                            else
+                              Image.network(
+                                _isFrontCamera
+                                    ? 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=800'
+                                    : 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=800',
+                                fit: BoxFit.cover,
+                              ),
+                            if (activeEffect['color'] != Colors.transparent)
+                              Container(
+                                color: activeEffect['color'],
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+
+            // Top Bar Overlay
             Positioned(
               top: 16,
               left: 16,
               right: 16,
-              child: Column(
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      // Close button (X)
-                      GestureDetector(
-                        onTap: () => Navigator.pop(context),
-                        child: Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: const BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: Colors.black26,
-                          ),
-                          child: const Icon(Icons.close, color: Colors.white, size: 26),
-                        ),
+                  // Close button (X)
+                  GestureDetector(
+                    onTap: () => Navigator.pop(context),
+                    child: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: const BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Colors.black26,
                       ),
-
-                      // Top Controls (Flash | Speed | Timer)
-                      Row(
-                        children: [
-                          // Flash
-                          GestureDetector(
-                            onTap: () {
-                              setState(() => _isFlashOn = !_isFlashOn);
-                              if (_isCameraInitialized && _cameraController != null) {
-                                _cameraController!.setFlashMode(
-                                  _isFlashOn ? FlashMode.torch : FlashMode.off,
-                                ).catchError((_) {});
-                              }
-                            },
-                            child: Container(
-                              margin: const EdgeInsets.symmetric(horizontal: 4),
-                              padding: const EdgeInsets.all(8),
-                              decoration: const BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: Colors.black38,
-                              ),
-                              child: Icon(
-                                _isFlashOn ? Icons.flash_on : Icons.flash_off_outlined,
-                                color: Colors.white,
-                                size: 20,
-                              ),
-                            ),
-                          ),
-                          // Speed (1x)
-                          GestureDetector(
-                            onTap: _toggleSpeed,
-                            child: Container(
-                              margin: const EdgeInsets.symmetric(horizontal: 4),
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(16),
-                                color: Colors.black38,
-                              ),
-                              child: Text(
-                                _selectedSpeed,
-                                style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-
-                      // Top Bar Spacer (Settings Gear removed)
-                      const SizedBox(width: 42),
-                    ],
+                      child: const Icon(Icons.close, color: Colors.white, size: 26),
+                    ),
                   ),
 
-                  const SizedBox(height: 12),
-
-                  // Center Pill: Add Audio / Song Name
+                  // Flash Control
                   GestureDetector(
+                    onTap: () {
+                      setState(() => _isFlashOn = !_isFlashOn);
+                      if (_isCameraInitialized && _cameraController != null) {
+                        _cameraController!.setFlashMode(
+                          _isFlashOn ? FlashMode.torch : FlashMode.off,
+                        ).catchError((_) {});
+                      }
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: const BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Colors.black26,
+                      ),
+                      child: Icon(
+                        _isFlashOn ? Icons.flash_on : Icons.flash_off_outlined,
+                        color: Colors.white,
+                        size: 26,
+                      ),
+                    ),
+                  ),
+
+                  // Settings gear or effect indicators
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: const BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Colors.black26,
+                    ),
+                    child: const Icon(Icons.settings_outlined, color: Colors.white, size: 26),
+                  ),
+                ],
+              ),
+            ),
+
+            // Add audio pill in REEL mode
+            if (_activeMode == 'REEL')
+              Positioned(
+                top: 80,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: GestureDetector(
                     onTap: () => _openMusicPickerSheet(context),
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -1483,303 +1524,260 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
-                          if (selectedAudioTitle != null) ...[
-                            const SizedBox(width: 6),
-                            GestureDetector(
-                              onTap: () {
-                                _cameraAudioPlayer?.stop();
-                                setState(() {
-                                  _selectedAudioMap = null;
-                                });
-                              },
-                              child: Container(
-                                padding: const EdgeInsets.all(2),
-                                decoration: const BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: Colors.white24,
-                                ),
-                                child: const Icon(Icons.close, color: Colors.white, size: 12),
-                              ),
-                            ),
-                          ],
                         ],
                       ),
                     ),
                   ),
-                ],
+                ),
               ),
-            ),
 
-            // Left Sidebar Tools
-            Positioned(
-              left: 16,
-              top: 130,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _buildSidebarItem(Icons.music_note_outlined, 'Audio', onTap: () => _openMusicPickerSheet(context)),
-                  const SizedBox(height: 18),
-                  _buildSidebarItem(Icons.auto_awesome_outlined, 'Effects', onTap: () => _openEffectsSheet(context)),
-                  const SizedBox(height: 18),
-                  _buildSidebarItem(
-                    Icons.timelapse,
-                    'Length',
-                    valueText: '$_selectedLength',
-                    onTap: _toggleLength,
-                  ),
-                ],
-              ),
-            ),
-
-            // Horizontal Scrollable Effects Carousel + Central Record Ring
-            Positioned(
-              bottom: 105,
-              left: 0,
-              right: 0,
-              height: 90,
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  // Scrollable Effect Items Carousel
-                  PageView.builder(
-                    controller: _effectPageController,
-                    itemCount: _effects.length,
-                    onPageChanged: (index) {
-                      setState(() {
-                        _selectedEffectIndex = index;
-                      });
-                    },
-                    itemBuilder: (context, index) {
-                      final effect = _effects[index];
-                      final isSelected = index == _selectedEffectIndex;
-                      return Center(
-                        child: GestureDetector(
-                          onTap: () {
-                            _effectPageController.animateToPage(
-                              index,
-                              duration: const Duration(milliseconds: 250),
-                              curve: Curves.easeOut,
-                            );
-                          },
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 200),
-                            width: isSelected ? 62 : 46,
-                            height: isSelected ? 62 : 46,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: effect['color'] != Colors.transparent
-                                  ? effect['color'].withOpacity(0.9)
-                                  : Colors.white24,
-                              border: Border.all(
-                                color: isSelected ? Colors.white : Colors.white24,
-                                width: isSelected ? 2 : 1,
-                              ),
-                              image: effect['image'] != null
-                                  ? DecorationImage(
-                                      image: NetworkImage(effect['image']),
-                                      fit: BoxFit.cover,
-                                    )
-                                  : null,
-                            ),
-                            child: effect['image'] == null
-                                ? Center(
-                                    child: effect['flag'] != null
-                                        ? Text(effect['flag'], style: const TextStyle(fontSize: 22))
-                                        : Icon(
-                                            effect['icon'] ?? Icons.auto_awesome,
-                                            color: Colors.white,
-                                            size: isSelected ? 26 : 20,
-                                          ),
-                                  )
-                                : null,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-
-                  // Center Record White Ring + Recording Progress Ring Overlay
-                  IgnorePointer(
-                    ignoring: false,
-                    child: GestureDetector(
-                      onTap: () {
-                        if (_activeMode == 'POST') {
-                          _takePhotoAndProceed();
-                        } else {
-                          if (_isRecording) {
-                            _stopRecordingAndProceed();
-                          } else {
-                            _startRecording();
-                          }
-                        }
-                      },
-                      child: SizedBox(
-                        width: 86,
-                        height: 86,
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            if (_isRecording)
-                              CustomPaint(
-                                size: const Size(86, 86),
-                                painter: CameraProgressPainter(progress: _recordingProgress),
-                              )
-                            else
-                              Container(
-                                width: 86,
-                                height: 86,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  border: Border.all(color: Colors.white, width: 4),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
+            // Left Sidebar Tools (Only for REEL mode)
+            if (_activeMode == 'REEL')
+              Positioned(
+                left: 16,
+                top: 140,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _buildSidebarItem(Icons.music_note_outlined, 'Audio', onTap: () => _openMusicPickerSheet(context)),
+                    const SizedBox(height: 18),
+                    _buildSidebarItem(Icons.auto_awesome_outlined, 'Effects', onTap: () => _openEffectsSheet(context)),
+                    const SizedBox(height: 18),
+                    _buildSidebarItem(
+                      Icons.timelapse,
+                      'Length',
+                      valueText: '$_selectedLength',
+                      onTap: _toggleLength,
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
 
-            // Bottom Action Row: [ Gallery Preview Tile ]  [ 🔖 Effect Name (X) ]  [ 🔄 Flip ]
+            // Bottom Shutter Controls Block
             Positioned(
               bottom: 48,
               left: 16,
               right: 16,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  // Gallery Thumbnail Tile
-                  GestureDetector(
-                    onTap: () async {
-                      final picker = ImagePicker();
-                      final XFile? media = await picker.pickImage(source: ImageSource.gallery);
-                      if (media != null && mounted) {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => EditReelScreen(
-                              isVideo: false,
-                              mediaPath: media.path,
-                              initialFilterName: activeEffect['name'],
-                              initialAudio: _selectedAudioMap,
+              child: _isRecording
+                  ? Center(
+                      // Recording mode: Circular progress border + center white stop square
+                      child: GestureDetector(
+                        onTap: _stopRecordingAndProceed,
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            SizedBox(
+                              width: 86,
+                              height: 86,
+                              child: CustomPaint(
+                                painter: CameraProgressPainter(progress: _recordingProgress),
+                              ),
                             ),
-                          ),
-                        );
-                      }
-                    },
-                    child: Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Colors.white, width: 2),
-                        image: const DecorationImage(
-                          image: NetworkImage('https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150'),
-                          fit: BoxFit.cover,
+                            Container(
+                              width: 28,
+                              height: 28,
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ),
-                  ),
-
-                  // Center Effect Name Pill Container (🔖 Effect Name ✕)
-                  Expanded(
-                    child: Container(
-                      margin: const EdgeInsets.symmetric(horizontal: 14),
-                      height: 44,
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      decoration: BoxDecoration(
-                        color: const Color(0xCC1E2028),
-                        borderRadius: BorderRadius.circular(22),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          // Bookmark Button
-                          GestureDetector(
-                            onTap: () {
-                              setState(() {
-                                _isBookmarked = !_isBookmarked;
-                              });
-                            },
-                            child: Icon(
-                              _isBookmarked ? Icons.bookmark : Icons.bookmark_border,
-                              color: Colors.white,
-                              size: 20,
-                            ),
-                          ),
-
-                          // Selected Effect Name
-                          Flexible(
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 8),
-                              child: Text(
-                                activeEffect['name'] ?? 'Normal',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
+                    )
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // Horizontal effects selector row
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            // Gallery Preview Tile
+                            GestureDetector(
+                              onTap: () async {
+                                final picker = ImagePicker();
+                                if (_activeMode == 'REEL') {
+                                  // Pick image or video for REEL mode
+                                  final XFile? media = await picker.pickMedia();
+                                  if (media != null && mounted) {
+                                    final path = media.path.toLowerCase();
+                                    final bool isVideoFile = path.endsWith('.mp4') || path.endsWith('.mov') ||
+                                        path.endsWith('.avi') || path.endsWith('.mkv') ||
+                                        path.endsWith('.webm') || path.endsWith('.3gp');
+                                    Navigator.push(
+                                      context,
+                                      MaterialPageRoute(
+                                        builder: (context) => EditReelScreen(
+                                          isVideo: isVideoFile,
+                                          mediaPath: media.path,
+                                          initialFilterName: activeEffect['name'],
+                                          initialAudio: _selectedAudioMap,
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                } else {
+                                  // POST/STORY mode: Pick image only
+                                  final XFile? media = await picker.pickImage(source: ImageSource.gallery);
+                                  if (media != null && mounted) {
+                                    Navigator.push(
+                                      context,
+                                      MaterialPageRoute(
+                                        builder: (context) => EditReelScreen(
+                                          isVideo: false, // Go to picture edit page in POST/STORY mode
+                                          mediaPath: media.path,
+                                          initialFilterName: activeEffect['name'],
+                                          initialAudio: _selectedAudioMap,
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                }
+                              },
+                              child: Container(
+                                width: 44,
+                                height: 44,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: Colors.white, width: 2),
+                                  image: const DecorationImage(
+                                    image: NetworkImage('https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150'),
+                                    fit: BoxFit.cover,
+                                  ),
                                 ),
-                                overflow: TextOverflow.ellipsis,
-                                textAlign: TextAlign.center,
                               ),
                             ),
-                          ),
 
-                          // Close / Clear Effect (X)
-                          GestureDetector(
-                            onTap: () {
-                              _effectPageController.animateToPage(
-                                0,
-                                duration: const Duration(milliseconds: 300),
-                                curve: Curves.easeOut,
-                              );
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.all(3),
-                              decoration: const BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: Colors.white24,
+                            // Dynamic Filters Carousel Row (centered)
+                            Expanded(
+                              child: _activeMode == 'REEL'
+                                  ? SizedBox(
+                                      height: 86,
+                                      child: PageView.builder(
+                                        controller: _effectPageController,
+                                        itemCount: _effects.length,
+                                        physics: const BouncingScrollPhysics(),
+                                        onPageChanged: (index) {
+                                          setState(() {
+                                            _selectedEffectIndex = index;
+                                          });
+                                        },
+                                        itemBuilder: (context, index) {
+                                          final isCenter = index == _selectedEffectIndex;
+                                          return Center(
+                                            child: UnconstrainedBox(
+                                              child: _buildEffectPreviewCircle(
+                                                index,
+                                                size: isCenter ? 76 : 42,
+                                                isCenter: isCenter,
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                    )
+                                  : Center(
+                                      // Simple plain capture button for POST mode
+                                      child: GestureDetector(
+                                        onTap: _takePhotoAndProceed,
+                                        child: Container(
+                                          width: 80,
+                                          height: 80,
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            border: Border.all(color: Colors.white, width: 5),
+                                            color: Colors.transparent,
+                                          ),
+                                          padding: const EdgeInsets.all(4),
+                                          child: Container(
+                                            decoration: const BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              color: Colors.white,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                            ),
+
+                            // Camera Flip Switch Button
+                            GestureDetector(
+                              onTap: _flipCamera,
+                              child: Container(
+                                width: 44,
+                                height: 44,
+                                decoration: const BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: Colors.black26,
+                                ),
+                                child: const Icon(Icons.cameraswitch_outlined, color: Colors.white, size: 24),
                               ),
-                              child: const Icon(Icons.close, color: Colors.white, size: 14),
+                            ),
+                          ],
+                        ),
+                        if (_activeMode == 'REEL') ...[
+                          const SizedBox(height: 18),
+                          // Active filter name badge pill: [Bookmark] Name [Close]
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withOpacity(0.55),
+                              borderRadius: BorderRadius.circular(24),
+                              border: Border.all(color: Colors.white12),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                GestureDetector(
+                                  onTap: () => setState(() => _isBookmarked = !_isBookmarked),
+                                  child: Icon(
+                                    _isBookmarked ? Icons.bookmark : Icons.bookmark_border,
+                                    color: Colors.white,
+                                    size: 18,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Text(
+                                  activeEffect['name'] ?? 'Normal',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.bold,
+                                    letterSpacing: 0.5,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                GestureDetector(
+                                  onTap: () {
+                                    setState(() => _selectedEffectIndex = 0); // Reset to 'No effect'
+                                  },
+                                  child: const Icon(Icons.close, color: Colors.white70, size: 16),
+                                ),
+                              ],
                             ),
                           ),
                         ],
-                      ),
+                      ],
                     ),
-                  ),
-
-                  // Camera Flip Button
-                  GestureDetector(
-                    onTap: _flipCamera,
-                    child: Container(
-                      width: 44,
-                      height: 44,
-                      decoration: const BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Colors.black38,
-                      ),
-                      child: const Icon(Icons.cameraswitch_outlined, color: Colors.white, size: 24),
-                    ),
-                  ),
-                ],
-              ),
             ),
 
-            // Bottom Mode Bar: POST | REEL
+            // Mode Selector Bar: [ POST | STORY | REEL ]
             Positioned(
               bottom: 12,
               left: 0,
               right: 0,
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
-                children: ['POST', 'REEL'].map((mode) {
-                  final isSelected = mode == _activeMode;
+                children: (_activeMode == 'POST' ? ['POST', 'STORY', 'REEL'] : ['POST', 'REEL']).map((mode) {
+                  final isSelected = mode == _activeMode || (mode == 'STORY' && _activeMode == 'POST');
                   return GestureDetector(
-                    onTap: () => setState(() => _activeMode = mode),
+                    onTap: () {
+                      if (mode != 'STORY') {
+                        setState(() => _activeMode = mode);
+                      }
+                    },
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      padding: const EdgeInsets.symmetric(horizontal: 18),
                       child: Text(
                         mode,
                         style: TextStyle(
@@ -1979,6 +1977,67 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
       ),
     );
   }
+
+  Widget _buildEffectPreviewCircle(int index, {required double size, bool isCenter = false}) {
+    final effect = _effects[index];
+    final bool isNoEffect = effect['name'] == 'No effect';
+    final String? imgUrl = effect['image'] ?? effect['imageUrl'];
+
+    Widget content;
+    if (isNoEffect) {
+      content = const Icon(Icons.block, color: Colors.white54, size: 22);
+    } else if (imgUrl != null && imgUrl.isNotEmpty) {
+      content = ClipOval(
+        child: Image.network(
+          imgUrl,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => const Icon(Icons.face, color: Colors.white70),
+        ),
+      );
+    } else {
+      content = Icon(effect['icon'] ?? Icons.face, color: Colors.white, size: isCenter ? 28 : 20);
+    }
+
+    return GestureDetector(
+      onTap: () {
+        if (isCenter) {
+          if (_activeMode == 'POST') {
+            _takePhotoAndProceed();
+          } else {
+            if (_isRecording) {
+              _stopRecordingAndProceed();
+            } else {
+              _startRecording();
+            }
+          }
+        } else {
+          if (_effectPageController.hasClients) {
+            _effectPageController.animateToPage(
+              index,
+              duration: const Duration(milliseconds: 250),
+              curve: Curves.easeOut,
+            );
+          }
+        }
+      },
+      child: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: isCenter ? Colors.white : Colors.transparent, // Only center circle has white border ring
+            width: isCenter ? 4.0 : 0.0,
+          ),
+          color: isCenter ? Colors.transparent : Colors.black26,
+        ),
+        alignment: Alignment.center,
+        child: content,
+      ),
+    );
+  }
 }
 
 class CameraProgressPainter extends CustomPainter {
@@ -2018,4 +2077,25 @@ class CameraProgressPainter extends CustomPainter {
   bool shouldRepaint(covariant CameraProgressPainter oldDelegate) {
     return oldDelegate.progress != progress;
   }
+}
+
+class CameraGridPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = Colors.white.withOpacity(0.5)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0;
+
+    // Vertical grid lines
+    canvas.drawLine(Offset(size.width / 3, 0), Offset(size.width / 3, size.height), paint);
+    canvas.drawLine(Offset(2 * size.width / 3, 0), Offset(2 * size.width / 3, size.height), paint);
+
+    // Horizontal grid lines
+    canvas.drawLine(Offset(0, size.height / 3), Offset(size.width, size.height / 3), paint);
+    canvas.drawLine(Offset(0, 2 * size.height / 3), Offset(size.width, 2 * size.height / 3), paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

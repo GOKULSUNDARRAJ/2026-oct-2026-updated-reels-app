@@ -1,0 +1,91 @@
+require('dotenv').config();
+const express = require('express');
+const cors = require('cors');
+const { sequelize } = require('./models');
+const authRoutes = require('./routes/authRoutes');
+const adminRoutes = require('./routes/adminRoutes');
+
+const path = require('path');
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+
+app.use(cors());
+app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+app.use((req, res, next) => {
+  console.log(`[REQUEST] ${req.method} ${req.url}`);
+  next();
+});
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+
+// Routes
+app.get('/api', (req, res) => {
+  res.status(200).json({ 
+    status: 'success', 
+    message: 'Balt Reels API is running',
+    timestamp: new Date().toISOString()
+  });
+});
+
+app.use('/api/auth', authRoutes);
+app.use('/api/user', authRoutes); // Supports /api/user/checkRegister
+app.use('/api', authRoutes);      // Supports /api/checkRegister directly
+app.use('/api/admin', adminRoutes);
+
+// 404 handler
+app.use((req, res) => {
+  res.status(404).json({ error: 'Route not found' });
+});
+
+// Error handler
+app.use((err, req, res, next) => {
+  console.error('Server error:', err);
+  res.status(500).json({ error: 'Internal server error' });
+});
+
+// Start server, then sync database
+app.listen(PORT, () => {
+  console.log(`Balt Reels API running on port ${PORT}`);
+  
+  sequelize.sync()
+    .then(async () => {
+      console.log('MySQL database connected and synced');
+      try {
+        const User = require('./models/User');
+        const count = await User.count({ where: { role: 'shopowner' } });
+        if (count === 0) {
+          await User.bulkCreate([
+            {
+              username: 'Burger Bistro 🍔',
+              email: 'bistro@burger.com',
+              phoneNumber: '+123456789',
+              role: 'shopowner',
+              bio: 'Gourmet craft burgers made from 100% grass-fed organic beef!'
+            },
+            {
+              username: 'Pizzeria Romana 🍕',
+              email: 'romana@pizza.com',
+              phoneNumber: '+987654321',
+              role: 'shopowner',
+              bio: 'Authentic Roman stone-baked thin crust pizzas with fresh mozzarella!'
+            },
+            {
+              username: 'Café de Flore ☕',
+              email: 'flore@cafe.com',
+              phoneNumber: '+112233445',
+              role: 'shopowner',
+              bio: 'Charming pastries, fresh croissants, and expert specialty coffee brewing.'
+            }
+          ]);
+          console.log('🌱 Seeded mock restaurants successfully.');
+        }
+      } catch (seedErr) {
+        console.error('Failed to seed database:', seedErr);
+      }
+    })
+    .catch((err) => {
+      console.error('Failed to sync database:', err.message);
+      console.log('API is still running, but database routes will fail.');
+    });
+});

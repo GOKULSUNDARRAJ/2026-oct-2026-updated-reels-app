@@ -1,9 +1,18 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'splash_screen.dart';
 
-void main() {
+const String apiBaseUrl = 'http://192.168.0.188:3001';
+
+void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  
+  try {
+    await Firebase.initializeApp();
+  } catch (e) {
+    debugPrint('Firebase initialization failed: $e');
+  }
 
   // Catch any unhandled asynchronous errors globally (e.g. from third-party plugins)
   PlatformDispatcher.instance.onError = (error, stack) {

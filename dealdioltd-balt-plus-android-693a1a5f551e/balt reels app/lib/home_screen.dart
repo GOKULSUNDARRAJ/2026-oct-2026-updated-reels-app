@@ -2,7 +2,15 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 import 'package:audioplayers/audioplayers.dart';
+import 'package:visibility_detector/visibility_detector.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
+import 'package:http/http.dart' as http;
+import 'dart:convert';
 import 'new_media_screen.dart';
+import 'brand_profile_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'login_screen.dart';
 
 
 class HomeScreen extends StatefulWidget {
@@ -19,52 +27,379 @@ class _HomeScreenState extends State<HomeScreen> {
   int _focusedReelIndex = 0;
   int _activeNavIndex = 0;
   late PageController _feedPageController;
+  String _userRole = 'user';
+  List<dynamic> _registeredRestaurants = [];
+  int _followersCount = 0;
+  int _followingCount = 0;
+  String _shopownerBio = 'Welcome to our restaurant profile!';
+  String _shopownerPhone = '';
+  String _profileName = '';
+  String _profileEmail = '';
+  String _profileRole = 'user';
+  int? _myUserId;
+  List<dynamic> _followingRestaurants = [];
+  final List<Map<String, dynamic>> _homeFeedData = [];
 
-  final List<Map<String, dynamic>> _reelsData = [
-    {
-      'type': 'REEL',
-      'videoUrl': 'https://vjs.zencdn.net/v/oceans.mp4',
-      'imageUrl': 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_200/product/8e84d22af5a169fc.png',
-      'username': 'balt.creative',
-      'caption': 'Discovering standard aesthetics in Balt Reels. The colors of nature are unmatched 🌸 #balt #reels',
-      'musicName': 'Original Sound - balt.creative',
-      'likes': '12.4K',
-      'comments': '1.2K',
-      'shares': '320',
-      'isLiked': false,
-    },
-    {
-      'type': 'POST',
-      'videoUrl': null,
-      'imageUrl': 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=800',
-      'username': 'Free Coffee',
-      'caption': 'Free Coffee - Exclusive Deal (13.93mi away) #balt #coffee',
-      'musicName': 'Original Sound - Balt Rewards',
-      'likes': '1.8K',
-      'comments': '140',
-      'shares': '85',
-      'isLiked': true,
-    },
-    {
-      'type': 'REEL',
-      'videoUrl': 'https://media.w3.org/2010/05/sintel/trailer_hd.mp4',
-      'imageUrl': 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_200/product/8e84d22af5a169fc.png',
-      'username': 'gokul_developer',
-      'caption': 'Coding the new Reels app for Balt Development. Built with absolute speed & fluidity! 💻🔥 #flutter #dev',
-      'musicName': 'Developer Lo-Fi Mix - CodingBeats',
-      'likes': '32.1K',
-      'comments': '3.4K',
-      'shares': '1.8K',
-      'isLiked': true,
-    },
-  ];
+  final List<Map<String, dynamic>> _reelsData = [];
+
+  int _reelsOffset = 0;
+  bool _hasMoreReels = true;
+  bool _isFetchingMore = false;
 
   @override
   void initState() {
     super.initState();
+    _loadUserRole();
     _feedPageController = PageController();
     HomeScreen.newPostNotifier.addListener(_handleNewPost);
     _fetchFeedFromApi();
+    _syncUserWithBackend();
+    _fetchRestaurants();
+    _fetchProfileStats();
+  }
+
+  Future<void> _fetchRestaurants() async {
+    try {
+      final response = await http.get(Uri.parse('http://192.168.0.188:3001/api/auth/restaurants'));
+      if (response.statusCode == 200) {
+        setState(() {
+          _registeredRestaurants = jsonDecode(response.body);
+        });
+      }
+    } catch (e) {
+      debugPrint("Error fetching restaurants: $e");
+    }
+  }
+
+  Future<void> _fetchProfileStats() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
+      if (token == null) return;
+
+      final response = await http.get(
+        Uri.parse('http://192.168.0.188:3001/api/user/profile-stats'),
+        headers: {'Authorization': 'Bearer $token'},
+      );
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        setState(() {
+          _myUserId = data['id'];
+          _followersCount = data['followersCount'] ?? 0;
+          _followingCount = data['followingCount'] ?? 0;
+          _shopownerBio = data['bio'] ?? 'Welcome to our restaurant profile!';
+          _shopownerPhone = data['phoneNumber'] ?? '';
+          _profileName = data['username'] ?? _profileName;
+          _profileEmail = data['email'] ?? _profileEmail;
+          _profileRole = data['role'] ?? _profileRole;
+          _userRole = data['role'] ?? _userRole;
+          
+          prefs.setString('userRole', _userRole);
+          if (data['username'] != null) {
+            prefs.setString('userName', data['username']);
+          }
+        });
+        _fetchFollowingRestaurants();
+      }
+    } catch (e) {
+      debugPrint("Error fetching profile stats: $e");
+    }
+  }
+
+  Future<void> _fetchFollowingRestaurants() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
+      if (token == null) return;
+      if (_myUserId == null) return;
+
+      final response = await http.get(
+        Uri.parse('http://192.168.0.188:3001/api/user/following/$_myUserId'),
+        headers: {'Authorization': 'Bearer $token'},
+      );
+
+      if (response.statusCode == 200) {
+        final List<dynamic> list = jsonDecode(response.body);
+        setState(() {
+          _followingRestaurants = list;
+        });
+      }
+    } catch (e) {
+      debugPrint("Error fetching following restaurants: $e");
+    }
+  }
+
+  Future<bool> _updateProfile(String username, String bio, String phone) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
+      if (token == null) return false;
+
+      final response = await http.post(
+        Uri.parse('http://192.168.0.188:3001/api/user/update-profile'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode({
+          'username': username,
+          'bio': bio,
+          'phoneNumber': phone,
+        }),
+      );
+
+      if (response.statusCode == 200) {
+        await prefs.setString('userName', username);
+        _fetchProfileStats(); // Refresh stats/details
+        _fetchRestaurants();  // Refresh global list
+        return true;
+      } else {
+        return false;
+      }
+    } catch (e) {
+      debugPrint("Error updating profile: $e");
+      return false;
+    }
+  }
+
+  void _showEditProfileDialog(String currentName, String currentBio, String currentPhone) {
+    final nameController = TextEditingController(text: currentName);
+    final bioController = TextEditingController(text: currentBio);
+    final phoneController = TextEditingController(text: currentPhone);
+
+    showDialog(
+      context: context,
+      builder: (context) {
+        return AlertDialog(
+          backgroundColor: const Color(0xFF2A2D36),
+          title: const Text('Edit Profile', style: TextStyle(color: Colors.white)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameController,
+                  style: const TextStyle(color: Colors.white),
+                  decoration: const InputDecoration(
+                    labelText: 'Restaurant Name',
+                    labelStyle: TextStyle(color: Colors.white70),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: bioController,
+                  style: const TextStyle(color: Colors.white),
+                  decoration: const InputDecoration(
+                    labelText: 'Bio',
+                    labelStyle: TextStyle(color: Colors.white70),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: phoneController,
+                  style: const TextStyle(color: Colors.white),
+                  decoration: const InputDecoration(
+                    labelText: 'Phone Number',
+                    labelStyle: TextStyle(color: Colors.white70),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFE9610B)),
+              onPressed: () async {
+                final success = await _updateProfile(
+                  nameController.text.trim(),
+                  bioController.text.trim(),
+                  phoneController.text.trim(),
+                );
+                if (success && mounted) {
+                  Navigator.pop(context);
+                }
+              },
+              child: const Text('Save', style: TextStyle(color: Colors.white)),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  void _showFollowListBottomSheet(String type, int targetId) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (BuildContext context) {
+        return Container(
+          height: MediaQuery.of(context).size.height * 0.7,
+          decoration: const BoxDecoration(
+            color: Color(0xFF1E1E1E),
+            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          ),
+          child: Column(
+            children: [
+              Container(
+                margin: const EdgeInsets.symmetric(vertical: 12),
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.white24,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                child: Text(
+                  type == 'followers' ? 'Followers' : 'Following',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              const Divider(color: Colors.white10),
+              Expanded(
+                child: FutureBuilder<List<dynamic>>(
+                  future: () async {
+                    try {
+                      final prefs = await SharedPreferences.getInstance();
+                      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
+                      if (token == null) return [];
+
+                      final response = await http.get(
+                        Uri.parse('http://192.168.0.188:3001/api/user/$type/$targetId'),
+                        headers: {'Authorization': 'Bearer $token'},
+                      );
+
+                      if (response.statusCode == 200) {
+                        return jsonDecode(response.body) as List<dynamic>;
+                      }
+                    } catch (e) {
+                      debugPrint("Error fetching follow list: $e");
+                    }
+                    return [];
+                  }(),
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState == ConnectionState.waiting) {
+                      return const Center(child: CircularProgressIndicator(color: Color(0xFFE9610B)));
+                    }
+                    if (snapshot.hasError || !snapshot.hasData || snapshot.data!.isEmpty) {
+                      return Center(
+                        child: Text(
+                          type == 'followers' ? 'No followers yet' : 'Not following anyone yet',
+                          style: const TextStyle(color: Colors.white54, fontSize: 16),
+                        ),
+                      );
+                    }
+                    final list = snapshot.data!;
+                    return ListView.builder(
+                      physics: const BouncingScrollPhysics(),
+                      itemCount: list.length,
+                      itemBuilder: (context, index) {
+                        final item = list[index];
+                        final username = item['username'] ?? 'User';
+                        final bio = item['bio'] ?? 'Welcome to my profile!';
+                        return ListTile(
+                          leading: const CircleAvatar(
+                            backgroundColor: Color(0xFFE9610B),
+                            child: Icon(Icons.person, color: Colors.white),
+                          ),
+                          title: Text(
+                            username,
+                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                          ),
+                          subtitle: Text(
+                            bio,
+                            style: const TextStyle(color: Colors.white54),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF2C2C2C),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: const Text(
+                              'Message',
+                              style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _loadUserRole() async {
+    final prefs = await SharedPreferences.getInstance();
+    setState(() {
+      _userRole = prefs.getString('userRole') ?? 'user';
+      _profileName = prefs.getString('userName') ?? '';
+      _profileEmail = prefs.getString('userEmail') ?? '';
+      _profileRole = prefs.getString('userRole') ?? 'user';
+    });
+  }
+
+  Future<void> _syncUserWithBackend() async {
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user != null) {
+        debugPrint("MYSQL_LOG: [HomeScreen] Auto-syncing user to MySQL backend (Aruvi style)...");
+        debugPrint("MYSQL_LOG: [HomeScreen] URL: http://192.168.0.188:3001/api/user/checkRegister");
+        final response = await http.post(
+          Uri.parse('http://192.168.0.188:3001/api/user/checkRegister'),
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: {
+            "grant_type": "password",
+            "client_id": "saalai_app",
+            "email": user.email ?? '',
+            "password": "AutoSyncPassword123", // Dummy pass since it is an auto-sync bypass/lookup
+            "userMobile": user.email ?? '',
+            "deviceID": "balt_device_id_123",
+            "mobileType": "A",
+            "deviceToken": "balt_device_token",
+            "name": user.email != null ? user.email!.split('@')[0] : 'balt.user',
+            "referalCode": "",
+          },
+        ).timeout(const Duration(seconds: 10));
+        debugPrint("MYSQL_LOG: [HomeScreen] Success Status Code: ${response.statusCode}");
+        debugPrint("MYSQL_LOG: [HomeScreen] Success Response Body: ${response.body}");
+        if (response.statusCode == 200) {
+          final resData = jsonDecode(response.body);
+          if (resData['status'] == true && resData['response'] != null && resData['response']['access_token'] != null) {
+            final token = resData['response']['access_token'];
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setString('jwtToken', token);
+            debugPrint("MYSQL_LOG: [HomeScreen] Token saved successfully in auto-sync");
+            _fetchProfileStats();
+          }
+        }
+      } else {
+        debugPrint("MYSQL_LOG: [HomeScreen] Sync skipped: No current Firebase user found");
+      }
+    } catch (e, stack) {
+      debugPrint("MYSQL_LOG: [HomeScreen] Error syncing to MySQL: $e");
+      debugPrint("MYSQL_LOG: [HomeScreen] Stacktrace: $stack");
+    }
   }
 
   @override
@@ -74,12 +409,18 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
-  void _handleNewPost() {
+  void _handleNewPost() async {
     final newPost = HomeScreen.newPostNotifier.value;
     if (newPost != null) {
       setState(() {
         _reelsData.insert(0, newPost);
         _focusedReelIndex = 0;
+        if (newPost['alsoShareToFeed'] == true || newPost['type'] == 'POST') {
+          _homeFeedData.insert(0, newPost);
+          _activeNavIndex = 0; // Go to Home Feed tab to see the shared post!
+        } else {
+          _activeNavIndex = 1; // Go to Reels tab!
+        }
       });
       if (_feedPageController.hasClients) {
         _feedPageController.animateToPage(
@@ -88,64 +429,78 @@ class _HomeScreenState extends State<HomeScreen> {
           curve: Curves.easeOut,
         );
       }
+      
+      // Give backend 800ms to complete DB write operations, then fetch and refresh page 1!
+      Future.delayed(const Duration(milliseconds: 800), () {
+        if (mounted) {
+          _fetchFeedFromApi(loadMore: false);
+        }
+      });
+
+      // Save to SharedPreferences local persistence backup
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final savedReels = prefs.getStringList('local_shared_reels') ?? [];
+        savedReels.insert(0, jsonEncode(newPost));
+        await prefs.setStringList('local_shared_reels', savedReels);
+        debugPrint("Reel saved to SharedPreferences local persistence successfully!");
+      } catch (e) {
+        debugPrint("Error saving reel to SharedPreferences: $e");
+      }
+
       HomeScreen.newPostNotifier.value = null;
     }
   }
 
-  Future<void> _fetchFeedFromApi() async {
-    setState(() {
-      _isLoadingApi = true;
-    });
+  Future<void> _fetchFeedFromApi({bool loadMore = false}) async {
+    if (loadMore) {
+      if (!_hasMoreReels || _isFetchingMore) return;
+      _isFetchingMore = true;
+    } else {
+      _reelsOffset = 0;
+      _hasMoreReels = true;
+      setState(() {
+        _isLoadingApi = true;
+      });
+    }
 
     try {
-      // Simulating API call to Balt Rewards endpoint with unified feed list
+      // Fetch shared reels from the Node server endpoint
+      List<dynamic> backendReels = [];
+      try {
+        final url = 'http://192.168.0.188:3001/api/user/reels?limit=5&offset=$_reelsOffset';
+        final response = await http.get(Uri.parse(url));
+        if (response.statusCode == 200) {
+          backendReels = jsonDecode(response.body);
+        }
+      } catch (err) {
+        debugPrint("Error fetching reels from backend: $err");
+      }
+
+      if (backendReels.length < 5) {
+        _hasMoreReels = false;
+      }
+
       final sampleJsonData = {
         "response": {
-          "feedList": [
-            {
-              "id": 101,
-              "type": "REEL",
-              "videoUrl": "https://vjs.zencdn.net/v/oceans.mp4",
-              "imageUrl": "https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_200/product/8e84d22af5a169fc.png",
-              "caption": "Check out this amazing reel! 🔥 #balt #reels",
-              "userId": 1,
-              "userName": "balt.creative",
-              "userPhoto": "https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png",
-              "likesCount": "12.4K",
-              "commentsCount": "1.2K",
-              "sharesCount": "320",
-              "isLiked": false
-            },
-            {
-              "id": 102,
-              "type": "POST",
-              "videoUrl": "",
-              "imageUrl": "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=800",
-              "caption": "Beautiful photo captured today 📸✨ #post",
-              "userId": 1,
-              "userName": "robin",
-              "userPhoto": "https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png",
-              "likesCount": "850",
-              "commentsCount": "45",
-              "sharesCount": "12",
-              "isLiked": true
-            }
-          ]
+          "feedList": backendReels
         },
         "status": true
       };
 
-      _parseBaltApiResponse(sampleJsonData);
+      _parseBaltApiResponse(sampleJsonData, loadMore: loadMore);
+      _reelsOffset += backendReels.length;
     } catch (e) {
       print('Error parsing API feed: $e');
     }
 
     setState(() {
       _isLoadingApi = false;
+      _isFetchingMore = false;
     });
   }
 
-  void _parseBaltApiResponse(Map<String, dynamic> decoded) {
+  void _parseBaltApiResponse(Map<String, dynamic> decoded, {bool loadMore = false}) {
     if (decoded['status'] == true && decoded['response'] != null) {
       final resp = decoded['response'];
       
@@ -158,7 +513,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ...?resp['signupDealsList'],
         ...?resp['latestDealsList'],
       ];
-
+      
       final List<Map<String, dynamic>> apiItems = [];
       for (final item in rawFeed) {
         final rawType = (item['type'] ?? item['productType'] ?? 'REEL').toString().toUpperCase();
@@ -166,7 +521,7 @@ class _HomeScreenState extends State<HomeScreen> {
         
         final videoUrl = item['videoUrl'] ?? item['dealVideo'] ?? item['mediaUrl'];
         final imageUrl = item['imageUrl'] ?? item['productImage'] ?? item['dealImage'];
-
+        
         apiItems.add({
           'type': isPost ? 'POST' : 'REEL',
           'videoUrl': isPost ? null : (videoUrl ?? 'https://vjs.zencdn.net/v/oceans.mp4'),
@@ -184,135 +539,1055 @@ class _HomeScreenState extends State<HomeScreen> {
 
       if (apiItems.isNotEmpty) {
         setState(() {
-          _reelsData.clear();
-          _reelsData.addAll(apiItems);
+          if (loadMore) {
+            _reelsData.addAll(apiItems);
+            _homeFeedData.addAll(apiItems.where((item) =>
+              item['videoUrl'] != null && item['videoUrl'].toString().isNotEmpty
+            ));
+          } else {
+            _reelsData.clear();
+            _reelsData.addAll(apiItems);
+            // Also populate the home feed with user-shared reels from the database
+            _homeFeedData.clear();
+            _homeFeedData.addAll(apiItems.where((item) =>
+              item['videoUrl'] != null && item['videoUrl'].toString().isNotEmpty
+            ));
+          }
         });
+      } else {
+        if (!loadMore) {
+          setState(() {
+            _reelsData.clear();
+            _homeFeedData.clear();
+          });
+        }
       }
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: Stack(
+  Widget _buildHomeFeedTab() {
+    return SafeArea(
+      child: ListView(
+        physics: const BouncingScrollPhysics(),
         children: [
-          // Vertical PageView of Reels
-          PageView.builder(
-            controller: _feedPageController,
-            scrollDirection: Axis.vertical,
-            itemCount: _reelsData.length,
-            onPageChanged: (index) {
-              setState(() {
-                _focusedReelIndex = index;
-              });
-            },
-            itemBuilder: (context, index) {
-              return ReelPlayer(
-                reelData: _reelsData[index],
-                isFocused: _focusedReelIndex == index,
-              );
-            },
+          // 1. Header Row (Location & Notifications)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
+            child: Row(
+              children: [
+                const Icon(Icons.location_on, color: Color(0xFFE9610B), size: 28),
+                const SizedBox(width: 6),
+                const Text(
+                  'London',
+                  style: TextStyle(
+                    color: Colors.black,
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                const Icon(Icons.keyboard_arrow_down, color: Colors.black, size: 24),
+                const Spacer(),
+                IconButton(
+                  onPressed: () {},
+                  icon: const Icon(Icons.notifications_none, color: Colors.black, size: 28),
+                ),
+              ],
+            ),
           ),
-          
-          // Top Header Overlay Tabs
-          SafeArea(
-            child: Align(
-              alignment: Alignment.topCenter,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    TextButton(
-                      onPressed: () {},
-                      child: Text(
-                        'Following',
+
+          // 2. Brand Horizontal List (Stories)
+          SizedBox(
+            height: 110,
+            child: _followingRestaurants.isEmpty
+                ? const Center(
+                    child: Text(
+                      'No followed restaurants',
+                      style: TextStyle(color: Colors.black54, fontSize: 13),
+                    ),
+                  )
+                : ListView.builder(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 12.0),
+                    physics: const BouncingScrollPhysics(),
+                    itemCount: _followingRestaurants.length,
+                    itemBuilder: (context, index) {
+                      final rest = _followingRestaurants[index];
+                      final name = rest['username'] ?? 'Restaurant';
+                      final phone = rest['phoneNumber'] ?? '';
+                      final website = 'www.${name.toString().toLowerCase().replaceAll(' ', '')}.com';
+                      return _buildBrandStory(
+                        name,
+                        'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=150',
+                        'Fresh deals & unique tastes from $name.',
+                        'Restaurant / Café',
+                        phone,
+                        website,
+                      );
+                    },
+                  ),
+          ),
+
+          // 2.5. Dynamic Post Feed Items (shared reels/posts)
+          if (_homeFeedData.isNotEmpty)
+            ..._homeFeedData.map((post) => _buildDynamicFeedPost(post)).toList(),
+
+          // 3. Post Feed Item (Licious Foods example from screenshot)
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Post Header
+              GestureDetector(
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => const BrandProfileScreen(
+                        brandName: 'Licious Foods',
+                        brandLogo: 'https://images.unsplash.com/photo-1607623814075-e51df1bdc82f?w=150',
+                        bio: 'Fresh, premium-quality meats & seafood. Delightfully fresh, vacuum-packed, and delivered to your doorstep.',
+                        category: 'Meat - Fresh & Frozen',
+                        phone: '044 77 666 5554',
+                        website: 'www.licious.in',
+                      ),
+                    ),
+                  );
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Color(0xFFEB1C24),
+                          image: DecorationImage(
+                            image: NetworkImage('https://images.unsplash.com/photo-1607623814075-e51df1bdc82f?w=150'),
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      const Text(
+                        'Licious Foods',
                         style: TextStyle(
-                          color: Colors.white.withOpacity(0.6),
-                          fontSize: 16,
+                          color: Colors.black,
                           fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      width: 1,
-                      height: 12,
-                      color: Colors.white24,
-                    ),
-                    const SizedBox(width: 8),
-                    TextButton(
-                      onPressed: () {},
-                      child: const Text(
-                        'For You',
-                        style: TextStyle(
-                          color: Colors.white,
                           fontSize: 16,
-                          fontWeight: FontWeight.w900,
                         ),
                       ),
+                      const Spacer(),
+                      OutlinedButton(
+                        onPressed: () {},
+                        style: OutlinedButton.styleFrom(
+                          side: const BorderSide(color: Colors.black26),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                        ),
+                        child: const Text(
+                          'Follow',
+                          style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              // Post Media (Stunning fish deal image representation)
+              AspectRatio(
+                aspectRatio: 1.0,
+                child: Image.network(
+                  'https://images.unsplash.com/photo-1615147342761-9238e15d8b96?w=800',
+                  fit: BoxFit.cover,
+                ),
+              ),
+
+              // Orange "Claim Offer" Banner
+              InkWell(
+                onTap: () {},
+                child: Container(
+                  width: double.infinity,
+                  color: const Color(0xFFE9610B),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: const Center(
+                    child: Text(
+                      'Claim Offer',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
+                  ),
+                ),
+              ),
+
+              // Action Buttons Row
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
+                child: Row(
+                  children: [
+                    const Icon(Icons.favorite_border, color: Colors.black, size: 28),
+                    const SizedBox(width: 6),
+                    const Text('20', style: TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.bold)),
+                    const SizedBox(width: 20),
+                    const Icon(Icons.remove_red_eye_outlined, color: Colors.black, size: 28),
+                    const SizedBox(width: 6),
+                    const Text('730', style: TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.bold)),
+                    const SizedBox(width: 20),
+                    const Icon(Icons.send_outlined, color: Colors.black, size: 28),
+                    const SizedBox(width: 6),
+                    const Text('87', style: TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.bold)),
+                    const Spacer(),
+                    const Icon(Icons.bookmark_border, color: Colors.black, size: 28),
                   ],
                 ),
               ),
-            ),
+
+              // Caption
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16.0),
+                child: RichText(
+                  text: const TextSpan(
+                    style: TextStyle(color: Colors.black87, fontSize: 14, height: 1.3),
+                    children: [
+                      TextSpan(
+                        text: 'licious_foods ',
+                        style: TextStyle(fontWeight: FontWeight.bold, color: Colors.black),
+                      ),
+                      TextSpan(
+                        text: 'Tha perfect fish fry starts with the perfect cut. Ours is precision-cut for perfect curries & flawless...',
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+            ],
           ),
         ],
       ),
-      bottomNavigationBar: _buildBottomNavigationBar(),
     );
   }
 
-  Widget _buildBottomNavigationBar() {
-    const Color activeColor = Colors.white;
-    final Color inactiveColor = Colors.white.withOpacity(0.5);
-
-    return Container(
-      color: Colors.black,
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: SafeArea(
-        top: false,
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceAround,
+  Widget _buildBrandStory(
+    String name, 
+    String imageUrl, 
+    String bio, 
+    String category, 
+    String phone, 
+    String website
+  ) {
+    return GestureDetector(
+      onTap: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => BrandProfileScreen(
+              brandName: name,
+              brandLogo: imageUrl,
+              bio: bio,
+              category: category,
+              phone: phone,
+              website: website,
+            ),
+          ),
+        );
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8.0),
+        child: Column(
           children: [
-            _buildNavItem(0, Icons.home_filled, 'Home', activeColor, inactiveColor),
-            _buildNavItem(1, Icons.explore_outlined, 'Discover', activeColor, inactiveColor),
-            _buildCreateButton(),
-            _buildNavItem(3, Icons.chat_bubble_outline_rounded, 'Inbox', activeColor, inactiveColor),
-            _buildNavItem(4, Icons.person_outline_rounded, 'Profile', activeColor, inactiveColor),
+            Container(
+              width: 70,
+              height: 70,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: const Color(0xFFE9610B), width: 2),
+                image: DecorationImage(
+                  image: NetworkImage(imageUrl),
+                  fit: BoxFit.cover,
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            SizedBox(
+              width: 75,
+              child: Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Colors.black87,
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildNavItem(int index, IconData icon, String label, Color activeCol, Color inactiveCol) {
+  Widget _buildReelsTab() {
+    return Stack(
+      children: [
+        // Vertical PageView of Reels
+        PageView.builder(
+          controller: _feedPageController,
+          scrollDirection: Axis.vertical,
+          itemCount: _reelsData.length,
+          onPageChanged: (index) {
+            setState(() {
+              _focusedReelIndex = index;
+            });
+            if (index >= _reelsData.length - 2) {
+              _fetchFeedFromApi(loadMore: true);
+            }
+          },
+          itemBuilder: (context, index) {
+            return ReelPlayer(
+              reelData: _reelsData[index],
+              isFocused: _focusedReelIndex == index,
+            );
+          },
+        ),
+        
+        // Top Header Overlay Tabs
+        SafeArea(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  TextButton(
+                    onPressed: () {},
+                    child: Text(
+                      'Following',
+                      style: TextStyle(
+                        color: Colors.white.withOpacity(0.6),
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    width: 1,
+                    height: 12,
+                    color: Colors.white24,
+                  ),
+                  const SizedBox(width: 8),
+                  TextButton(
+                    onPressed: () {},
+                    child: const Text(
+                      'For You',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRestaurantsTab() {
+    final List<Map<String, dynamic>> restaurants = _registeredRestaurants.map<Map<String, dynamic>>((rest) {
+      final name = rest['username'] ?? 'Restaurant';
+      final phone = rest['phoneNumber'] ?? '';
+      final website = 'www.${name.toString().toLowerCase().replaceAll(' ', '')}.com';
+      return {
+        'name': name,
+        'logo': 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=150',
+        'category': 'Restaurant / Café',
+        'address': 'London, UK',
+        'bio': 'Fresh deals & unique tastes from $name.',
+        'phone': phone,
+        'website': website,
+      };
+    }).toList();
+
+    return SafeArea(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // 1. Header (Location & Notifications)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
+            child: Row(
+              children: [
+                const Icon(Icons.location_on, color: Color(0xFFE9610B), size: 28),
+                const SizedBox(width: 6),
+                const Text(
+                  'London',
+                  style: TextStyle(
+                    color: Colors.black,
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                const Icon(Icons.keyboard_arrow_down, color: Colors.black, size: 24),
+                const Spacer(),
+                IconButton(
+                  onPressed: () {},
+                  icon: const Icon(Icons.notifications_none, color: Colors.black, size: 28),
+                ),
+              ],
+            ),
+          ),
+
+          // 2. Section Title: "Restaurants" with orange underline indicator
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Restaurants',
+                  style: TextStyle(
+                    fontSize: 32,
+                    fontWeight: FontWeight.w900,
+                    fontStyle: FontStyle.italic,
+                    fontFamily: 'serif',
+                    color: Colors.black,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Container(
+                  width: 75,
+                  height: 4,
+                  color: const Color(0xFFE9610B),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // 3. Vertical Restaurants List
+          Expanded(
+            child: ListView.builder(
+              padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+              physics: const BouncingScrollPhysics(),
+              itemCount: restaurants.length,
+              itemBuilder: (context, index) {
+                final rest = restaurants[index];
+                return GestureDetector(
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => BrandProfileScreen(
+                          brandName: rest['name'],
+                          brandLogo: rest['logo'],
+                          bio: rest['bio'],
+                          category: rest['category'],
+                          phone: rest['phone'],
+                          website: rest['website'],
+                        ),
+                      ),
+                    );
+                  },
+                  child: Container(
+                    margin: const EdgeInsets.only(bottom: 16.0),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16.0),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.04),
+                          blurRadius: 10,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
+                    ),
+                    padding: const EdgeInsets.all(12.0),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // Logo
+                        Container(
+                          width: 80,
+                          height: 80,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.black12),
+                            image: DecorationImage(
+                              image: NetworkImage(rest['logo']),
+                              fit: BoxFit.cover,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+                        // Information
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                rest['name'],
+                                style: const TextStyle(
+                                  color: Colors.black,
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Row(
+                                children: [
+                                  const Icon(Icons.restaurant_menu, size: 14, color: Colors.purple),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      rest['category'],
+                                      style: const TextStyle(
+                                        color: Colors.black54,
+                                        fontSize: 13,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Row(
+                                children: [
+                                  const Icon(Icons.location_on, size: 14, color: Colors.blue),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      rest['address'],
+                                      style: const TextStyle(
+                                        color: Colors.black54,
+                                        fontSize: 13,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              // Badges row
+                              Row(
+                                children: [
+                                  const Icon(Icons.navigation, size: 13, color: Colors.redAccent),
+                                  const SizedBox(width: 4),
+                                  const Text('1.0 mi', style: TextStyle(color: Colors.black87, fontSize: 12, fontWeight: FontWeight.bold)),
+                                  const SizedBox(width: 14),
+                                  const Icon(Icons.person, size: 13, color: Colors.deepPurpleAccent),
+                                  const SizedBox(width: 4),
+                                  const Text('1.0 mi', style: TextStyle(color: Colors.black87, fontSize: 12, fontWeight: FontWeight.bold)),
+                                  const SizedBox(width: 14),
+                                  const Icon(Icons.local_offer, size: 13, color: Color(0xFF4CAF50)),
+                                  const SizedBox(width: 4),
+                                  const Text(
+                                    '18 Deals',
+                                    style: TextStyle(
+                                      color: Color(0xFF4CAF50),
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildProfileTab() {
+    return FutureBuilder<SharedPreferences>(
+      future: SharedPreferences.getInstance(),
+      builder: (context, snapshot) {
+        if (!snapshot.hasData) {
+          return const Center(child: CircularProgressIndicator(color: Colors.white));
+        }
+        
+        final prefs = snapshot.data!;
+        final String email = _profileEmail.isNotEmpty ? _profileEmail : (prefs.getString('userEmail') ?? 'user@example.com');
+        final String name = _profileName.isNotEmpty ? _profileName : (prefs.getString('userName') ?? 'Lemma Rose');
+        final String role = _profileRole.isNotEmpty ? _profileRole : (prefs.getString('userRole') ?? 'user');
+
+        if (role == 'shopowner') {
+          // --- Shop Owner Profile (Dark Theme) ---
+          final List<String> userPosts = [
+            'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=500',
+            'https://images.unsplash.com/photo-1550547660-d9450f859349?w=500',
+            'https://images.unsplash.com/photo-1571066811602-71683a3f680d?w=500',
+            'https://images.unsplash.com/photo-1606755962773-d324e0a13086?w=500',
+          ];
+
+          return Scaffold(
+            backgroundColor: Colors.black,
+            appBar: AppBar(
+              backgroundColor: Colors.black,
+              elevation: 0,
+              title: Text(
+                name,
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+              ),
+              actions: [
+                IconButton(
+                  icon: const Icon(Icons.logout, color: Colors.redAccent),
+                  onPressed: () async {
+                    await prefs.clear();
+                    if (!mounted) return;
+                    Navigator.pushAndRemoveUntil(
+                      context,
+                      MaterialPageRoute(builder: (_) => const LoginScreen()),
+                      (route) => false,
+                    );
+                  },
+                ),
+              ],
+            ),
+            body: SingleChildScrollView(
+              physics: const BouncingScrollPhysics(),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(16.0),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 80,
+                          height: 80,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: Colors.white24,
+                            border: Border.all(color: const Color(0xFFFFB800), width: 2),
+                            image: const DecorationImage(
+                              image: NetworkImage('https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=150'),
+                              fit: BoxFit.cover,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 24),
+                        Expanded(
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceAround,
+                            children: [
+                              Column(
+                                children: [
+                                  Text(
+                                    '${userPosts.length}',
+                                    style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  const Text('Posts', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                                ],
+                              ),
+                              GestureDetector(
+                                onTap: () {
+                                  if (_myUserId != null) {
+                                    _showFollowListBottomSheet('followers', _myUserId!);
+                                  }
+                                },
+                                child: Column(
+                                  children: [
+                                    Text(
+                                      '$_followersCount',
+                                      style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    const Text('Followers', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                                  ],
+                                ),
+                              ),
+                              GestureDetector(
+                                onTap: () {
+                                  if (_myUserId != null) {
+                                    _showFollowListBottomSheet('following', _myUserId!);
+                                  }
+                                },
+                                child: Column(
+                                  children: [
+                                    Text(
+                                      '$_followingCount',
+                                      style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    const Text('Following', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16.0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          name,
+                          style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 4),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFB800).withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            role.toUpperCase(),
+                            style: const TextStyle(color: Color(0xFFFFB800), fontSize: 10, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          _shopownerBio,
+                          style: const TextStyle(color: Colors.white70, fontSize: 14, height: 1.3),
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              email,
+                              style: const TextStyle(color: Colors.white38, fontSize: 13),
+                            ),
+                            ElevatedButton.icon(
+                              onPressed: () => _showEditProfileDialog(name, _shopownerBio, _shopownerPhone),
+                              icon: const Icon(Icons.edit, size: 14, color: Colors.white),
+                              label: const Text('Edit Profile', style: TextStyle(fontSize: 12, color: Colors.white)),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFFE9610B),
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                                minimumSize: const Size(60, 28),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  Container(height: 1, color: Colors.white12),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12.0),
+                    child: Center(
+                      child: Icon(Icons.grid_on, color: Colors.white, size: 28),
+                    ),
+                  ),
+                  GridView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    padding: const EdgeInsets.all(2.0),
+                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 3,
+                      crossAxisSpacing: 2.0,
+                      mainAxisSpacing: 2.0,
+                      childAspectRatio: 1.0,
+                    ),
+                    itemCount: userPosts.length,
+                    itemBuilder: (context, index) {
+                      return Image.network(
+                        userPosts[index],
+                        fit: BoxFit.cover,
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+          );
+        } else {
+          // --- Regular User/Customer Profile (Light Theme matching mockup) ---
+          return Scaffold(
+            backgroundColor: Colors.white,
+            appBar: AppBar(
+              backgroundColor: Colors.white,
+              elevation: 0,
+              leading: IconButton(
+                icon: const Icon(Icons.arrow_back, color: Colors.black),
+                onPressed: () {
+                  setState(() {
+                    _activeNavIndex = 0; // Go back to home feed tab
+                  });
+                },
+              ),
+              title: const Text(
+                'Profile',
+                style: TextStyle(
+                  color: Colors.black,
+                  fontSize: 28,
+                  fontWeight: FontWeight.bold,
+                  fontStyle: FontStyle.italic,
+                  fontFamily: 'serif',
+                ),
+              ),
+              centerTitle: true,
+            ),
+            body: SingleChildScrollView(
+              physics: const BouncingScrollPhysics(),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Profile photo, name, and phone/email row
+                    Row(
+                      children: [
+                        Container(
+                          width: 80,
+                          height: 80,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            image: const DecorationImage(
+                              image: NetworkImage('https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=150'),
+                              fit: BoxFit.cover,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withOpacity(0.05),
+                                blurRadius: 10,
+                                offset: const Offset(0, 4),
+                              )
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              name,
+                              style: const TextStyle(
+                                color: Colors.black,
+                                fontSize: 24,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              email.contains('@') ? '044 23 445 5775' : email, // show phone mockup fallback
+                              style: const TextStyle(
+                                color: Colors.black54,
+                                fontSize: 16,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
+
+                    // Edit Profile & Dynamic Following Buttons row
+                    Row(
+                      children: [
+                        Expanded(
+                          child: GestureDetector(
+                            onTap: () => _showEditProfileDialog(name, _shopownerBio, _shopownerPhone),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: Colors.black12, width: 1.5),
+                              ),
+                              child: const Center(
+                                child: Text(
+                                  'Edit Profile',
+                                  style: TextStyle(
+                                    color: Colors.black,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 16,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: GestureDetector(
+                            onTap: () {
+                              if (_myUserId != null) {
+                                _showFollowListBottomSheet('following', _myUserId!);
+                              }
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: Colors.black12, width: 1.5),
+                              ),
+                              child: Center(
+                                child: Text(
+                                  '$_followingCount Following',
+                                  style: const TextStyle(
+                                    color: Colors.black,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 16,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 36),
+
+                    // Vertical Menu List Items
+                    _buildCustomerMenuItem(Icons.bookmark_outline, 'Saved', () {}),
+                    _buildCustomerMenuItem(Icons.notifications_none, 'Notification', () {}),
+                    _buildCustomerMenuItem(Icons.lock_outline, 'Account privacy', () {}),
+                    _buildCustomerMenuItem(Icons.favorite_border, 'Favourites', () {}),
+                    _buildCustomerMenuItem(Icons.logout, 'Logout', () async {
+                      await prefs.clear();
+                      if (!mounted) return;
+                      Navigator.pushAndRemoveUntil(
+                        context,
+                        MaterialPageRoute(builder: (_) => const LoginScreen()),
+                        (route) => false,
+                      );
+                    }),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+      },
+    );
+  }
+
+  Widget _buildCustomerMenuItem(IconData icon, String title, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 18.0),
+        child: Row(
+          children: [
+            Icon(icon, color: Colors.black, size: 26),
+            const SizedBox(width: 16),
+            Text(
+              title,
+              style: const TextStyle(
+                color: Colors.black,
+                fontSize: 18,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isWhiteTheme = _activeNavIndex == 0 || _activeNavIndex == 3;
+    return Scaffold(
+      backgroundColor: isWhiteTheme ? Colors.white : Colors.black,
+      body: _buildBody(),
+      bottomNavigationBar: _buildBottomNavigationBar(),
+    );
+  }
+
+  Widget _buildBody() {
+    switch (_activeNavIndex) {
+      case 0:
+        return _buildHomeFeedTab();
+      case 1:
+        return _buildReelsTab();
+      case 3:
+        return _buildRestaurantsTab();
+      case 4:
+        return _buildProfileTab();
+      default:
+        return const Center(
+          child: Text(
+            'Search Screen',
+            style: TextStyle(color: Colors.grey),
+          ),
+        );
+    }
+  }
+
+  Widget _buildBottomNavigationBar() {
+    final bool isHome = _activeNavIndex == 0;
+    final Color activeColor = isHome ? const Color(0xFFE9610B) : Colors.white;
+    final Color inactiveColor = isHome ? Colors.black45 : Colors.white.withOpacity(0.5);
+    final Color barBg = isHome ? Colors.white : Colors.black;
+
+    return Container(
+      color: barBg,
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: SafeArea(
+        top: false,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceAround,
+          children: [
+            _buildNavItem(0, Icons.home, Icons.home_outlined, activeColor, inactiveColor),
+            _buildNavItem(1, Icons.play_circle_filled, Icons.play_circle_outline, activeColor, inactiveColor),
+            _userRole == 'shopowner'
+                ? _buildCreateButton()
+                : _buildNavItem(2, Icons.search, Icons.search, activeColor, inactiveColor),
+            _buildNavItem(3, Icons.storefront, Icons.storefront_outlined, activeColor, inactiveColor),
+            _buildNavItem(4, Icons.person, Icons.person_outline, activeColor, inactiveColor),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNavItem(int index, IconData selectedIcon, IconData outlineIcon, Color activeCol, Color inactiveCol) {
     final bool isActive = _activeNavIndex == index;
     return GestureDetector(
       onTap: () {
         setState(() {
           _activeNavIndex = index;
         });
+        if (index == 4) {
+          _fetchProfileStats();
+        }
       },
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            icon,
-            color: isActive ? activeCol : inactiveCol,
-            size: 26,
-          ),
-          const SizedBox(height: 2),
-          Text(
-            label,
-            style: TextStyle(
-              color: isActive ? activeCol : inactiveCol,
-              fontSize: 10,
-              fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
-            ),
-          ),
-        ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6.0),
+        child: Icon(
+          isActive ? selectedIcon : outlineIcon,
+          color: isActive ? activeCol : inactiveCol,
+          size: 28,
+        ),
       ),
     );
   }
@@ -419,6 +1694,111 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
   }
+
+  Widget _buildDynamicFeedPost(Map<String, dynamic> post) {
+    final username = post['username'] ?? 'balt.user';
+    final captionText = post['caption'] ?? '';
+    final videoUrl = post['videoUrl']?.toString() ?? '';
+    final imageUrl = post['imageUrl']?.toString() ?? '';
+    final userPhoto = post['userPhoto'] ?? 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Post Header
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.grey[200],
+                  image: DecorationImage(
+                    image: NetworkImage(userPhoto),
+                    fit: BoxFit.cover,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Text(
+                username,
+                style: const TextStyle(
+                  color: Colors.black,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 16,
+                ),
+              ),
+              const Spacer(),
+              const Icon(Icons.more_horiz, color: Colors.black),
+            ],
+          ),
+        ),
+
+        // Post Media
+        AspectRatio(
+          aspectRatio: 9 / 16, // Instagram vertical video ratio
+          child: videoUrl.isNotEmpty
+              ? ClipRRect(
+                  child: FeedVideoPlayerCard(videoUrl: videoUrl),
+                )
+              : (imageUrl.isNotEmpty
+                  ? Image.network(imageUrl, fit: BoxFit.cover)
+                  : Container(color: Colors.grey[300])),
+        ),
+
+        // Action Buttons Row
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
+          child: Row(
+            children: [
+              const Icon(Icons.favorite_border, color: Colors.black, size: 28),
+              const SizedBox(width: 6),
+              Text(
+                post['likes']?.toString() ?? '0',
+                style: const TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(width: 20),
+              const Icon(Icons.remove_red_eye_outlined, color: Colors.black, size: 28),
+              const SizedBox(width: 6),
+              const Text('1', style: TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.bold)),
+              const SizedBox(width: 20),
+              const Icon(Icons.send_outlined, color: Colors.black, size: 28),
+              const SizedBox(width: 6),
+              Text(
+                post['shares']?.toString() ?? '0',
+                style: const TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              const Spacer(),
+              const Icon(Icons.bookmark_border, color: Colors.black, size: 28),
+            ],
+          ),
+        ),
+
+        // Caption
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16.0),
+          child: RichText(
+            text: TextSpan(
+              style: const TextStyle(color: Colors.black87, fontSize: 14, height: 1.3),
+              children: [
+                TextSpan(
+                  text: '$username ',
+                  style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.black),
+                ),
+                TextSpan(text: captionText),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 20),
+        const Divider(color: Colors.black12, height: 1),
+        const SizedBox(height: 10),
+      ],
+    );
+  }
 }
 
 class ReelPlayer extends StatefulWidget {
@@ -508,6 +1888,11 @@ class _ReelPlayerState extends State<ReelPlayer> {
       }
 
       if (audioUrl != null && audioUrl.toString().isNotEmpty) {
+        final videoUrl = widget.reelData['videoUrl']?.toString() ?? '';
+        if (videoUrl.contains('final_output.mp4') || videoUrl.contains('cache/')) {
+          print('Local rendered video detected. Skipping separate background audio player initialization.');
+          return;
+        }
         try {
           _bgAudioPlayer = AudioPlayer();
           await _bgAudioPlayer!.setAudioContext(AudioContext(
@@ -570,7 +1955,13 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
     try {
       if (path.startsWith('http')) {
-        _controller = VideoPlayerController.networkUrl(Uri.parse(path));
+        try {
+          final file = await DefaultCacheManager().getSingleFile(path);
+          _controller = VideoPlayerController.file(file);
+        } catch (e) {
+          debugPrint("Cache failed for Reels tab, playing from network: $e");
+          _controller = VideoPlayerController.networkUrl(Uri.parse(path));
+        }
       } else {
         _controller = VideoPlayerController.file(File(path));
       }
@@ -585,9 +1976,12 @@ class _ReelPlayerState extends State<ReelPlayer> {
         await _controller!.setPlaybackSpeed(speed);
       }
 
-      // Apply Volume: Mute original video track only if user explicitly tapped mute
+      // Apply Volume: Mute original video track only if user explicitly tapped mute.
+      // If it is a locally rendered video (which already has the correct mix and mute logic applied to the file itself),
+      // play it at 1.0 volume so the background music is audible.
+      final bool isLocalRender = path.contains('final_output.mp4') || path.contains('cache/');
       final isMuted = widget.reelData['isMuted'] == true;
-      final vol = isMuted ? 0.0 : ((clipData?['volume'] as num?)?.toDouble() ?? 1.0);
+      final vol = isLocalRender ? 1.0 : (isMuted ? 0.0 : ((clipData?['volume'] as num?)?.toDouble() ?? 1.0));
       await _controller!.setVolume(vol);
 
       // Apply Trim start point
@@ -820,7 +2214,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
         child: AspectRatio(
           aspectRatio: _controller!.value.aspectRatio > 0 ? _controller!.value.aspectRatio : 9 / 16,
           child: FittedBox(
-            fit: isFitMode ? BoxFit.contain : BoxFit.cover,
+            fit: BoxFit.contain, // Contain the video to show black letterbox bars like the screenshot
             child: SizedBox(
               width: _controller!.value.size.width > 0 ? _controller!.value.size.width : 1080,
               height: _controller!.value.size.height > 0 ? _controller!.value.size.height : 1920,
@@ -844,179 +2238,325 @@ class _ReelPlayerState extends State<ReelPlayer> {
       );
     }
 
-    return GestureDetector(
-      onTap: isPost ? null : _togglePlay,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          // Background Media (Video or Image Post with ColorFilter)
-          mediaContent,
+    return VisibilityDetector(
+      key: Key(widget.reelData['videoUrl']?.toString() ?? widget.reelData['id']?.toString() ?? UniqueKey().toString()),
+      onVisibilityChanged: (visibilityInfo) {
+        if (visibilityInfo.visibleFraction * 100 < 50) {
+          if (_isInitialized && _controller != null && _controller!.value.isPlaying) {
+            _controller!.pause();
+            _bgAudioPlayer?.pause();
+            for (final p in _audioPlayersList) {
+              p.pause();
+            }
+          }
+        } else {
+          if (_isInitialized && widget.isFocused && _controller != null && !_controller!.value.isPlaying && !_userPaused) {
+            _controller!.play();
+            _bgAudioPlayer?.resume();
+          }
+        }
+      },
+      child: GestureDetector(
+        onTap: isPost ? null : _togglePlay,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            // Background Media
+            mediaContent,
 
-          // Text Overlay Clips
-          if (textClips != null && textClips.isNotEmpty)
-            for (final tc in textClips)
+            // Seek Progress Bar at the bottom of the video viewport
+            if (!isPost && _isInitialized && _controller != null)
               Positioned(
-                left: (tc['positionDx'] as num? ?? 0.3).toDouble() * MediaQuery.of(context).size.width,
-                top: (tc['positionDy'] as num? ?? 0.4).toDouble() * MediaQuery.of(context).size.height,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: tc['hasBackground'] == true
-                        ? (tc['color'] != null ? Color(tc['color'] as int) : Colors.black)
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
+                bottom: 0,
+                left: 0,
+                right: 0,
+                child: ValueListenableBuilder(
+                  valueListenable: _controller!,
+                  builder: (context, VideoPlayerValue value, child) {
+                    final int duration = value.duration.inMilliseconds;
+                    final int position = value.position.inMilliseconds;
+                    double progress = 0.0;
+                    if (duration > 0) {
+                      progress = position / duration;
+                    }
+                    return Container(
+                      height: 2, // Thin progress bar
+                      width: double.infinity,
+                      alignment: Alignment.centerLeft,
+                      color: Colors.white.withOpacity(0.15),
+                      child: FractionallySizedBox(
+                        widthFactor: progress.clamp(0.0, 1.0),
+                        child: Container(
+                          color: Colors.white, // White seek progress bar
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+
+            // Text Overlay Clips
+            if (textClips != null && textClips.isNotEmpty)
+              for (final tc in textClips)
+                Positioned(
+                  left: (tc['positionDx'] as num? ?? 0.3).toDouble() * MediaQuery.of(context).size.width,
+                  top: (tc['positionDy'] as num? ?? 0.4).toDouble() * MediaQuery.of(context).size.height,
                   child: Text(
                     tc['text']?.toString() ?? '',
                     style: TextStyle(
-                      color: tc['hasBackground'] == true
-                          ? Colors.black
-                          : (tc['color'] != null ? Color(tc['color'] as int) : Colors.white),
-                      fontSize: (tc['fontSize'] as num?)?.toDouble() ?? 24.0,
-                      fontWeight: FontWeight.bold,
-                      shadows: tc['hasBackground'] == true
-                          ? null
-                          : const [Shadow(offset: Offset(1, 1), blurRadius: 4, color: Colors.black87)],
+                      color: const Color(0xFFFFD60A),
+                      fontSize: (tc['fontSize'] as num?)?.toDouble() ?? 28.0,
+                      fontWeight: FontWeight.w900,
+                      fontStyle: FontStyle.italic,
+                      fontFamily: 'cursive',
+                      shadows: const [
+                        Shadow(offset: Offset(-1.5, -1.5), color: Colors.black87, blurRadius: 2.0),
+                        Shadow(offset: Offset(1.5, -1.5), color: Colors.black87, blurRadius: 2.0),
+                        Shadow(offset: Offset(1.5, 1.5), color: Colors.black87, blurRadius: 2.0),
+                        Shadow(offset: Offset(-1.5, 1.5), color: Colors.black87, blurRadius: 2.0),
+                      ],
                     ),
                   ),
                 ),
-              ),
 
-          // Sticker Overlays
-          if (stickers != null && stickers.isNotEmpty)
-            for (int i = 0; i < stickers.length; i++)
-              Positioned(
-                left: 100.0 + (i * 40),
-                top: 220.0 + (i * 40),
-                child: Text(
-                  stickers[i].toString(),
-                  style: const TextStyle(fontSize: 44),
+            // Sticker Overlays
+            if (stickers != null && stickers.isNotEmpty)
+              for (int i = 0; i < stickers.length; i++)
+                Positioned(
+                  left: 100.0 + (i * 40),
+                  top: 220.0 + (i * 40),
+                  child: Text(
+                    stickers[i].toString(),
+                    style: const TextStyle(fontSize: 44),
+                  ),
                 ),
-              ),
 
-          // Play Overlay Icon when paused
-          if (!isPost && _isInitialized && _controller != null && !_controller!.value.isPlaying)
-            Center(
-              child: Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: Colors.black.withOpacity(0.5),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.play_arrow,
-                  size: 45,
-                  color: Colors.white,
-                ),
-              ),
-            ),
-
-          // Gradient Overlay bottom
-          Align(
-            alignment: Alignment.bottomCenter,
-            child: Container(
-              height: 200,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [
-                    Colors.transparent,
-                    Colors.black.withOpacity(0.6),
-                  ],
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                ),
-              ),
-            ),
-          ),
-
-          // Right Overlay Controls (Likes, Comments, Shares, Profile)
-          Positioned(
-            right: 12,
-            bottom: 100,
-            child: Column(
-              children: [
-                _buildProfileAvatar(),
-                const SizedBox(height: 20),
-                _buildControlButton(
-                  _isLiked ? Icons.favorite : Icons.favorite_border,
-                  widget.reelData['likes'],
-                  color: _isLiked ? Colors.red : Colors.white,
-                  onTap: () {
-                    setState(() {
-                      _isLiked = !_isLiked;
-                    });
-                  },
-                ),
-                const SizedBox(height: 16),
-                _buildControlButton(
-                  Icons.chat_bubble_outline_rounded,
-                  widget.reelData['comments'],
-                  onTap: () {},
-                ),
-                const SizedBox(height: 16),
-                _buildControlButton(
-                  Icons.share_outlined,
-                  widget.reelData['shares'],
-                  onTap: () {},
-                ),
-              ],
-            ),
-          ),
-
-          // Bottom Info Overlay (Username, Caption, Music info)
-          Positioned(
-            left: 16,
-            bottom: 40,
-            right: 80,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '@${widget.reelData['username']}',
-                  style: const TextStyle(
+            // Play Overlay Icon when paused
+            if (!isPost && _isInitialized && _controller != null && !_controller!.value.isPlaying)
+              Center(
+                child: Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.5),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.play_arrow,
+                    size: 45,
                     color: Colors.white,
-                    fontWeight: FontWeight.w900,
-                    fontSize: 16,
                   ),
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  widget.reelData['caption'],
-                  style: const TextStyle(
-                    color: Colors.white70,
-                    fontSize: 14,
-                    height: 1.3,
-                  ),
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.music_note_rounded,
-                      color: Colors.white70,
-                      size: 16,
-                    ),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: Text(
-                        widget.reelData['musicName'],
-                        style: const TextStyle(
-                          color: Colors.white70,
-                          fontSize: 13,
+              ),
+
+            // Right-Side Interaction Column Overlay
+            Positioned(
+              right: 16,
+              bottom: 80,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Like Button
+                  GestureDetector(
+                    onTap: () {
+                      setState(() {
+                        _isLiked = !_isLiked;
+                      });
+                    },
+                    child: Column(
+                      children: [
+                        Icon(
+                          _isLiked ? Icons.favorite : Icons.favorite_border,
+                          color: _isLiked ? Colors.red : Colors.white,
+                          size: 32,
                         ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        const SizedBox(height: 4),
+                        Text(
+                          _isLiked ? '6,714' : '6,713',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            shadows: [Shadow(color: Colors.black54, blurRadius: 4)],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+
+                  // Comment Button
+                  Column(
+                    children: const [
+                      Icon(Icons.chat_bubble_outline, color: Colors.white, size: 30),
+                      SizedBox(height: 4),
+                      Text(
+                        '66',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                          shadows: [Shadow(color: Colors.black54, blurRadius: 4)],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+
+                  // Share/Loop Button
+                  Column(
+                    children: const [
+                      Icon(Icons.repeat, color: Colors.white, size: 30),
+                      SizedBox(height: 4),
+                      Text(
+                        '114',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                          shadows: [Shadow(color: Colors.black54, blurRadius: 4)],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+
+                  // Direct Message (Send) Button
+                  Column(
+                    children: const [
+                      Icon(Icons.send_outlined, color: Colors.white, size: 30),
+                      SizedBox(height: 4),
+                      Text(
+                        '5,103',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                          shadows: [Shadow(color: Colors.black54, blurRadius: 4)],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+
+                  // Bookmark (Save) Button
+                  Column(
+                    children: const [
+                      Icon(Icons.bookmark_border, color: Colors.white, size: 30),
+                      SizedBox(height: 4),
+                      Text(
+                        '810',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                          shadows: [Shadow(color: Colors.black54, blurRadius: 4)],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+
+                  // More Options (Vert Dots)
+                  const Icon(Icons.more_vert, color: Colors.white, size: 28),
+                  const SizedBox(height: 20),
+
+                  // Creator profile icon/avatar at the bottom of the column
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 2),
+                      image: DecorationImage(
+                        image: NetworkImage(
+                          widget.reelData['userPhoto'] ??
+                              'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png',
+                        ),
+                        fit: BoxFit.cover,
                       ),
                     ),
-                  ],
-                ),
-              ],
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+
+            // Bottom-Left Info Overlay (Avatar, Username, Follow button, Caption)
+            Positioned(
+              left: 16,
+              bottom: 40,
+              right: 100,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      // Creator Round Profile Avatar
+                      Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 1.5),
+                          image: DecorationImage(
+                            image: NetworkImage(
+                              widget.reelData['userPhoto'] ??
+                                  'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png',
+                            ),
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+
+                      // Username
+                      Text(
+                        widget.reelData['username'] ?? 'balt.user',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                          shadows: [Shadow(color: Colors.black87, blurRadius: 4)],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+
+                      // Follow Button
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                        decoration: BoxDecoration(
+                          border: Border.all(color: Colors.white70, width: 1.2),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: const Text(
+                          'Follow',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+
+                  // Caption Text
+                  Text(
+                    widget.reelData['caption'] ?? '',
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 14,
+                      shadows: [Shadow(color: Colors.black87, blurRadius: 4)],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1064,6 +2604,156 @@ class _ReelPlayerState extends State<ReelPlayer> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class FeedVideoPlayerCard extends StatefulWidget {
+  final String videoUrl;
+  const FeedVideoPlayerCard({Key? key, required this.videoUrl}) : super(key: key);
+
+  @override
+  State<FeedVideoPlayerCard> createState() => _FeedVideoPlayerCardState();
+}
+
+class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
+  VideoPlayerController? _controller;
+  bool _isInitialized = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _initController();
+  }
+
+  void _initController() async {
+    final path = widget.videoUrl;
+    if (path.startsWith('http')) {
+      try {
+        final file = await DefaultCacheManager().getSingleFile(path);
+        _controller = VideoPlayerController.file(file);
+      } catch (e) {
+        debugPrint("Cache failed for Feed card, playing from network: $e");
+        _controller = VideoPlayerController.networkUrl(Uri.parse(path));
+      }
+    } else {
+      _controller = VideoPlayerController.file(File(path));
+    }
+
+    try {
+      await _controller!.initialize();
+      await _controller!.setVolume(1.0);
+      _controller!.setLooping(true);
+      if (mounted) {
+        setState(() {
+          _isInitialized = true;
+        });
+        _controller!.play();
+      }
+    } catch (e) {
+      print('FeedVideoPlayerCard init error: $e');
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_isInitialized || _controller == null) {
+      return Container(
+        color: const Color(0xFF2C2C2E),
+        child: const Center(
+          child: CircularProgressIndicator(color: Color(0xFFFFD60A)),
+        ),
+      );
+    }
+
+    return VisibilityDetector(
+      key: Key(widget.videoUrl),
+      onVisibilityChanged: (visibilityInfo) {
+        final visiblePercentage = visibilityInfo.visibleFraction * 100;
+        if (visiblePercentage >= 50) {
+          if (_isInitialized && _controller != null && !_controller!.value.isPlaying) {
+            _controller!.play();
+            if (mounted) setState(() {});
+          }
+        } else {
+          if (_isInitialized && _controller != null && _controller!.value.isPlaying) {
+            _controller!.pause();
+            if (mounted) setState(() {});
+          }
+        }
+      },
+      child: GestureDetector(
+        onTap: () {
+          if (_controller != null) {
+            setState(() {
+              final currentVol = _controller!.value.volume;
+              if (currentVol > 0.0) {
+                _controller!.setVolume(0.0);
+              } else {
+                _controller!.setVolume(1.0);
+              }
+            });
+          }
+        },
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            AspectRatio(
+              aspectRatio: _controller!.value.aspectRatio > 0 ? _controller!.value.aspectRatio : 9 / 16,
+              child: VideoPlayer(_controller!),
+            ),
+            if (!_controller!.value.isPlaying)
+              Container(
+                width: 50,
+                height: 50,
+                decoration: BoxDecoration(
+                  color: Colors.black.withOpacity(0.5),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(Icons.play_arrow, color: Colors.white, size: 30),
+              ),
+            // Floating Volume controller (Mute/Unmute speaker icon) at bottom right of feed card
+            Positioned(
+              bottom: 12,
+              right: 12,
+              child: GestureDetector(
+                onTap: () {
+                  if (_controller != null) {
+                    setState(() {
+                      final currentVol = _controller!.value.volume;
+                      if (currentVol > 0.0) {
+                        _controller!.setVolume(0.0);
+                      } else {
+                        _controller!.setVolume(1.0);
+                      }
+                    });
+                  }
+                },
+                child: Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.5),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    (_controller?.value.volume ?? 1.0) == 0.0
+                        ? Icons.volume_off
+                        : Icons.volume_up,
+                    color: Colors.white,
+                    size: 16,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

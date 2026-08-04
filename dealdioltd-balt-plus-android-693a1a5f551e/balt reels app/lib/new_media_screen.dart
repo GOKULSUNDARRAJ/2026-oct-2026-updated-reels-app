@@ -7,6 +7,8 @@ import 'edit_reel_screen.dart';
 import 'instagram_camera_screen.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'login_screen.dart';
 
 class NewMediaScreen extends StatefulWidget {
   const NewMediaScreen({super.key});
@@ -21,11 +23,23 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
   final List<int> _selectedIndices = [];
   List<AssetEntity> _assets = [];
   bool _hasPermission = false;
+  bool _isShopOwner = false;
 
   @override
   void initState() {
     super.initState();
+    _checkRole();
     _requestAssets();
+  }
+
+  Future<void> _checkRole() async {
+    final prefs = await SharedPreferences.getInstance();
+    final role = prefs.getString('userRole');
+    if (role == 'shopowner') {
+      setState(() {
+        _isShopOwner = true;
+      });
+    }
   }
 
   Future<void> _requestAssets() async {
@@ -36,12 +50,26 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
           _hasPermission = true;
         });
         final List<AssetPathEntity> paths = await PhotoManager.getAssetPathList(
-          type: _activeMode == 'REEL' ? RequestType.video : RequestType.image,
+          type: _activeMode == 'REEL' ? RequestType.all : RequestType.image,
         );
+        debugPrint("PHOTO_MANAGER: activeMode=$_activeMode, pathsCount=${paths.length}");
         if (paths.isNotEmpty) {
-          final List<AssetEntity> assets = await paths[0].getAssetListRange(start: 0, end: 80);
+          List<AssetEntity> allAssets = [];
+          for (var path in paths) {
+            try {
+              final List<AssetEntity> assets = await path.getAssetListRange(start: 0, end: 80);
+              allAssets.addAll(assets);
+            } catch (pathErr) {
+              debugPrint("PHOTO_MANAGER_PATH_ERROR: $pathErr");
+            }
+          }
+          final seenIds = <String>{};
+          allAssets = allAssets.where((asset) => seenIds.add(asset.id)).toList();
+          allAssets.sort((a, b) => b.createDateTime.compareTo(a.createDateTime));
+
+          debugPrint("PHOTO_MANAGER: mergedAssetsCount=${allAssets.length}");
           setState(() {
-            _assets = assets;
+            _assets = allAssets;
           });
         } else {
           setState(() {
@@ -162,7 +190,7 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => const InstagramCameraScreen(),
+        builder: (context) => InstagramCameraScreen(initialMode: _activeMode),
       ),
     );
   }
@@ -288,6 +316,259 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
     }
   }
 
+  void _showTemplatesSheet() {
+    final List<Map<String, dynamic>> templates = [
+      {
+        'title': 'ASMR Cooking Tutorial 🍳',
+        'description': 'Aesthetic vintage food tutorial with custom text cues.',
+        'cover': 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=400',
+        'selectedFilterName': 'Vintage',
+        'isVideo': true,
+        'videoClips': [
+          {
+            'id': 'clip_1',
+            'mockUrl': 'https://media.w3.org/2010/05/sintel/trailer_hd.mp4',
+            'sourceDurationMs': 4000,
+            'trimStartMs': 0,
+            'trimEndMs': 4000,
+            'speed': 1.0,
+            'isFitMode': false,
+            'volume': 0.8,
+            'filterName': 'Vintage',
+          },
+          {
+            'id': 'clip_2',
+            'mockUrl': 'https://media.w3.org/2010/05/sintel/trailer_hd.mp4',
+            'sourceDurationMs': 3000,
+            'trimStartMs': 0,
+            'trimEndMs': 3000,
+            'speed': 1.0,
+            'isFitMode': false,
+            'volume': 0.8,
+            'filterName': 'Vintage',
+          }
+        ],
+        'audioClips': [
+          {
+            'id': 'audio_1',
+            'audioName': 'Aesthetic ASMR Beats',
+            'artistName': 'Foodie Sound FX',
+            'imageUrl': 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=150',
+            'audioUrl': 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3',
+            'startTimeMs': 0,
+            'sourceDurationMs': 120000,
+            'trimStartMs': 0,
+            'durationMs': 7000,
+            'volume': 1.0,
+            'isVoiceover': false,
+          }
+        ],
+        'textClips': [
+          {
+            'id': 'text_1',
+            'text': 'Easy Prep 🔪',
+            'startTimeMs': 0,
+            'durationMs': 3000,
+            'colorValue': 0xFFFFFFFF,
+            'fontSize': 28.0,
+            'positionX': 0.5,
+            'positionY': 0.7,
+            'alignmentIndex': 1,
+            'hasBackground': true,
+          },
+          {
+            'id': 'text_2',
+            'text': 'Sizzle Time! 🔥',
+            'startTimeMs': 4000,
+            'durationMs': 3000,
+            'colorValue': 0xFFFFFFFF,
+            'fontSize': 28.0,
+            'positionX': 0.5,
+            'positionY': 0.7,
+            'alignmentIndex': 1,
+            'hasBackground': true,
+          }
+        ],
+      },
+      {
+        'title': 'Cozy Café Vlog ☕',
+        'description': 'Warm aesthetics, soft lighting, and chill coffee vibes.',
+        'cover': 'https://images.unsplash.com/photo-1509042239860-f550ce710b93?w=400',
+        'selectedFilterName': 'Warm',
+        'isVideo': true,
+        'videoClips': [
+          {
+            'id': 'clip_1',
+            'mockUrl': 'https://media.w3.org/2010/05/sintel/trailer_hd.mp4',
+            'sourceDurationMs': 5000,
+            'trimStartMs': 0,
+            'trimEndMs': 5000,
+            'speed': 0.9,
+            'isFitMode': false,
+            'volume': 0.5,
+            'filterName': 'Warm',
+          }
+        ],
+        'audioClips': [
+          {
+            'id': 'audio_1',
+            'audioName': 'Lo-Fi Morning Coffee',
+            'artistName': 'Chill Cafe Beats',
+            'imageUrl': 'https://images.unsplash.com/photo-1509042239860-f550ce710b93?w=150',
+            'audioUrl': 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3',
+            'startTimeMs': 0,
+            'sourceDurationMs': 150000,
+            'trimStartMs': 10000,
+            'durationMs': 5000,
+            'volume': 0.9,
+            'isVoiceover': false,
+          }
+        ],
+        'textClips': [
+          {
+            'id': 'text_1',
+            'text': 'Morning Coffee Run ☕',
+            'startTimeMs': 500,
+            'durationMs': 3500,
+            'colorValue': 0xFFFFFFFF,
+            'fontSize': 26.0,
+            'positionX': 0.5,
+            'positionY': 0.8,
+            'alignmentIndex': 1,
+            'hasBackground': true,
+          }
+        ],
+      },
+      {
+        'title': 'AI Delicious Feast 🍔',
+        'description': 'Boosts food colors automatically for a mouth-watering look!',
+        'cover': 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=400',
+        'selectedFilterName': 'AI Delicious 🍔',
+        'isVideo': true,
+        'videoClips': [
+          {
+            'id': 'clip_1',
+            'mockUrl': 'https://media.w3.org/2010/05/sintel/trailer_hd.mp4',
+            'sourceDurationMs': 6000,
+            'trimStartMs': 0,
+            'trimEndMs': 6000,
+            'speed': 1.0,
+            'isFitMode': false,
+            'volume': 0.8,
+            'filterName': 'AI Delicious 🍔',
+          }
+        ],
+        'audioClips': [
+          {
+            'id': 'audio_1',
+            'audioName': 'Upbeat Food Street',
+            'artistName': 'Party Grooves',
+            'imageUrl': 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=150',
+            'audioUrl': 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-3.mp3',
+            'startTimeMs': 0,
+            'sourceDurationMs': 180000,
+            'trimStartMs': 5000,
+            'durationMs': 6000,
+            'volume': 1.0,
+            'isVoiceover': false,
+          }
+        ],
+        'textClips': [
+          {
+            'id': 'text_1',
+            'text': 'AI Delicious Enabled 🍔',
+            'startTimeMs': 500,
+            'durationMs': 5000,
+            'colorValue': 0xFFFFE082,
+            'fontSize': 28.0,
+            'positionX': 0.5,
+            'positionY': 0.75,
+            'alignmentIndex': 1,
+            'hasBackground': true,
+          }
+        ],
+      }
+    ];
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF1C1C1E),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (context) {
+        return Container(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Food Reels Templates',
+                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18),
+              ),
+              const SizedBox(height: 15),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: templates.length,
+                  itemBuilder: (context, idx) {
+                    final t = templates[idx];
+                    return Card(
+                      color: const Color(0xFF2C2C2E),
+                      margin: const EdgeInsets.only(bottom: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      child: ListTile(
+                        leading: ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: Image.network(
+                            t['cover'],
+                            width: 50,
+                            height: 50,
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                        title: Text(
+                          t['title'],
+                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                        ),
+                        subtitle: Text(
+                          t['description'],
+                          style: const TextStyle(color: Colors.white60, fontSize: 12),
+                        ),
+                        trailing: ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF007AFF),
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                          ),
+                          onPressed: () {
+                            Navigator.pop(context); // Close bottom sheet
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (context) => EditReelScreen(
+                                  isVideo: true,
+                                  initialDraft: t,
+                                ),
+                              ),
+                            );
+                          },
+                          child: const Text('Use', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   void _handleItemTap(int index, Map<String, dynamic> item) {
     if (item['type'] == 'camera') {
       _openCameraCapture();
@@ -316,8 +597,8 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
         builder: (context) => EditReelScreen(
           isVideo: _activeMode == 'REEL',
           mockUrl: _activeMode == 'REEL'
-              ? 'https://vjs.zencdn.net/v/oceans.mp4'
-              : item['url'],
+               ? 'https://media.w3.org/2010/05/sintel/trailer_hd.mp4'
+               : item['url'],
         ),
       ),
     );
@@ -352,7 +633,39 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final screenWidth = MediaQuery.of(context).size.width;
+    final List<Map<String, dynamic>> displayItems = [];
+    
+    // Always add camera first
+    displayItems.add({'type': 'camera'});
+    
+    if (_assets.isNotEmpty) {
+      // Add real assets
+      for (var asset in _assets) {
+        displayItems.add({
+          'type': asset.type == AssetType.video ? 'video' : 'image',
+          'asset': asset,
+          'url': '',
+          'duration': asset.type == AssetType.video ? _formatDurationSeconds(asset.duration) : '',
+        });
+      }
+      
+      // If we are in REEL mode, and the real gallery has NO videos, let's inject the mock videos so the user can test!
+      final bool hasRealVideo = _assets.any((asset) => asset.type == AssetType.video);
+      if (_activeMode == 'REEL' && !hasRealVideo) {
+        for (var mockItem in _mockGalleryData) {
+          if (mockItem['type'] == 'video') {
+            displayItems.add(mockItem);
+          }
+        }
+      }
+    } else {
+      // Use mock fallback
+      for (var mockItem in _mockGalleryData) {
+        if (mockItem['type'] == 'camera') continue;
+        if (_activeMode == 'POST' && mockItem['type'] != 'image') continue;
+        displayItems.add(mockItem);
+      }
+    }
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -369,8 +682,21 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       IconButton(
-                        icon: const Icon(Icons.close_rounded, color: Colors.white, size: 28),
-                        onPressed: () => Navigator.pop(context),
+                        icon: Icon(_isShopOwner ? Icons.logout_rounded : Icons.close_rounded, color: Colors.white, size: 28),
+                        onPressed: () async {
+                          if (_isShopOwner) {
+                            final prefs = await SharedPreferences.getInstance();
+                            await prefs.clear();
+                            if (!mounted) return;
+                            Navigator.pushAndRemoveUntil(
+                              context,
+                              MaterialPageRoute(builder: (_) => const LoginScreen()),
+                              (route) => false,
+                            );
+                          } else {
+                            Navigator.pop(context);
+                          }
+                        },
                         padding: EdgeInsets.zero,
                         constraints: const BoxConstraints(),
                       ),
@@ -415,7 +741,7 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
                         const SizedBox(width: 12),
                         Expanded(
                           child: ElevatedButton.icon(
-                            onPressed: () {},
+                            onPressed: _showTemplatesSheet,
                             icon: const Icon(Icons.copy_rounded, size: 18),
                             label: const Text('Templates'),
                             style: ElevatedButton.styleFrom(
@@ -500,36 +826,41 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
                       crossAxisSpacing: 1,
                       mainAxisSpacing: 1,
                     ),
-                    itemCount: _assets.isNotEmpty ? _assets.length + 1 : _mockGalleryData.length,
+                    itemCount: displayItems.length,
                     itemBuilder: (context, index) {
+                      final item = displayItems[index];
                       final bool isSelected = _selectedIndices.contains(index);
 
-                      // If we have actual assets loaded from storage
-                      if (_assets.isNotEmpty) {
-                        if (index == 0) {
-                          // Camera Tile
-                          return GestureDetector(
-                            onTap: _openCameraCapture,
-                            child: Container(
-                              color: const Color(0xFF1C1C1E),
-                              child: const Center(
-                                child: Icon(
-                                  Icons.camera_alt_outlined,
-                                  color: Colors.white,
-                                  size: 32,
-                                ),
+                      if (item['type'] == 'camera') {
+                        return GestureDetector(
+                          onTap: _openCameraCapture,
+                          child: Container(
+                            color: const Color(0xFF1C1C1E),
+                            child: const Center(
+                              child: Icon(
+                                Icons.camera_alt_outlined,
+                                color: Colors.white,
+                                size: 32,
                               ),
                             ),
-                          );
-                        }
+                          ),
+                        );
+                      }
 
-                        final AssetEntity entity = _assets[index - 1];
+                      final AssetEntity? entity = item['asset'];
 
-                        return GestureDetector(
-                          onTap: () => _handleAssetTap(entity, index),
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
+                      return GestureDetector(
+                        onTap: () {
+                          if (entity != null) {
+                            _handleAssetTap(entity, index);
+                          } else {
+                            _handleItemTap(index, item);
+                          }
+                        },
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            if (entity != null)
                               FutureBuilder<dynamic>(
                                 future: entity.thumbnailData,
                                 builder: (context, snap) {
@@ -553,88 +884,19 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
                                     ),
                                   );
                                 },
+                              )
+                            else
+                              Image.network(
+                                item['url'] ?? '',
+                                fit: BoxFit.cover,
                               ),
-                              if (isSelected) Container(color: Colors.black26),
-                              if (entity.type == AssetType.video)
-                                Positioned(
-                                  bottom: 6,
-                                  right: 6,
-                                  child: Text(
-                                    _formatDurationSeconds(entity.duration),
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.bold,
-                                      shadows: [Shadow(color: Colors.black, blurRadius: 4)],
-                                    ),
-                                  ),
-                                ),
-                              if (_isMultipleSelect)
-                                Positioned(
-                                  top: 8,
-                                  right: 8,
-                                  child: Container(
-                                    width: 22,
-                                    height: 22,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      border: Border.all(color: Colors.white, width: 1.5),
-                                      color: isSelected ? Colors.blue : Colors.transparent,
-                                    ),
-                                    child: isSelected
-                                        ? Center(
-                                            child: Text(
-                                              '${_selectedIndices.indexOf(index) + 1}',
-                                              style: const TextStyle(
-                                                color: Colors.white,
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.bold,
-                                              ),
-                                            ),
-                                          )
-                                        : null,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        );
-                      }
-
-                      // Fallback: If no real assets loaded (mock grid)
-                      final item = _mockGalleryData[index];
-
-                      if (item['type'] == 'camera') {
-                        return GestureDetector(
-                          onTap: () => _handleItemTap(index, item),
-                          child: Container(
-                            color: const Color(0xFF1C1C1E),
-                            child: const Center(
-                              child: Icon(
-                                Icons.camera_alt_outlined,
-                                color: Colors.white,
-                                size: 32,
-                              ),
-                            ),
-                          ),
-                        );
-                      }
-
-                      return GestureDetector(
-                        onTap: () => _handleItemTap(index, item),
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            Image.network(
-                              item['url'],
-                              fit: BoxFit.cover,
-                            ),
                             if (isSelected) Container(color: Colors.black26),
                             if (item['type'] == 'video')
                               Positioned(
                                 bottom: 6,
                                 right: 6,
                                 child: Text(
-                                  item['duration'],
+                                  item['duration'] ?? '',
                                   style: const TextStyle(
                                     color: Colors.white,
                                     fontSize: 11,
