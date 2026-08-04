@@ -106,9 +106,6 @@ class _HomeScreenState extends State<HomeScreen> {
           _userRole = data['role'] ?? _userRole;
           
           prefs.setString('userRole', _userRole);
-          if (_userRole == 'shopowner' && _activeNavIndex == 0) {
-            _activeNavIndex = 3;
-          }
           if (data['username'] != null) {
             prefs.setString('userName', data['username']);
           }
@@ -367,9 +364,6 @@ class _HomeScreenState extends State<HomeScreen> {
       _profileName = prefs.getString('userName') ?? '';
       _profileEmail = prefs.getString('userEmail') ?? '';
       _profileRole = prefs.getString('userRole') ?? 'user';
-      if (_userRole == 'shopowner') {
-        _activeNavIndex = 3;
-      }
     });
   }
 
@@ -1456,7 +1450,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final bool isWhiteTheme = _activeNavIndex == 0 || _activeNavIndex == 3;
+    final bool isWhiteTheme = _activeNavIndex == 0;
     return Scaffold(
       backgroundColor: isWhiteTheme ? Colors.white : Colors.black,
       body: _buildBody(),
@@ -1471,8 +1465,6 @@ class _HomeScreenState extends State<HomeScreen> {
       case 1:
         return _buildReelsTab();
       case 3:
-        return _buildRestaurantsTab();
-      case 4:
         return _buildProfileTab();
       default:
         return const Center(
@@ -1503,8 +1495,7 @@ class _HomeScreenState extends State<HomeScreen> {
             _userRole == 'shopowner'
                 ? _buildCreateButton()
                 : _buildNavItem(2, Icons.search, Icons.search, activeColor, inactiveColor),
-            _buildNavItem(3, Icons.storefront, Icons.storefront_outlined, activeColor, inactiveColor),
-            _buildNavItem(4, Icons.person, Icons.person_outline, activeColor, inactiveColor),
+            _buildNavItem(3, Icons.person, Icons.person_outline, activeColor, inactiveColor),
           ],
         ),
       ),
@@ -1518,7 +1509,7 @@ class _HomeScreenState extends State<HomeScreen> {
         setState(() {
           _activeNavIndex = index;
         });
-        if (index == 4) {
+        if (index == 3) {
           _fetchProfileStats();
         }
       },
