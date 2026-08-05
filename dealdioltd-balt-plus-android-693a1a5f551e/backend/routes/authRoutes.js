@@ -443,10 +443,15 @@ router.get('/user/reels', async (req, res) => {
     users.forEach(u => { userPhotoMap[u.username] = u.userPhoto; });
     console.log('[reels] userPhotoMap:', JSON.stringify(userPhotoMap));
 
-    // Override each reel's userPhoto with the latest from User table
+    // Override each reel's userPhoto with the latest from User table and sanitize old test likes
     reelsJson.forEach(r => {
       if (r.username && userPhotoMap[r.username]) {
         r.userPhoto = userPhotoMap[r.username];
+      }
+      const numLikes = parseInt(r.likes) || 0;
+      if (numLikes >= 6000) {
+        r.likes = '0';
+        Reel.update({ likes: '0' }, { where: { id: r.id } }).catch(() => {});
       }
     });
 
@@ -509,15 +514,12 @@ router.delete('/user/reels/:id', async (req, res) => {
 router.post('/user/reels/:id/like', async (req, res) => {
   try {
     const id = req.params.id;
-    const { likes } = req.body;
+    let { likes } = req.body;
     const reel = await Reel.findByPk(id);
     if (reel) {
-      if (likes !== undefined) {
-        reel.likes = likes.toString();
-      } else {
-        const currentLikes = parseInt(reel.likes) || 0;
-        reel.likes = (currentLikes + 1).toString();
-      }
+      let numLikes = parseInt(likes) || 0;
+      if (numLikes >= 6000) numLikes = 1;
+      reel.likes = numLikes.toString();
       await reel.save();
       return res.json({ status: 'success', likes: reel.likes });
     }

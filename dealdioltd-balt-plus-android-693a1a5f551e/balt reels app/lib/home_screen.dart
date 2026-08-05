@@ -2024,6 +2024,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
     _isLiked = widget.reelData['isLiked'] == true;
     final rawLikes = widget.reelData['likes']?.toString() ?? '0';
     _likesCount = int.tryParse(rawLikes) ?? 0;
+    if (_likesCount >= 6000) _likesCount = 0;
     _loadLikedState();
 
     final rawClips = widget.reelData['videoClips'] as List<dynamic>?;
