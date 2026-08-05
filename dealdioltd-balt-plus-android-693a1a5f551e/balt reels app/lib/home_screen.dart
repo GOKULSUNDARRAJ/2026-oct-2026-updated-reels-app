@@ -1912,7 +1912,9 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             _buildNavItem(0, Icons.home, Icons.home_outlined, activeColor, inactiveColor),
             _buildNavItem(1, Icons.play_circle_filled, Icons.play_circle_outline, activeColor, inactiveColor),
-            _buildCreateButton(),
+            _userRole == 'shopowner'
+                ? _buildCreateButton()
+                : _buildNavItem(2, Icons.search, Icons.search, activeColor, inactiveColor),
             _buildNavItem(3, Icons.chat_bubble, Icons.chat_bubble_outline, activeColor, inactiveColor),
             _buildNavItem(4, Icons.person, Icons.person_outline, activeColor, inactiveColor),
           ],
