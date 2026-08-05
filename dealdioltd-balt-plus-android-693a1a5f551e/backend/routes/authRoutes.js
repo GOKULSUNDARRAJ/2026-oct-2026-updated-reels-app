@@ -542,4 +542,15 @@ router.post('/user/reels/:id/like', async (req, res) => {
   }
 });
 
+// POST /api/user/reels/reset-likes - Reset all likes count for all reels back to 0
+router.post('/user/reels/reset-likes', async (req, res) => {
+  try {
+    const [updatedCount] = await Reel.update({ likes: '0' }, { where: {} });
+    res.json({ status: 'success', message: `Reset likes to 0 for ${updatedCount} reels` });
+  } catch (err) {
+    console.error('Reset likes error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
 module.exports = router;

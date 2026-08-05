@@ -66,8 +66,9 @@ app.listen(PORT, () => {
         const Reel = require('./models/Reel');
         const { Op } = require('sequelize');
 
-        // Sanitize corrupted likes count from previous test fallback
-        await Reel.update({ likes: '0' }, { where: { likes: { [Op.like]: '67%' } } });
+        // Reset all likes count for all reels back to 0
+        const [resetCount] = await Reel.update({ likes: '0' }, { where: {} });
+        console.log(`🧹 Reset likes count to 0 for ${resetCount} reels.`);
 
         const count = await User.count({ where: { role: 'shopowner' } });
         if (count === 0) {
