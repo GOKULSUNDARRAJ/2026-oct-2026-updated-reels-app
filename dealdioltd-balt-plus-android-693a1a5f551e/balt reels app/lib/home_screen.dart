@@ -2023,8 +2023,8 @@ class _ReelPlayerState extends State<ReelPlayer> {
     super.initState();
     _isLiked = widget.reelData['isLiked'] == true;
     final rawLikes = widget.reelData['likes']?.toString() ?? '0';
-    _likesCount = int.tryParse(rawLikes) ?? 6713;
-    if (_likesCount == 0) _likesCount = 6713; // default aesthetic count if zero
+    _likesCount = int.tryParse(rawLikes) ?? 0;
+    _loadLikedState();
 
     final rawClips = widget.reelData['videoClips'] as List<dynamic>?;
     if (rawClips != null && rawClips.isNotEmpty) {
@@ -2034,6 +2034,19 @@ class _ReelPlayerState extends State<ReelPlayer> {
       _initializeVideo();
     }
     _initializeAudio();
+  }
+
+  void _loadLikedState() async {
+    final reelId = widget.reelData['id'];
+    if (reelId != null) {
+      final prefs = await SharedPreferences.getInstance();
+      final localLiked = prefs.getBool('liked_reel_$reelId');
+      if (localLiked != null && mounted) {
+        setState(() {
+          _isLiked = localLiked;
+        });
+      }
+    }
   }
 
   void _handleDoubleTapLike() {
@@ -2072,6 +2085,8 @@ class _ReelPlayerState extends State<ReelPlayer> {
     if (reelId != null) {
       try {
         final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool('liked_reel_$reelId', _isLiked);
+
         final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
         await http.post(
           Uri.parse('${ApiConfig.baseUrl}/user/reels/$reelId/like'),
