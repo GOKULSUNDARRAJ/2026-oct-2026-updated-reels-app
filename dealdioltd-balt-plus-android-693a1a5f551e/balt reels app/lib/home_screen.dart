@@ -2099,19 +2099,37 @@ class _ReelPlayerState extends State<ReelPlayer> {
         final prefs = await SharedPreferences.getInstance();
         await prefs.setBool('liked_reel_$reelId', _isLiked);
 
-        // Update in-memory map so parent rebuilds keep the liked status and count
+        // Update in-memory map locally first
         widget.reelData['isLiked'] = _isLiked;
         widget.reelData['likes'] = _likesCount.toString();
 
         final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
-        await http.post(
+        final response = await http.post(
           Uri.parse('${ApiConfig.baseUrl}/user/reels/$reelId/like'),
           headers: {
             if (token != null) 'Authorization': 'Bearer $token',
             'Content-Type': 'application/json',
           },
-          body: jsonEncode({'isLiked': _isLiked, 'likes': _likesCount}),
+          body: jsonEncode({
+            'action': _isLiked ? 'like' : 'unlike',
+            'isLiked': _isLiked,
+          }),
         );
+
+        if (response.statusCode == 200) {
+          final resData = jsonDecode(response.body);
+          final serverLikes = resData['likes'] ?? resData['likesCount'];
+          if (serverLikes != null) {
+            final parsedServerLikes = int.tryParse(serverLikes.toString()) ?? _likesCount;
+            if (mounted) {
+              setState(() {
+                _likesCount = parsedServerLikes;
+                widget.reelData['likes'] = parsedServerLikes.toString();
+                widget.reelData['isLiked'] = _isLiked;
+              });
+            }
+          }
+        }
       } catch (e) {
         debugPrint('Like sync error: $e');
       }

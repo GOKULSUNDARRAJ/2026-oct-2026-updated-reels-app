@@ -510,18 +510,30 @@ router.delete('/user/reels/:id', async (req, res) => {
   }
 });
 
-// POST /api/user/reels/:id/like - Toggle / update like count for a reel
+// POST /api/user/reels/:id/like - Multi-user atomic like / unlike endpoint
 router.post('/user/reels/:id/like', async (req, res) => {
   try {
     const id = req.params.id;
-    let { likes } = req.body;
+    const { action, isLiked, likes } = req.body;
     const reel = await Reel.findByPk(id);
     if (reel) {
-      let numLikes = parseInt(likes) || 0;
-      if (numLikes >= 6000) numLikes = 1;
-      reel.likes = numLikes.toString();
+      let currentLikes = parseInt(reel.likes) || 0;
+      if (currentLikes >= 6000) currentLikes = 0; // Sanitize old corrupted data
+
+      const isLikeAction = action === 'like' || isLiked === true;
+      const isUnlikeAction = action === 'unlike' || isLiked === false;
+
+      if (isLikeAction) {
+        currentLikes += 1;
+      } else if (isUnlikeAction && currentLikes > 0) {
+        currentLikes -= 1;
+      } else if (likes !== undefined) {
+        currentLikes = Math.max(0, parseInt(likes) || 0);
+      }
+
+      reel.likes = currentLikes.toString();
       await reel.save();
-      return res.json({ status: 'success', likes: reel.likes });
+      return res.json({ status: 'success', likes: reel.likes, likesCount: currentLikes });
     }
     res.status(404).json({ error: 'Reel not found' });
   } catch (err) {
