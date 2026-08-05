@@ -4129,23 +4129,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
                   ),
                   const SizedBox(height: 20),
 
-                  // Share/Loop Button
-                  Column(
-                    children: [
-                      const Icon(Icons.repeat, color: Colors.white, size: 30),
-                      const SizedBox(height: 4),
-                      Text(
-                        _formatNumber(int.tryParse(widget.reelData['shares']?.toString() ?? '0') ?? 0),
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                          shadows: [Shadow(color: Colors.black54, blurRadius: 4)],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 20),
+
 
                   // Direct Message (Send) Button
                   GestureDetector(
