@@ -672,8 +672,12 @@ router.get('/reel/:id', async (req, res) => {
     const reel = await Reel.findByPk(id);
     const username = reel ? (reel.username || 'balt.user') : 'balt.user';
     const caption = reel ? (reel.caption || 'Watch awesome reels on Balt App!') : 'Watch awesome reels on Balt App!';
-    const userPhoto = reel ? (reel.userPhoto || 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png') : 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png';
-    const imageUrl = reel ? (reel.imageUrl || userPhoto) : userPhoto;
+    const avatarSrc = (reel && reel.userPhoto && reel.userPhoto.startsWith('http'))
+      ? reel.userPhoto
+      : 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png';
+    const imageUrl = (reel && reel.imageUrl && reel.imageUrl.startsWith('http'))
+      ? reel.imageUrl
+      : avatarSrc;
 
     const html = `<!DOCTYPE html>
 <html>
@@ -697,19 +701,24 @@ router.get('/reel/:id', async (req, res) => {
 </head>
 <body>
   <div class="card">
-    <img class="avatar" src="${userPhoto}" alt="User Avatar" />
+    <img class="avatar" src="${avatarSrc}" alt="User Avatar" onError="this.src='https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png'" />
     <h2>@${username}</h2>
     <p>${caption}</p>
-    <a id="appLink" href="baltreels://reel/${id}" class="btn">Open in Balt App</a>
+    <a id="appLink" href="intent://reel/${id}#Intent;scheme=baltreels;package=com.dealdio.baltreels;end" class="btn">Open in Balt App</a>
     <a id="playStoreLink" href="https://play.google.com/store/apps/details?id=com.dealdio.baltreels" class="playstore-btn">Get App on Google Play Store</a>
   </div>
 
   <script>
     const appSchemeUrl = "baltreels://reel/${id}";
+    const intentUrl = "intent://reel/${id}#Intent;scheme=baltreels;package=com.dealdio.baltreels;end";
     const playStoreUrl = "https://play.google.com/store/apps/details?id=com.dealdio.baltreels";
 
     // Attempt to launch native app
-    window.location.href = appSchemeUrl;
+    if (/Android/i.test(navigator.userAgent)) {
+      window.location.href = intentUrl;
+    } else {
+      window.location.href = appSchemeUrl;
+    }
 
     // If app is not installed, redirect to PlayStore after 2.5 seconds!
     setTimeout(function() {
