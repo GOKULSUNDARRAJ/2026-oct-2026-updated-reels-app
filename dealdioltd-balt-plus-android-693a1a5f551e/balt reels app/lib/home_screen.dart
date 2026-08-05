@@ -13,6 +13,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'login_screen.dart';
 import 'api_config.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:flutter/services.dart';
 class ReelsCacheManager {
   static const key = 'reelsCacheKey';
   static final CacheManager instance = CacheManager(
@@ -2407,6 +2410,142 @@ class _LikesAndPlaysBottomSheetState extends State<LikesAndPlaysBottomSheet> {
   }
 }
 
+void _showShareBottomSheet(BuildContext context, Map<String, dynamic> reelData) {
+  final reelId = reelData['id']?.toString() ?? '1';
+  final username = reelData['username']?.toString() ?? 'balt.user';
+  final deepLinkUrl = '${ApiConfig.baseUrl}/reel/$reelId';
+  final shareMessage = 'Watch Reel by @$username on Balt App! 🎬✨\n$deepLinkUrl';
+
+  showModalBottomSheet(
+    context: context,
+    backgroundColor: Colors.transparent,
+    builder: (context) {
+      return Container(
+        padding: const EdgeInsets.all(20.0),
+        decoration: const BoxDecoration(
+          color: Color(0xFF16181B), // Dark bottom sheet background
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Top Drag Handle
+            Container(
+              width: 38,
+              height: 4,
+              decoration: BoxDecoration(
+                color: Colors.white24,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Share to',
+              style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 24),
+
+            // Share Options Row
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: [
+                // 1. WhatsApp Share
+                GestureDetector(
+                  onTap: () async {
+                    Navigator.pop(context);
+                    final encodedText = Uri.encodeComponent(shareMessage);
+                    final whatsappAppUrl = Uri.parse("whatsapp://send?text=$encodedText");
+                    final whatsappWebUrl = Uri.parse("https://api.whatsapp.com/send?text=$encodedText");
+
+                    try {
+                      if (await canLaunchUrl(whatsappAppUrl)) {
+                        await launchUrl(whatsappAppUrl, mode: LaunchMode.externalApplication);
+                      } else {
+                        await launchUrl(whatsappWebUrl, mode: LaunchMode.externalApplication);
+                      }
+                    } catch (e) {
+                      debugPrint('WhatsApp launch error: $e');
+                    }
+                  },
+                  child: Column(
+                    children: [
+                      Container(
+                        width: 56,
+                        height: 56,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Color(0xFF25D366), // WhatsApp Green
+                        ),
+                        child: const Icon(Icons.chat_bubble, color: Colors.white, size: 28),
+                      ),
+                      const SizedBox(height: 8),
+                      const Text('WhatsApp', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                    ],
+                  ),
+                ),
+
+                // 2. Native Share Apps...
+                GestureDetector(
+                  onTap: () {
+                    Navigator.pop(context);
+                    Share.share(shareMessage);
+                  },
+                  child: Column(
+                    children: [
+                      Container(
+                        width: 56,
+                        height: 56,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Color(0xFF4F98FF), // Accent Blue
+                        ),
+                        child: const Icon(Icons.share, color: Colors.white, size: 28),
+                      ),
+                      const SizedBox(height: 8),
+                      const Text('More Apps', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                    ],
+                  ),
+                ),
+
+                // 3. Copy Link
+                GestureDetector(
+                  onTap: () {
+                    Navigator.pop(context);
+                    Clipboard.setData(ClipboardData(text: deepLinkUrl));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Deep link copied to clipboard!'),
+                        duration: Duration(seconds: 2),
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                  },
+                  child: Column(
+                    children: [
+                      Container(
+                        width: 56,
+                        height: 56,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Color(0xFF3A3D44),
+                        ),
+                        child: const Icon(Icons.link, color: Colors.white, size: 28),
+                      ),
+                      const SizedBox(height: 8),
+                      const Text('Copy Link', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
+          ],
+        ),
+      );
+    },
+  );
+}
+
 void _showCommentsBottomSheet(BuildContext context, Map<String, dynamic> reelData) {
   showModalBottomSheet(
     context: context,
@@ -3097,11 +3236,18 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
                 style: const TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.bold),
               ),
               const SizedBox(width: 16),
-              const Icon(Icons.send_outlined, color: Colors.black, size: 26),
-              const SizedBox(width: 6),
-              Text(
-                post['shares']?.toString() ?? '0',
-                style: const TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.bold),
+              GestureDetector(
+                onTap: () => _showShareBottomSheet(context, post),
+                child: Row(
+                  children: [
+                    const Icon(Icons.send_outlined, color: Colors.black, size: 26),
+                    const SizedBox(width: 6),
+                    Text(
+                      post['shares']?.toString() ?? '0',
+                      style: const TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
+                  ],
+                ),
               ),
               const Spacer(),
               FeedPostSaveButton(post: post),
@@ -4002,20 +4148,23 @@ class _ReelPlayerState extends State<ReelPlayer> {
                   const SizedBox(height: 20),
 
                   // Direct Message (Send) Button
-                  Column(
-                    children: [
-                      const Icon(Icons.send_outlined, color: Colors.white, size: 30),
-                      const SizedBox(height: 4),
-                      Text(
-                        _formatNumber(int.tryParse(widget.reelData['shares']?.toString() ?? '0') ?? 0),
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                          shadows: [Shadow(color: Colors.black54, blurRadius: 4)],
+                  GestureDetector(
+                    onTap: () => _showShareBottomSheet(context, widget.reelData),
+                    child: Column(
+                      children: [
+                        const Icon(Icons.send_outlined, color: Colors.white, size: 30),
+                        const SizedBox(height: 4),
+                        Text(
+                          _formatNumber(int.tryParse(widget.reelData['shares']?.toString() ?? '0') ?? 0),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            shadows: [Shadow(color: Colors.black54, blurRadius: 4)],
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 20),
 

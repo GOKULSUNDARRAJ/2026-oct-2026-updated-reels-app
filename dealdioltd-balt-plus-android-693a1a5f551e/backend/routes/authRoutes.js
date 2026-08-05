@@ -665,6 +665,70 @@ router.post('/user/comments/:id/like', async (req, res) => {
   }
 });
 
+// GET /reel/:id - Deep link web preview page with Smart App Redirect & PlayStore Fallback
+router.get('/reel/:id', async (req, res) => {
+  try {
+    const id = req.params.id;
+    const reel = await Reel.findByPk(id);
+    const username = reel ? (reel.username || 'balt.user') : 'balt.user';
+    const caption = reel ? (reel.caption || 'Watch awesome reels on Balt App!') : 'Watch awesome reels on Balt App!';
+    const userPhoto = reel ? (reel.userPhoto || 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png') : 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png';
+    const imageUrl = reel ? (reel.imageUrl || userPhoto) : userPhoto;
+
+    const html = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Reel by @${username} on Balt</title>
+  <meta property="og:title" content="Watch Reel by @${username} on Balt" />
+  <meta property="og:description" content="${caption.replace(/"/g, '&quot;')}" />
+  <meta property="og:image" content="${imageUrl}" />
+  <meta property="og:type" content="video.other" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <style>
+    body { background: #16181B; color: white; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; padding: 20px; text-align: center; }
+    .card { background: #22252B; padding: 30px; border-radius: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); max-width: 360px; width: 100%; }
+    .avatar { width: 80px; height: 80px; border-radius: 50%; object-fit: cover; border: 3px solid #E9610B; margin-bottom: 12px; }
+    h2 { margin: 8px 0; font-size: 20px; color: #fff; }
+    p { color: #aaa; font-size: 14px; margin-bottom: 24px; line-height: 1.4; }
+    .btn { background: linear-gradient(135deg, #E9610B, #FF8C00); color: white; border: none; padding: 14px 28px; border-radius: 30px; font-size: 16px; font-weight: bold; text-decoration: none; display: block; margin-bottom: 12px; box-shadow: 0 4px 15px rgba(233,97,11,0.4); }
+    .playstore-btn { color: #4F98FF; font-size: 14px; text-decoration: none; font-weight: 500; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <img class="avatar" src="${userPhoto}" alt="User Avatar" />
+    <h2>@${username}</h2>
+    <p>${caption}</p>
+    <a id="appLink" href="baltreels://reel/${id}" class="btn">Open in Balt App</a>
+    <a id="playStoreLink" href="https://play.google.com/store/apps/details?id=com.dealdio.baltreels" class="playstore-btn">Get App on Google Play Store</a>
+  </div>
+
+  <script>
+    const appSchemeUrl = "baltreels://reel/${id}";
+    const playStoreUrl = "https://play.google.com/store/apps/details?id=com.dealdio.baltreels";
+
+    // Attempt to launch native app
+    window.location.href = appSchemeUrl;
+
+    // If app is not installed, redirect to PlayStore after 2.5 seconds!
+    setTimeout(function() {
+      if (!document.hidden) {
+        window.location.href = playStoreUrl;
+      }
+    }, 2500);
+  </script>
+</body>
+</html>`;
+
+    res.setHeader('Content-Type', 'text/html');
+    return res.send(html);
+  } catch (err) {
+    console.error('Deep link error:', err);
+    res.status(500).send('Internal Server Error');
+  }
+});
+
 // POST /api/user/reels/reset-likes - Reset all likes count for all reels back to 0
 router.post('/user/reels/reset-likes', async (req, res) => {
   try {
