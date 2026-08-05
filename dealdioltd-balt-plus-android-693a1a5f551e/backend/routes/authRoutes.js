@@ -751,9 +751,23 @@ router.post('/user/reels/reset-likes', async (req, res) => {
   }
 });
 
+// Helper to ensure chat_messages table is created in MySQL
+let isChatTableSynced = false;
+async function ensureChatTable() {
+  if (!isChatTableSynced) {
+    try {
+      await ChatMessage.sync();
+      isChatTableSynced = true;
+    } catch (e) {
+      console.error('Failed to sync ChatMessage table:', e);
+    }
+  }
+}
+
 // GET /api/user/chat/messages - Get chat history between two users (case-insensitive)
 router.get(['/chat/messages', '/user/chat/messages', '/messages'], async (req, res) => {
   try {
+    await ensureChatTable();
     const { sender, receiver } = req.query;
     if (!sender || !receiver) {
       return res.status(400).json({ error: 'sender and receiver query parameters are required' });
@@ -782,6 +796,7 @@ router.get(['/chat/messages', '/user/chat/messages', '/messages'], async (req, r
 // POST /api/user/chat/send - Send a direct chat message
 router.post(['/chat/send', '/user/chat/send', '/send'], async (req, res) => {
   try {
+    await ensureChatTable();
     const { sender, receiver, messageText } = req.body;
     if (!sender || !receiver || !messageText || !messageText.trim()) {
       return res.status(400).json({ error: 'sender, receiver and messageText are required' });
@@ -803,6 +818,7 @@ router.post(['/chat/send', '/user/chat/send', '/send'], async (req, res) => {
 // GET /api/user/chat/conversations - Get list of recent chat partners/conversations (case-insensitive)
 router.get(['/chat/conversations', '/user/chat/conversations', '/conversations'], async (req, res) => {
   try {
+    await ensureChatTable();
     const { username } = req.query;
     if (!username) {
       return res.status(400).json({ error: 'username query parameter is required' });
