@@ -2315,6 +2315,517 @@ class _LikesAndPlaysBottomSheetState extends State<LikesAndPlaysBottomSheet> {
   }
 }
 
+void _showCommentsBottomSheet(BuildContext context, Map<String, dynamic> reelData) {
+  showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (context) {
+      return ReelCommentsBottomSheet(reelData: reelData);
+    },
+  );
+}
+
+class ReelCommentsBottomSheet extends StatefulWidget {
+  final Map<String, dynamic> reelData;
+
+  const ReelCommentsBottomSheet({Key? key, required this.reelData}) : super(key: key);
+
+  @override
+  State<ReelCommentsBottomSheet> createState() => _ReelCommentsBottomSheetState();
+}
+
+class _ReelCommentsBottomSheetState extends State<ReelCommentsBottomSheet> {
+  final TextEditingController _commentController = TextEditingController();
+  final FocusNode _focusNode = FocusNode();
+  List<Map<String, dynamic>> _commentsList = [];
+  bool _isLoading = true;
+  int? _replyToParentId;
+  String? _replyToUsername;
+  String _currentUserPhoto = '';
+  String _currentUsername = 'balt.user';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadUserInfo();
+    _fetchComments();
+  }
+
+  @override
+  void dispose() {
+    _commentController.dispose();
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  void _loadUserInfo() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (mounted) {
+      setState(() {
+        _currentUserPhoto = prefs.getString('userPhoto') ?? prefs.getString('profilePhoto') ?? '';
+        _currentUsername = prefs.getString('userName') ?? prefs.getString('username') ?? 'balt.user';
+      });
+    }
+  }
+
+  Future<void> _fetchComments() async {
+    final reelId = widget.reelData['id'];
+    if (reelId != null) {
+      try {
+        final url = '${ApiConfig.baseUrl}/user/reels/$reelId/comments';
+        final response = await http.get(Uri.parse(url));
+        if (response.statusCode == 200) {
+          final List<dynamic> rawList = jsonDecode(response.body);
+          final List<Map<String, dynamic>> parsedList = List<Map<String, dynamic>>.from(rawList);
+          if (mounted) {
+            setState(() {
+              _commentsList = parsedList;
+              _isLoading = false;
+            });
+            return;
+          }
+        }
+      } catch (e) {
+        debugPrint('Fetch comments error: $e');
+      }
+    }
+
+    if (mounted) {
+      setState(() {
+        _commentsList = [];
+        _isLoading = false;
+      });
+    }
+  }
+
+  Future<void> _postComment(String text) async {
+    if (text.trim().isEmpty) return;
+    final reelId = widget.reelData['id'];
+    if (reelId == null) return;
+
+    final commentText = text.trim();
+    _commentController.clear();
+
+    // Optimistic UI insert
+    final newTempComment = {
+      'id': DateTime.now().millisecondsSinceEpoch,
+      'reel_id': reelId,
+      'parent_id': _replyToParentId,
+      'username': _currentUsername,
+      'userPhoto': _currentUserPhoto,
+      'name': _currentUsername,
+      'commentText': _replyToUsername != null ? '@$_replyToUsername $commentText' : commentText,
+      'likes': 0,
+      'isAuthor': widget.reelData['username'] == _currentUsername,
+      'created_at': DateTime.now().toIso8601String(),
+    };
+
+    setState(() {
+      _commentsList.add(newTempComment);
+      _replyToParentId = null;
+      _replyToUsername = null;
+    });
+
+    try {
+      final tokenStr = await SharedPreferences.getInstance();
+      final token = tokenStr.getString('jwtToken') ?? tokenStr.getString('auth_token');
+
+      final response = await http.post(
+        Uri.parse('${ApiConfig.baseUrl}/user/reels/$reelId/comments'),
+        headers: {
+          if (token != null) 'Authorization': 'Bearer $token',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({
+          'parent_id': newTempComment['parent_id'],
+          'username': _currentUsername,
+          'userPhoto': _currentUserPhoto,
+          'name': _currentUsername,
+          'commentText': newTempComment['commentText'],
+          'isAuthor': newTempComment['isAuthor'],
+        }),
+      );
+
+      if (response.statusCode == 200) {
+        final resData = jsonDecode(response.body);
+        final totalCount = resData['totalComments'];
+        if (totalCount != null) {
+          widget.reelData['comments'] = totalCount.toString();
+        }
+        _fetchComments();
+      }
+    } catch (e) {
+      debugPrint('Post comment error: $e');
+    }
+  }
+
+  Future<void> _toggleCommentLike(Map<String, dynamic> comment) async {
+    final commentId = comment['id'];
+    if (commentId == null) return;
+    
+    final isLikedLocally = comment['isLiked'] == true;
+    setState(() {
+      comment['isLiked'] = !isLikedLocally;
+      final currentLikes = (comment['likes'] as num?)?.toInt() ?? 0;
+      comment['likes'] = !isLikedLocally ? currentLikes + 1 : (currentLikes > 0 ? currentLikes - 1 : 0);
+    });
+
+    try {
+      await http.post(
+        Uri.parse('${ApiConfig.baseUrl}/user/comments/$commentId/like'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'action': !isLikedLocally ? 'like' : 'unlike'}),
+      );
+    } catch (e) {
+      debugPrint('Like comment error: $e');
+    }
+  }
+
+  void _onQuickEmojiTap(String emoji) {
+    _commentController.text = _commentController.text + emoji;
+    _commentController.selection = TextSelection.fromPosition(
+      TextPosition(offset: _commentController.text.length),
+    );
+  }
+
+  void _startReply(int parentId, String username) {
+    setState(() {
+      _replyToParentId = parentId;
+      _replyToUsername = username;
+    });
+    _focusNode.requestFocus();
+  }
+
+  List<Map<String, dynamic>> _getTopLevelComments() {
+    return _commentsList.where((c) => c['parent_id'] == null).toList();
+  }
+
+  List<Map<String, dynamic>> _getRepliesForComment(int parentId) {
+    return _commentsList.where((c) => c['parent_id']?.toString() == parentId.toString()).toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final topLevelComments = _getTopLevelComments();
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
+    return Container(
+      height: MediaQuery.of(context).size.height * 0.78,
+      margin: EdgeInsets.only(bottom: bottomInset),
+      decoration: const BoxDecoration(
+        color: Color(0xFF16181B), // Dark background matching screenshot
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      child: Column(
+        children: [
+          // 1. Drag Handle
+          const SizedBox(height: 10),
+          Container(
+            width: 38,
+            height: 4,
+            decoration: BoxDecoration(
+              color: Colors.white24,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // 2. Threaded Comments List View
+          Expanded(
+            child: _isLoading
+                ? const Center(child: CircularProgressIndicator(color: Colors.white38))
+                : (topLevelComments.isEmpty
+                    ? const Center(
+                        child: Text(
+                          'No comments yet.\nBe the first to comment!',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: Colors.white38, fontSize: 14),
+                        ),
+                      )
+                    : ListView.builder(
+                        padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+                        itemCount: topLevelComments.length,
+                        itemBuilder: (context, index) {
+                          final parent = topLevelComments[index];
+                          final parentId = parent['id'];
+                          final replies = parentId != null ? _getRepliesForComment(parentId) : <Map<String, dynamic>>[];
+
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              // Parent Comment Item
+                              _buildSingleCommentTile(parent, isReply: false),
+
+                              // Nested Replies Items
+                              if (replies.isNotEmpty)
+                                for (final reply in replies)
+                                  Padding(
+                                    padding: const EdgeInsets.only(left: 42.0),
+                                    child: _buildSingleCommentTile(reply, isReply: true),
+                                  ),
+                              const SizedBox(height: 12),
+                            ],
+                          );
+                        },
+                      )),
+          ),
+
+          // 3. Quick Emoji Reactions Bar
+          Container(
+            height: 42,
+            padding: const EdgeInsets.symmetric(horizontal: 16.0),
+            color: const Color(0xFF16181B),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: ['❤️', '🙌', '🔥', '👏', '😢', '😍', '😮', '😂'].map((emoji) {
+                return GestureDetector(
+                  onTap: () => _onQuickEmojiTap(emoji),
+                  child: Text(
+                    emoji,
+                    style: const TextStyle(fontSize: 22),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+
+          // Replying to banner preview
+          if (_replyToUsername != null)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 6.0),
+              color: const Color(0xFF22252B),
+              child: Row(
+                children: [
+                  Text(
+                    'Replying to @$_replyToUsername',
+                    style: const TextStyle(color: Color(0xFF4F98FF), fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                  const Spacer(),
+                  GestureDetector(
+                    onTap: () {
+                      setState(() {
+                        _replyToParentId = null;
+                        _replyToUsername = null;
+                      });
+                    },
+                    child: const Icon(Icons.close, color: Colors.white54, size: 18),
+                  ),
+                ],
+              ),
+            ),
+
+          // 4. Bottom Input Bar Area
+          SafeArea(
+            top: false,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 8.0),
+              color: const Color(0xFF16181B),
+              child: Row(
+                children: [
+                  // Current User Circle Avatar
+                  CircleAvatar(
+                    radius: 18,
+                    backgroundColor: Colors.grey[800],
+                    backgroundImage: _currentUserPhoto.isNotEmpty && _currentUserPhoto.startsWith('http')
+                        ? NetworkImage(_currentUserPhoto)
+                        : null,
+                    child: _currentUserPhoto.isEmpty || !_currentUserPhoto.startsWith('http')
+                        ? const Icon(Icons.person, color: Colors.white70, size: 18)
+                        : null,
+                  ),
+                  const SizedBox(width: 10),
+
+                  // Pill Input Field
+                  Expanded(
+                    child: Container(
+                      height: 44,
+                      padding: const EdgeInsets.symmetric(horizontal: 14.0),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF2C2F36), // Input pill background from screenshot
+                        borderRadius: BorderRadius.circular(22),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _commentController,
+                              focusNode: _focusNode,
+                              style: const TextStyle(color: Colors.white, fontSize: 14),
+                              decoration: InputDecoration(
+                                hintText: _replyToUsername != null ? 'Add a reply...' : 'What do you think of this?',
+                                hintStyle: const TextStyle(color: Colors.white38, fontSize: 14),
+                                border: InputBorder.none,
+                                isDense: true,
+                              ),
+                              onSubmitted: (val) => _postComment(val),
+                            ),
+                          ),
+                          const Icon(Icons.image_outlined, color: Colors.white54, size: 22),
+                          const SizedBox(width: 10),
+                          const Icon(Icons.sentiment_satisfied_alt, color: Colors.white54, size: 22),
+                          const SizedBox(width: 6),
+                          GestureDetector(
+                            onTap: () => _postComment(_commentController.text),
+                            child: const Icon(Icons.send_rounded, color: Color(0xFFE9610B), size: 22),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSingleCommentTile(Map<String, dynamic> comment, {required bool isReply}) {
+    final commentId = comment['id'];
+    final username = (comment['username'] ?? 'balt.user').toString();
+    final userPhoto = (comment['userPhoto'] ?? '').toString();
+    final text = (comment['commentText'] ?? '').toString();
+    final isAuthor = comment['isAuthor'] == true;
+    final isLiked = comment['isLiked'] == true;
+    final likesCount = (comment['likes'] as num?)?.toInt() ?? 0;
+
+    // Separate @mention prefix if present in reply
+    final isMention = text.startsWith('@');
+    String mentionPart = '';
+    String restText = text;
+    if (isMention) {
+      final spaceIndex = text.indexOf(' ');
+      if (spaceIndex != -1) {
+        mentionPart = text.substring(0, spaceIndex);
+        restText = text.substring(spaceIndex);
+      } else {
+        mentionPart = text;
+        restText = '';
+      }
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6.0),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Avatar
+          CircleAvatar(
+            radius: isReply ? 16 : 18,
+            backgroundColor: Colors.grey[800],
+            backgroundImage: userPhoto.isNotEmpty && userPhoto.startsWith('http')
+                ? NetworkImage(userPhoto)
+                : null,
+            child: userPhoto.isEmpty || !userPhoto.startsWith('http')
+                ? Icon(Icons.person, color: Colors.white70, size: isReply ? 14 : 16)
+                : null,
+          ),
+          const SizedBox(width: 10),
+
+          // Content Column
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Username + Timestamp + Author Badge
+                Row(
+                  children: [
+                    Text(
+                      username,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    const Text(
+                      '3h',
+                      style: TextStyle(color: Colors.white38, fontSize: 12),
+                    ),
+                    if (isAuthor) ...[
+                      const SizedBox(width: 6),
+                      const Text(
+                        '• Author',
+                        style: TextStyle(color: Colors.white54, fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 3),
+
+                // Comment Text (with soft blue @mention styling matching screenshot)
+                RichText(
+                  text: TextSpan(
+                    style: const TextStyle(color: Colors.white, fontSize: 14, height: 1.3),
+                    children: [
+                      if (mentionPart.isNotEmpty)
+                        TextSpan(
+                          text: '$mentionPart ',
+                          style: const TextStyle(color: Color(0xFF4F98FF), fontWeight: FontWeight.w600),
+                        ),
+                      TextSpan(text: restText),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 4),
+
+                // Action Links (Reply & See translation)
+                Row(
+                  children: [
+                    GestureDetector(
+                      onTap: () {
+                        if (commentId != null) {
+                          _startReply(commentId, username);
+                        }
+                      },
+                      child: const Text(
+                        'Reply',
+                        style: TextStyle(color: Colors.white54, fontSize: 12, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    const Text(
+                      'See translation',
+                      style: TextStyle(color: Colors.white38, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+
+          // Heart Like Button on Right
+          GestureDetector(
+            onTap: () => _toggleCommentLike(comment),
+            child: Padding(
+              padding: const EdgeInsets.only(left: 8.0, top: 4.0),
+              child: Column(
+                children: [
+                  Icon(
+                    isLiked ? Icons.favorite : Icons.favorite_border,
+                    color: isLiked ? Colors.redAccent : Colors.white38,
+                    size: 16,
+                  ),
+                  if (likesCount > 0) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      '$likesCount',
+                      style: const TextStyle(color: Colors.white38, fontSize: 11),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 extension _HomeScreenPostBuilder on _HomeScreenState {
   Widget _buildDynamicFeedPost(Map<String, dynamic> post) {
     final username = post['username'] ?? 'balt.user';
@@ -2379,22 +2890,36 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
           child: Row(
             children: [
               FeedPostLikeButton(post: post),
-              const SizedBox(width: 20),
-              const Icon(Icons.remove_red_eye_outlined, color: Colors.black, size: 28),
+              const SizedBox(width: 16),
+              GestureDetector(
+                onTap: () => _showCommentsBottomSheet(context, post),
+                child: Row(
+                  children: [
+                    const Icon(Icons.chat_bubble_outline, color: Colors.black, size: 26),
+                    const SizedBox(width: 6),
+                    Text(
+                      post['comments']?.toString() ?? '0',
+                      style: const TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 16),
+              const Icon(Icons.remove_red_eye_outlined, color: Colors.black, size: 26),
               const SizedBox(width: 6),
               Text(
                 post['views']?.toString() ?? '1',
                 style: const TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.bold),
               ),
-              const SizedBox(width: 20),
-              const Icon(Icons.send_outlined, color: Colors.black, size: 28),
+              const SizedBox(width: 16),
+              const Icon(Icons.send_outlined, color: Colors.black, size: 26),
               const SizedBox(width: 6),
               Text(
                 post['shares']?.toString() ?? '0',
                 style: const TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.bold),
               ),
               const Spacer(),
-              const Icon(Icons.bookmark_border, color: Colors.black, size: 28),
+              const Icon(Icons.bookmark_border, color: Colors.black, size: 26),
             ],
           ),
         ),
@@ -3191,20 +3716,23 @@ class _ReelPlayerState extends State<ReelPlayer> {
                   const SizedBox(height: 20),
 
                   // Comment Button
-                  Column(
-                    children: [
-                      const Icon(Icons.chat_bubble_outline, color: Colors.white, size: 30),
-                      const SizedBox(height: 4),
-                      Text(
-                        _formatNumber(int.tryParse(widget.reelData['comments']?.toString() ?? '0') ?? 0),
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                          shadows: [Shadow(color: Colors.black54, blurRadius: 4)],
+                  GestureDetector(
+                    onTap: () => _showCommentsBottomSheet(context, widget.reelData),
+                    child: Column(
+                      children: [
+                        const Icon(Icons.chat_bubble_outline, color: Colors.white, size: 30),
+                        const SizedBox(height: 4),
+                        Text(
+                          _formatNumber(int.tryParse(widget.reelData['comments']?.toString() ?? '0') ?? 0),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            shadows: [Shadow(color: Colors.black54, blurRadius: 4)],
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 20),
 

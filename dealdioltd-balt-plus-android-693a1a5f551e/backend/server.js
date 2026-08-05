@@ -65,6 +65,7 @@ app.listen(PORT, () => {
         const User = require('./models/User');
         const Reel = require('./models/Reel');
         const ReelLike = require('./models/ReelLike');
+        const ReelComment = require('./models/ReelComment');
         const { Op } = require('sequelize');
 
         // Reset all likes count for all reels back to 0

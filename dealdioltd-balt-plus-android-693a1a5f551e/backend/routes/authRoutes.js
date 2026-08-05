@@ -588,6 +588,83 @@ router.post('/user/reels/:id/view', async (req, res) => {
   }
 });
 
+const ReelComment = require('../models/ReelComment');
+
+// GET /api/user/reels/:id/comments - Fetch comments & nested replies for a reel
+router.get('/user/reels/:id/comments', async (req, res) => {
+  try {
+    const id = req.params.id;
+    const comments = await ReelComment.findAll({
+      where: { reel_id: id },
+      order: [['created_at', 'ASC']]
+    });
+    return res.json(comments);
+  } catch (err) {
+    console.error('Fetch comments error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// POST /api/user/reels/:id/comments - Add a new comment or reply
+router.post('/user/reels/:id/comments', async (req, res) => {
+  try {
+    const id = req.params.id;
+    const { parent_id, username, userPhoto, name, commentText, isAuthor } = req.body;
+    
+    if (!commentText || !commentText.trim()) {
+      return res.status(400).json({ error: 'Comment text is required' });
+    }
+
+    const reel = await Reel.findByPk(id);
+    if (!reel) {
+      return res.status(404).json({ error: 'Reel not found' });
+    }
+
+    const newComment = await ReelComment.create({
+      reel_id: id,
+      parent_id: parent_id || null,
+      username: username || 'balt.user',
+      userPhoto: userPhoto || null,
+      name: name || username || 'Balt User',
+      commentText: commentText.trim(),
+      isAuthor: isAuthor === true || (reel.username && reel.username === username),
+      likes: 0
+    });
+
+    // Update comments count on reel
+    const currentCommentsCount = await ReelComment.count({ where: { reel_id: id } });
+    reel.comments = currentCommentsCount.toString();
+    await reel.save();
+
+    return res.json({ status: 'success', comment: newComment, totalComments: reel.comments });
+  } catch (err) {
+    console.error('Create comment error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// POST /api/user/comments/:id/like - Like/unlike a specific comment
+router.post('/user/comments/:id/like', async (req, res) => {
+  try {
+    const id = req.params.id;
+    const { action } = req.body;
+    const comment = await ReelComment.findByPk(id);
+    if (comment) {
+      if (action === 'unlike' && comment.likes > 0) {
+        comment.likes -= 1;
+      } else {
+        comment.likes += 1;
+      }
+      await comment.save();
+      return res.json({ status: 'success', likes: comment.likes });
+    }
+    return res.status(404).json({ error: 'Comment not found' });
+  } catch (err) {
+    console.error('Like comment error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
 // POST /api/user/reels/reset-likes - Reset all likes count for all reels back to 0
 router.post('/user/reels/reset-likes', async (req, res) => {
   try {
