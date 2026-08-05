@@ -775,7 +775,7 @@ router.get(['/chat/messages', '/user/chat/messages', '/messages'], async (req, r
     return res.json(filtered);
   } catch (err) {
     console.error('Fetch chat messages error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
+    return res.status(500).json({ error: err.message || 'Internal server error', stack: err.stack });
   }
 });
 
@@ -796,7 +796,7 @@ router.post(['/chat/send', '/user/chat/send', '/send'], async (req, res) => {
     return res.json({ status: 'success', message: newMessage });
   } catch (err) {
     console.error('Send chat message error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
+    return res.status(500).json({ error: err.message || 'Internal server error', stack: err.stack });
   }
 });
 
@@ -839,7 +839,7 @@ router.get(['/chat/conversations', '/user/chat/conversations', '/conversations']
     return res.json(conversations);
   } catch (err) {
     console.error('Fetch conversations error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
+    return res.status(500).json({ error: err.message || 'Internal server error', stack: err.stack });
   }
 });
 
