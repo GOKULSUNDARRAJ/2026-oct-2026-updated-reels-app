@@ -1800,7 +1800,10 @@ class _HomeScreenState extends State<HomeScreen> {
         future: () async {
           try {
             final prefs = await SharedPreferences.getInstance();
-            final myUsername = prefs.getString('userName') ?? prefs.getString('username') ?? 'balt.user';
+            final myUsername = _profileName.isNotEmpty
+                ? _profileName
+                : (prefs.getString('userName') ?? prefs.getString('username') ?? prefs.getString('userEmail')?.split('@').first ?? 'balt.user');
+
             final response = await http.get(
               Uri.parse('${ApiConfig.baseUrl}/user/chat/conversations?username=$myUsername'),
             );

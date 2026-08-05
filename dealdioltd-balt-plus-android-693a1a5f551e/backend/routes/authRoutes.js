@@ -747,7 +747,7 @@ router.post('/user/reels/reset-likes', async (req, res) => {
     res.json({ status: 'success', message: `Reset likes to 0 for ${updatedCount} reels` });
   } catch (err) {
     console.error('Reset likes error:', err);
-    // GET /api/user/chat/messages - Get chat history between two users
+    // GET /api/user/chat/messages - Get chat history between two users (case-insensitive)
 router.get('/user/chat/messages', async (req, res) => {
   try {
     const { sender, receiver } = req.query;
@@ -755,18 +755,20 @@ router.get('/user/chat/messages', async (req, res) => {
       return res.status(400).json({ error: 'sender and receiver query parameters are required' });
     }
 
-    const { Op } = require('sequelize');
-    const messages = await ChatMessage.findAll({
-      where: {
-        [Op.or]: [
-          { sender_username: sender, receiver_username: receiver },
-          { sender_username: receiver, receiver_username: sender }
-        ]
-      },
+    const sLower = sender.trim().toLowerCase();
+    const rLower = receiver.trim().toLowerCase();
+
+    const allMessages = await ChatMessage.findAll({
       order: [['created_at', 'ASC']]
     });
 
-    return res.json(messages);
+    const filtered = allMessages.filter(msg => {
+      const s = (msg.sender_username || '').toLowerCase();
+      const r = (msg.receiver_username || '').toLowerCase();
+      return (s === sLower && r === rLower) || (s === rLower && r === sLower);
+    });
+
+    return res.json(filtered);
   } catch (err) {
     console.error('Fetch chat messages error:', err);
     return res.status(500).json({ error: 'Internal server error' });
@@ -782,8 +784,8 @@ router.post('/user/chat/send', async (req, res) => {
     }
 
     const newMessage = await ChatMessage.create({
-      sender_username: sender,
-      receiver_username: receiver,
+      sender_username: sender.trim(),
+      receiver_username: receiver.trim(),
       message_text: messageText.trim()
     });
 
@@ -794,7 +796,7 @@ router.post('/user/chat/send', async (req, res) => {
   }
 });
 
-// GET /api/user/chat/conversations - Get list of recent chat partners/conversations
+// GET /api/user/chat/conversations - Get list of recent chat partners/conversations (case-insensitive)
 router.get('/user/chat/conversations', async (req, res) => {
   try {
     const { username } = req.query;
@@ -802,28 +804,30 @@ router.get('/user/chat/conversations', async (req, res) => {
       return res.status(400).json({ error: 'username query parameter is required' });
     }
 
-    const { Op } = require('sequelize');
-    const messages = await ChatMessage.findAll({
-      where: {
-        [Op.or]: [
-          { sender_username: username },
-          { receiver_username: username }
-        ]
-      },
+    const lowerUsername = username.trim().toLowerCase();
+    const allMessages = await ChatMessage.findAll({
       order: [['created_at', 'DESC']]
     });
 
     // Group by partner username
     const partnersMap = new Map();
-    for (const msg of messages) {
-      const partner = msg.sender_username === username ? msg.receiver_username : msg.sender_username;
-      if (!partnersMap.has(partner)) {
-        partnersMap.set(partner, {
-          username: partner,
-          lastMessage: msg.message_text,
-          createdAt: msg.created_at,
-          unread: msg.receiver_username === username && !msg.is_read
-        });
+    for (const msg of allMessages) {
+      const sLower = (msg.sender_username || '').toLowerCase();
+      const rLower = (msg.receiver_username || '').toLowerCase();
+
+      if (sLower === lowerUsername || rLower === lowerUsername) {
+        const isSender = sLower === lowerUsername;
+        const partner = isSender ? msg.receiver_username : msg.sender_username;
+        const partnerKey = partner.toLowerCase();
+
+        if (!partnersMap.has(partnerKey)) {
+          partnersMap.set(partnerKey, {
+            username: partner,
+            lastMessage: msg.message_text,
+            createdAt: msg.created_at,
+            unread: !isSender && !msg.is_read
+          });
+        }
       }
     }
 
