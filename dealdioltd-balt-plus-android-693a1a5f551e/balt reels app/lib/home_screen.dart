@@ -1973,6 +1973,9 @@ class _FeedPostLikeButtonState extends State<FeedPostLikeButton> {
         widget.post['isLiked'] = _isLiked;
         widget.post['likes'] = _likesCount.toString();
 
+        final currentUsername = prefs.getString('userName') ?? prefs.getString('username') ?? 'balt.user';
+        final currentPhoto = prefs.getString('userPhoto') ?? prefs.getString('profilePhoto') ?? '';
+
         final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
         final response = await http.post(
           Uri.parse('${ApiConfig.baseUrl}/user/reels/$postId/like'),
@@ -1983,6 +1986,9 @@ class _FeedPostLikeButtonState extends State<FeedPostLikeButton> {
           body: jsonEncode({
             'action': _isLiked ? 'like' : 'unlike',
             'isLiked': _isLiked,
+            'username': currentUsername,
+            'userPhoto': currentPhoto,
+            'name': currentUsername,
           }),
         );
 
@@ -2017,25 +2023,289 @@ class _FeedPostLikeButtonState extends State<FeedPostLikeButton> {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: _handleLikeTap,
-      behavior: HitTestBehavior.opaque,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        GestureDetector(
+          onTap: _handleLikeTap,
+          behavior: HitTestBehavior.opaque,
+          child: Icon(
             _isLiked ? Icons.favorite : Icons.favorite_border,
             color: _isLiked ? Colors.redAccent : Colors.black,
             size: 28,
           ),
-          const SizedBox(width: 6),
-          Text(
+        ),
+        const SizedBox(width: 6),
+        GestureDetector(
+          onTap: () {
+            _showLikesAndPlaysBottomSheet(context, widget.post, _likesCount);
+          },
+          behavior: HitTestBehavior.opaque,
+          child: Text(
             _formatNumber(_likesCount),
             style: const TextStyle(
               color: Colors.black,
               fontSize: 16,
               fontWeight: FontWeight.bold,
             ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+void _showLikesAndPlaysBottomSheet(BuildContext context, Map<String, dynamic> reelData, int likesCount) {
+  showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (context) {
+      return LikesAndPlaysBottomSheet(
+        reelData: reelData,
+        likesCount: likesCount,
+      );
+    },
+  );
+}
+
+class LikesAndPlaysBottomSheet extends StatefulWidget {
+  final Map<String, dynamic> reelData;
+  final int likesCount;
+
+  const LikesAndPlaysBottomSheet({
+    Key? key,
+    required this.reelData,
+    required this.likesCount,
+  }) : super(key: key);
+
+  @override
+  State<LikesAndPlaysBottomSheet> createState() => _LikesAndPlaysBottomSheetState();
+}
+
+class _LikesAndPlaysBottomSheetState extends State<LikesAndPlaysBottomSheet> {
+  final TextEditingController _searchController = TextEditingController();
+  List<Map<String, dynamic>> _allLikers = [];
+  List<Map<String, dynamic>> _filteredLikers = [];
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchLikers();
+    _searchController.addListener(_onSearchChanged);
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _onSearchChanged() {
+    final query = _searchController.text.toLowerCase().trim();
+    setState(() {
+      if (query.isEmpty) {
+        _filteredLikers = List.from(_allLikers);
+      } else {
+        _filteredLikers = _allLikers.where((u) {
+          final username = (u['username'] ?? '').toString().toLowerCase();
+          final name = (u['name'] ?? '').toString().toLowerCase();
+          return username.contains(query) || name.contains(query);
+        }).toList();
+      }
+    });
+  }
+
+  Future<void> _fetchLikers() async {
+    final reelId = widget.reelData['id'];
+    if (reelId != null) {
+      try {
+        final url = '${ApiConfig.baseUrl}/user/reels/$reelId/likers';
+        final response = await http.get(Uri.parse(url));
+        if (response.statusCode == 200) {
+          final List<dynamic> rawList = jsonDecode(response.body);
+          final List<Map<String, dynamic>> list = rawList.map((item) => {
+            'username': item['username'] ?? 'balt.user',
+            'name': item['name'] ?? item['username'] ?? 'Balt User',
+            'userPhoto': item['userPhoto'] ?? '',
+          }).toList();
+
+          if (mounted) {
+            setState(() {
+              _allLikers = list;
+              _filteredLikers = list;
+              _isLoading = false;
+            });
+            return;
+          }
+        }
+      } catch (e) {
+        debugPrint('Fetch likers error: $e');
+      }
+    }
+
+    if (mounted) {
+      setState(() {
+        _allLikers = [];
+        _filteredLikers = [];
+        _isLoading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: MediaQuery.of(context).size.height * 0.70,
+      decoration: const BoxDecoration(
+        color: Color(0xFF16181B), // Dark bottom sheet background matching screenshot
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      child: Column(
+        children: [
+          // 1. Top Drag Handle Bar
+          const SizedBox(height: 10),
+          Container(
+            width: 38,
+            height: 4,
+            decoration: BoxDecoration(
+              color: Colors.white24,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // 2. Title Header: "Likes and plays"
+          const Text(
+            'Likes and plays',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // 3. Stats Row (Heart count & Eye plays count)
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.favorite_border, color: Colors.white, size: 18),
+              const SizedBox(width: 6),
+              Text(
+                '${widget.likesCount}',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(width: 24),
+              const Icon(Icons.remove_red_eye_outlined, color: Colors.white, size: 18),
+              const SizedBox(width: 6),
+              const Text(
+                '1', // View count
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+
+          // 4. Search Bar Input
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16.0),
+            child: Container(
+              height: 44,
+              decoration: BoxDecoration(
+                color: const Color(0xFF2C2F36), // Dark input background from screenshot
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: TextField(
+                controller: _searchController,
+                style: const TextStyle(color: Colors.white, fontSize: 15),
+                decoration: const InputDecoration(
+                  hintText: 'Search',
+                  hintStyle: TextStyle(color: Colors.white38, fontSize: 15),
+                  prefixIcon: Icon(Icons.search, color: Colors.white38, size: 20),
+                  border: InputBorder.none,
+                  contentPadding: EdgeInsets.symmetric(vertical: 12),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // 5. Likers User List (Without Follow Button!)
+          Expanded(
+            child: _isLoading
+                ? const Center(child: CircularProgressIndicator(color: Colors.white38))
+                : (_filteredLikers.isEmpty
+                    ? Center(
+                        child: Text(
+                          _allLikers.isEmpty ? 'No likes yet' : 'No matching users',
+                          style: const TextStyle(color: Colors.white38, fontSize: 14),
+                        ),
+                      )
+                    : ListView.builder(
+                        itemCount: _filteredLikers.length,
+                        itemBuilder: (context, index) {
+                          final user = _filteredLikers[index];
+                          final username = user['username'] ?? 'balt.user';
+                          final name = user['name'] ?? username;
+                          final userPhoto = (user['userPhoto'] ?? '').toString();
+
+                          return ListTile(
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 4.0),
+                            leading: CircleAvatar(
+                              radius: 24,
+                              backgroundColor: Colors.grey[800],
+                              backgroundImage: userPhoto.isNotEmpty && userPhoto.startsWith('http')
+                                  ? NetworkImage(userPhoto)
+                                  : null,
+                              child: userPhoto.isEmpty || !userPhoto.startsWith('http')
+                                  ? const Icon(Icons.person, color: Colors.white70)
+                                  : null,
+                            ),
+                            title: Text(
+                              username,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 15,
+                              ),
+                            ),
+                            subtitle: Text(
+                              name,
+                              style: const TextStyle(
+                                color: Colors.white54,
+                                fontSize: 13,
+                              ),
+                            ),
+                            onTap: () {
+                              Navigator.pop(context);
+                              // Open user shop/profile detail
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) => BrandProfileScreen(
+                                    brandName: username,
+                                    brandLogo: userPhoto,
+                                    bio: '',
+                                    category: '',
+                                    phone: '',
+                                    website: '',
+                                  ),
+                                ),
+                              );
+                            },
+                          );
+                        },
+                      )),
           ),
         ],
       ),
@@ -2257,6 +2527,9 @@ class _ReelPlayerState extends State<ReelPlayer> {
         widget.reelData['isLiked'] = _isLiked;
         widget.reelData['likes'] = _likesCount.toString();
 
+        final currentUsername = prefs.getString('userName') ?? prefs.getString('username') ?? 'balt.user';
+        final currentPhoto = prefs.getString('userPhoto') ?? prefs.getString('profilePhoto') ?? '';
+
         final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
         final response = await http.post(
           Uri.parse('${ApiConfig.baseUrl}/user/reels/$reelId/like'),
@@ -2267,6 +2540,9 @@ class _ReelPlayerState extends State<ReelPlayer> {
           body: jsonEncode({
             'action': _isLiked ? 'like' : 'unlike',
             'isLiked': _isLiked,
+            'username': currentUsername,
+            'userPhoto': currentPhoto,
+            'name': currentUsername,
           }),
         );
 
@@ -2875,17 +3151,22 @@ class _ReelPlayerState extends State<ReelPlayer> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   // Like Button
-                  GestureDetector(
-                    onTap: _handleHeartTap,
-                    child: Column(
-                      children: [
-                        Icon(
+                  Column(
+                    children: [
+                      GestureDetector(
+                        onTap: _handleHeartTap,
+                        child: Icon(
                           _isLiked ? Icons.favorite : Icons.favorite_border,
                           color: _isLiked ? Colors.redAccent : Colors.white,
                           size: 32,
                         ),
-                        const SizedBox(height: 4),
-                        Text(
+                      ),
+                      const SizedBox(height: 4),
+                      GestureDetector(
+                        onTap: () {
+                          _showLikesAndPlaysBottomSheet(context, widget.reelData, _likesCount);
+                        },
+                        child: Text(
                           _formatNumber(_likesCount),
                           style: const TextStyle(
                             color: Colors.white,
@@ -2894,8 +3175,8 @@ class _ReelPlayerState extends State<ReelPlayer> {
                             shadows: [Shadow(color: Colors.black54, blurRadius: 4)],
                           ),
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 20),
 

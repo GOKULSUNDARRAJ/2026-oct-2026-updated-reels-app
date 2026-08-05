@@ -510,11 +510,13 @@ router.delete('/user/reels/:id', async (req, res) => {
   }
 });
 
+const ReelLike = require('../models/ReelLike');
+
 // POST /api/user/reels/:id/like - Multi-user atomic like / unlike endpoint
 router.post('/user/reels/:id/like', async (req, res) => {
   try {
     const id = req.params.id;
-    const { action, isLiked, likes } = req.body;
+    const { action, isLiked, likes, username, userPhoto, name } = req.body;
     const reel = await Reel.findByPk(id);
     if (reel) {
       let currentLikes = parseInt(reel.likes) || 0;
@@ -522,11 +524,22 @@ router.post('/user/reels/:id/like', async (req, res) => {
 
       const isLikeAction = action === 'like' || isLiked === true;
       const isUnlikeAction = action === 'unlike' || isLiked === false;
+      const targetUser = username || 'balt.user';
 
       if (isLikeAction) {
         currentLikes += 1;
+        await ReelLike.findOrCreate({
+          where: { reel_id: id, username: targetUser },
+          defaults: {
+            reel_id: id,
+            username: targetUser,
+            userPhoto: userPhoto || null,
+            name: name || targetUser,
+          }
+        }).catch(() => {});
       } else if (isUnlikeAction && currentLikes > 0) {
         currentLikes -= 1;
+        await ReelLike.destroy({ where: { reel_id: id, username: targetUser } }).catch(() => {});
       } else if (likes !== undefined) {
         currentLikes = Math.max(0, parseInt(likes) || 0);
       }
@@ -542,10 +555,26 @@ router.post('/user/reels/:id/like', async (req, res) => {
   }
 });
 
+// GET /api/user/reels/:id/likers - Fetch list of users who liked this reel
+router.get('/user/reels/:id/likers', async (req, res) => {
+  try {
+    const id = req.params.id;
+    const likers = await ReelLike.findAll({
+      where: { reel_id: id },
+      order: [['created_at', 'DESC']]
+    });
+    return res.json(likers);
+  } catch (err) {
+    console.error('Fetch likers error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
 // POST /api/user/reels/reset-likes - Reset all likes count for all reels back to 0
 router.post('/user/reels/reset-likes', async (req, res) => {
   try {
     const [updatedCount] = await Reel.update({ likes: '0' }, { where: {} });
+    await ReelLike.destroy({ where: {} }).catch(() => {});
     res.json({ status: 'success', message: `Reset likes to 0 for ${updatedCount} reels` });
   } catch (err) {
     console.error('Reset likes error:', err);
