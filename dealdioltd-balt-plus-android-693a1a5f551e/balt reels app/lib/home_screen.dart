@@ -16,6 +16,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'direct_chat_screen.dart';
 class ReelsCacheManager {
   static const key = 'reelsCacheKey';
@@ -1918,7 +1919,7 @@ class _HomeScreenState extends State<HomeScreen> {
             _userRole == 'shopowner'
                 ? _buildCreateButton()
                 : _buildNavItem(2, Icons.search, Icons.search, activeColor, inactiveColor),
-            _buildNavItem(3, Icons.chat_bubble, Icons.chat_bubble_outline, activeColor, inactiveColor),
+            _buildNavItem(3, Icons.chat_bubble, Icons.chat_bubble_outline, activeColor, inactiveColor, svgAsset: 'assets/icons/chat.svg'),
             _buildNavItem(4, Icons.person, Icons.person_outline, activeColor, inactiveColor),
           ],
         ),
@@ -1926,25 +1927,32 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildNavItem(int index, IconData selectedIcon, IconData outlineIcon, Color activeCol, Color inactiveCol) {
+  Widget _buildNavItem(int index, IconData selectedIcon, IconData outlineIcon, Color activeCol, Color inactiveCol, {String? svgAsset}) {
     final bool isActive = _activeNavIndex == index;
     return GestureDetector(
       onTap: () {
         setState(() {
           _activeNavIndex = index;
         });
-        if (index == 3) {
+        if (index == 4) {
           _fetchProfileStats();
           _fetchUserReelsAndPosts();
         }
       },
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 6.0),
-        child: Icon(
-          isActive ? selectedIcon : outlineIcon,
-          color: isActive ? activeCol : inactiveCol,
-          size: 28,
-        ),
+        child: svgAsset != null
+            ? SvgPicture.asset(
+                svgAsset,
+                width: 26,
+                height: 26,
+                colorFilter: ColorFilter.mode(isActive ? activeCol : inactiveCol, BlendMode.srcIn),
+              )
+            : Icon(
+                isActive ? selectedIcon : outlineIcon,
+                color: isActive ? activeCol : inactiveCol,
+                size: 28,
+              ),
       ),
     );
   }
@@ -3334,7 +3342,7 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
                 onTap: () => _showCommentsBottomSheet(context, post),
                 child: Row(
                   children: [
-                    Image.asset('assets/icons/ic_comment.png', width: 24, height: 24, color: Colors.black),
+                    SvgPicture.asset('assets/icons/chat.svg', width: 24, height: 24, colorFilter: const ColorFilter.mode(Colors.black, BlendMode.srcIn)),
                     const SizedBox(width: 6),
                     Text(
                       post['comments']?.toString() ?? '0',
@@ -3344,7 +3352,7 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
                 ),
               ),
               const SizedBox(width: 16),
-              Image.asset('assets/icons/ic_view.png', width: 24, height: 24, color: Colors.black),
+              SvgPicture.asset('assets/icons/seen.svg', width: 24, height: 24, colorFilter: const ColorFilter.mode(Colors.black, BlendMode.srcIn)),
               const SizedBox(width: 6),
               Text(
                 post['views']?.toString() ?? '1',
@@ -3355,7 +3363,7 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
                 onTap: () => _showShareBottomSheet(context, post),
                 child: Row(
                   children: [
-                    Image.asset('assets/icons/ic_send.png', width: 24, height: 24, color: Colors.black),
+                    SvgPicture.asset('assets/icons/send.svg', width: 24, height: 24, colorFilter: const ColorFilter.mode(Colors.black, BlendMode.srcIn)),
                     const SizedBox(width: 6),
                     Text(
                       post['shares']?.toString() ?? '0',
@@ -4228,7 +4236,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
                     onTap: () => _showCommentsBottomSheet(context, widget.reelData),
                     child: Column(
                       children: [
-                        Image.asset('assets/icons/ic_comment.png', width: 28, height: 28, color: Colors.white),
+                        SvgPicture.asset('assets/icons/chat.svg', width: 28, height: 28, colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn)),
                         const SizedBox(height: 4),
                         Text(
                           _formatNumber(int.tryParse(widget.reelData['comments']?.toString() ?? '0') ?? 0),
@@ -4249,7 +4257,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
                     onTap: () => _showShareBottomSheet(context, widget.reelData),
                     child: Column(
                       children: [
-                        Image.asset('assets/icons/ic_send.png', width: 28, height: 28, color: Colors.white),
+                        SvgPicture.asset('assets/icons/send.svg', width: 28, height: 28, colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn)),
                         const SizedBox(height: 4),
                         Text(
                           _formatNumber(int.tryParse(widget.reelData['shares']?.toString() ?? '0') ?? 0),
