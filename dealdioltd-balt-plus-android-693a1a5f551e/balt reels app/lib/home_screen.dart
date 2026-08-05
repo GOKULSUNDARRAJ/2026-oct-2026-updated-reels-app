@@ -2770,29 +2770,30 @@ class _ReelCommentsBottomSheetState extends State<ReelCommentsBottomSheet> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 4),
-
-                // Action Links (Reply & See translation)
-                Row(
-                  children: [
-                    GestureDetector(
-                      onTap: () {
-                        if (commentId != null) {
-                          _startReply(commentId, username);
-                        }
-                      },
-                      child: const Text(
-                        'Reply',
-                        style: TextStyle(color: Colors.white54, fontSize: 12, fontWeight: FontWeight.bold),
+                // Action Links (Reply & See translation) - Only for top-level comments
+                if (!isReply) ...[
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      GestureDetector(
+                        onTap: () {
+                          if (commentId != null) {
+                            _startReply(commentId, username);
+                          }
+                        },
+                        child: const Text(
+                          'Reply',
+                          style: TextStyle(color: Colors.white54, fontSize: 12, fontWeight: FontWeight.bold),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 16),
-                    const Text(
-                      'See translation',
-                      style: TextStyle(color: Colors.white38, fontSize: 12),
-                    ),
-                  ],
-                ),
+                      const SizedBox(width: 16),
+                      const Text(
+                        'See translation',
+                        style: TextStyle(color: Colors.white38, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),
