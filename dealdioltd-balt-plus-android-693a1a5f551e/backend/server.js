@@ -64,8 +64,17 @@ app.listen(PORT, () => {
     .then(async () => {
       console.log('MySQL database connected and synced');
       try {
-        await ChatMessage.sync({ alter: true });
-        console.log('💬 ChatMessage table synced');
+        await sequelize.query(`
+          CREATE TABLE IF NOT EXISTS chat_messages (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            sender_username VARCHAR(100) NOT NULL,
+            receiver_username VARCHAR(100) NOT NULL,
+            message_text TEXT NOT NULL,
+            is_read TINYINT(1) DEFAULT 0,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        `);
+        console.log('💬 chat_messages table created/verified via Raw SQL');
         const User = require('./models/User');
         const Reel = require('./models/Reel');
         const ReelLike = require('./models/ReelLike');
