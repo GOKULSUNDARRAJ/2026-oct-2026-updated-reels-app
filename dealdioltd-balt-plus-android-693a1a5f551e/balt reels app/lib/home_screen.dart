@@ -94,6 +94,7 @@ class _HomeScreenState extends State<HomeScreen> {
         final List<dynamic> rawMedia = jsonDecode(response.body);
         final List<Map<String, dynamic>> parsedReels = [];
         final List<Map<String, dynamic>> parsedPosts = [];
+        final prefs = await SharedPreferences.getInstance();
 
         for (final item in rawMedia) {
           final rawType = (item['type'] ?? 'REEL').toString().toUpperCase();
@@ -101,6 +102,7 @@ class _HomeScreenState extends State<HomeScreen> {
           final id = item['id'];
           final videoUrl = item['videoUrl'] ?? item['dealVideo'] ?? item['mediaUrl'] ?? '';
           final imageUrl = item['imageUrl'] ?? item['productImage'] ?? item['dealImage'] ?? '';
+          final isLocallyLiked = id != null && prefs.getBool('liked_reel_$id') == true;
           
           final mediaItem = {
             'id': id,
@@ -108,7 +110,13 @@ class _HomeScreenState extends State<HomeScreen> {
             'videoUrl': videoUrl,
             'imageUrl': imageUrl,
             'caption': item['caption'] ?? '',
+            'username': item['userName'] ?? item['username'] ?? _profileName,
+            'userPhoto': item['userPhoto'] ?? _profilePhotoUrl,
+            'musicName': item['musicName'] ?? 'Original Sound - ${_profileName.isNotEmpty ? _profileName : "Balt"}',
             'likes': item['likesCount'] ?? item['likes'] ?? '0',
+            'comments': item['commentsCount'] ?? item['comments'] ?? '0',
+            'shares': item['sharesCount'] ?? item['shares'] ?? '0',
+            'isLiked': item['isLiked'] == true || isLocallyLiked,
           };
 
           if (isPost) {
@@ -536,7 +544,7 @@ class _HomeScreenState extends State<HomeScreen> {
         "status": true
       };
 
-      _parseBaltApiResponse(sampleJsonData, loadMore: loadMore);
+      await _parseBaltApiResponse(sampleJsonData, loadMore: loadMore);
       _reelsOffset += backendReels.length;
     } catch (e) {
       print('Error parsing API feed: $e');
@@ -548,7 +556,7 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  void _parseBaltApiResponse(Map<String, dynamic> decoded, {bool loadMore = false}) {
+  Future<void> _parseBaltApiResponse(Map<String, dynamic> decoded, {bool loadMore = false}) async {
     if (decoded['status'] == true && decoded['response'] != null) {
       final resp = decoded['response'];
       
@@ -562,6 +570,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ...?resp['latestDealsList'],
       ];
       
+      final prefs = await SharedPreferences.getInstance();
       final List<Map<String, dynamic>> apiItems = [];
       for (final item in rawFeed) {
         final rawType = (item['type'] ?? item['productType'] ?? 'REEL').toString().toUpperCase();
@@ -569,9 +578,11 @@ class _HomeScreenState extends State<HomeScreen> {
         
         final videoUrl = item['videoUrl'] ?? item['dealVideo'] ?? item['mediaUrl'];
         final imageUrl = item['imageUrl'] ?? item['productImage'] ?? item['dealImage'];
-        
+        final itemId = item['id'];
+        final isLocallyLiked = itemId != null && prefs.getBool('liked_reel_$itemId') == true;
+
         apiItems.add({
-          'id': item['id'],
+          'id': itemId,
           'type': isPost ? 'POST' : 'REEL',
           'videoUrl': isPost ? null : (videoUrl ?? 'https://vjs.zencdn.net/v/oceans.mp4'),
           'imageUrl': imageUrl ?? 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_200/product/8e84d22af5a169fc.png',
@@ -581,7 +592,7 @@ class _HomeScreenState extends State<HomeScreen> {
           'likes': item['likesCount'] ?? item['likes'] ?? '0',
           'comments': item['commentsCount'] ?? item['comments'] ?? '0',
           'shares': item['sharesCount'] ?? item['shares'] ?? '0',
-          'isLiked': item['isLiked'] == true || item['productFavourite'] == 1,
+          'isLiked': item['isLiked'] == true || item['productFavourite'] == 1 || isLocallyLiked,
           'userPhoto': item['userPhoto'] ?? item['productAgentImage'],
         });
       }
@@ -2087,6 +2098,10 @@ class _ReelPlayerState extends State<ReelPlayer> {
       try {
         final prefs = await SharedPreferences.getInstance();
         await prefs.setBool('liked_reel_$reelId', _isLiked);
+
+        // Update in-memory map so parent rebuilds keep the liked status and count
+        widget.reelData['isLiked'] = _isLiked;
+        widget.reelData['likes'] = _likesCount.toString();
 
         final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
         await http.post(
