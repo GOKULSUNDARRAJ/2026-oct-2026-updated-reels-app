@@ -1893,7 +1893,137 @@ class _HomeScreenState extends State<HomeScreen> {
       },
     );
   }
+}
 
+class FeedPostLikeButton extends StatefulWidget {
+  final Map<String, dynamic> post;
+
+  const FeedPostLikeButton({Key? key, required this.post}) : super(key: key);
+
+  @override
+  State<FeedPostLikeButton> createState() => _FeedPostLikeButtonState();
+}
+
+class _FeedPostLikeButtonState extends State<FeedPostLikeButton> {
+  bool _isLiked = false;
+  int _likesCount = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _isLiked = widget.post['isLiked'] == true;
+    final rawLikes = widget.post['likes']?.toString() ?? '0';
+    _likesCount = int.tryParse(rawLikes) ?? 0;
+    if (_likesCount >= 6000) _likesCount = 0;
+    _loadLikedState();
+  }
+
+  void _loadLikedState() async {
+    final postId = widget.post['id'];
+    if (postId != null) {
+      final prefs = await SharedPreferences.getInstance();
+      final localLiked = prefs.getBool('liked_reel_$postId');
+      if (localLiked != null && mounted) {
+        setState(() {
+          _isLiked = localLiked;
+        });
+      }
+    }
+  }
+
+  void _handleLikeTap() {
+    setState(() {
+      _isLiked = !_isLiked;
+      if (_isLiked) {
+        _likesCount++;
+      } else {
+        if (_likesCount > 0) _likesCount--;
+      }
+    });
+    _syncLikeWithApi();
+  }
+
+  Future<void> _syncLikeWithApi() async {
+    final postId = widget.post['id'];
+    if (postId != null) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool('liked_reel_$postId', _isLiked);
+
+        widget.post['isLiked'] = _isLiked;
+        widget.post['likes'] = _likesCount.toString();
+
+        final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
+        final response = await http.post(
+          Uri.parse('${ApiConfig.baseUrl}/user/reels/$postId/like'),
+          headers: {
+            if (token != null) 'Authorization': 'Bearer $token',
+            'Content-Type': 'application/json',
+          },
+          body: jsonEncode({
+            'action': _isLiked ? 'like' : 'unlike',
+            'isLiked': _isLiked,
+          }),
+        );
+
+        if (response.statusCode == 200) {
+          final resData = jsonDecode(response.body);
+          final serverLikes = resData['likes'] ?? resData['likesCount'];
+          if (serverLikes != null) {
+            final parsedServerLikes = int.tryParse(serverLikes.toString()) ?? _likesCount;
+            if (mounted) {
+              setState(() {
+                _likesCount = parsedServerLikes;
+                widget.post['likes'] = parsedServerLikes.toString();
+                widget.post['isLiked'] = _isLiked;
+              });
+            }
+          }
+        }
+      } catch (e) {
+        debugPrint('Feed post like sync error: $e');
+      }
+    }
+  }
+
+  String _formatNumber(int count) {
+    if (count >= 1000000) {
+      return '${(count / 1000000).toStringAsFixed(1)}M';
+    } else if (count >= 1000) {
+      return '${(count / 1000).toStringAsFixed(1)}K';
+    }
+    return count.toString();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: _handleLikeTap,
+      behavior: HitTestBehavior.opaque,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            _isLiked ? Icons.favorite : Icons.favorite_border,
+            color: _isLiked ? Colors.redAccent : Colors.black,
+            size: 28,
+          ),
+          const SizedBox(width: 6),
+          Text(
+            _formatNumber(_likesCount),
+            style: const TextStyle(
+              color: Colors.black,
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+extension _HomeScreenPostBuilder on _HomeScreenState {
   Widget _buildDynamicFeedPost(Map<String, dynamic> post) {
     final username = post['username'] ?? 'balt.user';
     final captionText = post['caption'] ?? '';
@@ -1956,12 +2086,7 @@ class _HomeScreenState extends State<HomeScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
           child: Row(
             children: [
-              const Icon(Icons.favorite_border, color: Colors.black, size: 28),
-              const SizedBox(width: 6),
-              Text(
-                post['likes']?.toString() ?? '0',
-                style: const TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.bold),
-              ),
+              FeedPostLikeButton(post: post),
               const SizedBox(width: 20),
               const Icon(Icons.remove_red_eye_outlined, color: Colors.black, size: 28),
               const SizedBox(width: 6),
