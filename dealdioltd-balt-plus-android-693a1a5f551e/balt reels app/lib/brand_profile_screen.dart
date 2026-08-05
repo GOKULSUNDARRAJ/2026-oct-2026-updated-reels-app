@@ -3,6 +3,7 @@ import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'api_config.dart';
+import 'direct_chat_screen.dart';
 
 class BrandProfileScreen extends StatefulWidget {
   final String brandName;
@@ -192,6 +193,87 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
     } catch (e) {
       debugPrint("Error toggling follow: $e");
     }
+  }
+
+  Future<void> _handleMessageTap() async {
+    final prefs = await SharedPreferences.getInstance();
+    final myRole = prefs.getString('userRole') ?? 'user';
+
+    // Rule 1: Customers CANNOT message other customers (Only Shops)
+    if (myRole == 'user' && _targetUserRole == 'user') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Customers can only message registered Shops.'),
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 3),
+        ),
+      );
+      return;
+    }
+
+    // Rule 2: Customer can ONLY message Shop IF they follow the shop!
+    if (myRole == 'user' && !_isFollowing) {
+      showDialog(
+        context: context,
+        builder: (context) => AlertDialog(
+          backgroundColor: const Color(0xFF22252B),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Row(
+            children: [
+              Icon(Icons.lock, color: Color(0xFFFFB800), size: 24),
+              SizedBox(width: 8),
+              Text('Follow Required', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+            ],
+          ),
+          content: Text(
+            'You must follow ${widget.brandName} before you can send them a direct message.',
+            style: const TextStyle(color: Colors.white70, fontSize: 14),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel', style: TextStyle(color: Colors.white38)),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFE9610B),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              onPressed: () async {
+                Navigator.pop(context);
+                await _toggleFollow();
+                if (_isFollowing && mounted) {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => DirectChatScreen(
+                        targetUsername: widget.brandName,
+                        targetUserPhoto: widget.brandLogo,
+                        targetRole: _targetUserRole ?? 'shopowner',
+                      ),
+                    ),
+                  );
+                }
+              },
+              child: const Text('Follow & Message', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
+    // Allowed -> Open DirectChatScreen
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => DirectChatScreen(
+          targetUsername: widget.brandName,
+          targetUserPhoto: widget.brandLogo,
+          targetRole: _targetUserRole ?? 'shopowner',
+        ),
+      ),
+    );
   }
 
   @override
@@ -519,7 +601,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
                         const SizedBox(width: 12),
                         Expanded(
                           child: OutlinedButton(
-                            onPressed: () {},
+                            onPressed: _handleMessageTap,
                             style: OutlinedButton.styleFrom(
                               side: const BorderSide(color: Colors.black12),
                               shape: RoundedRectangleBorder(

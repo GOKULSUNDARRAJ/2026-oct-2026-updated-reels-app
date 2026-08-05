@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const jwt = require('jsonwebtoken');
 const { User, Reel } = require('../models');
+const ChatMessage = require('../models/ChatMessage');
 
 // POST /api/auth/login — Handles Firebase login for customers OR email/password login for Shop Owners
 router.post('/login', async (req, res) => {
@@ -746,7 +747,50 @@ router.post('/user/reels/reset-likes', async (req, res) => {
     res.json({ status: 'success', message: `Reset likes to 0 for ${updatedCount} reels` });
   } catch (err) {
     console.error('Reset likes error:', err);
-    res.status(500).json({ error: 'Internal server error' });
+    // GET /api/user/chat/messages - Get chat history between two users
+router.get('/user/chat/messages', async (req, res) => {
+  try {
+    const { sender, receiver } = req.query;
+    if (!sender || !receiver) {
+      return res.status(400).json({ error: 'sender and receiver query parameters are required' });
+    }
+
+    const { Op } = require('sequelize');
+    const messages = await ChatMessage.findAll({
+      where: {
+        [Op.or]: [
+          { sender_username: sender, receiver_username: receiver },
+          { sender_username: receiver, receiver_username: sender }
+        ]
+      },
+      order: [['created_at', 'ASC']]
+    });
+
+    return res.json(messages);
+  } catch (err) {
+    console.error('Fetch chat messages error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// POST /api/user/chat/send - Send a direct chat message
+router.post('/user/chat/send', async (req, res) => {
+  try {
+    const { sender, receiver, messageText } = req.body;
+    if (!sender || !receiver || !messageText || !messageText.trim()) {
+      return res.status(400).json({ error: 'sender, receiver and messageText are required' });
+    }
+
+    const newMessage = await ChatMessage.create({
+      sender_username: sender,
+      receiver_username: receiver,
+      message_text: messageText.trim()
+    });
+
+    return res.json({ status: 'success', message: newMessage });
+  } catch (err) {
+    console.error('Send chat message error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
   }
 });
 
