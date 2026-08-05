@@ -67,17 +67,15 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
     try {
       final response = await http.get(
         Uri.parse('${ApiConfig.baseUrl}/user/chat/messages?sender=$_currentUsername&receiver=${widget.targetUsername}'),
-      );
+      ).timeout(const Duration(seconds: 8));
 
       if (response.statusCode == 200) {
         final List<dynamic> decoded = jsonDecode(response.body);
         if (mounted) {
           setState(() {
             _messages = List<Map<String, dynamic>>.from(decoded);
-            _isLoading = false;
           });
 
-          // Scroll to bottom
           if (!silent) {
             _scrollToBottom();
           }
@@ -85,6 +83,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
       }
     } catch (e) {
       debugPrint('Fetch messages error: $e');
+    } finally {
       if (mounted && !silent) {
         setState(() => _isLoading = false);
       }

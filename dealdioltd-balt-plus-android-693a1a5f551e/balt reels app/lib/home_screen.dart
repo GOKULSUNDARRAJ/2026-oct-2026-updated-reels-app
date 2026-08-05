@@ -16,6 +16,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:flutter/services.dart';
+import 'direct_chat_screen.dart';
 class ReelsCacheManager {
   static const key = 'reelsCacheKey';
   static final CacheManager instance = CacheManager(
@@ -1773,16 +1774,126 @@ class _HomeScreenState extends State<HomeScreen> {
         return _buildHomeFeedTab();
       case 1:
         return _buildReelsTab();
+      case 2:
+        return _buildHomeFeedTab();
       case 3:
+        return _buildChatListTab();
+      case 4:
         return _buildProfileTab();
       default:
-        return const Center(
-          child: Text(
-            'Search Screen',
-            style: TextStyle(color: Colors.grey),
-          ),
-        );
+        return _buildHomeFeedTab();
     }
+  }
+
+  Widget _buildChatListTab() {
+    return Scaffold(
+      backgroundColor: const Color(0xFF16181B),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF16181B),
+        elevation: 0,
+        title: const Text(
+          'Messages',
+          style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold),
+        ),
+      ),
+      body: FutureBuilder<List<dynamic>>(
+        future: () async {
+          try {
+            final prefs = await SharedPreferences.getInstance();
+            final myUsername = prefs.getString('userName') ?? prefs.getString('username') ?? 'balt.user';
+            final response = await http.get(
+              Uri.parse('${ApiConfig.baseUrl}/user/chat/conversations?username=$myUsername'),
+            );
+            if (response.statusCode == 200) {
+              return jsonDecode(response.body) as List<dynamic>;
+            }
+          } catch (e) {
+            debugPrint('Fetch conversations error: $e');
+          }
+          return [];
+        }(),
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator(color: Color(0xFFE9610B)));
+          }
+
+          final conversations = snapshot.data ?? [];
+
+          if (conversations.isEmpty) {
+            return Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Image.asset('assets/icons/ic_send.png', width: 64, height: 64, color: Colors.white24),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'No messages yet',
+                    style: TextStyle(color: Colors.white70, fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Follow a shop and tap Message to start chatting!',
+                    style: TextStyle(color: Colors.white38, fontSize: 13),
+                  ),
+                ],
+              ),
+            );
+          }
+
+          return ListView.separated(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            itemCount: conversations.length,
+            separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1, indent: 70),
+            itemBuilder: (context, index) {
+              final item = conversations[index];
+              final partner = item['username']?.toString() ?? 'Shop';
+              final lastMsg = item['lastMessage']?.toString() ?? '';
+              final unread = item['unread'] == true;
+
+              return ListTile(
+                leading: CircleAvatar(
+                  radius: 24,
+                  backgroundColor: const Color(0xFFE9610B),
+                  child: Text(
+                    partner.isNotEmpty ? partner.substring(0, 1).toUpperCase() : 'S',
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18),
+                  ),
+                ),
+                title: Text(
+                  partner,
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+                ),
+                subtitle: Text(
+                  lastMsg,
+                  style: TextStyle(color: unread ? Colors.white : Colors.white54, fontWeight: unread ? FontWeight.bold : FontWeight.normal),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: unread
+                    ? Container(
+                        width: 10,
+                        height: 10,
+                        decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFFE9610B)),
+                      )
+                    : const Icon(Icons.arrow_forward_ios, color: Colors.white24, size: 14),
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => DirectChatScreen(
+                        targetUsername: partner,
+                        targetUserPhoto: '',
+                        targetRole: 'shopowner',
+                      ),
+                    ),
+                  );
+                },
+              );
+            },
+          );
+        },
+      ),
+    );
   }
 
   Widget _buildBottomNavigationBar() {
@@ -1801,10 +1912,9 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             _buildNavItem(0, Icons.home, Icons.home_outlined, activeColor, inactiveColor),
             _buildNavItem(1, Icons.play_circle_filled, Icons.play_circle_outline, activeColor, inactiveColor),
-            _userRole == 'shopowner'
-                ? _buildCreateButton()
-                : _buildNavItem(2, Icons.search, Icons.search, activeColor, inactiveColor),
-            _buildNavItem(3, Icons.person, Icons.person_outline, activeColor, inactiveColor),
+            _buildCreateButton(),
+            _buildNavItem(3, Icons.chat_bubble, Icons.chat_bubble_outline, activeColor, inactiveColor),
+            _buildNavItem(4, Icons.person, Icons.person_outline, activeColor, inactiveColor),
           ],
         ),
       ),
@@ -3219,7 +3329,7 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
                 onTap: () => _showCommentsBottomSheet(context, post),
                 child: Row(
                   children: [
-                    const Icon(Icons.chat_bubble_outline, color: Colors.black, size: 26),
+                    Image.asset('assets/icons/ic_comment.png', width: 24, height: 24, color: Colors.black),
                     const SizedBox(width: 6),
                     Text(
                       post['comments']?.toString() ?? '0',
@@ -3229,7 +3339,7 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
                 ),
               ),
               const SizedBox(width: 16),
-              const Icon(Icons.remove_red_eye_outlined, color: Colors.black, size: 26),
+              Image.asset('assets/icons/ic_view.png', width: 24, height: 24, color: Colors.black),
               const SizedBox(width: 6),
               Text(
                 post['views']?.toString() ?? '1',
@@ -3240,7 +3350,7 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
                 onTap: () => _showShareBottomSheet(context, post),
                 child: Row(
                   children: [
-                    const Icon(Icons.send_outlined, color: Colors.black, size: 26),
+                    Image.asset('assets/icons/ic_send.png', width: 24, height: 24, color: Colors.black),
                     const SizedBox(width: 6),
                     Text(
                       post['shares']?.toString() ?? '0',
@@ -4113,7 +4223,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
                     onTap: () => _showCommentsBottomSheet(context, widget.reelData),
                     child: Column(
                       children: [
-                        const Icon(Icons.chat_bubble_outline, color: Colors.white, size: 30),
+                        Image.asset('assets/icons/ic_comment.png', width: 28, height: 28, color: Colors.white),
                         const SizedBox(height: 4),
                         Text(
                           _formatNumber(int.tryParse(widget.reelData['comments']?.toString() ?? '0') ?? 0),
@@ -4129,14 +4239,12 @@ class _ReelPlayerState extends State<ReelPlayer> {
                   ),
                   const SizedBox(height: 20),
 
-
-
                   // Direct Message (Send) Button
                   GestureDetector(
                     onTap: () => _showShareBottomSheet(context, widget.reelData),
                     child: Column(
                       children: [
-                        const Icon(Icons.send_outlined, color: Colors.white, size: 30),
+                        Image.asset('assets/icons/ic_send.png', width: 28, height: 28, color: Colors.white),
                         const SizedBox(height: 4),
                         Text(
                           _formatNumber(int.tryParse(widget.reelData['shares']?.toString() ?? '0') ?? 0),

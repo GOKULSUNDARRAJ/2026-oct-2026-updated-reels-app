@@ -794,4 +794,45 @@ router.post('/user/chat/send', async (req, res) => {
   }
 });
 
+// GET /api/user/chat/conversations - Get list of recent chat partners/conversations
+router.get('/user/chat/conversations', async (req, res) => {
+  try {
+    const { username } = req.query;
+    if (!username) {
+      return res.status(400).json({ error: 'username query parameter is required' });
+    }
+
+    const { Op } = require('sequelize');
+    const messages = await ChatMessage.findAll({
+      where: {
+        [Op.or]: [
+          { sender_username: username },
+          { receiver_username: username }
+        ]
+      },
+      order: [['created_at', 'DESC']]
+    });
+
+    // Group by partner username
+    const partnersMap = new Map();
+    for (const msg of messages) {
+      const partner = msg.sender_username === username ? msg.receiver_username : msg.sender_username;
+      if (!partnersMap.has(partner)) {
+        partnersMap.set(partner, {
+          username: partner,
+          lastMessage: msg.message_text,
+          createdAt: msg.created_at,
+          unread: msg.receiver_username === username && !msg.is_read
+        });
+      }
+    }
+
+    const conversations = Array.from(partnersMap.values());
+    return res.json(conversations);
+  } catch (err) {
+    console.error('Fetch conversations error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
 module.exports = router;
