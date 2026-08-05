@@ -61,8 +61,103 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _isFetchingMore = false;
   List<Map<String, dynamic>> _profileReels = [];
   List<Map<String, dynamic>> _profilePosts = [];
+  List<Map<String, dynamic>> _savedReelsData = [];
   bool _isLoadingProfileMedia = false;
-  int _selectedProfileTab = 1; // 0 = Reels, 1 = Posts, 2 = Tagged (Default is 1 to show posts grid initially)
+  int _selectedProfileTab = 1; // 0 = Reels, 1 = Posts, 2 = Saved (Default is 1 to show posts grid initially)
+
+  Future<void> _loadSavedReels() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedJson = prefs.getString('saved_reels_json');
+      if (savedJson != null && savedJson.isNotEmpty) {
+        final List<dynamic> decoded = jsonDecode(savedJson);
+        if (mounted) {
+          setState(() {
+            _savedReelsData = List<Map<String, dynamic>>.from(decoded);
+          });
+        }
+      } else {
+        if (mounted) {
+          setState(() {
+            _savedReelsData = [];
+          });
+        }
+      }
+    } catch (e) {
+      debugPrint('Load saved reels error: $e');
+    }
+  }
+
+  Widget _buildSavedReelsGrid() {
+    if (_savedReelsData.isEmpty) {
+      return Container(
+        height: 240,
+        alignment: Alignment.center,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: const [
+            Icon(Icons.bookmark_border, color: Colors.white38, size: 48),
+            SizedBox(height: 12),
+            Text(
+              'No saved reels yet',
+              style: TextStyle(color: Colors.white70, fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+            SizedBox(height: 6),
+            Text(
+              'Save reels by tapping the bookmark icon while watching!',
+              style: TextStyle(color: Colors.white38, fontSize: 12),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.all(2.0),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 3,
+        crossAxisSpacing: 2.0,
+        mainAxisSpacing: 2.0,
+        childAspectRatio: 1.0,
+      ),
+      itemCount: _savedReelsData.length,
+      itemBuilder: (context, index) {
+        final item = _savedReelsData[index];
+        final url = item['imageUrl']?.toString() ?? '';
+        final hasVideo = item['videoUrl'] != null && item['videoUrl'].toString().isNotEmpty;
+
+        return GestureDetector(
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => ProfileReelsPlayerScreen(
+                  reels: _savedReelsData,
+                  initialIndex: index,
+                ),
+              ),
+            );
+          },
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              url.isNotEmpty
+                  ? Image.network(url, fit: BoxFit.cover)
+                  : Container(color: Colors.grey[900]),
+              if (hasVideo)
+                const Positioned(
+                  top: 8,
+                  right: 8,
+                  child: Icon(Icons.play_arrow, color: Colors.white, size: 20),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
 
   @override
   void initState() {
@@ -1333,11 +1428,12 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       IconButton(
                         icon: Icon(
-                          Icons.person_pin_outlined,
+                          _selectedProfileTab == 2 ? Icons.bookmark : Icons.bookmark_border,
                           color: _selectedProfileTab == 2 ? const Color(0xFFFFB800) : Colors.white54,
                           size: 26,
                         ),
                         onPressed: () {
+                          _loadSavedReels();
                           setState(() {
                             _selectedProfileTab = 2;
                           });
@@ -1359,15 +1455,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       }
 
                       if (_selectedProfileTab == 2) {
-                        return const Center(
-                          child: Padding(
-                            padding: EdgeInsets.symmetric(vertical: 60.0),
-                            child: Text(
-                              'Photos and videos of you',
-                              style: TextStyle(color: Colors.white30, fontSize: 15),
-                            ),
-                          ),
-                        );
+                        return _buildSavedReelsGrid();
                       }
 
                       final activeList = _selectedProfileTab == 0 ? _profileReels : _profilePosts;
@@ -1615,7 +1703,12 @@ class _HomeScreenState extends State<HomeScreen> {
                     const SizedBox(height: 36),
 
                     // Vertical Menu List Items
-                    _buildCustomerMenuItem(Icons.bookmark_outline, 'Saved', () {}),
+                    _buildCustomerMenuItem(Icons.bookmark_outline, 'Saved', () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => const SavedReelsScreen()),
+                      );
+                    }),
                     _buildCustomerMenuItem(Icons.notifications_none, 'Notification', () {}),
                     _buildCustomerMenuItem(Icons.lock_outline, 'Account privacy', () {}),
                     _buildCustomerMenuItem(Icons.favorite_border, 'Favourites', () {}),
@@ -1641,19 +1734,18 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildCustomerMenuItem(IconData icon, String title, VoidCallback onTap) {
     return GestureDetector(
       onTap: onTap,
-      behavior: HitTestBehavior.opaque,
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 18.0),
+        padding: const EdgeInsets.symmetric(vertical: 12.0),
         child: Row(
           children: [
-            Icon(icon, color: Colors.black, size: 26),
+            Icon(icon, color: Colors.black87, size: 24),
             const SizedBox(width: 16),
             Text(
               title,
               style: const TextStyle(
-                color: Colors.black,
-                fontSize: 18,
-                fontWeight: FontWeight.w500,
+                color: Colors.black87,
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
               ),
             ),
           ],
@@ -2827,6 +2919,98 @@ class _ReelCommentsBottomSheetState extends State<ReelCommentsBottomSheet> {
   }
 }
 
+class FeedPostSaveButton extends StatefulWidget {
+  final Map<String, dynamic> post;
+
+  const FeedPostSaveButton({Key? key, required this.post}) : super(key: key);
+
+  @override
+  State<FeedPostSaveButton> createState() => _FeedPostSaveButtonState();
+}
+
+class _FeedPostSaveButtonState extends State<FeedPostSaveButton> {
+  bool _isSaved = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSavedState();
+  }
+
+  void _loadSavedState() async {
+    final postId = widget.post['id'];
+    if (postId != null) {
+      final prefs = await SharedPreferences.getInstance();
+      final localSaved = prefs.getBool('saved_reel_$postId') == true;
+      if (mounted) {
+        setState(() {
+          _isSaved = localSaved;
+        });
+      }
+    }
+  }
+
+  void _handleSaveTap() async {
+    final postId = widget.post['id'];
+    if (postId == null) return;
+
+    setState(() {
+      _isSaved = !_isSaved;
+    });
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('saved_reel_$postId', _isSaved);
+
+      final savedJson = prefs.getString('saved_reels_json');
+      List<Map<String, dynamic>> currentSaved = [];
+      if (savedJson != null && savedJson.isNotEmpty) {
+        try {
+          final List<dynamic> decoded = jsonDecode(savedJson);
+          currentSaved = List<Map<String, dynamic>>.from(decoded);
+        } catch (_) {}
+      }
+
+      final existingIndex = currentSaved.indexWhere((r) => r['id'].toString() == postId.toString());
+      if (_isSaved) {
+        if (existingIndex < 0) {
+          currentSaved.add(widget.post);
+        }
+      } else {
+        if (existingIndex >= 0) {
+          currentSaved.removeAt(existingIndex);
+        }
+      }
+      await prefs.setString('saved_reels_json', jsonEncode(currentSaved));
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(_isSaved ? 'Post saved to profile!' : 'Post removed from saved!'),
+            duration: const Duration(seconds: 1),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      debugPrint('Save post error: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: _handleSaveTap,
+      behavior: HitTestBehavior.opaque,
+      child: Icon(
+        _isSaved ? Icons.bookmark : Icons.bookmark_border,
+        color: _isSaved ? const Color(0xFFE9610B) : Colors.black,
+        size: 26,
+      ),
+    );
+  }
+}
+
 extension _HomeScreenPostBuilder on _HomeScreenState {
   Widget _buildDynamicFeedPost(Map<String, dynamic> post) {
     final username = post['username'] ?? 'balt.user';
@@ -2920,7 +3104,7 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
                 style: const TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.bold),
               ),
               const Spacer(),
-              const Icon(Icons.bookmark_border, color: Colors.black, size: 26),
+              FeedPostSaveButton(post: post),
             ],
           ),
         ),
@@ -2967,6 +3151,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
   VideoPlayerController? _controller;
   AudioPlayer? _bgAudioPlayer;
   bool _isInitialized = false;
+  bool _isSaved = false;
   bool _isLiked = false;
   int _likesCount = 0;
   bool _showHeartAnimation = false;
@@ -2983,6 +3168,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
     _likesCount = int.tryParse(rawLikes) ?? 0;
     if (_likesCount >= 6000) _likesCount = 0;
     _loadLikedState();
+    _loadSavedState();
 
     final rawClips = widget.reelData['videoClips'] as List<dynamic>?;
     if (rawClips != null && rawClips.isNotEmpty) {
@@ -2992,6 +3178,66 @@ class _ReelPlayerState extends State<ReelPlayer> {
       _initializeVideo();
     }
     _initializeAudio();
+  }
+
+  void _loadSavedState() async {
+    final reelId = widget.reelData['id'];
+    if (reelId != null) {
+      final prefs = await SharedPreferences.getInstance();
+      final isSavedLocal = prefs.getBool('saved_reel_$reelId') == true;
+      if (mounted) {
+        setState(() {
+          _isSaved = isSavedLocal;
+        });
+      }
+    }
+  }
+
+  void _handleSaveTap() async {
+    final reelId = widget.reelData['id'];
+    if (reelId == null) return;
+
+    setState(() {
+      _isSaved = !_isSaved;
+    });
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('saved_reel_$reelId', _isSaved);
+
+      final savedJson = prefs.getString('saved_reels_json');
+      List<Map<String, dynamic>> currentSaved = [];
+      if (savedJson != null && savedJson.isNotEmpty) {
+        try {
+          final List<dynamic> decoded = jsonDecode(savedJson);
+          currentSaved = List<Map<String, dynamic>>.from(decoded);
+        } catch (_) {}
+      }
+
+      final existingIndex = currentSaved.indexWhere((r) => r['id'].toString() == reelId.toString());
+      if (_isSaved) {
+        if (existingIndex < 0) {
+          currentSaved.add(widget.reelData);
+        }
+      } else {
+        if (existingIndex >= 0) {
+          currentSaved.removeAt(existingIndex);
+        }
+      }
+      await prefs.setString('saved_reels_json', jsonEncode(currentSaved));
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(_isSaved ? 'Reel saved to profile!' : 'Reel removed from saved!'),
+            duration: const Duration(seconds: 1),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      debugPrint('Save reel error: $e');
+    }
   }
 
   void _loadLikedState() async {
@@ -3774,20 +4020,27 @@ class _ReelPlayerState extends State<ReelPlayer> {
                   const SizedBox(height: 20),
 
                   // Bookmark (Save) Button
-                  Column(
-                    children: [
-                      const Icon(Icons.bookmark_border, color: Colors.white, size: 30),
-                      const SizedBox(height: 4),
-                      Text(
-                        _formatNumber(0),
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                          shadows: [Shadow(color: Colors.black54, blurRadius: 4)],
+                  GestureDetector(
+                    onTap: _handleSaveTap,
+                    child: Column(
+                      children: [
+                        Icon(
+                          _isSaved ? Icons.bookmark : Icons.bookmark_border,
+                          color: _isSaved ? const Color(0xFFFFB800) : Colors.white,
+                          size: 30,
                         ),
-                      ),
-                    ],
+                        const SizedBox(height: 4),
+                        Text(
+                          _formatNumber(_isSaved ? 1 : 0),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            shadows: [Shadow(color: Colors.black54, blurRadius: 4)],
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 20),
 
@@ -4439,6 +4692,129 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class SavedReelsScreen extends StatefulWidget {
+  const SavedReelsScreen({Key? key}) : super(key: key);
+
+  @override
+  State<SavedReelsScreen> createState() => _SavedReelsScreenState();
+}
+
+class _SavedReelsScreenState extends State<SavedReelsScreen> {
+  List<Map<String, dynamic>> _savedReels = [];
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSavedReels();
+  }
+
+  Future<void> _loadSavedReels() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedJson = prefs.getString('saved_reels_json');
+      if (savedJson != null && savedJson.isNotEmpty) {
+        final List<dynamic> decoded = jsonDecode(savedJson);
+        if (mounted) {
+          setState(() {
+            _savedReels = List<Map<String, dynamic>>.from(decoded);
+            _isLoading = false;
+          });
+          return;
+        }
+      }
+    } catch (e) {
+      debugPrint('Load saved reels error: $e');
+    }
+    if (mounted) {
+      setState(() {
+        _savedReels = [];
+        _isLoading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        elevation: 0,
+        title: const Text('Saved Reels', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back, color: Colors.white),
+          onPressed: () => Navigator.pop(context),
+        ),
+      ),
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator(color: Color(0xFFFFB800)))
+          : (_savedReels.isEmpty
+              ? const Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.bookmark_border, color: Colors.white38, size: 64),
+                      SizedBox(height: 16),
+                      Text(
+                        'No saved reels yet',
+                        style: TextStyle(color: Colors.white70, fontSize: 18, fontWeight: FontWeight.bold),
+                      ),
+                      SizedBox(height: 8),
+                      Text(
+                        'Save reels by tapping the bookmark icon while watching!',
+                        style: TextStyle(color: Colors.white38, fontSize: 13),
+                      ),
+                    ],
+                  ),
+                )
+              : GridView.builder(
+                  padding: const EdgeInsets.all(4.0),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 3,
+                    crossAxisSpacing: 3.0,
+                    mainAxisSpacing: 3.0,
+                    childAspectRatio: 1.0,
+                  ),
+                  itemCount: _savedReels.length,
+                  itemBuilder: (context, index) {
+                    final item = _savedReels[index];
+                    final imageUrl = item['imageUrl']?.toString() ?? '';
+                    final videoUrl = item['videoUrl']?.toString() ?? '';
+
+                    return GestureDetector(
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => ProfileReelsPlayerScreen(
+                              reels: _savedReels,
+                              initialIndex: index,
+                            ),
+                          ),
+                        );
+                      },
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          imageUrl.isNotEmpty
+                              ? Image.network(imageUrl, fit: BoxFit.cover)
+                              : Container(color: Colors.grey[900]),
+                          if (videoUrl.isNotEmpty)
+                            const Positioned(
+                              top: 6,
+                              right: 6,
+                              child: Icon(Icons.play_arrow, color: Colors.white, size: 20),
+                            ),
+                        ],
+                      ),
+                    );
+                  },
+                )),
     );
   }
 }
