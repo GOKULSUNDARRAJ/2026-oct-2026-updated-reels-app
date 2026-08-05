@@ -756,10 +756,21 @@ let isChatTableSynced = false;
 async function ensureChatTable() {
   if (!isChatTableSynced) {
     try {
-      await ChatMessage.sync();
+      const sequelize = require('../config/database');
+      await sequelize.query(`
+        CREATE TABLE IF NOT EXISTS chat_messages (
+          id INT AUTO_INCREMENT PRIMARY KEY,
+          sender_username VARCHAR(100) NOT NULL,
+          receiver_username VARCHAR(100) NOT NULL,
+          message_text TEXT NOT NULL,
+          is_read TINYINT(1) DEFAULT 0,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+      `);
       isChatTableSynced = true;
+      console.log('✅ chat_messages table created/verified successfully in MySQL');
     } catch (e) {
-      console.error('Failed to sync ChatMessage table:', e);
+      console.error('Failed to create chat_messages table with raw SQL:', e);
     }
   }
 }
