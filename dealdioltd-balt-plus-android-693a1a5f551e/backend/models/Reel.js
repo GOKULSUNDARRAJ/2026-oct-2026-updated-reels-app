@@ -64,6 +64,11 @@ const Reel = sequelize.define('Reel', {
     allowNull: false,
     defaultValue: '0'
   },
+  views: {
+    type: DataTypes.STRING(20),
+    allowNull: false,
+    defaultValue: '0'
+  },
   userPhoto: {
     type: DataTypes.STRING(512),
     allowNull: true

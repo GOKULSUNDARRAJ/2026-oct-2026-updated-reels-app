@@ -570,6 +570,24 @@ router.get('/user/reels/:id/likers', async (req, res) => {
   }
 });
 
+// POST /api/user/reels/:id/view - Record a view for a reel
+router.post('/user/reels/:id/view', async (req, res) => {
+  try {
+    const id = req.params.id;
+    const reel = await Reel.findByPk(id);
+    if (reel) {
+      const currentViews = parseInt(reel.views) || 0;
+      reel.views = (currentViews + 1).toString();
+      await reel.save();
+      return res.json({ status: 'success', views: reel.views });
+    }
+    res.status(404).json({ error: 'Reel not found' });
+  } catch (err) {
+    console.error('Record view error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
 // POST /api/user/reels/reset-likes - Reset all likes count for all reels back to 0
 router.post('/user/reels/reset-likes', async (req, res) => {
   try {

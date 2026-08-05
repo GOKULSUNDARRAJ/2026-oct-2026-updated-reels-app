@@ -116,6 +116,7 @@ class _HomeScreenState extends State<HomeScreen> {
             'likes': item['likesCount'] ?? item['likes'] ?? '0',
             'comments': item['commentsCount'] ?? item['comments'] ?? '0',
             'shares': item['sharesCount'] ?? item['shares'] ?? '0',
+            'views': item['viewsCount'] ?? item['views'] ?? '0',
             'isLiked': item['isLiked'] == true || isLocallyLiked,
           };
 
@@ -592,6 +593,7 @@ class _HomeScreenState extends State<HomeScreen> {
           'likes': item['likesCount'] ?? item['likes'] ?? '0',
           'comments': item['commentsCount'] ?? item['comments'] ?? '0',
           'shares': item['sharesCount'] ?? item['shares'] ?? '0',
+          'views': item['viewsCount'] ?? item['views'] ?? '0',
           'isLiked': item['isLiked'] == true || item['productFavourite'] == 1 || isLocallyLiked,
           'userPhoto': item['userPhoto'] ?? item['productAgentImage'],
         });
@@ -2204,9 +2206,9 @@ class _LikesAndPlaysBottomSheetState extends State<LikesAndPlaysBottomSheet> {
               const SizedBox(width: 24),
               const Icon(Icons.remove_red_eye_outlined, color: Colors.white, size: 18),
               const SizedBox(width: 6),
-              const Text(
-                '1', // View count
-                style: TextStyle(
+              Text(
+                widget.reelData['views']?.toString() ?? '1',
+                style: const TextStyle(
                   color: Colors.white,
                   fontSize: 15,
                   fontWeight: FontWeight.w600,
@@ -2380,7 +2382,10 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
               const SizedBox(width: 20),
               const Icon(Icons.remove_red_eye_outlined, color: Colors.black, size: 28),
               const SizedBox(width: 6),
-              const Text('1', style: TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.bold)),
+              Text(
+                post['views']?.toString() ?? '1',
+                style: const TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.bold),
+              ),
               const SizedBox(width: 20),
               const Icon(Icons.send_outlined, color: Colors.black, size: 28),
               const SizedBox(width: 6),
@@ -2811,6 +2816,9 @@ class _ReelPlayerState extends State<ReelPlayer> {
     final reelId = widget.reelData['id'];
     if (reelId == null) return;
     try {
+      // Record view count ping on server
+      http.post(Uri.parse('${ApiConfig.baseUrl}/user/reels/$reelId/view')).catchError((_) {});
+
       final url = '${ApiConfig.baseUrl}/user/reels?limit=50';
       final response = await http.get(Uri.parse(url));
       if (response.statusCode == 200) {
@@ -2821,11 +2829,13 @@ class _ReelPlayerState extends State<ReelPlayer> {
         );
         if (item != null && mounted) {
           final serverLikesStr = item['likes']?.toString() ?? '0';
+          final serverViewsStr = item['views']?.toString() ?? '1';
           final parsedLikes = int.tryParse(serverLikesStr) ?? _likesCount;
-          if (parsedLikes < 6000 && parsedLikes != _likesCount) {
+          if (parsedLikes < 6000) {
             setState(() {
               _likesCount = parsedLikes;
               widget.reelData['likes'] = parsedLikes.toString();
+              widget.reelData['views'] = serverViewsStr;
             });
           }
         }
