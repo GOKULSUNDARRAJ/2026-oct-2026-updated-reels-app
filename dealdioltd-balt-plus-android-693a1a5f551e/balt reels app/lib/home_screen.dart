@@ -1933,11 +1933,20 @@ class _FeedPostLikeButtonState extends State<FeedPostLikeButton> {
     final postId = widget.post['id'];
     if (postId != null) {
       final prefs = await SharedPreferences.getInstance();
-      final localLiked = prefs.getBool('liked_reel_$postId');
-      if (localLiked != null && mounted) {
-        setState(() {
-          _isLiked = localLiked;
-        });
+      if (_likesCount == 0) {
+        await prefs.remove('liked_reel_$postId');
+        if (mounted) {
+          setState(() {
+            _isLiked = false;
+          });
+        }
+      } else {
+        final localLiked = prefs.getBool('liked_reel_$postId');
+        if (localLiked != null && mounted) {
+          setState(() {
+            _isLiked = localLiked;
+          });
+        }
       }
     }
   }
@@ -2188,11 +2197,20 @@ class _ReelPlayerState extends State<ReelPlayer> {
     final reelId = widget.reelData['id'];
     if (reelId != null) {
       final prefs = await SharedPreferences.getInstance();
-      final localLiked = prefs.getBool('liked_reel_$reelId');
-      if (localLiked != null && mounted) {
-        setState(() {
-          _isLiked = localLiked;
-        });
+      if (_likesCount == 0) {
+        await prefs.remove('liked_reel_$reelId');
+        if (mounted) {
+          setState(() {
+            _isLiked = false;
+          });
+        }
+      } else {
+        final localLiked = prefs.getBool('liked_reel_$reelId');
+        if (localLiked != null && mounted) {
+          setState(() {
+            _isLiked = localLiked;
+          });
+        }
       }
     }
   }
