@@ -64,6 +64,8 @@ app.listen(PORT, () => {
     .then(async () => {
       console.log('MySQL database connected and synced');
       try {
+        await ChatMessage.sync({ alter: true });
+        console.log('💬 ChatMessage table synced');
         const User = require('./models/User');
         const Reel = require('./models/Reel');
         const ReelLike = require('./models/ReelLike');
