@@ -627,9 +627,13 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildHomeFeedTab() {
     return SafeArea(
-      child: ListView(
-        physics: const BouncingScrollPhysics(),
-        children: [
+      child: RefreshIndicator(
+        onRefresh: () async {
+          await _fetchFeedFromApi(loadMore: false);
+        },
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+          children: [
           // 1. Header Row (Location & Notifications)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
@@ -714,6 +718,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
         ],
+        ),
       ),
     );
   }
@@ -804,37 +809,43 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                 ),
               )
-            : PageView.builder(
-                controller: _feedPageController,
-                scrollDirection: Axis.vertical,
-                itemCount: _reelsData.length,
-                onPageChanged: (index) {
-                  setState(() {
-                    _focusedReelIndex = index;
-                  });
-                  if (index >= _reelsData.length - 2) {
-                    _fetchFeedFromApi(loadMore: true);
-                  }
-                  
-                  // Pre-cache the next reel in the background to make scrolling instant
-                  if (index + 1 < _reelsData.length) {
-                    final nextReel = _reelsData[index + 1];
-                    final nextVideoUrl = nextReel['videoUrl']?.toString() ?? '';
-                    if (nextVideoUrl.isNotEmpty && nextVideoUrl.startsWith('http')) {
-                      debugPrint("LOGCAT_DEBUG: [Preload] Pre-caching next video URL in background: $nextVideoUrl");
-                      ReelsCacheManager.instance.downloadFile(nextVideoUrl).catchError((e) {
-                        debugPrint("LOGCAT_DEBUG: [Preload] Pre-cache download error: $e");
-                        return null;
-                      });
+            : RefreshIndicator(
+                onRefresh: () async {
+                  await _fetchFeedFromApi(loadMore: false);
+                },
+                child: PageView.builder(
+                  controller: _feedPageController,
+                  physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+                  scrollDirection: Axis.vertical,
+                  itemCount: _reelsData.length,
+                  onPageChanged: (index) {
+                    setState(() {
+                      _focusedReelIndex = index;
+                    });
+                    if (index >= _reelsData.length - 2) {
+                      _fetchFeedFromApi(loadMore: true);
                     }
-                  }
-                },
-                itemBuilder: (context, index) {
-                  return ReelPlayer(
-                    reelData: _reelsData[index],
-                    isFocused: _focusedReelIndex == index,
-                  );
-                },
+                    
+                    // Pre-cache the next reel in the background to make scrolling instant
+                    if (index + 1 < _reelsData.length) {
+                      final nextReel = _reelsData[index + 1];
+                      final nextVideoUrl = nextReel['videoUrl']?.toString() ?? '';
+                      if (nextVideoUrl.isNotEmpty && nextVideoUrl.startsWith('http')) {
+                        debugPrint("LOGCAT_DEBUG: [Preload] Pre-caching next video URL in background: $nextVideoUrl");
+                        ReelsCacheManager.instance.downloadFile(nextVideoUrl).catchError((e) {
+                          debugPrint("LOGCAT_DEBUG: [Preload] Pre-cache download error: $e");
+                          return null;
+                        });
+                      }
+                    }
+                  },
+                  itemBuilder: (context, index) {
+                    return ReelPlayer(
+                      reelData: _reelsData[index],
+                      isFocused: _focusedReelIndex == index,
+                    );
+                  },
+                ),
               ),
         
         // Top Header Overlay Bar (Back Arrow, Reels Title, Camera Icon)
@@ -2502,11 +2513,42 @@ class _ReelPlayerState extends State<ReelPlayer> {
     }
   }
 
+  Future<void> _syncLatestCountsFromServer() async {
+    final reelId = widget.reelData['id'];
+    if (reelId == null) return;
+    try {
+      final url = '${ApiConfig.baseUrl}/user/reels?limit=50';
+      final response = await http.get(Uri.parse(url));
+      if (response.statusCode == 200) {
+        final List<dynamic> list = jsonDecode(response.body);
+        final item = list.firstWhere(
+          (element) => element['id'].toString() == reelId.toString(),
+          orElse: () => null,
+        );
+        if (item != null && mounted) {
+          final serverLikesStr = item['likes']?.toString() ?? '0';
+          final parsedLikes = int.tryParse(serverLikesStr) ?? _likesCount;
+          if (parsedLikes < 6000 && parsedLikes != _likesCount) {
+            setState(() {
+              _likesCount = parsedLikes;
+              widget.reelData['likes'] = parsedLikes.toString();
+            });
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('Sync reel count error: $e');
+    }
+  }
+
   @override
   void didUpdateWidget(covariant ReelPlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.isFocused != oldWidget.isFocused) {
       _userPaused = false;
+      if (widget.isFocused) {
+        _syncLatestCountsFromServer();
+      }
     }
     if (widget.isFocused) {
       if (!_userPaused) {
@@ -2684,6 +2726,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
             }
           }
         } else {
+          _syncLatestCountsFromServer();
           if (_isInitialized && widget.isFocused && _controller != null && !_controller!.value.isPlaying && !_userPaused) {
             _controller!.play();
             _bgAudioPlayer?.resume();
