@@ -752,7 +752,7 @@ router.post('/user/reels/reset-likes', async (req, res) => {
 });
 
 // GET /api/user/chat/messages - Get chat history between two users (case-insensitive)
-router.get(['/chat/messages', '/user/chat/messages'], async (req, res) => {
+router.get(['/chat/messages', '/user/chat/messages', '/messages'], async (req, res) => {
   try {
     const { sender, receiver } = req.query;
     if (!sender || !receiver) {
@@ -780,7 +780,7 @@ router.get(['/chat/messages', '/user/chat/messages'], async (req, res) => {
 });
 
 // POST /api/user/chat/send - Send a direct chat message
-router.post(['/chat/send', '/user/chat/send'], async (req, res) => {
+router.post(['/chat/send', '/user/chat/send', '/send'], async (req, res) => {
   try {
     const { sender, receiver, messageText } = req.body;
     if (!sender || !receiver || !messageText || !messageText.trim()) {
@@ -801,7 +801,7 @@ router.post(['/chat/send', '/user/chat/send'], async (req, res) => {
 });
 
 // GET /api/user/chat/conversations - Get list of recent chat partners/conversations (case-insensitive)
-router.get(['/chat/conversations', '/user/chat/conversations'], async (req, res) => {
+router.get(['/chat/conversations', '/user/chat/conversations', '/conversations'], async (req, res) => {
   try {
     const { username } = req.query;
     if (!username) {
