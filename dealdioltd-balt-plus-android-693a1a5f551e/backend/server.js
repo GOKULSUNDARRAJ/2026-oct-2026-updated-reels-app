@@ -63,6 +63,12 @@ app.listen(PORT, () => {
       console.log('MySQL database connected and synced');
       try {
         const User = require('./models/User');
+        const Reel = require('./models/Reel');
+        const { Op } = require('sequelize');
+
+        // Sanitize corrupted likes count from previous test fallback
+        await Reel.update({ likes: '0' }, { where: { likes: { [Op.like]: '67%' } } });
+
         const count = await User.count({ where: { role: 'shopowner' } });
         if (count === 0) {
           await User.bulkCreate([

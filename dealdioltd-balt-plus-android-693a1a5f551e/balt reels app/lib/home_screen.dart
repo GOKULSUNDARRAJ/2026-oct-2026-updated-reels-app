@@ -2681,12 +2681,12 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
                   // Comment Button
                   Column(
-                    children: const [
-                      Icon(Icons.chat_bubble_outline, color: Colors.white, size: 30),
-                      SizedBox(height: 4),
+                    children: [
+                      const Icon(Icons.chat_bubble_outline, color: Colors.white, size: 30),
+                      const SizedBox(height: 4),
                       Text(
-                        '66',
-                        style: TextStyle(
+                        _formatNumber(int.tryParse(widget.reelData['comments']?.toString() ?? '0') ?? 0),
+                        style: const TextStyle(
                           color: Colors.white,
                           fontSize: 13,
                           fontWeight: FontWeight.bold,
@@ -2699,12 +2699,12 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
                   // Share/Loop Button
                   Column(
-                    children: const [
-                      Icon(Icons.repeat, color: Colors.white, size: 30),
-                      SizedBox(height: 4),
+                    children: [
+                      const Icon(Icons.repeat, color: Colors.white, size: 30),
+                      const SizedBox(height: 4),
                       Text(
-                        '114',
-                        style: TextStyle(
+                        _formatNumber(int.tryParse(widget.reelData['shares']?.toString() ?? '0') ?? 0),
+                        style: const TextStyle(
                           color: Colors.white,
                           fontSize: 13,
                           fontWeight: FontWeight.bold,
@@ -2717,12 +2717,12 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
                   // Direct Message (Send) Button
                   Column(
-                    children: const [
-                      Icon(Icons.send_outlined, color: Colors.white, size: 30),
-                      SizedBox(height: 4),
+                    children: [
+                      const Icon(Icons.send_outlined, color: Colors.white, size: 30),
+                      const SizedBox(height: 4),
                       Text(
-                        '5,103',
-                        style: TextStyle(
+                        _formatNumber(int.tryParse(widget.reelData['shares']?.toString() ?? '0') ?? 0),
+                        style: const TextStyle(
                           color: Colors.white,
                           fontSize: 13,
                           fontWeight: FontWeight.bold,
@@ -2735,12 +2735,12 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
                   // Bookmark (Save) Button
                   Column(
-                    children: const [
-                      Icon(Icons.bookmark_border, color: Colors.white, size: 30),
-                      SizedBox(height: 4),
+                    children: [
+                      const Icon(Icons.bookmark_border, color: Colors.white, size: 30),
+                      const SizedBox(height: 4),
                       Text(
-                        '810',
-                        style: TextStyle(
+                        _formatNumber(0),
+                        style: const TextStyle(
                           color: Colors.white,
                           fontSize: 13,
                           fontWeight: FontWeight.bold,
