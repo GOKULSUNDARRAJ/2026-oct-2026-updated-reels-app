@@ -426,7 +426,7 @@ router.get('/user/reels', async (req, res) => {
     const whereClause = username ? { username } : {};
     const reels = await Reel.findAll({
       where: whereClause,
-      order: [['created_at', 'DESC']],
+      order: [['id', 'DESC']],
       limit: limit,
       offset: offset
     });
