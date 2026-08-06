@@ -889,27 +889,15 @@ class _HomeScreenState extends State<HomeScreen> {
         }
       } else {
         if (!loadMore) {
-          final List<String> localSaved = prefs.getStringList('local_shared_reels') ?? [];
-          if (localSaved.isNotEmpty) {
-            final List<Map<String, dynamic>> localItems = localSaved
-                .map((s) => jsonDecode(s) as Map<String, dynamic>)
-                .toList();
-            setState(() {
-              _reelsData.clear();
-              _reelsData.addAll(localItems);
-              _homeFeedData.clear();
-              _homeFeedData.addAll(localItems);
-            });
-          } else {
-            setState(() {
-              _reelsData.clear();
-              _homeFeedData.clear();
-            });
-            try {
-              prefs.remove('cached_reels_json');
-              prefs.remove('cached_home_feed_json');
-            } catch (_) {}
-          }
+          setState(() {
+            _reelsData.clear();
+            _homeFeedData.clear();
+          });
+          try {
+            prefs.remove('cached_reels_json');
+            prefs.remove('cached_home_feed_json');
+            prefs.remove('local_shared_reels');
+          } catch (_) {}
         }
       }
     }
