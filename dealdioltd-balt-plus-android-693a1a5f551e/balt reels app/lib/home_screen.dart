@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 import 'package:audioplayers/audioplayers.dart';
@@ -178,6 +179,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _fetchRestaurants();
     _fetchProfileStats();
     _fetchUserReelsAndPosts();
+    _startChatNotificationPolling();
   }
 
   Future<void> _fetchUserReelsAndPosts() async {
@@ -553,18 +555,6 @@ class _HomeScreenState extends State<HomeScreen> {
       debugPrint("MYSQL_LOG: [HomeScreen] Error syncing to MySQL: $e");
       debugPrint("MYSQL_LOG: [HomeScreen] Stacktrace: $stack");
     }
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _feedPageController = PageController(initialPage: 0);
-    _loadUserRole();
-    _syncUserWithBackend();
-    HomeScreen.newPostNotifier.addListener(_handleNewPost);
-    _fetchFeedFromApi(loadMore: false);
-    _loadSavedReels();
-    _startChatNotificationPolling();
   }
 
   @override
