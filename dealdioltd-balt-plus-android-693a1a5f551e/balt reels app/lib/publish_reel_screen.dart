@@ -1222,6 +1222,8 @@ class _EditCoverScreenState extends State<EditCoverScreen> {
   VideoPlayerController? _videoController;
   List<Uint8List> _videoFrameThumbnails = [];
   bool _isLoadingFrames = false;
+  int _selectedFrameIndex = 0;
+  double _scrubValue = 0.0;
 
   @override
   void initState() {
@@ -1229,7 +1231,6 @@ class _EditCoverScreenState extends State<EditCoverScreen> {
     _selectedCoverPath = widget.currentCoverPath;
     if (widget.videoPath.isNotEmpty) {
       _initVideoPlayer();
-      _generateVideoFrames();
     }
   }
 
@@ -1241,7 +1242,9 @@ class _EditCoverScreenState extends State<EditCoverScreen> {
         _videoController = VideoPlayerController.file(File(widget.videoPath));
       }
       await _videoController!.initialize();
+      await _videoController!.pause();
       setState(() {});
+      _generateVideoFrames();
     } catch (e) {
       debugPrint('Video init error: $e');
     }
@@ -1254,9 +1257,19 @@ class _EditCoverScreenState extends State<EditCoverScreen> {
       final tempDir = await getTemporaryDirectory();
       final List<Uint8List> frames = [];
 
-      for (int i = 1; i <= 5; i++) {
+      int durationMs = 5000;
+      if (_videoController != null && _videoController!.value.isInitialized) {
+        durationMs = _videoController!.value.duration.inMilliseconds;
+      }
+      if (durationMs <= 0) durationMs = 5000;
+
+      final int frameCount = 6;
+      final double step = durationMs / frameCount;
+
+      for (int i = 0; i < frameCount; i++) {
+        final double sec = (i * step) / 1000.0;
         final outPath = '${tempDir.path}/frame_$i.jpg';
-        final command = '-ss 00:00:0$i -i "${widget.videoPath}" -vframes 1 -q:v 2 "$outPath" -y';
+        final command = '-ss ${sec.toStringAsFixed(2)} -i "${widget.videoPath}" -vframes 1 -q:v 2 "$outPath" -y';
         final session = await FFmpegKit.execute(command);
         final returnCode = await session.getReturnCode();
         if (returnCode != null && ReturnCode.isSuccess(returnCode)) {
@@ -1277,6 +1290,69 @@ class _EditCoverScreenState extends State<EditCoverScreen> {
       debugPrint('Error generating frames: $e');
       if (mounted) setState(() => _isLoadingFrames = false);
     }
+  }
+
+  void _onFrameTap(int index) async {
+    if (_videoFrameThumbnails.isEmpty) return;
+    final int totalMs = _videoController?.value.duration.inMilliseconds ?? 5000;
+    final double step = totalMs / _videoFrameThumbnails.length;
+    final int targetMs = (index * step).round();
+
+    if (_videoController != null && _videoController!.value.isInitialized) {
+      await _videoController!.seekTo(Duration(milliseconds: targetMs));
+      await _videoController!.pause();
+    }
+
+    try {
+      final tempDir = await getTemporaryDirectory();
+      final file = File('${tempDir.path}/selected_cover_$index.jpg');
+      await file.writeAsBytes(_videoFrameThumbnails[index]);
+      setState(() {
+        _selectedFrameIndex = index;
+        _scrubValue = index / (_videoFrameThumbnails.length - 1);
+        _selectedCoverPath = file.path;
+      });
+    } catch (e) {
+      debugPrint("Error selecting frame: $e");
+    }
+  }
+
+  void _onScrubChange(double value) async {
+    if (_videoController == null || !_videoController!.value.isInitialized) return;
+    final int totalMs = _videoController!.value.duration.inMilliseconds;
+    final int targetMs = (value * totalMs).round();
+
+    await _videoController!.seekTo(Duration(milliseconds: targetMs));
+    await _videoController!.pause();
+
+    int frameIdx = 0;
+    if (_videoFrameThumbnails.isNotEmpty) {
+      frameIdx = (value * (_videoFrameThumbnails.length - 1)).round().clamp(0, _videoFrameThumbnails.length - 1);
+    }
+
+    try {
+      final tempDir = await getTemporaryDirectory();
+      final outPath = '${tempDir.path}/selected_scrub_cover.jpg';
+      final command = '-ss ${(targetMs / 1000.0).toStringAsFixed(2)} -i "${widget.videoPath}" -vframes 1 -q:v 2 "$outPath" -y';
+      final session = await FFmpegKit.execute(command);
+      final returnCode = await session.getReturnCode();
+      if (returnCode != null && ReturnCode.isSuccess(returnCode)) {
+        final f = File(outPath);
+        if (f.existsSync()) {
+          setState(() {
+            _scrubValue = value;
+            _selectedFrameIndex = frameIdx;
+            _selectedCoverPath = f.path;
+          });
+          return;
+        }
+      }
+    } catch (_) {}
+
+    setState(() {
+      _scrubValue = value;
+      _selectedFrameIndex = frameIdx;
+    });
   }
 
   Future<void> _pickFromCameraRoll() async {
@@ -1366,49 +1442,71 @@ class _EditCoverScreenState extends State<EditCoverScreen> {
 
             const SizedBox(height: 16),
 
-            // Frame Thumbnails Bar (if extracted)
+            // Filmstrip Video Seeking & Frame Selector Bar
             if (_isLoadingFrames)
               const SizedBox(
-                height: 60,
+                height: 70,
                 child: Center(child: CircularProgressIndicator(color: Color(0xFFE9610B))),
               )
             else if (_videoFrameThumbnails.isNotEmpty)
-              SizedBox(
-                height: 70,
-                child: ListView.builder(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  itemCount: _videoFrameThumbnails.length,
-                  itemBuilder: (context, index) {
-                    final bytes = _videoFrameThumbnails[index];
-                    return GestureDetector(
-                      onTap: () async {
-                        final tempDir = await getTemporaryDirectory();
-                        final file = File('${tempDir.path}/selected_cover_$index.jpg');
-                        await file.writeAsBytes(bytes);
-                        setState(() {
-                          _selectedCoverPath = file.path;
-                        });
-                      },
-                      child: Container(
-                        margin: const EdgeInsets.only(right: 8),
-                        width: 50,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: const Color(0xFF3897F0),
-                            width: 2,
+              Column(
+                children: [
+                  // Frame thumbnails filmstrip bar with active blue border highlight
+                  SizedBox(
+                    height: 64,
+                    child: ListView.builder(
+                      scrollDirection: Axis.horizontal,
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      itemCount: _videoFrameThumbnails.length,
+                      itemBuilder: (context, index) {
+                        final bytes = _videoFrameThumbnails[index];
+                        final isSelected = _selectedFrameIndex == index;
+
+                        return GestureDetector(
+                          onTap: () => _onFrameTap(index),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 150),
+                            margin: const EdgeInsets.symmetric(horizontal: 3),
+                            width: 48,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: isSelected ? const Color(0xFF3897F0) : Colors.transparent,
+                                width: isSelected ? 3 : 0,
+                              ),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: Image.memory(bytes, fit: BoxFit.cover),
                           ),
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: Image.memory(bytes, fit: BoxFit.cover),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+
+                  // Video Scrubber Slider for continuous frame seeking
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: SliderTheme(
+                      data: SliderThemeData(
+                        trackHeight: 3,
+                        activeTrackColor: const Color(0xFF3897F0),
+                        inactiveTrackColor: Colors.white24,
+                        thumbColor: const Color(0xFF3897F0),
+                        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+                        overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
                       ),
-                    );
-                  },
-                ),
+                      child: Slider(
+                        value: _scrubValue.clamp(0.0, 1.0),
+                        onChanged: _onScrubChange,
+                      ),
+                    ),
+                  ),
+                ],
               ),
 
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
 
             // "Add from camera roll" button
             Padding(
