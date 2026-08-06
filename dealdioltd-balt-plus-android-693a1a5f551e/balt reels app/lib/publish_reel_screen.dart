@@ -1,5 +1,7 @@
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:video_player/video_player.dart';
 import 'package:audioplayers/audioplayers.dart';
@@ -57,6 +59,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
   AudioPlayer? _previewAudioPlayer;
   bool _isVideoInitialized = false;
   bool _alsoShareToFeed = true;
+  String? _customCoverPath;
 
   List<Map<String, dynamic>> _videoClipsData = [];
   int _currentClipIndex = 0;
@@ -486,8 +489,34 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
           debugPrint("LOGCAT_DEBUG: [ShareScreen] Failed to upload media: ${response.body}");
         }
 
-        // Generate and upload thumbnail if it is a video (REEL)
-        if (widget.isVideo) {
+        // Upload custom cover image thumbnail if selected, or generate with FFmpeg
+        if (_customCoverPath != null && File(_customCoverPath!).existsSync()) {
+          try {
+            final customFile = File(_customCoverPath!);
+            final thumbBytes = await customFile.readAsBytes();
+            final thumbFileName = "thumb_${cleanShopName}_$timestamp.jpg";
+            debugPrint("LOGCAT_DEBUG: [ShareScreen] Uploading custom cover image to server...");
+            final thumbResponse = await http.post(
+              Uri.parse(uploadUrl),
+              headers: {
+                'Content-Type': 'application/octet-stream',
+                'X-File-Name': thumbFileName,
+              },
+              body: thumbBytes,
+            );
+            if (thumbResponse.statusCode == 200) {
+              final thumbData = jsonDecode(thumbResponse.body);
+              if (thumbData['status'] == 'success') {
+                thumbUrl = thumbData['url'];
+                debugPrint("LOGCAT_DEBUG: [ShareScreen] Custom cover uploaded successfully! URL: $thumbUrl");
+              }
+            }
+          } catch (ce) {
+            debugPrint("LOGCAT_DEBUG: [ShareScreen] Exception uploading custom cover: $ce");
+          }
+        }
+
+        if (thumbUrl == null && widget.isVideo) {
           try {
             final tempDir = Directory.systemTemp.path;
             final thumbPath = '$tempDir/thumb_$timestamp.jpg';
@@ -887,22 +916,39 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                                   ),
                                 ),
                               ),
-                            // "Edit cover" pill button
                             Positioned(
                               bottom: 12,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withOpacity(0.75),
-                                  borderRadius: BorderRadius.circular(16),
-                                  border: Border.all(color: Colors.white24, width: 0.8),
-                                ),
-                                child: const Text(
-                                  'Edit cover',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
+                              child: GestureDetector(
+                                onTap: () async {
+                                  final result = await Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => EditCoverScreen(
+                                        videoPath: widget.mediaPath,
+                                        currentCoverPath: _customCoverPath,
+                                      ),
+                                    ),
+                                  );
+                                  if (result != null && result.toString().isNotEmpty) {
+                                    setState(() {
+                                      _customCoverPath = result.toString();
+                                    });
+                                  }
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withOpacity(0.75),
+                                    borderRadius: BorderRadius.circular(16),
+                                    border: Border.all(color: Colors.white24, width: 0.8),
+                                  ),
+                                  child: const Text(
+                                    'Edit cover',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -1153,6 +1199,241 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
         style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w500),
       ),
       trailing: const Icon(Icons.chevron_right, color: Colors.white38, size: 22),
+    );
+  }
+}
+
+class EditCoverScreen extends StatefulWidget {
+  final String videoPath;
+  final String? currentCoverPath;
+
+  const EditCoverScreen({
+    Key? key,
+    required this.videoPath,
+    this.currentCoverPath,
+  }) : super(key: key);
+
+  @override
+  State<EditCoverScreen> createState() => _EditCoverScreenState();
+}
+
+class _EditCoverScreenState extends State<EditCoverScreen> {
+  String? _selectedCoverPath;
+  VideoPlayerController? _videoController;
+  List<Uint8List> _videoFrameThumbnails = [];
+  bool _isLoadingFrames = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedCoverPath = widget.currentCoverPath;
+    if (widget.videoPath.isNotEmpty) {
+      _initVideoPlayer();
+      _generateVideoFrames();
+    }
+  }
+
+  Future<void> _initVideoPlayer() async {
+    try {
+      if (widget.videoPath.startsWith('http')) {
+        _videoController = VideoPlayerController.networkUrl(Uri.parse(widget.videoPath));
+      } else {
+        _videoController = VideoPlayerController.file(File(widget.videoPath));
+      }
+      await _videoController!.initialize();
+      setState(() {});
+    } catch (e) {
+      debugPrint('Video init error: $e');
+    }
+  }
+
+  Future<void> _generateVideoFrames() async {
+    if (widget.videoPath.isEmpty || widget.videoPath.startsWith('http')) return;
+    setState(() => _isLoadingFrames = true);
+    try {
+      final tempDir = await getTemporaryDirectory();
+      final List<Uint8List> frames = [];
+
+      for (int i = 1; i <= 5; i++) {
+        final outPath = '${tempDir.path}/frame_$i.jpg';
+        final command = '-ss 00:00:0$i -i "${widget.videoPath}" -vframes 1 -q:v 2 "$outPath" -y';
+        final session = await FFmpegKit.execute(command);
+        final returnCode = await session.getReturnCode();
+        if (returnCode != null && ReturnCode.isSuccess(returnCode)) {
+          final f = File(outPath);
+          if (f.existsSync()) {
+            frames.add(await f.readAsBytes());
+          }
+        }
+      }
+
+      if (mounted) {
+        setState(() {
+          _videoFrameThumbnails = frames;
+          _isLoadingFrames = false;
+        });
+      }
+    } catch (e) {
+      debugPrint('Error generating frames: $e');
+      if (mounted) setState(() => _isLoadingFrames = false);
+    }
+  }
+
+  Future<void> _pickFromCameraRoll() async {
+    try {
+      final picker = ImagePicker();
+      final XFile? image = await picker.pickImage(source: ImageSource.gallery);
+      if (image != null) {
+        setState(() {
+          _selectedCoverPath = image.path;
+        });
+      }
+    } catch (e) {
+      debugPrint('Pick cover error: $e');
+    }
+  }
+
+  @override
+  void dispose() {
+    _videoController?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF121418),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF121418),
+        elevation: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back, color: Colors.white),
+          onPressed: () => Navigator.pop(context),
+        ),
+        title: const Text(
+          'Edit cover',
+          style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.pop(context, _selectedCoverPath);
+            },
+            child: const Text(
+              'Done',
+              style: TextStyle(color: Color(0xFF3897F0), fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: Column(
+          children: [
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Text(
+                'Select a cover image from your video or camera roll.',
+                style: TextStyle(color: Colors.white70, fontSize: 13),
+                textAlign: TextAlign.center,
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            // Main Preview Box
+            Expanded(
+              child: Center(
+                child: Container(
+                  width: 220,
+                  height: 360,
+                  clipBehavior: Clip.antiAlias,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF262626),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: _selectedCoverPath != null && _selectedCoverPath!.isNotEmpty
+                      ? (_selectedCoverPath!.startsWith('http')
+                          ? Image.network(_selectedCoverPath!, fit: BoxFit.cover)
+                          : Image.file(File(_selectedCoverPath!), fit: BoxFit.cover))
+                      : (_videoController != null && _videoController!.value.isInitialized
+                          ? AspectRatio(
+                              aspectRatio: _videoController!.value.aspectRatio,
+                              child: VideoPlayer(_videoController!),
+                            )
+                          : const Center(child: CircularProgressIndicator(color: Color(0xFFE9610B)))),
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 16),
+
+            // Frame Thumbnails Bar (if extracted)
+            if (_isLoadingFrames)
+              const SizedBox(
+                height: 60,
+                child: Center(child: CircularProgressIndicator(color: Color(0xFFE9610B))),
+              )
+            else if (_videoFrameThumbnails.isNotEmpty)
+              SizedBox(
+                height: 70,
+                child: ListView.builder(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  itemCount: _videoFrameThumbnails.length,
+                  itemBuilder: (context, index) {
+                    final bytes = _videoFrameThumbnails[index];
+                    return GestureDetector(
+                      onTap: () async {
+                        final tempDir = await getTemporaryDirectory();
+                        final file = File('${tempDir.path}/selected_cover_$index.jpg');
+                        await file.writeAsBytes(bytes);
+                        setState(() {
+                          _selectedCoverPath = file.path;
+                        });
+                      },
+                      child: Container(
+                        margin: const EdgeInsets.only(right: 8),
+                        width: 50,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: const Color(0xFF3897F0),
+                            width: 2,
+                          ),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: Image.memory(bytes, fit: BoxFit.cover),
+                      ),
+                    );
+                  },
+                ),
+              ),
+
+            const SizedBox(height: 16),
+
+            // "Add from camera roll" button
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              child: SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF3897F0),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  onPressed: _pickFromCameraRoll,
+                  child: const Text(
+                    'Add from camera roll',
+                    style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
