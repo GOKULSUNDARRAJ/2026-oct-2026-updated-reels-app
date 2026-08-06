@@ -704,13 +704,8 @@ class _HomeScreenState extends State<HomeScreen> {
     if (newPost != null) {
       setState(() {
         _reelsData.insert(0, newPost);
+        _homeFeedData.insert(0, newPost);
         _focusedReelIndex = 0;
-        if (newPost['alsoShareToFeed'] == true || newPost['type'] == 'POST') {
-          _homeFeedData.insert(0, newPost);
-          _activeNavIndex = 0; // Go to Home Feed tab to see the shared post!
-        } else {
-          _activeNavIndex = 1; // Go to Reels tab!
-        }
       });
       if (_feedPageController.hasClients) {
         _feedPageController.animateToPage(
