@@ -182,6 +182,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _fetchUserReelsAndPosts();
     _startChatNotificationPolling();
     NotificationService().init();
+    NotificationService.notificationTapNotifier.addListener(_handleNotificationTap);
   }
 
   Future<void> _fetchUserReelsAndPosts() async {
@@ -562,9 +563,30 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     _chatNotificationTimer?.cancel();
+    NotificationService.notificationTapNotifier.removeListener(_handleNotificationTap);
     HomeScreen.newPostNotifier.removeListener(_handleNewPost);
     _feedPageController.dispose();
     super.dispose();
+  }
+
+  void _handleNotificationTap() {
+    final data = NotificationService.notificationTapNotifier.value;
+    if (data != null && mounted) {
+      final String? targetUser = data['sender']?.toString() ?? data['username']?.toString();
+      if (targetUser != null && targetUser.isNotEmpty) {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => DirectChatScreen(
+              targetUsername: targetUser,
+              targetUserPhoto: data['userPhoto']?.toString() ?? '',
+              targetRole: 'shopowner',
+            ),
+          ),
+        );
+      }
+      NotificationService.notificationTapNotifier.value = null;
+    }
   }
 
   void _startChatNotificationPolling() {
@@ -615,6 +637,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 NotificationService().showNotification(
                   title: 'Message from $sender',
                   body: msgText,
+                  payload: jsonEncode({'sender': sender}),
                 );
               }
             }

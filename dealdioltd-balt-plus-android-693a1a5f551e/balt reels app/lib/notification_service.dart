@@ -13,6 +13,8 @@ class NotificationService {
   factory NotificationService() => _instance;
   NotificationService._internal();
 
+  static final ValueNotifier<Map<String, dynamic>?> notificationTapNotifier = ValueNotifier(null);
+
   final FlutterLocalNotificationsPlugin _localNotifications = FlutterLocalNotificationsPlugin();
   bool _initialized = false;
 
@@ -37,6 +39,14 @@ class NotificationService {
       settings,
       onDidReceiveNotificationResponse: (NotificationResponse response) {
         debugPrint('Notification tapped with payload: ${response.payload}');
+        if (response.payload != null && response.payload!.isNotEmpty) {
+          try {
+            final data = jsonDecode(response.payload!);
+            notificationTapNotifier.value = Map<String, dynamic>.from(data);
+          } catch (e) {
+            debugPrint('Notification payload parse error: $e');
+          }
+        }
       },
     );
 
