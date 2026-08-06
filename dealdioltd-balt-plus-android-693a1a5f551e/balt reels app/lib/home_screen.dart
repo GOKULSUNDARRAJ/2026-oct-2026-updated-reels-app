@@ -868,6 +868,7 @@ class _HomeScreenState extends State<HomeScreen> {
           'views': item['viewsCount'] ?? item['views'] ?? '0',
           'isLiked': item['isLiked'] == true || item['productFavourite'] == 1 || isLocallyLiked,
           'userPhoto': item['userPhoto'] ?? item['productAgentImage'],
+          'location': item['location'],
         });
       }
 
@@ -3499,6 +3500,8 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
     final imageUrl = post['imageUrl']?.toString() ?? '';
     final userPhoto = post['userPhoto'] ?? 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png';
 
+    final location = (post['location'] ?? '').toString();
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -3520,13 +3523,30 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
                 ),
               ),
               const SizedBox(width: 12),
-              Text(
-                username,
-                style: const TextStyle(
-                  color: Colors.black,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 16,
-                ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    username,
+                    style: const TextStyle(
+                      color: Colors.black,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                    ),
+                  ),
+                  if (location.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      location,
+                      style: const TextStyle(
+                        color: Colors.black54,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ],
               ),
               const Spacer(),
               IconButton(
@@ -4569,15 +4589,32 @@ class _ReelPlayerState extends State<ReelPlayer> {
                       ),
                       const SizedBox(width: 10),
 
-                      // Username
-                      Text(
-                        widget.reelData['username'] ?? 'balt.user',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                          shadows: [Shadow(color: Colors.black87, blurRadius: 4)],
-                        ),
+                      // Username & Location Column
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            widget.reelData['username'] ?? 'balt.user',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 15,
+                              fontWeight: FontWeight.bold,
+                              shadows: [Shadow(color: Colors.black87, blurRadius: 4)],
+                            ),
+                          ),
+                          if ((widget.reelData['location'] ?? '').toString().isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              widget.reelData['location'].toString(),
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                shadows: [Shadow(color: Colors.black87, blurRadius: 4)],
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                       const SizedBox(width: 12),
 

@@ -406,7 +406,8 @@ router.post('/user/share-reel', async (req, res) => {
       likes: payload.likes || '0',
       comments: payload.comments || '0',
       shares: payload.shares || '0',
-      userPhoto: payload.userPhoto
+      userPhoto: payload.userPhoto,
+      location: payload.location
     });
 
     res.status(201).json({ status: 'success', data: reel });

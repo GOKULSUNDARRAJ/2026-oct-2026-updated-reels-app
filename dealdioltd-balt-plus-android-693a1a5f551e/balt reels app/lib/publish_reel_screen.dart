@@ -559,6 +559,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       'shares': '0',
       'isLiked': false,
       'userPhoto': currentUserPhoto,
+      'location': _selectedLocation,
     };
 
     debugPrint("LOGCAT_DEBUG: [ShareScreen] Posting reel metadata to database...");

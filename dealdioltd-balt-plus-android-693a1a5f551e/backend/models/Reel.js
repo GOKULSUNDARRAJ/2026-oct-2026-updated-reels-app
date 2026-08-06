@@ -72,6 +72,10 @@ const Reel = sequelize.define('Reel', {
   userPhoto: {
     type: DataTypes.STRING(512),
     allowNull: true
+  },
+  location: {
+    type: DataTypes.STRING(255),
+    allowNull: true
   }
 }, {
   tableName: 'reels',
