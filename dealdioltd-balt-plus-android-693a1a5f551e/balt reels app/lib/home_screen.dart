@@ -19,6 +19,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'direct_chat_screen.dart';
+import 'notification_service.dart';
 class ReelsCacheManager {
   static const key = 'reelsCacheKey';
   static final CacheManager instance = CacheManager(
@@ -180,6 +181,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _fetchProfileStats();
     _fetchUserReelsAndPosts();
     _startChatNotificationPolling();
+    NotificationService().init();
   }
 
   Future<void> _fetchUserReelsAndPosts() async {
@@ -608,6 +610,12 @@ class _HomeScreenState extends State<HomeScreen> {
                 _lastNotifiedMessageTime = timeKey;
                 final sender = newestUnreadConv['username']?.toString() ?? 'Someone';
                 final msgText = newestUnreadConv['lastMessage']?.toString() ?? '';
+
+                // Trigger Local Heads-Up System Push Notification Banner
+                NotificationService().showNotification(
+                  title: 'Message from $sender',
+                  body: msgText,
+                );
 
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(

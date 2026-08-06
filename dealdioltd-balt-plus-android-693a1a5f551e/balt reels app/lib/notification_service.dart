@@ -1,0 +1,137 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:http/http.dart' as http;
+import 'dart:convert';
+import 'api_config.dart';
+
+class NotificationService {
+  static final NotificationService _instance = NotificationService._internal();
+  factory NotificationService() => _instance;
+  NotificationService._internal();
+
+  final FlutterLocalNotificationsPlugin _localNotifications = FlutterLocalNotificationsPlugin();
+  bool _initialized = false;
+
+  Future<void> init() async {
+    if (_initialized) return;
+    _initialized = true;
+
+    // 1. Android & iOS Initialization Settings
+    const AndroidInitializationSettings androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const DarwinInitializationSettings iosSettings = DarwinInitializationSettings(
+      requestAlertPermission: true,
+      requestBadgePermission: true,
+      requestSoundPermission: true,
+    );
+
+    const InitializationSettings settings = InitializationSettings(
+      android: androidSettings,
+      iOS: iosSettings,
+    );
+
+    await _localNotifications.initialize(
+      settings,
+      onDidReceiveNotificationResponse: (NotificationResponse response) {
+        debugPrint('Notification tapped with payload: ${response.payload}');
+      },
+    );
+
+    // Create high importance Android notification channel
+    const AndroidNotificationChannel channel = AndroidNotificationChannel(
+      'chat_messages_channel', // id
+      'Chat Messages', // title
+      description: 'Notifications for direct chat messages',
+      importance: Importance.max,
+      playSound: true,
+      enableVibration: true,
+    );
+
+    await _localNotifications
+        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+        ?.createNotificationChannel(channel);
+
+    // 2. Request FCM permissions
+    try {
+      final FirebaseMessaging messaging = FirebaseMessaging.instance;
+      NotificationSettings permissions = await messaging.requestPermission(
+        alert: true,
+        badge: true,
+        sound: true,
+        provisional: false,
+      );
+      debugPrint('FCM permission status: ${permissions.authorizationStatus}');
+
+      // Get device FCM token
+      final String? fcmToken = await messaging.getToken();
+      if (fcmToken != null) {
+        debugPrint('FCM Device Token: $fcmToken');
+        await _registerFcmTokenWithBackend(fcmToken);
+      }
+
+      // Refresh token listener
+      messaging.onTokenRefresh.listen((newToken) {
+        _registerFcmTokenWithBackend(newToken);
+      });
+
+      // Foreground message listener
+      FirebaseMessaging.onMessage.listen((RemoteMessage message) {
+        debugPrint('Foreground FCM message received: ${message.notification?.title}');
+        final title = message.notification?.title ?? message.data['title'] ?? 'New Message';
+        final body = message.notification?.body ?? message.data['body'] ?? 'You received a message';
+        showNotification(title: title, body: body, payload: jsonEncode(message.data));
+      });
+    } catch (e) {
+      debugPrint('FCM init error: $e');
+    }
+  }
+
+  Future<void> _registerFcmTokenWithBackend(String token) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('fcmToken', token);
+      final myUsername = prefs.getString('userName') ?? prefs.getString('username') ?? '';
+      if (myUsername.isNotEmpty) {
+        await http.post(
+          Uri.parse('${ApiConfig.baseUrl}/user/update-fcm-token'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({'username': myUsername, 'fcmToken': token}),
+        ).timeout(const Duration(seconds: 8));
+      }
+    } catch (e) {
+      debugPrint('Register FCM token error: $e');
+    }
+  }
+
+  Future<void> showNotification({
+    required String title,
+    required String body,
+    String? payload,
+  }) async {
+    const AndroidNotificationDetails androidDetails = AndroidNotificationDetails(
+      'chat_messages_channel',
+      'Chat Messages',
+      channelDescription: 'Notifications for direct chat messages',
+      importance: Importance.max,
+      priority: Priority.high,
+      showWhen: true,
+      playSound: true,
+      enableVibration: true,
+    );
+
+    const NotificationDetails details = NotificationDetails(
+      android: androidDetails,
+      iOS: DarwinNotificationDetails(presentAlert: true, presentBadge: true, presentSound: true),
+    );
+
+    await _localNotifications.show(
+      DateTime.now().millisecondsSinceEpoch.remainder(100000),
+      title,
+      body,
+      details,
+      payload: payload,
+    );
+  }
+}

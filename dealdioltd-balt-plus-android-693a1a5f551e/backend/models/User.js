@@ -54,6 +54,10 @@ const User = sequelize.define('User', {
     type: DataTypes.STRING(255),
     allowNull: true,
     defaultValue: 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=150'
+  },
+  fcmToken: {
+    type: DataTypes.STRING(512),
+    allowNull: true
   }
 }, {
   tableName: 'reels_users',

@@ -871,4 +871,35 @@ router.get(['/chat/conversations', '/user/chat/conversations', '/conversations']
   }
 });
 
+// POST /api/user/update-fcm-token - Save user FCM Device Token for push notifications
+router.post(['/user/update-fcm-token', '/update-fcm-token'], async (req, res) => {
+  try {
+    const { username, fcmToken } = req.body;
+    if (!username || !fcmToken) {
+      return res.status(400).json({ error: 'username and fcmToken required' });
+    }
+
+    const { Sequelize } = require('sequelize');
+    const lowerUsername = username.trim().toLowerCase();
+
+    const user = await User.findOne({
+      where: Sequelize.where(
+        Sequelize.fn('LOWER', Sequelize.col('username')),
+        lowerUsername
+      )
+    });
+
+    if (user) {
+      user.fcmToken = fcmToken;
+      await user.save();
+      return res.json({ status: 'success', message: 'FCM token updated successfully' });
+    }
+
+    return res.status(404).json({ error: 'User not found' });
+  } catch (err) {
+    console.error('Update FCM token error:', err);
+    return res.status(500).json({ error: err.message || 'Internal server error' });
+  }
+});
+
 module.exports = router;
