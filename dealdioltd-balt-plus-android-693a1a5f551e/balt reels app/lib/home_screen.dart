@@ -74,6 +74,8 @@ class _HomeScreenState extends State<HomeScreen> {
   Timer? _chatNotificationTimer;
   int _unreadChatCount = 0;
   String? _lastNotifiedMessageTime;
+  List<dynamic> _cachedConversationsList = [];
+  bool _isConversationsLoaded = false;
 
   Future<void> _loadSavedReels() async {
     try {
@@ -180,9 +182,31 @@ class _HomeScreenState extends State<HomeScreen> {
     _fetchRestaurants();
     _fetchProfileStats();
     _fetchUserReelsAndPosts();
+    _loadCachedConversations();
     _startChatNotificationPolling();
     NotificationService().init();
     NotificationService.notificationTapNotifier.addListener(_handleNotificationTap);
+  }
+
+  Future<void> _loadCachedConversations() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final myUsername = _profileName.isNotEmpty
+          ? _profileName
+          : (prefs.getString('userName') ?? prefs.getString('username') ?? prefs.getString('userEmail')?.split('@').first ?? 'balt.user');
+      final cachedJson = prefs.getString('cached_conversations_$myUsername');
+      if (cachedJson != null && cachedJson.isNotEmpty) {
+        final List<dynamic> list = jsonDecode(cachedJson);
+        if (mounted) {
+          setState(() {
+            _cachedConversationsList = list;
+            _isConversationsLoaded = true;
+          });
+        }
+      }
+    } catch (e) {
+      debugPrint('Load cached conversations error: $e');
+    }
   }
 
   Future<void> _fetchUserReelsAndPosts() async {
@@ -606,6 +630,12 @@ class _HomeScreenState extends State<HomeScreen> {
 
         if (response.statusCode == 200) {
           final List<dynamic> conversations = jsonDecode(response.body);
+          conversations.sort((a, b) {
+            final DateTime dtA = DateTime.tryParse(a['createdAt']?.toString() ?? '') ?? DateTime(1970);
+            final DateTime dtB = DateTime.tryParse(b['createdAt']?.toString() ?? '') ?? DateTime(1970);
+            return dtB.compareTo(dtA);
+          });
+
           int unreadTotal = 0;
           Map<String, dynamic>? newestUnreadConv;
 
@@ -619,11 +649,12 @@ class _HomeScreenState extends State<HomeScreen> {
           }
 
           if (mounted) {
-            if (_unreadChatCount != unreadTotal) {
-              setState(() {
-                _unreadChatCount = unreadTotal;
-              });
-            }
+            setState(() {
+              _cachedConversationsList = conversations;
+              _isConversationsLoaded = true;
+              _unreadChatCount = unreadTotal;
+            });
+            prefs.setString('cached_conversations_$myUsername', jsonEncode(conversations));
 
             // Trigger In-App Notification SnackBar Banner for new unread message!
             if (newestUnreadConv != null) {
@@ -1904,51 +1935,13 @@ class _HomeScreenState extends State<HomeScreen> {
           style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold),
         ),
       ),
-      body: FutureBuilder<List<dynamic>>(
-        future: () async {
-          List<dynamic> cachedList = [];
-          final prefs = await SharedPreferences.getInstance();
-          final myUsername = _profileName.isNotEmpty
-              ? _profileName
-              : (prefs.getString('userName') ?? prefs.getString('username') ?? prefs.getString('userEmail')?.split('@').first ?? 'balt.user');
-
-          final String cacheKey = 'cached_conversations_$myUsername';
-          final cachedJson = prefs.getString(cacheKey);
-          if (cachedJson != null && cachedJson.isNotEmpty) {
-            try {
-              cachedList = jsonDecode(cachedJson);
-            } catch (_) {}
-          }
-
-          try {
-            final response = await http.get(
-              Uri.parse('${ApiConfig.baseUrl}/user/chat/conversations?username=$myUsername'),
-            ).timeout(const Duration(seconds: 4));
-
-            if (response.statusCode == 200) {
-              final List<dynamic> list = jsonDecode(response.body);
-              // Guarantee latest message conversation comes FIRST
-              list.sort((a, b) {
-                final DateTime dtA = DateTime.tryParse(a['createdAt']?.toString() ?? '') ?? DateTime(1970);
-                final DateTime dtB = DateTime.tryParse(b['createdAt']?.toString() ?? '') ?? DateTime(1970);
-                return dtB.compareTo(dtA);
-              });
-              await prefs.setString(cacheKey, jsonEncode(list));
-              return list;
-            }
-          } catch (e) {
-            debugPrint('Fetch conversations error: $e');
-          }
-          return cachedList;
-        }(),
-        builder: (context, snapshot) {
-          final conversations = snapshot.data ?? [];
-
-          if (snapshot.connectionState == ConnectionState.waiting && conversations.isEmpty) {
+      body: Builder(
+        builder: (context) {
+          if (!_isConversationsLoaded && _cachedConversationsList.isEmpty) {
             return const Center(child: CircularProgressIndicator(color: Color(0xFFE9610B)));
           }
 
-          if (conversations.isEmpty) {
+          if (_cachedConversationsList.isEmpty) {
             return Center(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -1971,14 +1964,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
           return RefreshIndicator(
             onRefresh: () async {
-              setState(() {});
+              if (mounted) setState(() {});
             },
             child: ListView.separated(
               padding: const EdgeInsets.symmetric(vertical: 8),
-              itemCount: conversations.length,
+              itemCount: _cachedConversationsList.length,
               separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1, indent: 70),
               itemBuilder: (context, index) {
-                final item = conversations[index];
+                final item = _cachedConversationsList[index];
                 final partner = item['username']?.toString() ?? 'Shop';
                 final lastMsg = item['lastMessage']?.toString() ?? '';
                 final unread = item['unread'] == true;
