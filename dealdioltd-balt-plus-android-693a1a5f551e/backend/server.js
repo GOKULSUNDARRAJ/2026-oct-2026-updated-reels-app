@@ -57,9 +57,16 @@ app.use((err, req, res, next) => {
 });
 
 // Start server, then sync database
-app.listen(PORT, () => {
+app.listen(PORT, async () => {
   console.log(`Balt Reels API running on port ${PORT}`);
   
+  try {
+    await sequelize.query(`ALTER TABLE reels ADD COLUMN location VARCHAR(255) NULL;`).catch(() => {});
+    await sequelize.query(`ALTER TABLE reels ADD COLUMN type VARCHAR(20) DEFAULT 'REEL';`).catch(() => {});
+    await sequelize.query(`ALTER TABLE reels ADD COLUMN isMuted TINYINT(1) DEFAULT 0;`).catch(() => {});
+    await sequelize.query(`ALTER TABLE reels ADD COLUMN userPhoto VARCHAR(512) NULL;`).catch(() => {});
+  } catch (_) {}
+
   sequelize.sync()
     .then(async () => {
       console.log('MySQL database connected and synced');
