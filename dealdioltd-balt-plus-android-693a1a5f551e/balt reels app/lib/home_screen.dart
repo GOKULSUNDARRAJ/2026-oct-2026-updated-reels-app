@@ -616,55 +616,6 @@ class _HomeScreenState extends State<HomeScreen> {
                   title: 'Message from $sender',
                   body: msgText,
                 );
-
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    backgroundColor: const Color(0xFFE9610B),
-                    behavior: SnackBarBehavior.floating,
-                    margin: const EdgeInsets.all(12),
-                    duration: const Duration(seconds: 4),
-                    content: Row(
-                      children: [
-                        const Icon(Icons.chat_bubble, color: Colors.white),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                'Message from $sender',
-                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
-                              ),
-                              Text(
-                                msgText,
-                                style: const TextStyle(color: Colors.white70, fontSize: 12),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    action: SnackBarAction(
-                      label: 'REPLY',
-                      textColor: Colors.white,
-                      onPressed: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => DirectChatScreen(
-                              targetUsername: sender,
-                              targetUserPhoto: '',
-                              targetRole: 'shopowner',
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                );
               }
             }
           }
