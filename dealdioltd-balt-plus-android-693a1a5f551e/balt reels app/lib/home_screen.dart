@@ -1688,15 +1688,18 @@ class _HomeScreenState extends State<HomeScreen> {
                           ];
 
                           final item = activeList[index];
-                          final url = item['imageUrl']?.toString() ?? '';
-                          final hasVideo = item['type'] == 'REEL';
+                          final rawImageUrl = item['imageUrl']?.toString() ?? '';
+                          final rawVideoUrl = item['videoUrl']?.toString() ?? '';
+                          final hasVideo = item['type'] == 'REEL' || rawVideoUrl.isNotEmpty;
 
-                          final isMp4 = url.toLowerCase().endsWith('.mp4') || 
-                                        url.toLowerCase().contains('/uploads/') || 
-                                        url.contains('final_output');
-                          final displayUrl = (url.isEmpty || isMp4)
-                              ? foodPlaceholders[index % foodPlaceholders.length]
-                              : url;
+                          String displayUrl = rawImageUrl;
+                          final isVideoFile = displayUrl.toLowerCase().endsWith('.mp4') || displayUrl.toLowerCase().endsWith('.mov');
+                          if (displayUrl.isEmpty || isVideoFile) {
+                            displayUrl = rawVideoUrl;
+                          }
+                          if (displayUrl.isEmpty || displayUrl.toLowerCase().endsWith('.mp4') || displayUrl.toLowerCase().endsWith('.mov')) {
+                            displayUrl = foodPlaceholders[index % foodPlaceholders.length];
+                          }
 
                           return GestureDetector(
                             onTap: () {
@@ -1720,7 +1723,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                     return Container(
                                       color: Colors.grey[900],
                                       child: const Center(
-                                        child: Icon(Icons.broken_image, color: Colors.white24, size: 24),
+                                        child: Icon(Icons.movie_creation_outlined, color: Colors.white38, size: 28),
                                       ),
                                     );
                                   },
