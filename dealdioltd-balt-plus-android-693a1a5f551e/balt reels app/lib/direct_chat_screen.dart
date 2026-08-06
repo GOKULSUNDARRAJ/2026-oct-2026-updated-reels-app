@@ -475,9 +475,21 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                   if (imgUrl != null && imgUrl.isNotEmpty)
                                     GestureDetector(
                                       onTap: () {
-                                        if (text.contains('/reel/')) {
+                                        if (text.contains('/reel/') || text.contains('Reel by @')) {
                                           final parts = text.split('/reel/');
-                                          final reelId = parts.last.trim();
+                                          final reelId = parts.length > 1 ? parts.last.trim() : '1';
+                                          
+                                          String authorName = widget.targetUsername;
+                                          if (text.contains('Reel by @')) {
+                                            authorName = text.split('Reel by @').last.split(':').first.trim();
+                                          } else if (msg['authorUsername'] != null) {
+                                            authorName = msg['authorUsername'];
+                                          }
+
+                                          final reelVideoUrl = (msg['videoUrl'] != null && msg['videoUrl'].toString().isNotEmpty)
+                                              ? msg['videoUrl']
+                                              : imgUrl;
+
                                           Navigator.push(
                                             context,
                                             MaterialPageRoute(
@@ -485,10 +497,11 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                                 reels: [
                                                   {
                                                     'id': reelId,
-                                                    'videoUrl': imgUrl,
+                                                    'videoUrl': reelVideoUrl,
                                                     'imageUrl': imgUrl,
                                                     'caption': text,
-                                                    'username': widget.targetUsername,
+                                                    'username': authorName,
+                                                    'userPhoto': msg['authorPhoto'] ?? '',
                                                   }
                                                 ],
                                                 initialIndex: 0,

@@ -2878,19 +2878,23 @@ void _showShareBottomSheet(BuildContext context, Map<String, dynamic> reelData) 
                                           onTap: () async {
                                             Navigator.pop(ctx);
                                             try {
-                                              final videoUrl = reelData['videoUrl'] ?? reelData['mediaUrl'];
-                                              final imageUrl = reelData['imageUrl'] ?? reelData['productImage'];
-                                              final caption = reelData['caption'] ?? 'Watch awesome reel!';
-                                              await http.post(
-                                                Uri.parse('${ApiConfig.baseUrl}/user/chat/send'),
-                                                headers: {'Content-Type': 'application/json'},
-                                                body: jsonEncode({
-                                                  'sender': currentUsername,
-                                                  'receiver': targetUser,
-                                                  'messageText': '🎬 Reel by @$username: $caption\n$deepLinkUrl',
-                                                  'imageUrl': imageUrl ?? videoUrl,
-                                                }),
-                                              );
+                                                final videoUrl = reelData['videoUrl'] ?? reelData['mediaUrl'] ?? '';
+                                                final imageUrl = reelData['imageUrl'] ?? reelData['productImage'] ?? '';
+                                                final caption = reelData['caption'] ?? 'Watch awesome reel!';
+                                                final originalAuthor = reelData['username'] ?? reelData['userName'] ?? username;
+                                                final authorPhoto = reelData['userPhoto'] ?? reelData['user_photo'] ?? '';
+                                                await http.post(
+                                                  Uri.parse('${ApiConfig.baseUrl}/user/chat/send'),
+                                                  headers: {'Content-Type': 'application/json'},
+                                                  body: jsonEncode({
+                                                    'sender': currentUsername,
+                                                    'receiver': targetUser,
+                                                    'messageText': '🎬 Reel by @$originalAuthor: $caption\n$deepLinkUrl',
+                                                    'imageUrl': (videoUrl.toString().isNotEmpty) ? videoUrl : imageUrl,
+                                                    'authorUsername': originalAuthor,
+                                                    'authorPhoto': authorPhoto,
+                                                  }),
+                                                );
                                               if (context.mounted) {
                                                 ScaffoldMessenger.of(context).showSnackBar(
                                                   SnackBar(content: Text('Reel sent to @$targetUser! 🚀')),
