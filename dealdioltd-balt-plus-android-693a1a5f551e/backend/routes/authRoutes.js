@@ -431,31 +431,29 @@ router.get('/user/reels', async (req, res) => {
       offset: offset
     });
 
-    // Look up current userPhoto from User table for each reel author
     const reelsJson = reels.map(r => r.toJSON());
     const uniqueUsernames = [...new Set(reelsJson.map(r => r.username).filter(Boolean))];
-    console.log('[reels] Looking up userPhotos for usernames:', uniqueUsernames);
 
-    const { Op } = require('sequelize');
-    const users = await User.findAll({
-      where: { username: { [Op.in]: uniqueUsernames } },
-      attributes: ['username', 'userPhoto']
-    });
-    const userPhotoMap = {};
-    users.forEach(u => { userPhotoMap[u.username] = u.userPhoto; });
-    console.log('[reels] userPhotoMap:', JSON.stringify(userPhotoMap));
+    if (uniqueUsernames.length > 0) {
+      const { Op } = require('sequelize');
+      const users = await User.findAll({
+        where: { username: { [Op.in]: uniqueUsernames } },
+        attributes: ['username', 'userPhoto']
+      });
+      const userPhotoMap = {};
+      users.forEach(u => { userPhotoMap[u.username] = u.userPhoto; });
 
-    // Override each reel's userPhoto with the latest from User table and sanitize old test likes
-    reelsJson.forEach(r => {
-      if (r.username && userPhotoMap[r.username]) {
-        r.userPhoto = userPhotoMap[r.username];
-      }
-      const numLikes = parseInt(r.likes) || 0;
-      if (numLikes >= 6000) {
-        r.likes = '0';
-        Reel.update({ likes: '0' }, { where: { id: r.id } }).catch(() => {});
-      }
-    });
+      reelsJson.forEach(r => {
+        if (r.username && userPhotoMap[r.username]) {
+          r.userPhoto = userPhotoMap[r.username];
+        }
+        const numLikes = parseInt(r.likes) || 0;
+        if (numLikes >= 6000) {
+          r.likes = '0';
+          Reel.update({ likes: '0' }, { where: { id: r.id } }).catch(() => {});
+        }
+      });
+    }
 
     res.json(reelsJson);
   } catch (err) {
