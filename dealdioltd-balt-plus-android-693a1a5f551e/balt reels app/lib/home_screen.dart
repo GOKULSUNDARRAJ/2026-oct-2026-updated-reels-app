@@ -5133,8 +5133,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       final fileName = "avatar_${timestamp}.jpg";
 
       try {
-        final storageRef = FirebaseStorage.instance.ref().child('profile_photos/$fileName');
-        debugPrint("FIREBASE_STORAGE: Uploading avatar to Firebase Storage...");
+        final storageRef = FirebaseStorage.instanceFor(bucket: ApiConfig.storageBucket).ref().child('profile_photos/$fileName');
+        debugPrint("FIREBASE_STORAGE: Uploading avatar to Thirai TV Firebase Storage...");
         final uploadTask = await storageRef.putFile(file);
         final downloadUrl = await uploadTask.ref.getDownloadURL();
         setState(() {

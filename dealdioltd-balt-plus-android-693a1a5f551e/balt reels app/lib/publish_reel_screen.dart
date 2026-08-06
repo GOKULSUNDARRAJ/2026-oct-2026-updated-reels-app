@@ -464,8 +464,8 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
 
         // 1. Upload Video or Post Media to Firebase Storage
         try {
-          final storageRef = FirebaseStorage.instance.ref().child('reels/$uniqueFileName');
-          debugPrint("FIREBASE_STORAGE: Uploading reel media ($fileSize bytes) to Firebase Storage...");
+          final storageRef = FirebaseStorage.instanceFor(bucket: ApiConfig.storageBucket).ref().child('reels/$uniqueFileName');
+          debugPrint("FIREBASE_STORAGE: Uploading reel media ($fileSize bytes) to Thirai TV Firebase Storage...");
           final uploadTask = await storageRef.putFile(file);
           mediaUrl = await uploadTask.ref.getDownloadURL();
           debugPrint("FIREBASE_STORAGE: Reel media upload successful! Permanent URL: $mediaUrl");
@@ -494,8 +494,8 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
           try {
             final customFile = File(_customCoverPath!);
             final thumbFileName = "thumb_${cleanShopName}_$timestamp.jpg";
-            final thumbRef = FirebaseStorage.instance.ref().child('reels_covers/$thumbFileName');
-            debugPrint("FIREBASE_STORAGE: Uploading custom cover image to Firebase Storage...");
+            final thumbRef = FirebaseStorage.instanceFor(bucket: ApiConfig.storageBucket).ref().child('reels_covers/$thumbFileName');
+            debugPrint("FIREBASE_STORAGE: Uploading custom cover image to Thirai TV Firebase Storage...");
             final thumbTask = await thumbRef.putFile(customFile);
             thumbUrl = await thumbTask.ref.getDownloadURL();
             debugPrint("FIREBASE_STORAGE: Custom cover uploaded successfully! Permanent URL: $thumbUrl");
@@ -517,10 +517,10 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
               final thumbFile = File(thumbPath);
               if (thumbFile.existsSync()) {
                 final thumbFileName = "thumb_${cleanShopName}_$timestamp.jpg";
-                final thumbRef = FirebaseStorage.instance.ref().child('reels_covers/$thumbFileName');
+                final thumbRef = FirebaseStorage.instanceFor(bucket: ApiConfig.storageBucket).ref().child('reels_covers/$thumbFileName');
                 final thumbTask = await thumbRef.putFile(thumbFile);
                 thumbUrl = await thumbTask.ref.getDownloadURL();
-                debugPrint("FIREBASE_STORAGE: Video thumbnail uploaded to Firebase Storage! Permanent URL: $thumbUrl");
+                debugPrint("FIREBASE_STORAGE: Video thumbnail uploaded to Thirai TV Firebase Storage! Permanent URL: $thumbUrl");
                 try { thumbFile.deleteSync(); } catch (_) {}
               }
             }

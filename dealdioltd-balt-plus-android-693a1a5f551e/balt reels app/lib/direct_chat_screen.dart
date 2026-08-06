@@ -197,8 +197,8 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
       String imageUrlToSave = base64Img;
       try {
         final timestamp = DateTime.now().millisecondsSinceEpoch;
-        final storageRef = FirebaseStorage.instance.ref().child('chat_images/chat_${_currentUsername}_$timestamp.jpg');
-        debugPrint("FIREBASE_STORAGE: Uploading chat image to Firebase Storage...");
+        final storageRef = FirebaseStorage.instanceFor(bucket: ApiConfig.storageBucket).ref().child('chat_images/chat_${_currentUsername}_$timestamp.jpg');
+        debugPrint("FIREBASE_STORAGE: Uploading chat image to Thirai TV Firebase Storage...");
         final uploadTask = await storageRef.putFile(File(file.path));
         final downloadUrl = await uploadTask.ref.getDownloadURL();
         imageUrlToSave = downloadUrl;
