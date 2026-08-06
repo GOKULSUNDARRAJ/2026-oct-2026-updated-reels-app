@@ -110,8 +110,32 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
       if (response.statusCode == 200) {
         final List<dynamic> decoded = jsonDecode(response.body);
         if (mounted) {
+          final List<Map<String, dynamic>> newMessages = List<Map<String, dynamic>>.from(decoded);
+          
+          // Map local_file paths and uploading states onto incoming messages
+          for (final newMsg in newMessages) {
+            final newUrl = newMsg['image_url'] ?? newMsg['imageUrl'];
+            if (newUrl != null && newUrl.toString().isNotEmpty) {
+              final existing = _messages.firstWhere(
+                (m) => (m['image_url'] == newUrl || (m['local_file'] != null && m['is_uploading'] != true)),
+                orElse: () => {},
+              );
+              if (existing.isNotEmpty && existing['local_file'] != null) {
+                newMsg['local_file'] = existing['local_file'];
+              }
+            }
+          }
+
+          // Keep any currently uploading messages that haven't landed on server yet
+          final uploadingMsgs = _messages.where((m) => m['is_uploading'] == true).toList();
+          for (final u in uploadingMsgs) {
+            if (!newMessages.any((nm) => nm['id'] == u['id'])) {
+              newMessages.add(u);
+            }
+          }
+
           setState(() {
-            _messages = List<Map<String, dynamic>>.from(decoded);
+            _messages = newMessages;
             _isLoading = false;
           });
 
