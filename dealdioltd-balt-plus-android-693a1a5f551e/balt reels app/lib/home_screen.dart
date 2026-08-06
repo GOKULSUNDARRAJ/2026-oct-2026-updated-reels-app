@@ -177,6 +177,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _loadUserRole();
     _feedPageController = PageController();
     HomeScreen.newPostNotifier.addListener(_handleNewPost);
+    _loadCachedFeedAndReels();
     _fetchFeedFromApi();
     _syncUserWithBackend();
     _fetchRestaurants();
@@ -740,6 +741,36 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<void> _loadCachedFeedAndReels() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final reelsJson = prefs.getString('cached_reels_json');
+      final feedJson = prefs.getString('cached_home_feed_json');
+
+      if (reelsJson != null && reelsJson.isNotEmpty) {
+        final List<dynamic> decoded = jsonDecode(reelsJson);
+        _reelsData.clear();
+        _reelsData.addAll(List<Map<String, dynamic>>.from(decoded));
+      }
+
+      if (feedJson != null && feedJson.isNotEmpty) {
+        final List<dynamic> decoded = jsonDecode(feedJson);
+        _homeFeedData.clear();
+        _homeFeedData.addAll(List<Map<String, dynamic>>.from(decoded));
+      }
+
+      if (_reelsData.isNotEmpty || _homeFeedData.isNotEmpty) {
+        if (mounted) {
+          setState(() {
+            _isLoadingApi = false;
+          });
+        }
+      }
+    } catch (e) {
+      debugPrint("Error loading cached reels/feed: $e");
+    }
+  }
+
   Future<void> _fetchFeedFromApi({bool loadMore = false}) async {
     debugPrint("LOGCAT_DEBUG: [HomeScreen] Fetching feed from API. LoadMore: $loadMore, Offset: $_reelsOffset");
     if (loadMore) {
@@ -748,9 +779,11 @@ class _HomeScreenState extends State<HomeScreen> {
     } else {
       _reelsOffset = 0;
       _hasMoreReels = true;
-      setState(() {
-        _isLoadingApi = true;
-      });
+      if (_reelsData.isEmpty && _homeFeedData.isEmpty) {
+        setState(() {
+          _isLoadingApi = true;
+        });
+      }
     }
 
     try {
@@ -854,6 +887,14 @@ class _HomeScreenState extends State<HomeScreen> {
             ));
           }
         });
+
+        // Save to SharedPreferences for instant local loading
+        try {
+          prefs.setString('cached_reels_json', jsonEncode(_reelsData));
+          prefs.setString('cached_home_feed_json', jsonEncode(_homeFeedData));
+        } catch (e) {
+          debugPrint("Error saving reels cache: $e");
+        }
       } else {
         if (!loadMore) {
           setState(() {
