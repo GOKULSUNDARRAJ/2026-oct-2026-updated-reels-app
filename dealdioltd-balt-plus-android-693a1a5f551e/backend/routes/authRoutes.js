@@ -413,7 +413,7 @@ router.post('/user/share-reel', async (req, res) => {
     res.status(201).json({ status: 'success', data: reel });
   } catch (err) {
     console.error('Share reel error:', err);
-    res.status(500).json({ error: 'Internal server error' });
+    res.status(500).json({ error: 'Internal server error', details: err.message, stack: err.stack });
   }
 });
 
