@@ -1445,7 +1445,6 @@ class _HomeScreenState extends State<HomeScreen> {
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
                             color: Colors.white24,
-                            border: Border.all(color: const Color(0xFFFFB800), width: 2),
                             image: DecorationImage(
                               image: NetworkImage(
                                 _profilePhotoUrl.isNotEmpty
