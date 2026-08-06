@@ -764,9 +764,13 @@ async function ensureChatTable() {
           receiver_username VARCHAR(100) NOT NULL,
           message_text TEXT NOT NULL,
           is_read TINYINT(1) DEFAULT 0,
+          image_url TEXT NULL,
           created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
       `);
+      try {
+        await sequelize.query(`ALTER TABLE chat_messages ADD COLUMN image_url TEXT NULL;`);
+      } catch (_) {}
       isChatTableSynced = true;
       console.log('✅ chat_messages table created/verified successfully in MySQL');
     } catch (e) {
@@ -804,25 +808,59 @@ router.get(['/chat/messages', '/user/chat/messages', '/messages'], async (req, r
   }
 });
 
-// POST /api/user/chat/send - Send a direct chat message
+// POST /api/user/chat/send - Send a direct chat message (text or image)
 router.post(['/chat/send', '/user/chat/send', '/send'], async (req, res) => {
   try {
     await ensureChatTable();
-    const { sender, receiver, messageText } = req.body;
-    if (!sender || !receiver || !messageText || !messageText.trim()) {
-      return res.status(400).json({ error: 'sender, receiver and messageText are required' });
+    const { sender, receiver, messageText, imageUrl } = req.body;
+    if (!sender || !receiver || ((!messageText || !messageText.trim()) && !imageUrl)) {
+      return res.status(400).json({ error: 'sender, receiver and messageText or imageUrl are required' });
     }
 
     const newMessage = await ChatMessage.create({
       sender_username: sender.trim(),
       receiver_username: receiver.trim(),
-      message_text: messageText.trim()
+      message_text: (messageText || '').trim(),
+      image_url: imageUrl || null
     });
 
     return res.json({ status: 'success', message: newMessage });
   } catch (err) {
     console.error('Send chat message error:', err);
     return res.status(500).json({ error: err.message || 'Internal server error', stack: err.stack });
+  }
+});
+
+// POST /api/user/chat/read - Mark messages as read when recipient opens chat
+router.post(['/chat/read', '/user/chat/read', '/read'], async (req, res) => {
+  try {
+    await ensureChatTable();
+    const { sender, receiver } = req.body; // sender: partner who sent messages, receiver: current user who opened chat
+    if (!sender || !receiver) {
+      return res.status(400).json({ error: 'sender and receiver required' });
+    }
+
+    const sLower = sender.trim().toLowerCase();
+    const rLower = receiver.trim().toLowerCase();
+
+    const unreadMessages = await ChatMessage.findAll({
+      where: { is_read: false }
+    });
+
+    for (const msg of unreadMessages) {
+      if (
+        (msg.sender_username || '').toLowerCase() === sLower &&
+        (msg.receiver_username || '').toLowerCase() === rLower
+      ) {
+        msg.is_read = true;
+        await msg.save();
+      }
+    }
+
+    return res.json({ status: 'success', message: 'Messages marked as read' });
+  } catch (err) {
+    console.error('Mark read error:', err);
+    return res.status(500).json({ error: err.message || 'Internal server error' });
   }
 });
 

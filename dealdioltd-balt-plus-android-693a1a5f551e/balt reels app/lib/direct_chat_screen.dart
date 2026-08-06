@@ -3,6 +3,7 @@ import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'dart:async';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:image_picker/image_picker.dart';
 import 'api_config.dart';
 
 class DirectChatScreen extends StatefulWidget {
@@ -51,12 +52,28 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
       debugPrint('Load current user error: $e');
     }
 
+    await _markAsRead();
     await _fetchMessages();
 
-    // Start 3-second polling for real-time messages
+    // Start 3-second polling for real-time messages & seen status updates
     _pollingTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       _fetchMessages(silent: true);
     });
+  }
+
+  Future<void> _markAsRead() async {
+    try {
+      await http.post(
+        Uri.parse('${ApiConfig.baseUrl}/user/chat/read'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'sender': widget.targetUsername,
+          'receiver': _currentUsername,
+        }),
+      ).timeout(const Duration(seconds: 4));
+    } catch (e) {
+      debugPrint('Mark as read error: $e');
+    }
   }
 
   Future<void> _fetchMessages({bool silent = false}) async {
@@ -65,6 +82,8 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
     }
 
     try {
+      await _markAsRead();
+
       final response = await http.get(
         Uri.parse('${ApiConfig.baseUrl}/user/chat/messages?sender=$_currentUsername&receiver=${widget.targetUsername}'),
       ).timeout(const Duration(seconds: 8));
@@ -108,12 +127,13 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
 
     _messageController.clear();
 
-    // Optimistically add message
+    // Optimistically add text message
     final tempMsg = {
       'sender_username': _currentUsername,
       'receiver_username': widget.targetUsername,
       'message_text': text,
       'created_at': DateTime.now().toIso8601String(),
+      'is_read': false,
     };
 
     if (mounted) {
@@ -139,6 +159,119 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
       }
     } catch (e) {
       debugPrint('Send message error: $e');
+    }
+  }
+
+  Future<void> _pickAndSendImage(ImageSource source) async {
+    try {
+      final picker = ImagePicker();
+      final XFile? file = await picker.pickImage(source: source, imageQuality: 70, maxWidth: 1080);
+      if (file == null) return;
+
+      final bytes = await file.readAsBytes();
+      final base64Img = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+
+      // Optimistically add image message
+      final tempMsg = {
+        'sender_username': _currentUsername,
+        'receiver_username': widget.targetUsername,
+        'message_text': '',
+        'image_url': base64Img,
+        'created_at': DateTime.now().toIso8601String(),
+        'is_read': false,
+      };
+
+      if (mounted) {
+        setState(() {
+          _messages.add(tempMsg);
+        });
+        _scrollToBottom();
+      }
+
+      final response = await http.post(
+        Uri.parse('${ApiConfig.baseUrl}/user/chat/send'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'sender': _currentUsername,
+          'receiver': widget.targetUsername,
+          'messageText': '📷 Photo',
+          'imageUrl': base64Img,
+        }),
+      );
+
+      if (response.statusCode == 200) {
+        _fetchMessages(silent: true);
+      }
+    } catch (e) {
+      debugPrint('Pick and send image error: $e');
+    }
+  }
+
+  void _showImagePickerOptions() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF22252B),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (context) => SafeArea(
+        child: Wrap(
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library, color: Color(0xFFE9610B)),
+              title: const Text('Choose from Gallery', style: TextStyle(color: Colors.white)),
+              onTap: () {
+                Navigator.pop(context);
+                _pickAndSendImage(ImageSource.gallery);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.camera_alt, color: Color(0xFFE9610B)),
+              title: const Text('Take a Photo', style: TextStyle(color: Colors.white)),
+              onTap: () {
+                Navigator.pop(context);
+                _pickAndSendImage(ImageSource.camera);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _viewFullImage(String url) {
+    showDialog(
+      context: context,
+      builder: (context) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.all(10),
+        child: Stack(
+          alignment: Alignment.topRight,
+          children: [
+            InteractiveViewer(
+              child: url.startsWith('data:image')
+                  ? Image.memory(base64Decode(url.split(',').last))
+                  : Image.network(url, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, color: Colors.white, size: 64)),
+            ),
+            IconButton(
+              icon: const Icon(Icons.close, color: Colors.white, size: 30),
+              onPressed: () => Navigator.pop(context),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _formatMessageTime(dynamic createdAt) {
+    if (createdAt == null) return '';
+    try {
+      final dt = DateTime.parse(createdAt.toString()).toLocal();
+      final hour = dt.hour.toString().padLeft(2, '0');
+      final minute = dt.minute.toString().padLeft(2, '0');
+      return '$hour:$minute';
+    } catch (_) {
+      return '';
     }
   }
 
@@ -216,12 +349,14 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                           final msg = _messages[index];
                           final isMe = msg['sender_username'] == _currentUsername;
                           final text = msg['message_text'] ?? '';
+                          final String? imgUrl = msg['image_url'] ?? msg['imageUrl'];
+                          final bool isRead = msg['is_read'] == true || msg['is_read'] == 1 || msg['isRead'] == true;
 
                           return Align(
                             alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
                             child: Container(
                               margin: const EdgeInsets.symmetric(vertical: 4),
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                               constraints: BoxConstraints(
                                 maxWidth: MediaQuery.of(context).size.width * 0.75,
                               ),
@@ -234,9 +369,60 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                   bottomRight: Radius.circular(isMe ? 4 : 16),
                                 ),
                               ),
-                              child: Text(
-                                text,
-                                style: const TextStyle(color: Colors.white, fontSize: 15, height: 1.3),
+                              child: Column(
+                                crossAxisAlignment: isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (imgUrl != null && imgUrl.isNotEmpty)
+                                    GestureDetector(
+                                      onTap: () => _viewFullImage(imgUrl),
+                                      child: Container(
+                                        margin: const EdgeInsets.only(bottom: 6),
+                                        constraints: BoxConstraints(
+                                          maxWidth: MediaQuery.of(context).size.width * 0.65,
+                                          maxHeight: 250,
+                                        ),
+                                        clipBehavior: Clip.antiAlias,
+                                        decoration: BoxDecoration(
+                                          borderRadius: BorderRadius.circular(12),
+                                        ),
+                                        child: imgUrl.startsWith('data:image')
+                                            ? Image.memory(
+                                                base64Decode(imgUrl.split(',').last),
+                                                fit: BoxFit.cover,
+                                              )
+                                            : Image.network(
+                                                imgUrl,
+                                                fit: BoxFit.cover,
+                                                errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, color: Colors.white38),
+                                              ),
+                                      ),
+                                    ),
+                                  if (text.isNotEmpty && text != '📷 Photo')
+                                    Text(
+                                      text,
+                                      style: const TextStyle(color: Colors.white, fontSize: 15, height: 1.3),
+                                    ),
+                                  const SizedBox(height: 4),
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    mainAxisAlignment: MainAxisAlignment.end,
+                                    children: [
+                                      Text(
+                                        _formatMessageTime(msg['created_at']),
+                                        style: const TextStyle(color: Colors.white60, fontSize: 10),
+                                      ),
+                                      if (isMe) ...[
+                                        const SizedBox(width: 4),
+                                        Icon(
+                                          Icons.done_all,
+                                          size: 16,
+                                          color: isRead ? const Color(0xFF64B5F6) : Colors.white60, // Blue double check when SEEN
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ],
                               ),
                             ),
                           );
@@ -244,13 +430,17 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                       )),
           ),
 
-          // Input Bar
+          // Input Bar with Camera & Gallery Image Attachment
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             color: const Color(0xFF22252B),
             child: SafeArea(
               child: Row(
                 children: [
+                  IconButton(
+                    icon: const Icon(Icons.camera_alt, color: Color(0xFFE9610B)),
+                    onPressed: _showImagePickerOptions,
+                  ),
                   Expanded(
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 16),

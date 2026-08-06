@@ -22,6 +22,10 @@ const ChatMessage = sequelize.define('ChatMessage', {
   is_read: {
     type: DataTypes.BOOLEAN,
     defaultValue: false
+  },
+  image_url: {
+    type: DataTypes.TEXT,
+    allowNull: true
   }
 }, {
   tableName: 'chat_messages',
