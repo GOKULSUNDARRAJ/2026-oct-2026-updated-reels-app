@@ -115,18 +115,18 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
           // Map local_file paths and uploading states onto incoming messages
           for (final newMsg in newMessages) {
             final newUrl = newMsg['image_url'] ?? newMsg['imageUrl'];
-            if (newUrl != null && newUrl.toString().isNotEmpty) {
-              final existing = _messages.firstWhere(
-                (m) => (m['image_url'] == newUrl || (m['local_file'] != null && m['is_uploading'] != true)),
-                orElse: () => {},
-              );
-              if (existing.isNotEmpty && existing['local_file'] != null) {
-                newMsg['local_file'] = existing['local_file'];
-              }
+            final newId = newMsg['id']?.toString();
+            final existing = _messages.firstWhere(
+              (m) => (newId != null && m['id']?.toString() == newId) ||
+                     (newUrl != null && newUrl.toString().isNotEmpty && m['image_url'] == newUrl),
+              orElse: () => {},
+            );
+            if (existing.isNotEmpty && existing['local_file'] != null) {
+              newMsg['local_file'] = existing['local_file'];
             }
           }
 
-          // Keep any currently uploading messages that haven't landed on server yet
+          // Keep any currently uploading temporary messages that haven't landed on server yet
           final uploadingMsgs = _messages.where((m) => m['is_uploading'] == true).toList();
           for (final u in uploadingMsgs) {
             if (!newMessages.any((nm) => nm['id'] == u['id'])) {
@@ -635,9 +635,12 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                       ),
                                     ),
                                   if (text.isNotEmpty && text != '📷 Photo')
-                                    Text(
-                                      text,
-                                      style: const TextStyle(color: Colors.white, fontSize: 15, height: 1.3),
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 4),
+                                      child: Text(
+                                        text,
+                                        style: const TextStyle(color: Colors.white, fontSize: 15, height: 1.3),
+                                      ),
                                     ),
                                   const SizedBox(height: 4),
                                   Row(
