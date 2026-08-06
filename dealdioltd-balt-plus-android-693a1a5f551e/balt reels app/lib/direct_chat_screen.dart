@@ -215,6 +215,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
         'receiver_username': widget.targetUsername,
         'message_text': caption,
         'image_url': base64Img,
+        'local_file': file.path,
         'created_at': DateTime.now().toIso8601String(),
         'is_read': false,
         'is_uploading': true,
@@ -462,16 +463,22 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                             decoration: BoxDecoration(
                                               borderRadius: BorderRadius.circular(12),
                                             ),
-                                            child: imgUrl.startsWith('data:image')
-                                                ? Image.memory(
-                                                    base64Decode(imgUrl.split(',').last),
+                                            child: (msg['local_file'] != null && File(msg['local_file']).existsSync())
+                                                ? Image.file(
+                                                    File(msg['local_file']),
                                                     fit: BoxFit.cover,
                                                   )
-                                                : Image.network(
-                                                    imgUrl,
-                                                    fit: BoxFit.cover,
-                                                    errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, color: Colors.white38),
-                                                  ),
+                                                : (imgUrl.startsWith('data:image')
+                                                    ? Image.memory(
+                                                        base64Decode(imgUrl.split(',').last),
+                                                        fit: BoxFit.cover,
+                                                      )
+                                                    : Image.network(
+                                                        imgUrl,
+                                                        fit: BoxFit.cover,
+                                                        gaplessPlayback: true, // Prevents disappearance/flicker while new image loads
+                                                        errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, color: Colors.white38),
+                                                      )),
                                           ),
                                           if (msg['is_uploading'] == true) ...[
                                             Positioned.fill(
