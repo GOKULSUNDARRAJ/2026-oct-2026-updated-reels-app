@@ -75,6 +75,10 @@ app.listen(PORT, () => {
           ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
         `);
         console.log('💬 chat_messages table created/verified via Raw SQL');
+        await sequelize.query(`ALTER TABLE reels ADD COLUMN location VARCHAR(255) NULL;`).catch(() => {});
+        await sequelize.query(`ALTER TABLE reels ADD COLUMN type VARCHAR(20) DEFAULT 'REEL';`).catch(() => {});
+        await sequelize.query(`ALTER TABLE reels ADD COLUMN isMuted TINYINT(1) DEFAULT 0;`).catch(() => {});
+        await sequelize.query(`ALTER TABLE reels ADD COLUMN userPhoto VARCHAR(512) NULL;`).catch(() => {});
         const User = require('./models/User');
         const Reel = require('./models/Reel');
         const ReelLike = require('./models/ReelLike');
