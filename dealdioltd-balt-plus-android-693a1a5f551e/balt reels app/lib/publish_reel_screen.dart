@@ -975,26 +975,16 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
 
                     const SizedBox(height: 12),
 
-                    // Quick Action Chips (# Hashtags | Poll | Prompt)
+                    // Quick Action Chips (# Hashtags)
                     Row(
                       children: [
                         _buildQuickChip('# Hashtags', Icons.tag, onTap: _addHashtagPrompt),
-                        const SizedBox(width: 8),
-                        _buildQuickChip('Poll', Icons.poll_outlined, onTap: () {}),
-                        const SizedBox(width: 8),
-                        _buildQuickChip('Prompt', Icons.chat_bubble_outline, onTap: () {}),
                       ],
                     ),
 
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 16),
 
-                    // List Options (Tag people | Add location)
-                    _buildOptionRow(
-                      icon: Icons.person_outline,
-                      title: 'Tag people',
-                      onTap: () {},
-                    ),
-                    const Divider(color: Colors.white10, height: 1),
+                    // List Options (Add location)
                     _buildOptionRow(
                       icon: Icons.location_on_outlined,
                       title: 'Add location',
@@ -1034,38 +1024,6 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                           );
                         }).toList(),
                       ),
-                    ),
-
-                    const SizedBox(height: 10),
-
-                    SwitchListTile(
-                      value: _alsoShareToFeed,
-                      onChanged: (val) {
-                        setState(() {
-                          _alsoShareToFeed = val;
-                        });
-                      },
-                      title: const Text(
-                        'Also share to Feed',
-                        style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
-                      ),
-                      subtitle: const Text(
-                        'This reel will also be visible on the home feed page.',
-                        style: TextStyle(color: Colors.white54, fontSize: 12),
-                      ),
-                      activeColor: const Color(0xFF007AFF),
-                      activeTrackColor: const Color(0xFF007AFF).withOpacity(0.3),
-                      inactiveThumbColor: Colors.grey,
-                      inactiveTrackColor: Colors.white12,
-                      contentPadding: EdgeInsets.zero,
-                    ),
-
-                    const Divider(color: Colors.white10, height: 1),
-                    const SizedBox(height: 10),
-
-                    const Text(
-                      'People you share this content with can see the location you tagged or added.',
-                      style: TextStyle(color: Colors.white38, fontSize: 12),
                     ),
 
                     const SizedBox(height: 24),
