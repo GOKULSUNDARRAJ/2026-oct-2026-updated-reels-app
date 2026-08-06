@@ -651,7 +651,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                         ],
                                       ),
                                     ),
-                                  if (text.isNotEmpty && text != '📷 Photo')
+                                  if (text.isNotEmpty && text != '📷 Photo' && !text.contains('Reel by @') && !text.contains('/reel/'))
                                     Padding(
                                       padding: const EdgeInsets.only(top: 4),
                                       child: Text(
