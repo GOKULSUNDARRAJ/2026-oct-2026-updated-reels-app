@@ -1679,7 +1679,6 @@ class _HomeScreenState extends State<HomeScreen> {
                                   color: Colors.white24,
                                   size: 48,
                                 ),
-                                const SizedBox(height: 12),
                                 Text(
                                   _selectedProfileTab == 0 ? 'No Reels shared yet' : 'No Posts shared yet',
                                   style: const TextStyle(color: Colors.white54, fontSize: 15),
@@ -2813,7 +2812,124 @@ void _showShareBottomSheet(BuildContext context, Map<String, dynamic> reelData) 
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
-                // 1. WhatsApp Share
+                // 1. Send via Direct Chat (In-App)
+                GestureDetector(
+                  onTap: () async {
+                    Navigator.pop(context);
+                    final prefs = await SharedPreferences.getInstance();
+                    final currentUsername = prefs.getString('userName') ?? prefs.getString('username') ?? 'balt.user';
+
+                    // Pick a chat partner or open recent chat picker
+                    if (!context.mounted) return;
+                    showModalBottomSheet(
+                      context: context,
+                      backgroundColor: const Color(0xFF22252B),
+                      shape: const RoundedRectangleBorder(
+                        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+                      ),
+                      builder: (ctx) {
+                        return Container(
+                          padding: const EdgeInsets.all(16),
+                          height: 350,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Send Reel via Message',
+                                style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                              ),
+                              Expanded(
+                                child: FutureBuilder<http.Response>(
+                                  future: http.get(Uri.parse('${ApiConfig.baseUrl}/auth/restaurants')),
+                                  builder: (c, snapshot) {
+                                    if (!snapshot.hasData) {
+                                      return const Center(child: CircularProgressIndicator(color: Color(0xFFE9610B)));
+                                    }
+                                    List<dynamic> usersList = [];
+                                    try {
+                                      usersList = jsonDecode(snapshot.data!.body);
+                                    } catch (_) {}
+
+                                    if (usersList.isEmpty) {
+                                      return const Center(child: Text('No users found', style: TextStyle(color: Colors.white70)));
+                                    }
+
+                                    return ListView.builder(
+                                      itemCount: usersList.length,
+                                      itemBuilder: (c, i) {
+                                        final item = usersList[i];
+                                        final targetUser = (item['username'] ?? item['name'] ?? '').toString();
+                                        if (targetUser.isEmpty || targetUser == currentUsername) return const SizedBox.shrink();
+
+                                        return ListTile(
+                                          leading: CircleAvatar(
+                                            backgroundColor: const Color(0xFFE9610B),
+                                            child: Text(targetUser[0].toUpperCase(), style: const TextStyle(color: Colors.white)),
+                                          ),
+                                          title: Text(targetUser, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                                          trailing: Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFE9610B),
+                                              borderRadius: BorderRadius.circular(20),
+                                            ),
+                                            child: const Text('Send', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
+                                          ),
+                                          onTap: () async {
+                                            Navigator.pop(ctx);
+                                            try {
+                                              final videoUrl = reelData['videoUrl'] ?? reelData['mediaUrl'];
+                                              final imageUrl = reelData['imageUrl'] ?? reelData['productImage'];
+                                              final caption = reelData['caption'] ?? 'Watch awesome reel!';
+                                              await http.post(
+                                                Uri.parse('${ApiConfig.baseUrl}/user/chat/send'),
+                                                headers: {'Content-Type': 'application/json'},
+                                                body: jsonEncode({
+                                                  'sender': currentUsername,
+                                                  'receiver': targetUser,
+                                                  'messageText': '🎬 Reel by @$username: $caption\n$deepLinkUrl',
+                                                  'imageUrl': imageUrl ?? videoUrl,
+                                                }),
+                                              );
+                                              if (context.mounted) {
+                                                ScaffoldMessenger.of(context).showSnackBar(
+                                                  SnackBar(content: Text('Reel sent to @$targetUser! 🚀')),
+                                                );
+                                              }
+                                            } catch (e) {
+                                              debugPrint("Send reel chat error: $e");
+                                            }
+                                          },
+                                        );
+                                      },
+                                    );
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    );
+                  },
+                  child: Column(
+                    children: [
+                      Container(
+                        width: 56,
+                        height: 56,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Color(0xFFE9610B), // Balt Orange
+                        ),
+                        child: const Icon(Icons.send_rounded, color: Colors.white, size: 26),
+                      ),
+                      const SizedBox(height: 8),
+                      const Text('Direct Chat', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                    ],
+                  ),
+                ),
+
+                // 2. WhatsApp Share
                 GestureDetector(
                   onTap: () async {
                     Navigator.pop(context);
@@ -2848,7 +2964,7 @@ void _showShareBottomSheet(BuildContext context, Map<String, dynamic> reelData) 
                   ),
                 ),
 
-                // 2. Native Share Apps...
+                // 3. Native Share Apps...
                 GestureDetector(
                   onTap: () {
                     Navigator.pop(context);
@@ -2871,7 +2987,7 @@ void _showShareBottomSheet(BuildContext context, Map<String, dynamic> reelData) 
                   ),
                 ),
 
-                // 3. Copy Link
+                // 4. Copy Link
                 GestureDetector(
                   onTap: () {
                     Navigator.pop(context);
