@@ -188,8 +188,22 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
   Future<void> _pickAndSendImage(ImageSource source) async {
     try {
       final picker = ImagePicker();
-      final XFile? file = await picker.pickImage(source: source, imageQuality: 75, maxWidth: 1080);
+      final XFile? file = await picker.pickImage(source: source, imageQuality: 85, maxWidth: 1280);
       if (file == null) return;
+
+      if (!mounted) return;
+      final result = await Navigator.push<Map<String, dynamic>>(
+        context,
+        MaterialPageRoute(
+          builder: (context) => ImageCaptionPreviewScreen(
+            imageFile: File(file.path),
+            targetUsername: widget.targetUsername,
+          ),
+        ),
+      );
+
+      if (result == null) return;
+      final String caption = result['caption'] ?? '';
 
       final bytes = await file.readAsBytes();
       final base64Img = 'data:image/jpeg;base64,${base64Encode(bytes)}';
@@ -199,7 +213,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
         'id': tempMsgId,
         'sender_username': _currentUsername,
         'receiver_username': widget.targetUsername,
-        'message_text': '',
+        'message_text': caption,
         'image_url': base64Img,
         'created_at': DateTime.now().toIso8601String(),
         'is_read': false,
@@ -253,7 +267,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
         body: jsonEncode({
           'sender': _currentUsername,
           'receiver': widget.targetUsername,
-          'messageText': '📷 Photo',
+          'messageText': caption.isNotEmpty ? caption : '📷 Photo',
           'imageUrl': imageUrlToSave,
         }),
       );
@@ -587,6 +601,174 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class ImageCaptionPreviewScreen extends StatefulWidget {
+  final File imageFile;
+  final String targetUsername;
+
+  const ImageCaptionPreviewScreen({
+    Key? key,
+    required this.imageFile,
+    required this.targetUsername,
+  }) : super(key: key);
+
+  @override
+  State<ImageCaptionPreviewScreen> createState() => _ImageCaptionPreviewScreenState();
+}
+
+class _ImageCaptionPreviewScreenState extends State<ImageCaptionPreviewScreen> {
+  final TextEditingController _captionController = TextEditingController();
+
+  @override
+  void dispose() {
+    _captionController.dispose();
+    super.dispose();
+  }
+
+  void _onSend() {
+    Navigator.pop(context, {
+      'caption': _captionController.text.trim(),
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: SafeArea(
+        child: Column(
+          children: [
+            // Top Bar (Cancel, Tools)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
+              child: Row(
+                children: [
+                  GestureDetector(
+                    onTap: () => Navigator.pop(context),
+                    child: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: const BoxDecoration(
+                        color: Colors.black54,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(Icons.close, color: Colors.white, size: 24),
+                    ),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    icon: const Icon(Icons.download, color: Colors.white),
+                    onPressed: () {},
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.crop, color: Colors.white),
+                    onPressed: () {},
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.sentiment_satisfied_alt, color: Colors.white),
+                    onPressed: () {},
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.title, color: Colors.white),
+                    onPressed: () {},
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.edit, color: Colors.white),
+                    onPressed: () {},
+                  ),
+                ],
+              ),
+            ),
+
+            // Center Image Preview
+            Expanded(
+              child: Container(
+                margin: const EdgeInsets.symmetric(horizontal: 8),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(16),
+                  image: DecorationImage(
+                    image: FileImage(widget.imageFile),
+                    fit: BoxFit.contain,
+                  ),
+                ),
+              ),
+            ),
+
+            // Bottom Caption & Recipient Bar (Matching WhatsApp design)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              color: Colors.black,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Add a caption input
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF1E222A),
+                      borderRadius: BorderRadius.circular(24),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.add_photo_alternate_outlined, color: Colors.white70, size: 22),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: TextField(
+                            controller: _captionController,
+                            style: const TextStyle(color: Colors.white, fontSize: 15),
+                            decoration: const InputDecoration(
+                              hintText: 'Add a caption...',
+                              hintStyle: TextStyle(color: Colors.white38, fontSize: 15),
+                              border: InputBorder.none,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+
+                  // Target Recipient indicator & Green Send Floating Button
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1E222A),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          widget.targetUsername,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const Spacer(),
+                      GestureDetector(
+                        onTap: _onSend,
+                        child: Container(
+                          width: 50,
+                          height: 50,
+                          decoration: const BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: Color(0xFF00A884), // WhatsApp Green Send Button
+                          ),
+                          child: const Icon(Icons.send, color: Colors.white, size: 22),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
