@@ -1906,15 +1906,25 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       body: FutureBuilder<List<dynamic>>(
         future: () async {
-          try {
-            final prefs = await SharedPreferences.getInstance();
-            final myUsername = _profileName.isNotEmpty
-                ? _profileName
-                : (prefs.getString('userName') ?? prefs.getString('username') ?? prefs.getString('userEmail')?.split('@').first ?? 'balt.user');
+          List<dynamic> cachedList = [];
+          final prefs = await SharedPreferences.getInstance();
+          final myUsername = _profileName.isNotEmpty
+              ? _profileName
+              : (prefs.getString('userName') ?? prefs.getString('username') ?? prefs.getString('userEmail')?.split('@').first ?? 'balt.user');
 
+          final String cacheKey = 'cached_conversations_$myUsername';
+          final cachedJson = prefs.getString(cacheKey);
+          if (cachedJson != null && cachedJson.isNotEmpty) {
+            try {
+              cachedList = jsonDecode(cachedJson);
+            } catch (_) {}
+          }
+
+          try {
             final response = await http.get(
               Uri.parse('${ApiConfig.baseUrl}/user/chat/conversations?username=$myUsername'),
-            );
+            ).timeout(const Duration(seconds: 4));
+
             if (response.statusCode == 200) {
               final List<dynamic> list = jsonDecode(response.body);
               // Guarantee latest message conversation comes FIRST
@@ -1923,19 +1933,20 @@ class _HomeScreenState extends State<HomeScreen> {
                 final DateTime dtB = DateTime.tryParse(b['createdAt']?.toString() ?? '') ?? DateTime(1970);
                 return dtB.compareTo(dtA);
               });
+              await prefs.setString(cacheKey, jsonEncode(list));
               return list;
             }
           } catch (e) {
             debugPrint('Fetch conversations error: $e');
           }
-          return [];
+          return cachedList;
         }(),
         builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
+          final conversations = snapshot.data ?? [];
+
+          if (snapshot.connectionState == ConnectionState.waiting && conversations.isEmpty) {
             return const Center(child: CircularProgressIndicator(color: Color(0xFFE9610B)));
           }
-
-          final conversations = snapshot.data ?? [];
 
           if (conversations.isEmpty) {
             return Center(

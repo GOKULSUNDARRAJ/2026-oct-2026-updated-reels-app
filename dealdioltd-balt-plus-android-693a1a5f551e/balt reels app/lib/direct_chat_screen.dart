@@ -44,16 +44,32 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
     super.dispose();
   }
 
+  String get _cacheKey => 'cached_chat_messages_${_currentUsername}_${widget.targetUsername}';
+
   Future<void> _loadCurrentUserAndFetch() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       _currentUsername = prefs.getString('userName') ?? prefs.getString('username') ?? 'balt.user';
+
+      // 1. Load cached messages from local storage INSTANTLY
+      final cachedJson = prefs.getString(_cacheKey);
+      if (cachedJson != null && cachedJson.isNotEmpty) {
+        final List<dynamic> decoded = jsonDecode(cachedJson);
+        if (mounted) {
+          setState(() {
+            _messages = List<Map<String, dynamic>>.from(decoded);
+            _isLoading = false; // Zero delay! Display cached messages immediately!
+          });
+          _scrollToBottom();
+        }
+      }
     } catch (e) {
       debugPrint('Load current user error: $e');
     }
 
+    // 2. Fetch fresh messages silently in background
     await _markAsRead();
-    await _fetchMessages();
+    await _fetchMessages(silent: _messages.isNotEmpty);
 
     // Start 3-second polling for real-time messages & seen status updates
     _pollingTimer = Timer.periodic(const Duration(seconds: 3), (_) {
@@ -77,7 +93,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
   }
 
   Future<void> _fetchMessages({bool silent = false}) async {
-    if (!silent && mounted) {
+    if (!silent && _messages.isEmpty && mounted) {
       setState(() => _isLoading = true);
     }
 
@@ -93,7 +109,12 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
         if (mounted) {
           setState(() {
             _messages = List<Map<String, dynamic>>.from(decoded);
+            _isLoading = false;
           });
+
+          // Save to local storage for offline / zero-loading screen opens
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(_cacheKey, jsonEncode(decoded));
 
           if (!silent) {
             _scrollToBottom();
@@ -103,7 +124,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
     } catch (e) {
       debugPrint('Fetch messages error: $e');
     } finally {
-      if (mounted && !silent) {
+      if (mounted && _messages.isNotEmpty) {
         setState(() => _isLoading = false);
       }
     }
