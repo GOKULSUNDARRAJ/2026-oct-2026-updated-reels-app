@@ -461,101 +461,75 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
         final cleanShopName = currentShopName.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_');
         final originalName = widget.mediaPath.split('/').last;
         final uniqueFileName = "${cleanShopName}_${timestamp}_$originalName";
-        
-        debugPrint("LOGCAT_DEBUG: [ShareScreen] Uploading file size: $fileSize bytes to Render server...");
-        final fileBytes = await file.readAsBytes();
-        
-        final uploadUrl = '${ApiConfig.baseUrl}/user/upload-media';
-        debugPrint("LOGCAT_DEBUG: [ShareScreen] POSTing raw bytes to: $uploadUrl");
-        final response = await http.post(
-          Uri.parse(uploadUrl),
-          headers: {
-            'Content-Type': 'application/octet-stream',
-            'X-File-Name': uniqueFileName,
-          },
-          body: fileBytes,
-        );
 
-        debugPrint("LOGCAT_DEBUG: [ShareScreen] Media upload response status: ${response.statusCode}");
-        if (response.statusCode == 200) {
-          final responseData = jsonDecode(response.body);
-          if (responseData['status'] == 'success') {
-            mediaUrl = responseData['url'];
-            debugPrint("LOGCAT_DEBUG: [ShareScreen] Upload successful. Server URL: $mediaUrl");
-          } else {
-            debugPrint("LOGCAT_DEBUG: [ShareScreen] Server returned error: ${response.body}");
+        // 1. Upload Video or Post Media to Firebase Storage
+        try {
+          final storageRef = FirebaseStorage.instance.ref().child('reels/$uniqueFileName');
+          debugPrint("FIREBASE_STORAGE: Uploading reel media ($fileSize bytes) to Firebase Storage...");
+          final uploadTask = await storageRef.putFile(file);
+          mediaUrl = await uploadTask.ref.getDownloadURL();
+          debugPrint("FIREBASE_STORAGE: Reel media upload successful! Permanent URL: $mediaUrl");
+        } catch (fbErr) {
+          debugPrint("FIREBASE_STORAGE: Fallback to HTTP upload due to error: $fbErr");
+          final fileBytes = await file.readAsBytes();
+          final uploadUrl = '${ApiConfig.baseUrl}/user/upload-media';
+          final response = await http.post(
+            Uri.parse(uploadUrl),
+            headers: {
+              'Content-Type': 'application/octet-stream',
+              'X-File-Name': uniqueFileName,
+            },
+            body: fileBytes,
+          );
+          if (response.statusCode == 200) {
+            final responseData = jsonDecode(response.body);
+            if (responseData['status'] == 'success') {
+              mediaUrl = responseData['url'];
+            }
           }
-        } else {
-          debugPrint("LOGCAT_DEBUG: [ShareScreen] Failed to upload media: ${response.body}");
         }
 
-        // Upload custom cover image thumbnail if selected, or generate with FFmpeg
+        // 2. Upload Custom Cover Image to Firebase Storage
         if (_customCoverPath != null && File(_customCoverPath!).existsSync()) {
           try {
             final customFile = File(_customCoverPath!);
-            final thumbBytes = await customFile.readAsBytes();
             final thumbFileName = "thumb_${cleanShopName}_$timestamp.jpg";
-            debugPrint("LOGCAT_DEBUG: [ShareScreen] Uploading custom cover image to server...");
-            final thumbResponse = await http.post(
-              Uri.parse(uploadUrl),
-              headers: {
-                'Content-Type': 'application/octet-stream',
-                'X-File-Name': thumbFileName,
-              },
-              body: thumbBytes,
-            );
-            if (thumbResponse.statusCode == 200) {
-              final thumbData = jsonDecode(thumbResponse.body);
-              if (thumbData['status'] == 'success') {
-                thumbUrl = thumbData['url'];
-                debugPrint("LOGCAT_DEBUG: [ShareScreen] Custom cover uploaded successfully! URL: $thumbUrl");
-              }
-            }
+            final thumbRef = FirebaseStorage.instance.ref().child('reels_covers/$thumbFileName');
+            debugPrint("FIREBASE_STORAGE: Uploading custom cover image to Firebase Storage...");
+            final thumbTask = await thumbRef.putFile(customFile);
+            thumbUrl = await thumbTask.ref.getDownloadURL();
+            debugPrint("FIREBASE_STORAGE: Custom cover uploaded successfully! Permanent URL: $thumbUrl");
           } catch (ce) {
-            debugPrint("LOGCAT_DEBUG: [ShareScreen] Exception uploading custom cover: $ce");
+            debugPrint("FIREBASE_STORAGE: Exception uploading custom cover: $ce");
           }
         }
 
+        // 3. Fallback FFmpeg Generated Cover Thumbnail to Firebase Storage
         if (thumbUrl == null && widget.isVideo) {
           try {
             final tempDir = Directory.systemTemp.path;
             final thumbPath = '$tempDir/thumb_$timestamp.jpg';
             final thumbCmd = '-y -i "${widget.mediaPath}" -ss 00:00:00 -vframes 1 -f image2 "$thumbPath"';
-            debugPrint("LOGCAT_DEBUG: [ShareScreen] Generating video cover thumbnail with FFmpeg: $thumbCmd");
+            debugPrint("FIREBASE_STORAGE: Generating video cover thumbnail with FFmpeg: $thumbCmd");
             final session = await FFmpegKit.execute(thumbCmd);
             final returnCode = await session.getReturnCode();
             if (returnCode != null && ReturnCode.isSuccess(returnCode)) {
               final thumbFile = File(thumbPath);
               if (thumbFile.existsSync()) {
-                final thumbBytes = await thumbFile.readAsBytes();
                 final thumbFileName = "thumb_${cleanShopName}_$timestamp.jpg";
-                debugPrint("LOGCAT_DEBUG: [ShareScreen] Uploading video thumbnail to server...");
-                final thumbResponse = await http.post(
-                  Uri.parse(uploadUrl),
-                  headers: {
-                    'Content-Type': 'application/octet-stream',
-                    'X-File-Name': thumbFileName,
-                  },
-                  body: thumbBytes,
-                );
-                if (thumbResponse.statusCode == 200) {
-                  final thumbData = jsonDecode(thumbResponse.body);
-                  if (thumbData['status'] == 'success') {
-                    thumbUrl = thumbData['url'];
-                    debugPrint("LOGCAT_DEBUG: [ShareScreen] Video thumbnail uploaded successfully! URL: $thumbUrl");
-                  }
-                }
+                final thumbRef = FirebaseStorage.instance.ref().child('reels_covers/$thumbFileName');
+                final thumbTask = await thumbRef.putFile(thumbFile);
+                thumbUrl = await thumbTask.ref.getDownloadURL();
+                debugPrint("FIREBASE_STORAGE: Video thumbnail uploaded to Firebase Storage! Permanent URL: $thumbUrl");
                 try { thumbFile.deleteSync(); } catch (_) {}
               }
-            } else {
-              debugPrint("LOGCAT_DEBUG: [ShareScreen] FFmpeg thumbnail return code failed: $returnCode");
             }
           } catch (te) {
-            debugPrint("LOGCAT_DEBUG: [ShareScreen] Exception generating thumbnail: $te");
+            debugPrint("FIREBASE_STORAGE: Exception generating/uploading thumbnail: $te");
           }
         }
       } catch (e) {
-        debugPrint("LOGCAT_DEBUG: [ShareScreen] Exception during media upload: $e");
+        debugPrint("FIREBASE_STORAGE: Exception during media upload: $e");
       }
     }
 

@@ -1,9 +1,11 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'dart:async';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'api_config.dart';
 
 class DirectChatScreen extends StatefulWidget {
@@ -186,18 +188,31 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
   Future<void> _pickAndSendImage(ImageSource source) async {
     try {
       final picker = ImagePicker();
-      final XFile? file = await picker.pickImage(source: source, imageQuality: 70, maxWidth: 1080);
+      final XFile? file = await picker.pickImage(source: source, imageQuality: 75, maxWidth: 1080);
       if (file == null) return;
 
       final bytes = await file.readAsBytes();
       final base64Img = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+
+      String imageUrlToSave = base64Img;
+      try {
+        final timestamp = DateTime.now().millisecondsSinceEpoch;
+        final storageRef = FirebaseStorage.instance.ref().child('chat_images/chat_${_currentUsername}_$timestamp.jpg');
+        debugPrint("FIREBASE_STORAGE: Uploading chat image to Firebase Storage...");
+        final uploadTask = await storageRef.putFile(File(file.path));
+        final downloadUrl = await uploadTask.ref.getDownloadURL();
+        imageUrlToSave = downloadUrl;
+        debugPrint("FIREBASE_STORAGE: Chat image upload successful! Permanent URL: $imageUrlToSave");
+      } catch (fbErr) {
+        debugPrint("FIREBASE_STORAGE: Chat image fallback error: $fbErr");
+      }
 
       // Optimistically add image message
       final tempMsg = {
         'sender_username': _currentUsername,
         'receiver_username': widget.targetUsername,
         'message_text': '',
-        'image_url': base64Img,
+        'image_url': imageUrlToSave,
         'created_at': DateTime.now().toIso8601String(),
         'is_read': false,
       };
@@ -216,7 +231,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
           'sender': _currentUsername,
           'receiver': widget.targetUsername,
           'messageText': '📷 Photo',
-          'imageUrl': base64Img,
+          'imageUrl': imageUrlToSave,
         }),
       );
 
