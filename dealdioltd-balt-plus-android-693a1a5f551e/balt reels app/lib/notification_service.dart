@@ -133,8 +133,28 @@ class NotificationService {
     required String title,
     required String body,
     String? payload,
+    String? senderAvatarUrl,
   }) async {
-    const AndroidNotificationDetails androidDetails = AndroidNotificationDetails(
+    final Person sender = Person(
+      name: title,
+      key: title,
+      icon: null,
+    );
+
+    final Message message = Message(
+      body,
+      DateTime.now(),
+      sender,
+    );
+
+    final MessagingStyleInformation messagingStyle = MessagingStyleInformation(
+      sender,
+      groupConversation: false,
+      conversationTitle: title,
+      messages: [message],
+    );
+
+    final AndroidNotificationDetails androidDetails = AndroidNotificationDetails(
       'chat_messages_channel',
       'Chat Messages',
       channelDescription: 'Notifications for direct chat messages',
@@ -143,11 +163,35 @@ class NotificationService {
       showWhen: true,
       playSound: true,
       enableVibration: true,
+      styleInformation: messagingStyle,
+      category: AndroidNotificationCategory.message,
+      actions: const [
+        AndroidNotificationAction(
+          'action_reply',
+          'Reply',
+          inputs: [
+            AndroidNotificationActionInput(
+              label: 'Type message...',
+            ),
+          ],
+          showsUserInterface: true,
+        ),
+        AndroidNotificationAction(
+          'action_read',
+          'Mark as read',
+          showsUserInterface: false,
+        ),
+        AndroidNotificationAction(
+          'action_mute',
+          'Mute',
+          showsUserInterface: false,
+        ),
+      ],
     );
 
-    const NotificationDetails details = NotificationDetails(
+    final NotificationDetails details = NotificationDetails(
       android: androidDetails,
-      iOS: DarwinNotificationDetails(presentAlert: true, presentBadge: true, presentSound: true),
+      iOS: const DarwinNotificationDetails(presentAlert: true, presentBadge: true, presentSound: true),
     );
 
     await _localNotifications.show(

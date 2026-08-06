@@ -194,27 +194,17 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
       final bytes = await file.readAsBytes();
       final base64Img = 'data:image/jpeg;base64,${base64Encode(bytes)}';
 
-      String imageUrlToSave = base64Img;
-      try {
-        final timestamp = DateTime.now().millisecondsSinceEpoch;
-        final storageRef = FirebaseStorage.instanceFor(bucket: ApiConfig.storageBucket).ref().child('chat_images/chat_${_currentUsername}_$timestamp.jpg');
-        debugPrint("FIREBASE_STORAGE: Uploading chat image to Thirai TV Firebase Storage...");
-        final uploadTask = await storageRef.putFile(File(file.path));
-        final downloadUrl = await uploadTask.ref.getDownloadURL();
-        imageUrlToSave = downloadUrl;
-        debugPrint("FIREBASE_STORAGE: Chat image upload successful! Permanent URL: $imageUrlToSave");
-      } catch (fbErr) {
-        debugPrint("FIREBASE_STORAGE: Chat image fallback error: $fbErr");
-      }
-
-      // Optimistically add image message
+      final tempMsgId = 'upload_${DateTime.now().millisecondsSinceEpoch}';
       final tempMsg = {
+        'id': tempMsgId,
         'sender_username': _currentUsername,
         'receiver_username': widget.targetUsername,
         'message_text': '',
-        'image_url': imageUrlToSave,
+        'image_url': base64Img,
         'created_at': DateTime.now().toIso8601String(),
         'is_read': false,
+        'is_uploading': true,
+        'upload_progress': 0.0,
       };
 
       if (mounted) {
@@ -222,6 +212,39 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
           _messages.add(tempMsg);
         });
         _scrollToBottom();
+      }
+
+      String imageUrlToSave = base64Img;
+      try {
+        final timestamp = DateTime.now().millisecondsSinceEpoch;
+        final storageRef = FirebaseStorage.instanceFor(bucket: ApiConfig.storageBucket).ref().child('chat_images/chat_${_currentUsername}_$timestamp.jpg');
+        debugPrint("FIREBASE_STORAGE: Uploading chat image to Thirai TV Firebase Storage...");
+        final uploadTask = storageRef.putFile(
+          File(file.path),
+          SettableMetadata(contentType: 'image/jpeg'),
+        );
+
+        uploadTask.snapshotEvents.listen((TaskSnapshot snapshot) {
+          final progress = snapshot.bytesTransferred / snapshot.totalBytes;
+          if (mounted) {
+            setState(() {
+              tempMsg['upload_progress'] = progress;
+            });
+          }
+        });
+
+        final snapshot = await uploadTask;
+        imageUrlToSave = await snapshot.ref.getDownloadURL();
+        debugPrint("FIREBASE_STORAGE: Chat image upload successful! Permanent URL: $imageUrlToSave");
+      } catch (fbErr) {
+        debugPrint("FIREBASE_STORAGE: Chat image upload error: $fbErr");
+      }
+
+      if (mounted) {
+        setState(() {
+          tempMsg['image_url'] = imageUrlToSave;
+          tempMsg['is_uploading'] = false;
+        });
       }
 
       final response = await http.post(
@@ -412,26 +435,73 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                   if (imgUrl != null && imgUrl.isNotEmpty)
                                     GestureDetector(
                                       onTap: () => _viewFullImage(imgUrl),
-                                      child: Container(
-                                        margin: const EdgeInsets.only(bottom: 6),
-                                        constraints: BoxConstraints(
-                                          maxWidth: MediaQuery.of(context).size.width * 0.65,
-                                          maxHeight: 250,
-                                        ),
-                                        clipBehavior: Clip.antiAlias,
-                                        decoration: BoxDecoration(
-                                          borderRadius: BorderRadius.circular(12),
-                                        ),
-                                        child: imgUrl.startsWith('data:image')
-                                            ? Image.memory(
-                                                base64Decode(imgUrl.split(',').last),
-                                                fit: BoxFit.cover,
-                                              )
-                                            : Image.network(
-                                                imgUrl,
-                                                fit: BoxFit.cover,
-                                                errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, color: Colors.white38),
+                                      child: Stack(
+                                        alignment: Alignment.bottomLeft,
+                                        children: [
+                                          Container(
+                                            margin: const EdgeInsets.only(bottom: 6),
+                                            constraints: BoxConstraints(
+                                              maxWidth: MediaQuery.of(context).size.width * 0.65,
+                                              maxHeight: 250,
+                                            ),
+                                            clipBehavior: Clip.antiAlias,
+                                            decoration: BoxDecoration(
+                                              borderRadius: BorderRadius.circular(12),
+                                            ),
+                                            child: imgUrl.startsWith('data:image')
+                                                ? Image.memory(
+                                                    base64Decode(imgUrl.split(',').last),
+                                                    fit: BoxFit.cover,
+                                                  )
+                                                : Image.network(
+                                                    imgUrl,
+                                                    fit: BoxFit.cover,
+                                                    errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, color: Colors.white38),
+                                                  ),
+                                          ),
+                                          if (msg['is_uploading'] == true) ...[
+                                            Positioned.fill(
+                                              child: Container(
+                                                decoration: BoxDecoration(
+                                                  color: Colors.black45,
+                                                  borderRadius: BorderRadius.circular(12),
+                                                ),
                                               ),
+                                            ),
+                                            Positioned(
+                                              bottom: 12,
+                                              left: 12,
+                                              child: Container(
+                                                padding: const EdgeInsets.all(4),
+                                                decoration: BoxDecoration(
+                                                  color: Colors.black.withOpacity(0.8),
+                                                  borderRadius: BorderRadius.circular(20),
+                                                ),
+                                                child: Row(
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    SizedBox(
+                                                      width: 24,
+                                                      height: 24,
+                                                      child: Stack(
+                                                        alignment: Alignment.center,
+                                                        children: [
+                                                          CircularProgressIndicator(
+                                                            value: (msg['upload_progress'] as double?) ?? 0.3,
+                                                            strokeWidth: 2.5,
+                                                            color: Colors.white,
+                                                            backgroundColor: Colors.white24,
+                                                          ),
+                                                          const Icon(Icons.close, color: Colors.white, size: 14),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ],
                                       ),
                                     ),
                                   if (text.isNotEmpty && text != '📷 Photo')
