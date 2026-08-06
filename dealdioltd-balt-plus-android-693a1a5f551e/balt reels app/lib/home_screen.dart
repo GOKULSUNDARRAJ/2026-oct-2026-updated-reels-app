@@ -5,6 +5,7 @@ import 'package:video_player/video_player.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
@@ -4975,32 +4976,42 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       });
 
       final file = File(pickedFile.path);
-      final fileBytes = await file.readAsBytes();
       final timestamp = DateTime.now().millisecondsSinceEpoch;
       final fileName = "avatar_${timestamp}.jpg";
 
-      final uploadUrl = '${ApiConfig.baseUrl}/user/upload-media';
-      debugPrint("LOGCAT_DEBUG: [EditProfile] Uploading avatar to: $uploadUrl");
-      final response = await http.post(
-        Uri.parse(uploadUrl),
-        headers: {
-          'Content-Type': 'application/octet-stream',
-          'X-File-Name': fileName,
-        },
-        body: fileBytes,
-      );
+      try {
+        final storageRef = FirebaseStorage.instance.ref().child('profile_photos/$fileName');
+        debugPrint("FIREBASE_STORAGE: Uploading avatar to Firebase Storage...");
+        final uploadTask = await storageRef.putFile(file);
+        final downloadUrl = await uploadTask.ref.getDownloadURL();
+        setState(() {
+          _avatarUrl = downloadUrl;
+        });
+        debugPrint("FIREBASE_STORAGE: Avatar upload successful! Permanent URL: $_avatarUrl");
+      } catch (fbErr) {
+        debugPrint("FIREBASE_STORAGE: Fallback avatar HTTP upload due to error: $fbErr");
+        final fileBytes = await file.readAsBytes();
+        final uploadUrl = '${ApiConfig.baseUrl}/user/upload-media';
+        final response = await http.post(
+          Uri.parse(uploadUrl),
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'X-File-Name': fileName,
+          },
+          body: fileBytes,
+        );
 
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        if (data['status'] == 'success') {
-          setState(() {
-            _avatarUrl = data['url'];
-          });
-          debugPrint("LOGCAT_DEBUG: [EditProfile] Avatar uploaded successfully: $_avatarUrl");
+        if (response.statusCode == 200) {
+          final data = jsonDecode(response.body);
+          if (data['status'] == 'success') {
+            setState(() {
+              _avatarUrl = data['url'];
+            });
+          }
         }
       }
     } catch (e) {
-      debugPrint("LOGCAT_DEBUG: [EditProfile] Error picking/uploading avatar: $e");
+      debugPrint("Error picking/uploading avatar: $e");
     } finally {
       setState(() {
         _isUploadingAvatar = false;
