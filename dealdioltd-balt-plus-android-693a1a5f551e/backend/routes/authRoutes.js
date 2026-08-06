@@ -863,6 +863,7 @@ router.get(['/chat/conversations', '/user/chat/conversations', '/conversations']
     }
 
     const conversations = Array.from(partnersMap.values());
+    conversations.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
     return res.json(conversations);
   } catch (err) {
     console.error('Fetch conversations error:', err);

@@ -69,6 +69,9 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Map<String, dynamic>> _savedReelsData = [];
   bool _isLoadingProfileMedia = false;
   int _selectedProfileTab = 1; // 0 = Reels, 1 = Posts, 2 = Saved (Default is 1 to show posts grid initially)
+  Timer? _chatNotificationTimer;
+  int _unreadChatCount = 0;
+  String? _lastNotifiedMessageTime;
 
   Future<void> _loadSavedReels() async {
     try {
@@ -553,10 +556,142 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    _feedPageController = PageController(initialPage: 0);
+    _loadUserRole();
+    _syncUserWithBackend();
+    HomeScreen.newPostNotifier.addListener(_handleNewPost);
+    _fetchFeedFromApi(loadMore: false);
+    _loadSavedReels();
+    _startChatNotificationPolling();
+  }
+
+  @override
   void dispose() {
+    _chatNotificationTimer?.cancel();
     HomeScreen.newPostNotifier.removeListener(_handleNewPost);
     _feedPageController.dispose();
     super.dispose();
+  }
+
+  void _startChatNotificationPolling() {
+    _chatNotificationTimer?.cancel();
+    _chatNotificationTimer = Timer.periodic(const Duration(seconds: 4), (_) async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final myUsername = _profileName.isNotEmpty
+            ? _profileName
+            : (prefs.getString('userName') ?? prefs.getString('username') ?? prefs.getString('userEmail')?.split('@').first ?? '');
+
+        if (myUsername.isEmpty) return;
+
+        final response = await http.get(
+          Uri.parse('${ApiConfig.baseUrl}/user/chat/conversations?username=$myUsername'),
+        ).timeout(const Duration(seconds: 4));
+
+        if (response.statusCode == 200) {
+          final List<dynamic> conversations = jsonDecode(response.body);
+          int unreadTotal = 0;
+          Map<String, dynamic>? newestUnreadConv;
+
+          for (final c in conversations) {
+            if (c['unread'] == true) {
+              unreadTotal++;
+              if (newestUnreadConv == null) {
+                newestUnreadConv = c;
+              }
+            }
+          }
+
+          if (mounted) {
+            if (_unreadChatCount != unreadTotal) {
+              setState(() {
+                _unreadChatCount = unreadTotal;
+              });
+            }
+
+            // Trigger In-App Notification SnackBar Banner for new unread message!
+            if (newestUnreadConv != null) {
+              final String timeKey = newestUnreadConv['createdAt']?.toString() ?? '';
+              if (_lastNotifiedMessageTime != timeKey && timeKey.isNotEmpty) {
+                _lastNotifiedMessageTime = timeKey;
+                final sender = newestUnreadConv['username']?.toString() ?? 'Someone';
+                final msgText = newestUnreadConv['lastMessage']?.toString() ?? '';
+
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    backgroundColor: const Color(0xFFE9610B),
+                    behavior: SnackBarBehavior.floating,
+                    margin: const EdgeInsets.all(12),
+                    duration: const Duration(seconds: 4),
+                    content: Row(
+                      children: [
+                        const Icon(Icons.chat_bubble, color: Colors.white),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'Message from $sender',
+                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+                              ),
+                              Text(
+                                msgText,
+                                style: const TextStyle(color: Colors.white70, fontSize: 12),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    action: SnackBarAction(
+                      label: 'REPLY',
+                      textColor: Colors.white,
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => DirectChatScreen(
+                              targetUsername: sender,
+                              targetUserPhoto: '',
+                              targetRole: 'shopowner',
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                );
+              }
+            }
+          }
+        }
+      } catch (e) {
+        debugPrint('Chat polling error: $e');
+      }
+    });
+  }
+
+  String _formatChatTimestamp(String? iso) {
+    if (iso == null || iso.isEmpty) return '';
+    try {
+      final dt = DateTime.parse(iso).toLocal();
+      final now = DateTime.now();
+      final diff = now.difference(dt);
+
+      if (diff.inSeconds < 60) return 'Just now';
+      if (diff.inMinutes < 60) return '${diff.inMinutes}m';
+      if (diff.inHours < 24) return '${diff.inHours}h';
+      if (diff.inDays < 7) return '${diff.inDays}d';
+      return '${dt.day}/${dt.month}';
+    } catch (_) {
+      return '';
+    }
   }
 
   void _handleNewPost() async {
@@ -1809,7 +1944,14 @@ class _HomeScreenState extends State<HomeScreen> {
               Uri.parse('${ApiConfig.baseUrl}/user/chat/conversations?username=$myUsername'),
             );
             if (response.statusCode == 200) {
-              return jsonDecode(response.body) as List<dynamic>;
+              final List<dynamic> list = jsonDecode(response.body);
+              // Guarantee latest message conversation comes FIRST
+              list.sort((a, b) {
+                final DateTime dtA = DateTime.tryParse(a['createdAt']?.toString() ?? '') ?? DateTime(1970);
+                final DateTime dtB = DateTime.tryParse(b['createdAt']?.toString() ?? '') ?? DateTime(1970);
+                return dtB.compareTo(dtA);
+              });
+              return list;
             }
           } catch (e) {
             debugPrint('Fetch conversations error: $e');
@@ -1844,56 +1986,81 @@ class _HomeScreenState extends State<HomeScreen> {
             );
           }
 
-          return ListView.separated(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            itemCount: conversations.length,
-            separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1, indent: 70),
-            itemBuilder: (context, index) {
-              final item = conversations[index];
-              final partner = item['username']?.toString() ?? 'Shop';
-              final lastMsg = item['lastMessage']?.toString() ?? '';
-              final unread = item['unread'] == true;
-
-              return ListTile(
-                leading: CircleAvatar(
-                  radius: 24,
-                  backgroundColor: const Color(0xFFE9610B),
-                  child: Text(
-                    partner.isNotEmpty ? partner.substring(0, 1).toUpperCase() : 'S',
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18),
-                  ),
-                ),
-                title: Text(
-                  partner,
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
-                ),
-                subtitle: Text(
-                  lastMsg,
-                  style: TextStyle(color: unread ? Colors.white : Colors.white54, fontWeight: unread ? FontWeight.bold : FontWeight.normal),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                trailing: unread
-                    ? Container(
-                        width: 10,
-                        height: 10,
-                        decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFFE9610B)),
-                      )
-                    : const Icon(Icons.arrow_forward_ios, color: Colors.white24, size: 14),
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => DirectChatScreen(
-                        targetUsername: partner,
-                        targetUserPhoto: '',
-                        targetRole: 'shopowner',
-                      ),
-                    ),
-                  );
-                },
-              );
+          return RefreshIndicator(
+            onRefresh: () async {
+              setState(() {});
             },
+            child: ListView.separated(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              itemCount: conversations.length,
+              separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1, indent: 70),
+              itemBuilder: (context, index) {
+                final item = conversations[index];
+                final partner = item['username']?.toString() ?? 'Shop';
+                final lastMsg = item['lastMessage']?.toString() ?? '';
+                final unread = item['unread'] == true;
+                final String timeStr = _formatChatTimestamp(item['createdAt']?.toString());
+
+                return ListTile(
+                  leading: CircleAvatar(
+                    radius: 24,
+                    backgroundColor: const Color(0xFFE9610B),
+                    child: Text(
+                      partner.isNotEmpty ? partner.substring(0, 1).toUpperCase() : 'S',
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18),
+                    ),
+                  ),
+                  title: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        partner,
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+                      ),
+                      if (timeStr.isNotEmpty)
+                        Text(
+                          timeStr,
+                          style: TextStyle(
+                            color: unread ? const Color(0xFFE9610B) : Colors.white38,
+                            fontSize: 12,
+                            fontWeight: unread ? FontWeight.bold : FontWeight.normal,
+                          ),
+                        ),
+                    ],
+                  ),
+                  subtitle: Text(
+                    lastMsg,
+                    style: TextStyle(
+                      color: unread ? Colors.white : Colors.white54,
+                      fontWeight: unread ? FontWeight.bold : FontWeight.normal,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: unread
+                      ? Container(
+                          width: 10,
+                          height: 10,
+                          decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFFE9610B)),
+                        )
+                      : const Icon(Icons.arrow_forward_ios, color: Colors.white24, size: 14),
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => DirectChatScreen(
+                          targetUsername: partner,
+                          targetUserPhoto: '',
+                          targetRole: 'shopowner',
+                        ),
+                      ),
+                    ).then((_) {
+                      if (mounted) setState(() {});
+                    });
+                  },
+                );
+              },
+            ),
           );
         },
       ),
@@ -1919,7 +2086,37 @@ class _HomeScreenState extends State<HomeScreen> {
             _userRole == 'shopowner'
                 ? _buildCreateButton()
                 : _buildNavItem(2, Icons.search, Icons.search, activeColor, inactiveColor),
-            _buildNavItem(3, Icons.chat_bubble, Icons.chat_bubble_outline, activeColor, inactiveColor, svgAsset: 'assets/icons/chat.svg'),
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                _buildNavItem(3, Icons.chat_bubble, Icons.chat_bubble_outline, activeColor, inactiveColor, svgAsset: 'assets/icons/chat.svg'),
+                if (_unreadChatCount > 0)
+                  Positioned(
+                    right: 2,
+                    top: 2,
+                    child: Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFFF3B30),
+                        shape: BoxShape.circle,
+                      ),
+                      constraints: const BoxConstraints(
+                        minWidth: 16,
+                        minHeight: 16,
+                      ),
+                      child: Text(
+                        '$_unreadChatCount',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
             _buildNavItem(4, Icons.person, Icons.person_outline, activeColor, inactiveColor),
           ],
         ),
