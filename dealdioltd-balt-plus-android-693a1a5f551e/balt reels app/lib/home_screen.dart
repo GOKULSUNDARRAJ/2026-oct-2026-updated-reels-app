@@ -5120,7 +5120,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       try {
         final storageRef = storage.ref().child('profile_photos/$fileName');
         debugPrint("FIREBASE_STORAGE: Uploading avatar to Firebase Storage...");
-        final uploadTask = await storageRef.putFile(file);
+        final uploadTask = await storageRef.putFile(
+          file,
+          SettableMetadata(contentType: 'image/jpeg'),
+        );
         final downloadUrl = await uploadTask.ref.getDownloadURL();
         setState(() {
           _avatarUrl = downloadUrl;
@@ -5130,7 +5133,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         debugPrint("FIREBASE_STORAGE: Storage bucket upload error: $fbErr. Retrying default bucket...");
         try {
           final fallbackRef = FirebaseStorage.instance.ref().child('profile_photos/$fileName');
-          final uploadTask = await fallbackRef.putFile(file);
+          final uploadTask = await fallbackRef.putFile(
+            file,
+            SettableMetadata(contentType: 'image/jpeg'),
+          );
           final downloadUrl = await uploadTask.ref.getDownloadURL();
           setState(() {
             _avatarUrl = downloadUrl;
