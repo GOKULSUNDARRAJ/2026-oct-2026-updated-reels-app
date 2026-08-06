@@ -893,45 +893,15 @@ class _HomeScreenState extends State<HomeScreen> {
           debugPrint("Error saving reels cache: $e");
         }
       } else {
-        if (!loadMore && _reelsData.isEmpty && _homeFeedData.isEmpty) {
-          final List<Map<String, dynamic>> fallbackItems = [
-            {
-              'id': 9901,
-              'type': 'REEL',
-              'videoUrl': 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
-              'imageUrl': 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=500',
-              'username': 'mcdonalds_uk',
-              'caption': 'Delicious Crispy Chicken Burger Deal! 🍔🔥 #foodie #balt',
-              'musicName': 'Original Sound - mcdonalds_uk',
-              'likes': '1240',
-              'comments': '88',
-              'shares': '42',
-              'views': '5420',
-              'isLiked': false,
-              'userPhoto': 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=150',
-              'location': 'London, UK',
-            },
-            {
-              'id': 9902,
-              'type': 'REEL',
-              'videoUrl': 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
-              'imageUrl': 'https://images.unsplash.com/photo-1513104890138-7c749659a591?w=500',
-              'username': 'pizza_express',
-              'caption': 'Fresh Woodfired Pepperoni Pizza 🍕 Try today! #pizza #deals',
-              'musicName': 'Original Sound - pizza_express',
-              'likes': '3420',
-              'comments': '152',
-              'shares': '98',
-              'views': '12400',
-              'isLiked': false,
-              'userPhoto': 'https://images.unsplash.com/photo-1513104890138-7c749659a591?w=150',
-              'location': 'London, UK',
-            },
-          ];
+        if (!loadMore) {
           setState(() {
-            _reelsData.addAll(fallbackItems);
-            _homeFeedData.addAll(fallbackItems);
+            _reelsData.clear();
+            _homeFeedData.clear();
           });
+          try {
+            prefs.remove('cached_reels_json');
+            prefs.remove('cached_home_feed_json');
+          } catch (_) {}
         }
       }
     }
