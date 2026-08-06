@@ -517,10 +517,8 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                         children: [
                                           Container(
                                             margin: const EdgeInsets.only(bottom: 6),
-                                            constraints: BoxConstraints(
-                                              maxWidth: MediaQuery.of(context).size.width * 0.65,
-                                              maxHeight: 320,
-                                            ),
+                                            width: 240,
+                                            height: 260,
                                             clipBehavior: Clip.antiAlias,
                                             decoration: BoxDecoration(
                                               borderRadius: BorderRadius.circular(16),
@@ -529,15 +527,21 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                                 ? Image.file(
                                                     File(msg['local_file']),
                                                     fit: BoxFit.cover,
+                                                    width: 240,
+                                                    height: 260,
                                                   )
                                                 : (imgUrl.startsWith('data:image')
                                                     ? Image.memory(
                                                         base64Decode(imgUrl.split(',').last),
                                                         fit: BoxFit.cover,
+                                                        width: 240,
+                                                        height: 260,
                                                       )
                                                     : Image.network(
                                                         imgUrl,
                                                         fit: BoxFit.cover,
+                                                        width: 240,
+                                                        height: 260,
                                                         gaplessPlayback: true,
                                                         errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, color: Colors.white38),
                                                       )),
