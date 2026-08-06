@@ -71,7 +71,7 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Map<String, dynamic>> _profilePosts = [];
   List<Map<String, dynamic>> _savedReelsData = [];
   bool _isLoadingProfileMedia = false;
-  int _selectedProfileTab = 1; // 0 = Reels, 1 = Posts, 2 = Saved (Default is 1 to show posts grid initially)
+  int _selectedProfileTab = 0; // 0 = Reels (Default first tab), 1 = Posts, 2 = Saved
   Timer? _chatNotificationTimer;
   int _unreadChatCount = 0;
   String? _lastNotifiedMessageTime;
@@ -214,11 +214,32 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _fetchUserReelsAndPosts() async {
     final prefs = await SharedPreferences.getInstance();
     final name = _profileName.isNotEmpty ? _profileName : (prefs.getString('userName') ?? '');
-    if (name.isEmpty) return;
 
-    setState(() {
-      _isLoadingProfileMedia = true;
-    });
+    // Load cached profile reels & posts instantly
+    try {
+      final cachedProfileReels = prefs.getString('cached_profile_reels_$name');
+      final cachedProfilePosts = prefs.getString('cached_profile_posts_$name');
+      if (cachedProfileReels != null) {
+        _profileReels = List<Map<String, dynamic>>.from(jsonDecode(cachedProfileReels));
+      }
+      if (cachedProfilePosts != null) {
+        _profilePosts = List<Map<String, dynamic>>.from(jsonDecode(cachedProfilePosts));
+      }
+      if (_profileReels.isEmpty && _profilePosts.isEmpty) {
+        final List<String> localSaved = prefs.getStringList('local_shared_reels') ?? [];
+        if (localSaved.isNotEmpty) {
+          final List<Map<String, dynamic>> localItems = localSaved
+              .map((s) => jsonDecode(s) as Map<String, dynamic>)
+              .toList();
+          _profileReels = localItems.where((i) => i['type'] == 'REEL').toList();
+          _profilePosts = localItems.where((i) => i['type'] == 'POST').toList();
+        }
+      }
+    } catch (e) {
+      debugPrint("Error loading cached profile media: $e");
+    }
+
+    if (name.isEmpty) return;
 
     try {
       final url = '${ApiConfig.baseUrl}/user/reels?limit=50&username=$name';
@@ -228,7 +249,6 @@ class _HomeScreenState extends State<HomeScreen> {
         final List<dynamic> rawMedia = jsonDecode(response.body);
         final List<Map<String, dynamic>> parsedReels = [];
         final List<Map<String, dynamic>> parsedPosts = [];
-        final prefs = await SharedPreferences.getInstance();
 
         for (final item in rawMedia) {
           final rawType = (item['type'] ?? 'REEL').toString().toUpperCase();
@@ -261,18 +281,25 @@ class _HomeScreenState extends State<HomeScreen> {
           }
         }
 
-        setState(() {
-          _profileReels = parsedReels;
-          _profilePosts = parsedPosts;
-        });
-        debugPrint("LOGCAT_DEBUG: [Profile] Loaded ${_profileReels.length} reels and ${_profilePosts.length} posts.");
+        if (mounted) {
+          setState(() {
+            _profileReels = parsedReels;
+            _profilePosts = parsedPosts;
+          });
+        }
+        try {
+          prefs.setString('cached_profile_reels_$name', jsonEncode(_profileReels));
+          prefs.setString('cached_profile_posts_$name', jsonEncode(_profilePosts));
+        } catch (_) {}
       }
     } catch (e) {
       debugPrint("LOGCAT_DEBUG: [Profile] Error fetching media: $e");
     } finally {
-      setState(() {
-        _isLoadingProfileMedia = false;
-      });
+      if (mounted) {
+        setState(() {
+          _isLoadingProfileMedia = false;
+        });
+      }
     }
   }
 
