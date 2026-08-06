@@ -5110,9 +5110,16 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       final timestamp = DateTime.now().millisecondsSinceEpoch;
       final fileName = "avatar_${timestamp}.jpg";
 
+      FirebaseStorage storage;
       try {
-        final storageRef = FirebaseStorage.instanceFor(bucket: ApiConfig.storageBucket).ref().child('profile_photos/$fileName');
-        debugPrint("FIREBASE_STORAGE: Uploading avatar to Thirai TV Firebase Storage...");
+        storage = FirebaseStorage.instanceFor(bucket: ApiConfig.storageBucket);
+      } catch (_) {
+        storage = FirebaseStorage.instance;
+      }
+
+      try {
+        final storageRef = storage.ref().child('profile_photos/$fileName');
+        debugPrint("FIREBASE_STORAGE: Uploading avatar to Firebase Storage...");
         final uploadTask = await storageRef.putFile(file);
         final downloadUrl = await uploadTask.ref.getDownloadURL();
         setState(() {
@@ -5120,25 +5127,16 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         });
         debugPrint("FIREBASE_STORAGE: Avatar upload successful! Permanent URL: $_avatarUrl");
       } catch (fbErr) {
-        debugPrint("FIREBASE_STORAGE: Fallback avatar HTTP upload due to error: $fbErr");
-        final fileBytes = await file.readAsBytes();
-        final uploadUrl = '${ApiConfig.baseUrl}/user/upload-media';
-        final response = await http.post(
-          Uri.parse(uploadUrl),
-          headers: {
-            'Content-Type': 'application/octet-stream',
-            'X-File-Name': fileName,
-          },
-          body: fileBytes,
-        );
-
-        if (response.statusCode == 200) {
-          final data = jsonDecode(response.body);
-          if (data['status'] == 'success') {
-            setState(() {
-              _avatarUrl = data['url'];
-            });
-          }
+        debugPrint("FIREBASE_STORAGE: Storage bucket upload error: $fbErr. Retrying default bucket...");
+        try {
+          final fallbackRef = FirebaseStorage.instance.ref().child('profile_photos/$fileName');
+          final uploadTask = await fallbackRef.putFile(file);
+          final downloadUrl = await uploadTask.ref.getDownloadURL();
+          setState(() {
+            _avatarUrl = downloadUrl;
+          });
+        } catch (e2) {
+          debugPrint("FIREBASE_STORAGE: Default bucket avatar upload error: $e2");
         }
       }
     } catch (e) {
