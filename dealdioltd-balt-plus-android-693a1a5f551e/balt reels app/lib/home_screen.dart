@@ -941,37 +941,38 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
 
-          // 2. Brand Horizontal List (Stories)
-          SizedBox(
-            height: 110,
-            child: _followingRestaurants.isEmpty
-                ? const Center(
-                    child: Text(
-                      'No followed restaurants',
-                      style: TextStyle(color: Colors.black54, fontSize: 13),
+          // 2. Brand Horizontal List (Stories) - Hide for Shop Owners
+          if (_userRole != 'shopowner')
+            SizedBox(
+              height: 110,
+              child: _followingRestaurants.isEmpty
+                  ? const Center(
+                      child: Text(
+                        'No followed restaurants',
+                        style: TextStyle(color: Colors.black54, fontSize: 13),
+                      ),
+                    )
+                  : ListView.builder(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 12.0),
+                      physics: const BouncingScrollPhysics(),
+                      itemCount: _followingRestaurants.length,
+                      itemBuilder: (context, index) {
+                        final rest = _followingRestaurants[index];
+                        final name = rest['username'] ?? 'Restaurant';
+                        final phone = rest['phoneNumber'] ?? '';
+                        final website = 'www.${name.toString().toLowerCase().replaceAll(' ', '')}.com';
+                        return _buildBrandStory(
+                          name,
+                          'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=150',
+                          'Fresh deals & unique tastes from $name.',
+                          'Restaurant / Café',
+                          phone,
+                          website,
+                        );
+                      },
                     ),
-                  )
-                : ListView.builder(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 12.0),
-                    physics: const BouncingScrollPhysics(),
-                    itemCount: _followingRestaurants.length,
-                    itemBuilder: (context, index) {
-                      final rest = _followingRestaurants[index];
-                      final name = rest['username'] ?? 'Restaurant';
-                      final phone = rest['phoneNumber'] ?? '';
-                      final website = 'www.${name.toString().toLowerCase().replaceAll(' ', '')}.com';
-                      return _buildBrandStory(
-                        name,
-                        'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=150',
-                        'Fresh deals & unique tastes from $name.',
-                        'Restaurant / Café',
-                        phone,
-                        website,
-                      );
-                    },
-                  ),
-          ),
+            ),
 
           // 2.5. Dynamic Post Feed Items (shared reels/posts)
           if (_homeFeedData.isNotEmpty)
