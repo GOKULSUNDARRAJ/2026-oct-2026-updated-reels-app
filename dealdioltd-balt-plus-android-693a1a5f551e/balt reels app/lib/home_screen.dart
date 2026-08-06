@@ -3492,6 +3492,103 @@ class _FeedPostSaveButtonState extends State<FeedPostSaveButton> {
   }
 }
 
+class FeedPostFollowButton extends StatefulWidget {
+  final String targetUsername;
+  final bool isDarkTheme;
+
+  const FeedPostFollowButton({
+    Key? key,
+    required this.targetUsername,
+    this.isDarkTheme = false,
+  }) : super(key: key);
+
+  @override
+  State<FeedPostFollowButton> createState() => _FeedPostFollowButtonState();
+}
+
+class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
+  bool _isFollowing = false;
+  bool _isMe = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkFollowStatus();
+  }
+
+  Future<void> _checkFollowStatus() async {
+    final prefs = await SharedPreferences.getInstance();
+    final currentUsername = prefs.getString('userName') ?? prefs.getString('username') ?? '';
+    if (currentUsername == widget.targetUsername) {
+      if (mounted) setState(() => _isMe = true);
+      return;
+    }
+    final isFollowedLocally = prefs.getBool('following_${widget.targetUsername}') == true;
+    if (mounted) {
+      setState(() {
+        _isFollowing = isFollowedLocally;
+      });
+    }
+  }
+
+  Future<void> _toggleFollow() async {
+    setState(() {
+      _isFollowing = !_isFollowing;
+    });
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('following_${widget.targetUsername}', _isFollowing);
+
+    try {
+      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
+      await http.post(
+        Uri.parse('${ApiConfig.baseUrl}/user/follow'),
+        headers: {
+          if (token != null) 'Authorization': 'Bearer $token',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({
+          'targetUsername': widget.targetUsername,
+          'action': _isFollowing ? 'follow' : 'unfollow',
+        }),
+      );
+    } catch (e) {
+      debugPrint("Follow toggle error: $e");
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_isMe) return const SizedBox.shrink();
+
+    final Color buttonBg = _isFollowing
+        ? (widget.isDarkTheme ? Colors.white24 : const Color(0xFFEFEFEF))
+        : const Color(0xFF262626);
+
+    final Color textColor = _isFollowing
+        ? (widget.isDarkTheme ? Colors.white : Colors.black)
+        : Colors.white;
+
+    return GestureDetector(
+      onTap: _toggleFollow,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+        decoration: BoxDecoration(
+          color: buttonBg,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          _isFollowing ? 'Following' : 'Follow',
+          style: TextStyle(
+            color: textColor,
+            fontSize: 13,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 extension _HomeScreenPostBuilder on _HomeScreenState {
   Widget _buildDynamicFeedPost(Map<String, dynamic> post) {
     final username = post['username'] ?? 'balt.user';
@@ -3549,6 +3646,8 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
                 ],
               ),
               const Spacer(),
+              FeedPostFollowButton(targetUsername: username),
+              const SizedBox(width: 4),
               IconButton(
                 icon: const Icon(Icons.more_horiz, color: Colors.black),
                 onPressed: () => _showPostOptions(context, post),
@@ -4619,20 +4718,9 @@ class _ReelPlayerState extends State<ReelPlayer> {
                       const SizedBox(width: 12),
 
                       // Follow Button
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
-                        decoration: BoxDecoration(
-                          border: Border.all(color: Colors.white70, width: 1.2),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: const Text(
-                          'Follow',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
+                      FeedPostFollowButton(
+                        targetUsername: widget.reelData['username'] ?? 'balt.user',
+                        isDarkTheme: true,
                       ),
                     ],
                   ),
