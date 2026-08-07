@@ -57,8 +57,18 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
 
       // 1. Load cached messages from local storage INSTANTLY
       final cachedJson = prefs.getString(_cacheKey);
+      final clearTimestamp = prefs.getInt('chat_cleared_timestamp_${_currentUsername}_${widget.targetUsername}') ?? 0;
+
       if (cachedJson != null && cachedJson.isNotEmpty) {
-        final List<dynamic> decoded = jsonDecode(cachedJson);
+        List<dynamic> decoded = jsonDecode(cachedJson);
+        if (clearTimestamp > 0) {
+          decoded = decoded.where((msg) {
+            final createdAtStr = msg['created_at'] ?? msg['createdAt'];
+            if (createdAtStr == null) return false;
+            final msgTime = DateTime.tryParse(createdAtStr.toString())?.millisecondsSinceEpoch ?? 0;
+            return msgTime > clearTimestamp;
+          }).toList();
+        }
         if (mounted) {
           setState(() {
             _messages = List<Map<String, dynamic>>.from(decoded);
@@ -185,7 +195,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
 
           // Save to local storage for offline / zero-loading screen opens
           final prefs = await SharedPreferences.getInstance();
-          await prefs.setString(_cacheKey, jsonEncode(decoded));
+          await prefs.setString(_cacheKey, jsonEncode(newMessages));
 
           if (!silent) {
             _scrollToBottom();
