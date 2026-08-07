@@ -3810,6 +3810,7 @@ class FeedPostFollowButton extends StatefulWidget {
 class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
   bool _isFollowing = false;
   bool _isMe = false;
+  int? _targetUserId;
 
   @override
   void initState() {
@@ -3854,20 +3855,29 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
 
     try {
       final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
-      if (token != null && widget.targetUsername.isNotEmpty) {
-        final response = await http.get(
-          Uri.parse('${ApiConfig.baseUrl}/auth/follow-status-by-username?username=${widget.targetUsername}'),
-          headers: {'Authorization': 'Bearer $token'},
-        ).timeout(const Duration(seconds: 3));
+      if (widget.targetUsername.isNotEmpty) {
+        final userResponse = await http.get(
+          Uri.parse('${ApiConfig.baseUrl}/auth/user-by-name/${Uri.encodeComponent(widget.targetUsername)}'),
+        );
+        if (userResponse.statusCode == 200) {
+          final userData = jsonDecode(userResponse.body);
+          _targetUserId = userData['id'];
 
-        if (response.statusCode == 200) {
-          final statusData = jsonDecode(response.body);
-          final isF = (statusData['following'] == true) || isFollowedLocally;
-          await prefs.setBool('following_${widget.targetUsername}', isF);
-          if (mounted) {
-            setState(() {
-              _isFollowing = isF;
-            });
+          if (_targetUserId != null && token != null) {
+            final statusResponse = await http.get(
+              Uri.parse('${ApiConfig.baseUrl}/auth/follow-status/$_targetUserId'),
+              headers: {'Authorization': 'Bearer $token'},
+            );
+            if (statusResponse.statusCode == 200) {
+              final statusData = jsonDecode(statusResponse.body);
+              final isF = (statusData['following'] == true) || isFollowedLocally;
+              await prefs.setBool('following_${widget.targetUsername}', isF);
+              if (mounted) {
+                setState(() {
+                  _isFollowing = isF;
+                });
+              }
+            }
           }
         }
       }
@@ -3898,17 +3908,30 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
 
     try {
       final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
-      await http.post(
-        Uri.parse('${ApiConfig.baseUrl}/user/follow'),
-        headers: {
-          if (token != null) 'Authorization': 'Bearer $token',
-          'Content-Type': 'application/json',
-        },
-        body: jsonEncode({
-          'targetUsername': widget.targetUsername,
-          'action': newStatus ? 'follow' : 'unfollow',
-        }),
-      );
+      if (_targetUserId == null && widget.targetUsername.isNotEmpty) {
+        final userResponse = await http.get(
+          Uri.parse('${ApiConfig.baseUrl}/auth/user-by-name/${Uri.encodeComponent(widget.targetUsername)}'),
+        );
+        if (userResponse.statusCode == 200) {
+          final userData = jsonDecode(userResponse.body);
+          _targetUserId = userData['id'];
+        }
+      }
+
+      if (_targetUserId != null && token != null) {
+        final url = newStatus
+            ? '${ApiConfig.baseUrl}/auth/follow'
+            : '${ApiConfig.baseUrl}/auth/unfollow';
+
+        await http.post(
+          Uri.parse(url),
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer $token',
+          },
+          body: jsonEncode({'followingId': _targetUserId}),
+        );
+      }
     } catch (e) {
       debugPrint("Follow toggle error: $e");
     }
