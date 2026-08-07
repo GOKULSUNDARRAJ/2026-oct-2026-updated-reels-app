@@ -215,7 +215,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollController.hasClients) {
         _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
+          0.0,
           duration: const Duration(milliseconds: 200),
           curve: Curves.easeOut,
         );
@@ -533,10 +533,11 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                       )
                     : ListView.builder(
                         controller: _scrollController,
+                        reverse: true,
                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                         itemCount: _messages.length,
                         itemBuilder: (context, index) {
-                          final msg = _messages[index];
+                          final msg = _messages[_messages.length - 1 - index];
                           final isMe = msg['sender_username'] == _currentUsername;
                           final text = msg['message_text'] ?? '';
                           final String? imgUrl = msg['image_url'] ?? msg['imageUrl'];
