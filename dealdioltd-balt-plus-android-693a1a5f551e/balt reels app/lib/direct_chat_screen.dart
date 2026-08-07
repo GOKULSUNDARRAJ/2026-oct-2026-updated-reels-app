@@ -654,12 +654,14 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                                       ),
                                                       const SizedBox(width: 6),
                                                     ],
-                                                    Text(
-                                                      quoteText.isNotEmpty ? quoteText : 'Photo',
-                                                      style: const TextStyle(color: Colors.white70, fontSize: 14),
-                                                      maxLines: 1,
-                                                      overflow: TextOverflow.ellipsis,
-                                                    ),
+                                                    Expanded(
+                                                       child: Text(
+                                                         quoteText.isNotEmpty ? quoteText : 'Photo',
+                                                         style: const TextStyle(color: Colors.white70, fontSize: 14),
+                                                         maxLines: 1,
+                                                         overflow: TextOverflow.ellipsis,
+                                                       ),
+                                                     ),
                                                   ],
                                                 ),
                                               ),
