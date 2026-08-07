@@ -452,6 +452,8 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                           final bool isRead = msg['is_read'] == true || msg['is_read'] == 1 || msg['isRead'] == true;
 
                           final isReelMsg = text.contains('Reel by @') || text.contains('/reel/');
+                          final isHasImage = imgUrl != null && imgUrl.isNotEmpty;
+                          final isMediaMsg = isReelMsg || isHasImage;
 
                           return Align(
                             alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
@@ -473,12 +475,12 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                     const SizedBox(width: 8),
                                   ],
                                   Container(
-                                    padding: isReelMsg ? EdgeInsets.zero : const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                    padding: isMediaMsg ? EdgeInsets.zero : const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                                     constraints: BoxConstraints(
                                       maxWidth: MediaQuery.of(context).size.width * (isReelMsg ? 0.60 : 0.75),
                                     ),
                                     decoration: BoxDecoration(
-                                      color: isReelMsg ? Colors.transparent : (isMe ? const Color(0xFFE9610B) : const Color(0xFF2C2F36)),
+                                      color: isMediaMsg ? Colors.transparent : (isMe ? const Color(0xFFE9610B) : const Color(0xFF2C2F36)),
                                       borderRadius: BorderRadius.only(
                                         topLeft: const Radius.circular(16),
                                         topRight: const Radius.circular(16),
