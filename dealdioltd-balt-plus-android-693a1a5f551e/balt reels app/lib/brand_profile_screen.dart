@@ -115,6 +115,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
       if (mounted) {
         setState(() {
           _isFollowing = isFollowedLocally;
+          _isLoading = false;
         });
       }
 
@@ -152,23 +153,25 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
 
           if (statusResponse.statusCode == 200) {
             final statusData = jsonDecode(statusResponse.body);
-            final isF = statusData['following'] ?? isFollowedLocally;
+            final isF = (statusData['following'] == true) || isFollowedLocally;
             await prefs.setBool('following_${widget.brandName}', isF);
             FeedPostFollowButton.globalFollowNotifier.value = {
               'username': widget.brandName,
               'isFollowing': isF,
             };
-            setState(() {
-              _isFollowing = isF;
-              _followersCount = statusData['followersCount'] ?? 578;
-            });
+            if (mounted) {
+              setState(() {
+                _isFollowing = isF;
+                _followersCount = statusData['followersCount'] ?? 578;
+              });
+            }
           }
         }
       }
     } catch (e) {
       debugPrint("Error initializing follow status: $e");
     } finally {
-      setState(() => _isLoading = false);
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
@@ -187,48 +190,36 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
         );
         return;
       }
+      final newFollow = !_isFollowing;
+      await prefs.setBool('following_${widget.brandName}', newFollow);
+      FeedPostFollowButton.globalFollowNotifier.value = {
+        'username': widget.brandName,
+        'isFollowing': newFollow,
+      };
 
-      if (_targetUserId == null) return;
-      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
-      if (token == null) return;
+      setState(() {
+        _isFollowing = newFollow;
+        if (_isFollowing) {
+          _followersCount++;
+        } else {
+          _followersCount = (_followersCount > 0) ? _followersCount - 1 : 0;
+        }
+      });
 
-      final url = _isFollowing
-          ? '${ApiConfig.baseUrl}/auth/unfollow'
-          : '${ApiConfig.baseUrl}/auth/follow';
+      if (_targetUserId != null) {
+        final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
+        if (token != null) {
+          final url = newFollow
+              ? '${ApiConfig.baseUrl}/auth/follow'
+              : '${ApiConfig.baseUrl}/auth/unfollow';
 
-      final response = await http.post(
-        Uri.parse(url),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-        body: jsonEncode({'followingId': _targetUserId}),
-      );
-
-      if (response.statusCode == 200) {
-        final newFollow = !_isFollowing;
-        await prefs.setBool('following_${widget.brandName}', newFollow);
-        FeedPostFollowButton.globalFollowNotifier.value = {
-          'username': widget.brandName,
-          'isFollowing': newFollow,
-        };
-        setState(() {
-          _isFollowing = newFollow;
-          if (_isFollowing) {
-            _followersCount++;
-          } else {
-            _followersCount--;
-          }
-        });
-      } else {
-        final errorData = jsonDecode(response.body);
-        final errorMsg = errorData['error'] ?? 'Failed to update follow status';
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(errorMsg),
-              backgroundColor: Colors.redAccent,
-            ),
+          await http.post(
+            Uri.parse(url),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+            body: jsonEncode({'followingId': _targetUserId}),
           );
         }
       }
