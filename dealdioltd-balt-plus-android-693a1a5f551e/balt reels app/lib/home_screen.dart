@@ -396,23 +396,65 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _fetchFollowingRestaurants() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      List<dynamic> list = [];
+
       final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
-      if (token == null) return;
-      if (_myUserId == null) return;
+      if (token != null && _myUserId != null) {
+        try {
+          final response = await http.get(
+            Uri.parse('${ApiConfig.baseUrl}/user/following/$_myUserId'),
+            headers: {'Authorization': 'Bearer $token'},
+          );
 
-      final response = await http.get(
-        Uri.parse('${ApiConfig.baseUrl}/user/following/$_myUserId'),
-        headers: {'Authorization': 'Bearer $token'},
-      );
+          if (response.statusCode == 200) {
+            final List<dynamic> serverList = jsonDecode(response.body);
+            list = List<dynamic>.from(serverList);
+            for (final item in list) {
+              final uname = (item['username'] ?? item['name'] ?? item['restaurantName'] ?? '').toString();
+              if (uname.isNotEmpty) {
+                await prefs.setBool('following_$uname', true);
+              }
+            }
+          }
+        } catch (e) {
+          debugPrint("Server fetch following error: $e");
+        }
+      }
 
-      if (response.statusCode == 200) {
-        final List<dynamic> list = jsonDecode(response.body);
-        for (final item in list) {
-          final uname = (item['username'] ?? item['name'] ?? item['restaurantName'] ?? '').toString();
-          if (uname.isNotEmpty) {
-            await prefs.setBool('following_$uname', true);
+      // 1. Check all authors in home feed to see if any are followed in SharedPreferences!
+      for (final post in _homeFeedData) {
+        final uname = (post['username'] ?? '').toString();
+        if (uname.isNotEmpty && prefs.getBool('following_$uname') == true) {
+          final exists = list.any((r) {
+            final u = (r['username'] ?? r['name'] ?? r['restaurantName'] ?? '').toString();
+            return u.toLowerCase() == uname.toLowerCase();
+          });
+          if (!exists) {
+            list.insert(0, {
+              'username': uname,
+              'name': uname,
+              'restaurantName': uname,
+              'userPhoto': post['userPhoto'] ?? 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=150',
+            });
           }
         }
+      }
+
+      // 2. Also preserve any existing items in _followingRestaurants that are still followed!
+      for (final existing in _followingRestaurants) {
+        final uname = (existing['username'] ?? existing['name'] ?? existing['restaurantName'] ?? '').toString();
+        if (uname.isNotEmpty && prefs.getBool('following_$uname') != false) {
+          final exists = list.any((r) {
+            final u = (r['username'] ?? r['name'] ?? r['restaurantName'] ?? '').toString();
+            return u.toLowerCase() == uname.toLowerCase();
+          });
+          if (!exists) {
+            list.insert(0, existing);
+          }
+        }
+      }
+
+      if (mounted) {
         setState(() {
           _followingRestaurants = list;
         });
@@ -891,6 +933,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _isLoadingApi = false;
       _isFetchingMore = false;
     });
+    _fetchFollowingRestaurants();
   }
 
   Future<void> _parseBaltApiResponse(Map<String, dynamic> decoded, {bool loadMore = false}) async {
