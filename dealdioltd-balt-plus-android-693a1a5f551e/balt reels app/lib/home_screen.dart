@@ -556,6 +556,27 @@ class _HomeScreenState extends State<HomeScreen> {
 
       if (response.statusCode == 200) {
         await prefs.setString('userName', username);
+        await prefs.setString('bio', bio);
+        await prefs.setString('userBio', bio);
+        await prefs.setString('phoneNumber', phone);
+        await prefs.setString('userPhone', phone);
+        await prefs.setString('category', category);
+        await prefs.setString('userCategory', category);
+        await prefs.setString('website', website);
+        await prefs.setString('userWebsite', website);
+        if (userPhoto.isNotEmpty) {
+          await prefs.setString('userPhoto', userPhoto);
+        }
+        if (mounted) {
+          setState(() {
+            _profileName = username;
+            _shopownerBio = bio;
+            _shopownerPhone = phone;
+            _shopownerCategory = category;
+            _shopownerWebsite = website;
+            if (userPhoto.isNotEmpty) _profilePhotoUrl = userPhoto;
+          });
+        }
         _fetchProfileStats(); // Refresh stats/details
         _fetchRestaurants();  // Refresh global list
         return true;
