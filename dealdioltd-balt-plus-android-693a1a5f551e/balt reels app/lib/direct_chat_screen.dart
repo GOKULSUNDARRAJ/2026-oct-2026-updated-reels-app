@@ -235,10 +235,11 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
     String fullText = text;
     String? replyImgUrl;
     if (replyData != null) {
-      final replySender = replyData['sender_username'] ?? replyData['sender'] ?? replyData['senderUsername'] ?? widget.targetUsername;
+      final replySender = (replyData['sender_username'] ?? replyData['sender'] ?? replyData['senderUsername'] ?? '').toString();
+      final actualReplySender = replySender.isNotEmpty ? replySender : (replyData['isMe'] == true ? _currentUsername : widget.targetUsername);
       final replyContent = replyData['message_text'] ?? replyData['messageText'] ?? (replyData['image_url'] != null ? 'Photo' : '');
       replyImgUrl = replyData['image_url'] ?? replyData['imageUrl'];
-      fullText = '↪ Replying to @$replySender: "$replyContent"\n$text';
+      fullText = '↪ Replying to @$actualReplySender: "$replyContent"\n$text';
     }
 
     // Optimistically add text message
@@ -947,9 +948,10 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          (_replyingToMessage!['sender_username'] == _currentUsername)
+                          ((_replyingToMessage!['sender_username']?.toString().toLowerCase() == _currentUsername.toLowerCase()) ||
+                           (_replyingToMessage!['sender']?.toString().toLowerCase() == _currentUsername.toLowerCase()))
                               ? 'Replying to yourself'
-                              : 'Replying to @${_replyingToMessage!['sender_username'] ?? widget.targetUsername}',
+                              : 'Replying to @${_replyingToMessage!['sender_username'] ?? _replyingToMessage!['sender'] ?? widget.targetUsername}',
                           style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.bold),
                         ),
                         const SizedBox(height: 2),
