@@ -104,10 +104,13 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
-    _bio = widget.bio;
-    _category = widget.category;
+
+    // Parse encoded bio to extract category and website
+    final parsed = _parseEncodedBio(widget.bio);
+    _bio = parsed['bio'] ?? widget.bio;
+    _category = (widget.category.isNotEmpty) ? widget.category : (parsed['category'] ?? '');
     _phone = widget.phone;
-    _website = widget.website;
+    _website = (widget.website.isNotEmpty) ? widget.website : (parsed['website'] ?? '');
     _logoUrl = widget.brandLogo;
 
     _initializeFollowStatus();
@@ -239,38 +242,37 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
         debugPrint("Error fetching brand user info: $e");
       }
 
-      // 1b. Also try /auth/restaurants as fallback to get category/website from encoded bio
-      if (_category.isEmpty || _website.isEmpty) {
-        try {
-          final restResponse = await http.get(Uri.parse('${ApiConfig.baseUrl}/auth/restaurants'));
-          if (restResponse.statusCode == 200) {
-            final List<dynamic> restaurants = jsonDecode(restResponse.body);
-            for (final r in restaurants) {
-              final rName = (r['username'] ?? r['name'] ?? r['restaurantName'] ?? '').toString();
-              if (rName.trim().toLowerCase() == widget.brandName.trim().toLowerCase()) {
-                final rawRestBio = (r['bio'] ?? r['description'] ?? '').toString();
-                final restParsed = _parseEncodedBio(rawRestBio);
-                final rc = (r['category'] ?? restParsed['category'] ?? '').toString();
-                final rw = (r['website'] ?? restParsed['website'] ?? '').toString();
-                final rb = restParsed['bio'] ?? '';
-                final rp = (r['phone'] ?? r['phoneNumber'] ?? '').toString();
-                final rl = (r['userPhoto'] ?? r['logo'] ?? '').toString();
-                if (mounted) {
-                  setState(() {
-                    if (rc.isNotEmpty && _category.isEmpty) _category = rc;
-                    if (rw.isNotEmpty && _website.isEmpty) _website = rw;
-                    if (rb.isNotEmpty && _bio.isEmpty) _bio = rb;
-                    if (rp.isNotEmpty && _phone.isEmpty) _phone = rp;
-                    if (rl.isNotEmpty && _logoUrl.isEmpty) _logoUrl = rl;
-                  });
-                }
-                break;
+      // 1b. Also try /auth/restaurants to get all profile data from encoded bio
+      try {
+        final restResponse = await http.get(Uri.parse('${ApiConfig.baseUrl}/auth/restaurants'));
+        if (restResponse.statusCode == 200) {
+          final List<dynamic> restaurants = jsonDecode(restResponse.body);
+          for (final r in restaurants) {
+            final rName = (r['username'] ?? r['name'] ?? r['restaurantName'] ?? '').toString();
+            if (rName.trim().toLowerCase() == widget.brandName.trim().toLowerCase()) {
+              final rawRestBio = (r['bio'] ?? r['description'] ?? '').toString();
+              final restParsed = _parseEncodedBio(rawRestBio);
+              final rc = (r['category'] ?? restParsed['category'] ?? '').toString();
+              final rw = (r['website'] ?? restParsed['website'] ?? '').toString();
+              final rb = restParsed['bio'] ?? '';
+              final rp = (r['phone'] ?? r['phoneNumber'] ?? '').toString();
+              final rl = (r['userPhoto'] ?? r['logo'] ?? '').toString();
+              if (mounted) {
+                setState(() {
+                  // Always apply parsed values — they're the source of truth from server
+                  if (rb.isNotEmpty) _bio = rb;
+                  if (rc.isNotEmpty) _category = rc;
+                  if (rw.isNotEmpty) _website = rw;
+                  if (rp.isNotEmpty) _phone = rp;
+                  if (rl.isNotEmpty) _logoUrl = rl;
+                });
               }
+              break;
             }
           }
-        } catch (e) {
-          debugPrint("Error fetching restaurants fallback: $e");
         }
+      } catch (e) {
+        debugPrint("Error fetching restaurants fallback: $e");
       }
 
       // 2. Load brand-specific saved profile values from SharedPreferences (takes precedence)
@@ -625,10 +627,13 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
       ),
       body: NestedScrollView(
         headerSliverBuilder: (context, innerBoxIsScrolled) {
-          final displayBio = _bio.isNotEmpty ? _bio : widget.bio;
-          final displayCat = _category.isNotEmpty ? _category : widget.category;
+          // Safety: always parse bio to strip any encoded §CAT§/§WEB§ markers
+          String rawDisplayBio = _bio.isNotEmpty ? _bio : widget.bio;
+          final displayParsed = _parseEncodedBio(rawDisplayBio);
+          final displayBio = displayParsed['bio'] ?? rawDisplayBio;
+          final displayCat = _category.isNotEmpty ? _category : (displayParsed['category'] ?? widget.category);
           final displayPhone = _phone.isNotEmpty ? _phone : widget.phone;
-          final displayWeb = _website.isNotEmpty ? _website : widget.website;
+          final displayWeb = _website.isNotEmpty ? _website : (displayParsed['website'] ?? widget.website);
           final displayLogo = _logoUrl.isNotEmpty ? _logoUrl : widget.brandLogo;
 
           return [
