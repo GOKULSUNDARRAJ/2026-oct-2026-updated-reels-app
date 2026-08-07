@@ -451,233 +451,291 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                           final String? imgUrl = msg['image_url'] ?? msg['imageUrl'];
                           final bool isRead = msg['is_read'] == true || msg['is_read'] == 1 || msg['isRead'] == true;
 
+                          final isReelMsg = text.contains('Reel by @') || text.contains('/reel/');
+
                           return Align(
                             alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
                             child: Container(
-                              margin: const EdgeInsets.symmetric(vertical: 4),
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                              constraints: BoxConstraints(
-                                maxWidth: MediaQuery.of(context).size.width * 0.75,
-                              ),
-                              decoration: BoxDecoration(
-                                color: isMe ? const Color(0xFFE9610B) : const Color(0xFF2C2F36),
-                                borderRadius: BorderRadius.only(
-                                  topLeft: const Radius.circular(16),
-                                  topRight: const Radius.circular(16),
-                                  bottomLeft: Radius.circular(isMe ? 16 : 4),
-                                  bottomRight: Radius.circular(isMe ? 4 : 16),
-                                ),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                              margin: const EdgeInsets.symmetric(vertical: 6),
+                              child: Row(
                                 mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.end,
                                 children: [
-                                  if (imgUrl != null && imgUrl.isNotEmpty)
-                                    GestureDetector(
-                                      onTap: () {
-                                        if (text.contains('/reel/') || text.contains('Reel by @')) {
-                                          final parts = text.split('/reel/');
-                                          final reelId = parts.length > 1 ? parts.last.trim() : '1';
-                                          
-                                          String authorName = widget.targetUsername;
-                                          if (text.contains('Reel by @')) {
-                                            authorName = text.split('Reel by @').last.split(':').first.trim();
-                                          } else if (msg['authorUsername'] != null) {
-                                            authorName = msg['authorUsername'];
-                                          }
+                                  if (!isMe && isReelMsg) ...[
+                                    CircleAvatar(
+                                      radius: 14,
+                                      backgroundColor: const Color(0xFFE9610B),
+                                      child: Text(
+                                        widget.targetUsername.isNotEmpty ? widget.targetUsername[0].toUpperCase() : 'U',
+                                        style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                  ],
+                                  Container(
+                                    padding: isReelMsg ? EdgeInsets.zero : const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                    constraints: BoxConstraints(
+                                      maxWidth: MediaQuery.of(context).size.width * (isReelMsg ? 0.60 : 0.75),
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: isReelMsg ? Colors.transparent : (isMe ? const Color(0xFFE9610B) : const Color(0xFF2C2F36)),
+                                      borderRadius: BorderRadius.only(
+                                        topLeft: const Radius.circular(16),
+                                        topRight: const Radius.circular(16),
+                                        bottomLeft: Radius.circular(isMe ? 16 : 4),
+                                        bottomRight: Radius.circular(isMe ? 4 : 16),
+                                      ),
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment: isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (imgUrl != null && imgUrl.isNotEmpty)
+                                          GestureDetector(
+                                            onTap: () {
+                                              if (text.contains('/reel/') || text.contains('Reel by @')) {
+                                                final parts = text.split('/reel/');
+                                                final reelId = parts.length > 1 ? parts.last.trim() : '1';
+                                                
+                                                String authorName = widget.targetUsername;
+                                                if (text.contains('Reel by @')) {
+                                                  authorName = text.split('Reel by @').last.split(':').first.trim();
+                                                } else if (msg['authorUsername'] != null) {
+                                                  authorName = msg['authorUsername'];
+                                                }
 
-                                          final reelVideoUrl = (msg['videoUrl'] != null && msg['videoUrl'].toString().isNotEmpty)
-                                              ? msg['videoUrl']
-                                              : imgUrl;
+                                                final reelVideoUrl = (msg['videoUrl'] != null && msg['videoUrl'].toString().isNotEmpty)
+                                                    ? msg['videoUrl']
+                                                    : imgUrl;
 
-                                          Navigator.push(
-                                            context,
-                                            MaterialPageRoute(
-                                              builder: (context) => ProfileReelsPlayerScreen(
-                                                reels: [
-                                                  {
-                                                    'id': reelId,
-                                                    'videoUrl': reelVideoUrl,
-                                                    'imageUrl': imgUrl,
-                                                    'caption': text,
-                                                    'username': authorName,
-                                                    'userPhoto': msg['authorPhoto'] ?? '',
-                                                  }
-                                                ],
-                                                initialIndex: 0,
-                                              ),
-                                            ),
-                                          );
-                                        } else {
-                                          _viewFullImage(imgUrl);
-                                        }
-                                      },
-                                      child: Stack(
-                                        alignment: Alignment.center,
-                                        children: [
-                                          Container(
-                                            margin: const EdgeInsets.only(bottom: 6),
-                                            width: 240,
-                                            height: 260,
-                                            clipBehavior: Clip.antiAlias,
-                                            decoration: BoxDecoration(
-                                              borderRadius: BorderRadius.circular(16),
-                                            ),
-                                            child: (msg['local_file'] != null && File(msg['local_file']).existsSync())
-                                                ? Image.file(
-                                                    File(msg['local_file']),
-                                                    fit: BoxFit.cover,
-                                                    width: 240,
-                                                    height: 260,
-                                                  )
-                                                : (imgUrl.startsWith('data:image')
-                                                    ? Image.memory(
-                                                        base64Decode(imgUrl.split(',').last),
-                                                        fit: BoxFit.cover,
-                                                        width: 240,
-                                                        height: 260,
-                                                      )
-                                                    : Image.network(
-                                                        imgUrl,
-                                                        fit: BoxFit.cover,
-                                                        width: 240,
-                                                        height: 260,
-                                                        gaplessPlayback: true,
-                                                        errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, color: Colors.white38),
-                                                      )),
-                                          ),
-                                          // Top Header overlay with Username (Instagram Reel style)
-                                          if (text.contains('Reel by @'))
-                                            Positioned(
-                                              top: 8,
-                                              left: 8,
-                                              right: 8,
-                                              child: Row(
-                                                children: [
-                                                  CircleAvatar(
-                                                    radius: 12,
-                                                    backgroundColor: const Color(0xFFE9610B),
-                                                    child: Text(
-                                                      text.split('Reel by @').last.split(':').first[0].toUpperCase(),
-                                                      style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                                                Navigator.push(
+                                                  context,
+                                                  MaterialPageRoute(
+                                                    builder: (context) => ProfileReelsPlayerScreen(
+                                                      reels: [
+                                                        {
+                                                          'id': reelId,
+                                                          'videoUrl': reelVideoUrl,
+                                                          'imageUrl': imgUrl,
+                                                          'caption': text,
+                                                          'username': authorName,
+                                                          'userPhoto': msg['authorPhoto'] ?? '',
+                                                        }
+                                                      ],
+                                                      initialIndex: 0,
                                                     ),
                                                   ),
-                                                  const SizedBox(width: 6),
-                                                  Expanded(
-                                                    child: Text(
-                                                      text.split('Reel by @').last.split(':').first,
-                                                      style: const TextStyle(
-                                                        color: Colors.white,
-                                                        fontSize: 12,
-                                                        fontWeight: FontWeight.bold,
-                                                        shadows: [Shadow(color: Colors.black54, blurRadius: 4)],
-                                                      ),
-                                                      maxLines: 1,
-                                                      overflow: TextOverflow.ellipsis,
-                                                    ),
+                                                );
+                                              } else {
+                                                _viewFullImage(imgUrl);
+                                              }
+                                            },
+                                            child: Stack(
+                                              alignment: Alignment.center,
+                                              children: [
+                                                Container(
+                                                  margin: const EdgeInsets.only(bottom: 6),
+                                                  width: isReelMsg ? 190 : 240,
+                                                  height: isReelMsg ? 310 : 260,
+                                                  clipBehavior: Clip.antiAlias,
+                                                  decoration: BoxDecoration(
+                                                    borderRadius: BorderRadius.circular(18),
                                                   ),
-                                                ],
-                                              ),
-                                            ),
-
-                                          // Center Play Button Icon Overlay for Reel
-                                          if (text.contains('/reel/') || text.contains('Reel by @'))
-                                            Container(
-                                              padding: const EdgeInsets.all(12),
-                                              decoration: const BoxDecoration(
-                                                color: Colors.black45,
-                                                shape: BoxShape.circle,
-                                              ),
-                                              child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 36),
-                                            ),
-
-                                          // Bottom Left Reel Icon Badge
-                                          if (text.contains('/reel/') || text.contains('Reel by @'))
-                                            Positioned(
-                                              bottom: 12,
-                                              left: 10,
-                                              child: Container(
-                                                padding: const EdgeInsets.all(4),
-                                                decoration: const BoxDecoration(
-                                                  color: Colors.black54,
-                                                  shape: BoxShape.circle,
+                                                  child: (msg['local_file'] != null && File(msg['local_file']).existsSync())
+                                                      ? Image.file(
+                                                          File(msg['local_file']),
+                                                          fit: BoxFit.cover,
+                                                          width: isReelMsg ? 190 : 240,
+                                                          height: isReelMsg ? 310 : 260,
+                                                        )
+                                                      : (imgUrl.startsWith('data:image')
+                                                          ? Image.memory(
+                                                              base64Decode(imgUrl.split(',').last),
+                                                              fit: BoxFit.cover,
+                                                              width: isReelMsg ? 190 : 240,
+                                                              height: isReelMsg ? 310 : 260,
+                                                            )
+                                                          : Image.network(
+                                                              imgUrl,
+                                                              fit: BoxFit.cover,
+                                                              width: isReelMsg ? 190 : 240,
+                                                              height: isReelMsg ? 310 : 260,
+                                                              gaplessPlayback: true,
+                                                              errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, color: Colors.white38),
+                                                            )),
                                                 ),
-                                                child: const Icon(Icons.play_arrow, color: Colors.white, size: 14),
-                                              ),
-                                            ),
-
-                                          if (msg['is_uploading'] == true) ...[
-                                            Positioned.fill(
-                                              child: Container(
-                                                decoration: BoxDecoration(
-                                                  color: Colors.black45,
-                                                  borderRadius: BorderRadius.circular(16),
-                                                ),
-                                              ),
-                                            ),
-                                            Positioned(
-                                              bottom: 12,
-                                              left: 12,
-                                              child: Container(
-                                                padding: const EdgeInsets.all(4),
-                                                decoration: BoxDecoration(
-                                                  color: Colors.black.withOpacity(0.8),
-                                                  borderRadius: BorderRadius.circular(20),
-                                                ),
-                                                child: Row(
-                                                  mainAxisSize: MainAxisSize.min,
-                                                  children: [
-                                                    SizedBox(
-                                                      width: 24,
-                                                      height: 24,
-                                                      child: Stack(
-                                                        alignment: Alignment.center,
-                                                        children: [
-                                                          CircularProgressIndicator(
-                                                            value: (msg['upload_progress'] as double?) ?? 0.3,
-                                                            strokeWidth: 2.5,
-                                                            color: Colors.white,
-                                                            backgroundColor: Colors.white24,
+                                                // Top Header overlay with Username (Instagram Reel style)
+                                                if (text.contains('Reel by @'))
+                                                  Positioned(
+                                                    top: 8,
+                                                    left: 8,
+                                                    right: 8,
+                                                    child: Row(
+                                                      children: [
+                                                        CircleAvatar(
+                                                          radius: 12,
+                                                          backgroundColor: const Color(0xFFE9610B),
+                                                          child: Text(
+                                                            text.split('Reel by @').last.split(':').first[0].toUpperCase(),
+                                                            style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
                                                           ),
-                                                          const Icon(Icons.close, color: Colors.white, size: 14),
+                                                        ),
+                                                        const SizedBox(width: 6),
+                                                        Expanded(
+                                                          child: Text(
+                                                            text.split('Reel by @').last.split(':').first,
+                                                            style: const TextStyle(
+                                                              color: Colors.white,
+                                                              fontSize: 12,
+                                                              fontWeight: FontWeight.bold,
+                                                              shadows: [Shadow(color: Colors.black54, blurRadius: 4)],
+                                                            ),
+                                                            maxLines: 1,
+                                                            overflow: TextOverflow.ellipsis,
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+
+                                                // Center Play Button Icon Overlay for Reel
+                                                if (text.contains('/reel/') || text.contains('Reel by @'))
+                                                  Container(
+                                                    padding: const EdgeInsets.all(12),
+                                                    decoration: const BoxDecoration(
+                                                      color: Colors.black45,
+                                                      shape: BoxShape.circle,
+                                                    ),
+                                                    child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 36),
+                                                  ),
+
+                                                // Bottom Left Reel Icon Badge
+                                                if (text.contains('/reel/') || text.contains('Reel by @'))
+                                                  Positioned(
+                                                    bottom: 12,
+                                                    left: 10,
+                                                    child: Container(
+                                                      padding: const EdgeInsets.all(4),
+                                                      decoration: const BoxDecoration(
+                                                        color: Colors.black54,
+                                                        shape: BoxShape.circle,
+                                                      ),
+                                                      child: const Icon(Icons.play_arrow, color: Colors.white, size: 14),
+                                                    ),
+                                                  ),
+
+                                                if (msg['is_uploading'] == true) ...[
+                                                  Positioned.fill(
+                                                    child: Container(
+                                                      decoration: BoxDecoration(
+                                                        color: Colors.black45,
+                                                        borderRadius: BorderRadius.circular(16),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  Positioned(
+                                                    bottom: 12,
+                                                    left: 12,
+                                                    child: Container(
+                                                      padding: const EdgeInsets.all(4),
+                                                      decoration: BoxDecoration(
+                                                        color: Colors.black.withOpacity(0.8),
+                                                        borderRadius: BorderRadius.circular(20),
+                                                      ),
+                                                      child: Row(
+                                                        mainAxisSize: MainAxisSize.min,
+                                                        children: [
+                                                          SizedBox(
+                                                            width: 24,
+                                                            height: 24,
+                                                            child: Stack(
+                                                              alignment: Alignment.center,
+                                                              children: [
+                                                                CircularProgressIndicator(
+                                                                  value: (msg['upload_progress'] as double?) ?? 0.3,
+                                                                  strokeWidth: 2.5,
+                                                                  color: Colors.white,
+                                                                  backgroundColor: Colors.white24,
+                                                                ),
+                                                                const Icon(Icons.close, color: Colors.white, size: 14),
+                                                              ],
+                                                            ),
+                                                          ),
                                                         ],
                                                       ),
                                                     ),
-                                                  ],
-                                                ),
-                                              ),
+                                                  ),
+                                                ],
+                                              ],
                                             ),
+                                          ),
+                                        if (text.isNotEmpty && text != '📷 Photo' && !text.contains('Reel by @') && !text.contains('/reel/'))
+                                          Padding(
+                                            padding: const EdgeInsets.only(top: 4),
+                                            child: Text(
+                                              text,
+                                              style: const TextStyle(color: Colors.white, fontSize: 15, height: 1.3),
+                                            ),
+                                          ),
+                                        const SizedBox(height: 4),
+                                        Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          mainAxisAlignment: MainAxisAlignment.end,
+                                          children: [
+                                            Text(
+                                              _formatMessageTime(msg['created_at']),
+                                              style: const TextStyle(color: Colors.white60, fontSize: 10),
+                                            ),
+                                            if (isMe) ...[
+                                              const SizedBox(width: 4),
+                                              Icon(
+                                                Icons.done_all,
+                                                size: 16,
+                                                color: isRead ? const Color(0xFF64B5F6) : Colors.white60, // Blue double check when SEEN
+                                              ),
+                                            ],
                                           ],
-                                        ],
-                                      ),
-                                    ),
-                                  if (text.isNotEmpty && text != '📷 Photo' && !text.contains('Reel by @') && !text.contains('/reel/'))
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 4),
-                                      child: Text(
-                                        text,
-                                        style: const TextStyle(color: Colors.white, fontSize: 15, height: 1.3),
-                                      ),
-                                    ),
-                                  const SizedBox(height: 4),
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    mainAxisAlignment: MainAxisAlignment.end,
-                                    children: [
-                                      Text(
-                                        _formatMessageTime(msg['created_at']),
-                                        style: const TextStyle(color: Colors.white60, fontSize: 10),
-                                      ),
-                                      if (isMe) ...[
-                                        const SizedBox(width: 4),
-                                        Icon(
-                                          Icons.done_all,
-                                          size: 16,
-                                          color: isRead ? const Color(0xFF64B5F6) : Colors.white60, // Blue double check when SEEN
                                         ),
                                       ],
-                                    ],
+                                    ),
                                   ),
+                                  if (isReelMsg) ...[
+                                    const SizedBox(width: 8),
+                                    Column(
+                                      mainAxisAlignment: MainAxisAlignment.end,
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.all(8),
+                                          decoration: const BoxDecoration(
+                                            color: Color(0xFF262626),
+                                            shape: BoxShape.circle,
+                                          ),
+                                          child: const Icon(Icons.near_me_outlined, color: Colors.white, size: 18),
+                                        ),
+                                        const SizedBox(height: 8),
+                                        Container(
+                                          padding: const EdgeInsets.all(8),
+                                          decoration: const BoxDecoration(
+                                            color: Color(0xFF262626),
+                                            shape: BoxShape.circle,
+                                          ),
+                                          child: const Icon(Icons.content_cut_rounded, color: Colors.white, size: 18),
+                                        ),
+                                        const SizedBox(height: 14),
+                                      ],
+                                    ),
+                                  ],
+                                  if (isMe && isReelMsg) ...[
+                                    const SizedBox(width: 8),
+                                    CircleAvatar(
+                                      radius: 14,
+                                      backgroundColor: const Color(0xFFE9610B),
+                                      child: Text(
+                                        _currentUsername.isNotEmpty ? _currentUsername[0].toUpperCase() : 'M',
+                                        style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                                      ),
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),
