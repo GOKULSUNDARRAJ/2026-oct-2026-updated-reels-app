@@ -164,24 +164,21 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
         });
       }
 
-      // If viewing own restaurant profile, fill bio/category/phone/website from local prefs if present
-      if (userName.isNotEmpty && userName.trim().toLowerCase() == widget.brandName.trim().toLowerCase()) {
-        final localBio = prefs.getString('bio') ?? prefs.getString('userBio') ?? '';
-        final localCat = prefs.getString('category') ?? prefs.getString('userCategory') ?? '';
-        final localPhone = prefs.getString('phoneNumber') ?? prefs.getString('userPhone') ?? '';
-        final localWeb = prefs.getString('website') ?? prefs.getString('userWebsite') ?? '';
-        final localPhoto = prefs.getString('userPhoto') ?? '';
+      // Always load brand-specific saved profile values from SharedPreferences if available
+      final savedBio = prefs.getString('profile_bio_${widget.brandName}') ?? prefs.getString('bio') ?? prefs.getString('userBio');
+      final savedCat = prefs.getString('profile_category_${widget.brandName}') ?? prefs.getString('category') ?? prefs.getString('userCategory');
+      final savedPhone = prefs.getString('profile_phone_${widget.brandName}') ?? prefs.getString('phoneNumber') ?? prefs.getString('userPhone');
+      final savedWeb = prefs.getString('profile_website_${widget.brandName}') ?? prefs.getString('website') ?? prefs.getString('userWebsite');
+      final savedPhoto = prefs.getString('profile_photo_${widget.brandName}') ?? prefs.getString('userPhoto');
 
-        if (mounted) {
-          setState(() {
-            _isFollowing = false;
-            if (localBio.isNotEmpty) _bio = localBio;
-            if (localCat.isNotEmpty) _category = localCat;
-            if (localPhone.isNotEmpty) _phone = localPhone;
-            if (localWeb.isNotEmpty) _website = localWeb;
-            if (localPhoto.isNotEmpty) _logoUrl = localPhoto;
-          });
-        }
+      if (mounted) {
+        setState(() {
+          if (savedBio != null && savedBio.isNotEmpty) _bio = savedBio;
+          if (savedCat != null && savedCat.isNotEmpty) _category = savedCat;
+          if (savedPhone != null && savedPhone.isNotEmpty) _phone = savedPhone;
+          if (savedWeb != null && savedWeb.isNotEmpty) _website = savedWeb;
+          if (savedPhoto != null && savedPhoto.isNotEmpty) _logoUrl = savedPhoto;
+        });
       }
 
       // 1. Resolve brandName to user profile in backend (no token required)
@@ -203,11 +200,11 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
 
           if (mounted) {
             setState(() {
-              if (b.isNotEmpty) _bio = b;
-              if (c.isNotEmpty) _category = c;
-              if (p.isNotEmpty) _phone = p;
-              if (w.isNotEmpty) _website = w;
-              if (l.isNotEmpty) _logoUrl = l;
+              if (b.isNotEmpty && _bio.isEmpty) _bio = b;
+              if (c.isNotEmpty && _category.isEmpty) _category = c;
+              if (p.isNotEmpty && _phone.isEmpty) _phone = p;
+              if (w.isNotEmpty && _website.isEmpty) _website = w;
+              if (l.isNotEmpty && _logoUrl.isEmpty) _logoUrl = l;
             });
           }
         }

@@ -567,6 +567,19 @@ class _HomeScreenState extends State<HomeScreen> {
         if (userPhoto.isNotEmpty) {
           await prefs.setString('userPhoto', userPhoto);
         }
+
+        for (final targetName in [username, 'Myddpoints', _profileName]) {
+          if (targetName.isNotEmpty) {
+            await prefs.setString('profile_bio_$targetName', bio);
+            await prefs.setString('profile_category_$targetName', category);
+            await prefs.setString('profile_phone_$targetName', phone);
+            await prefs.setString('profile_website_$targetName', website);
+            if (userPhoto.isNotEmpty) {
+              await prefs.setString('profile_photo_$targetName', userPhoto);
+            }
+          }
+        }
+
         if (mounted) {
           setState(() {
             _profileName = username;
