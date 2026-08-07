@@ -563,7 +563,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
 
                           final isReelMsg = text.contains('Reel by @') || text.contains('/reel/');
                           final isHasImage = imgUrl != null && imgUrl.isNotEmpty;
-                          final isMediaMsg = isReelMsg || isHasImage;
+                          final isMediaMsg = (isReelMsg || isHasImage) && !text.startsWith('↪ Replying to @');
                           final isReplyMsg = text.startsWith('↪ Replying to @');
                           String headerLabel = '';
                           String quoteText = '';
