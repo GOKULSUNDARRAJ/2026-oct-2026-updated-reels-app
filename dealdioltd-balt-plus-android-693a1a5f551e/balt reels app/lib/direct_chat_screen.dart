@@ -738,15 +738,6 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                           ),
                                           child: const Icon(Icons.near_me_outlined, color: Colors.white, size: 18),
                                         ),
-                                        const SizedBox(height: 8),
-                                        Container(
-                                          padding: const EdgeInsets.all(8),
-                                          decoration: const BoxDecoration(
-                                            color: Color(0xFF262626),
-                                            shape: BoxShape.circle,
-                                          ),
-                                          child: const Icon(Icons.content_cut_rounded, color: Colors.white, size: 18),
-                                        ),
                                         const SizedBox(height: 14),
                                       ],
                                     ),
