@@ -96,6 +96,23 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
     }
   }
 
+  Future<void> _clearAllChatMessages() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_cacheKey);
+      if (mounted) {
+        setState(() {
+          _messages = [];
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Chat messages cleared 🧹')),
+        );
+      }
+    } catch (e) {
+      debugPrint('Clear chat error: $e');
+    }
+  }
+
   Future<void> _fetchMessages({bool silent = false}) async {
     if (!silent && _messages.isEmpty && mounted) {
       setState(() => _isLoading = true);
@@ -180,9 +197,11 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
     });
 
     String fullText = text;
+    String? replyImgUrl;
     if (replyData != null) {
       final replySender = replyData['sender_username'] ?? replyData['sender'] ?? '';
       final replyContent = replyData['message_text'] ?? (replyData['image_url'] != null ? 'Photo' : '');
+      replyImgUrl = replyData['image_url'] ?? replyData['imageUrl'];
       fullText = '↪ Replying to @$replySender: "$replyContent"\n$text';
     }
 
@@ -191,6 +210,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
       'sender_username': _currentUsername,
       'receiver_username': widget.targetUsername,
       'message_text': fullText,
+      'reply_image_url': replyImgUrl,
       'created_at': DateTime.now().toIso8601String(),
       'is_read': false,
     };
@@ -428,6 +448,29 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
             ),
           ],
         ),
+        actions: [
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_vert, color: Colors.white),
+            color: const Color(0xFF2C2F36),
+            onSelected: (value) {
+              if (value == 'clear') {
+                _clearAllChatMessages();
+              }
+            },
+            itemBuilder: (context) => [
+              const PopupMenuItem(
+                value: 'clear',
+                child: Row(
+                  children: [
+                    Icon(Icons.delete_outline, color: Colors.redAccent, size: 20),
+                    SizedBox(width: 10),
+                    Text('Clear Chat', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
       body: Column(
         children: [
@@ -716,6 +759,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                                 final replySender = firstLine.split('Replying to @').last.split(':').first.trim();
                                                 final isSelfReply = replySender == _currentUsername;
                                                 final quoteText = firstLine.contains('"') ? firstLine.split('"')[1] : '';
+                                                final replyImg = msg['reply_image_url'] ?? msg['replyImageUrl'];
 
                                                 return Container(
                                                   margin: const EdgeInsets.only(bottom: 6),
@@ -727,33 +771,57 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                                       left: BorderSide(color: Colors.white70, width: 3),
                                                     ),
                                                   ),
-                                                  child: Column(
-                                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                                  child: Row(
                                                     mainAxisSize: MainAxisSize.min,
                                                     children: [
-                                                      Text(
-                                                        isSelfReply ? 'You replied to yourself' : 'Replied to @$replySender',
-                                                        style: const TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.bold),
-                                                      ),
-                                                      if (quoteText.isNotEmpty)
-                                                        Padding(
-                                                          padding: const EdgeInsets.only(top: 2),
-                                                          child: Text(
-                                                            quoteText,
-                                                            style: const TextStyle(color: Colors.white54, fontSize: 13),
-                                                            maxLines: 2,
-                                                            overflow: TextOverflow.ellipsis,
+                                                      if (replyImg != null && replyImg.toString().isNotEmpty) ...[
+                                                        ClipRRect(
+                                                          borderRadius: BorderRadius.circular(8),
+                                                          child: Image.network(
+                                                            replyImg,
+                                                            width: 44,
+                                                            height: 56,
+                                                            fit: BoxFit.cover,
+                                                            errorBuilder: (_, __, ___) => Container(
+                                                              width: 44,
+                                                              height: 56,
+                                                              color: Colors.grey[800],
+                                                              child: const Icon(Icons.movie_creation_outlined, color: Colors.white54, size: 20),
+                                                            ),
                                                           ),
                                                         ),
+                                                        const SizedBox(width: 8),
+                                                      ],
+                                                      Column(
+                                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                                        mainAxisSize: MainAxisSize.min,
+                                                        children: [
+                                                          Text(
+                                                            isSelfReply ? 'You replied' : 'Replied to @$replySender',
+                                                            style: const TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.bold),
+                                                          ),
+                                                          if (quoteText.isNotEmpty && quoteText != 'Photo')
+                                                            Padding(
+                                                              padding: const EdgeInsets.only(top: 2),
+                                                              child: Text(
+                                                                quoteText,
+                                                                style: const TextStyle(color: Colors.white54, fontSize: 13),
+                                                                maxLines: 2,
+                                                                overflow: TextOverflow.ellipsis,
+                                                              ),
+                                                            ),
+                                                        ],
+                                                      ),
                                                     ],
                                                   ),
                                                 );
                                               },
                                             ),
-                                            Text(
-                                              text.split('\n').skip(1).join('\n'),
-                                              style: const TextStyle(color: Colors.white, fontSize: 15, height: 1.3),
-                                            ),
+                                            if (text.split('\n').skip(1).join('\n').isNotEmpty)
+                                              Text(
+                                                text.split('\n').skip(1).join('\n'),
+                                                style: const TextStyle(color: Colors.white, fontSize: 15, height: 1.3),
+                                              ),
                                           ] else if (text.isNotEmpty && text != '📷 Photo' && !text.contains('Reel by @') && !text.contains('/reel/'))
                                             Padding(
                                               padding: const EdgeInsets.only(top: 4),
