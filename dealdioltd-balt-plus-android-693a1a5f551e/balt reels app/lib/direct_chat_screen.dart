@@ -925,7 +925,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
 
                           return Dismissible(
                             key: Key(msg['id']?.toString() ?? UniqueKey().toString()),
-                            direction: DismissDirection.startToEnd,
+                            direction: isMe ? DismissDirection.endToStart : DismissDirection.startToEnd,
                             confirmDismiss: (direction) async {
                               if (mounted) {
                                 setState(() {
@@ -937,6 +937,11 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                             background: Container(
                               alignment: Alignment.centerLeft,
                               padding: const EdgeInsets.only(left: 20),
+                              child: const Icon(Icons.reply_rounded, color: Color(0xFFE9610B), size: 26),
+                            ),
+                            secondaryBackground: Container(
+                              alignment: Alignment.centerRight,
+                              padding: const EdgeInsets.only(right: 20),
                               child: const Icon(Icons.reply_rounded, color: Color(0xFFE9610B), size: 26),
                             ),
                             child: msgWidget,
