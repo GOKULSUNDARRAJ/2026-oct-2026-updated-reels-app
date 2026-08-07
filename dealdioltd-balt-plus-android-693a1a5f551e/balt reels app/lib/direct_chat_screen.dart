@@ -699,7 +699,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                       ],
                                     ),
                                   ),
-                                  if (isReelMsg) ...[
+                                  if (!isMe && isReelMsg) ...[
                                     const SizedBox(width: 8),
                                     Column(
                                       mainAxisAlignment: MainAxisAlignment.end,
@@ -723,17 +723,6 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                         ),
                                         const SizedBox(height: 14),
                                       ],
-                                    ),
-                                  ],
-                                  if (isMe && isReelMsg) ...[
-                                    const SizedBox(width: 8),
-                                    CircleAvatar(
-                                      radius: 14,
-                                      backgroundColor: const Color(0xFFE9610B),
-                                      child: Text(
-                                        _currentUsername.isNotEmpty ? _currentUsername[0].toUpperCase() : 'M',
-                                        style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
-                                      ),
                                     ),
                                   ],
                                 ],
