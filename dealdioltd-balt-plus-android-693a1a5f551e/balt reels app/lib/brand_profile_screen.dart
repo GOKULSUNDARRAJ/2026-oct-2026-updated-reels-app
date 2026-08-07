@@ -81,6 +81,27 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
     _initializeFollowStatus();
+    FeedPostFollowButton.globalFollowNotifier.addListener(_onGlobalFollowChanged);
+  }
+
+  @override
+  void dispose() {
+    FeedPostFollowButton.globalFollowNotifier.removeListener(_onGlobalFollowChanged);
+    _tabController.dispose();
+    super.dispose();
+  }
+
+  void _onGlobalFollowChanged() {
+    final event = FeedPostFollowButton.globalFollowNotifier.value;
+    if (event != null && mounted) {
+      final uname = event['username']?.toString();
+      final isF = event['isFollowing'] == true;
+      if (uname != null && uname.trim().toLowerCase() == widget.brandName.trim().toLowerCase()) {
+        setState(() {
+          _isFollowing = isF;
+        });
+      }
+    }
   }
 
   Future<void> _initializeFollowStatus() async {
@@ -88,6 +109,14 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
       final prefs = await SharedPreferences.getInstance();
       final userRole = prefs.getString('userRole') ?? 'user';
       final userName = prefs.getString('userName') ?? '';
+
+      // 0. Check local SharedPreferences immediately!
+      final isFollowedLocally = prefs.getBool('following_${widget.brandName}') == true;
+      if (mounted) {
+        setState(() {
+          _isFollowing = isFollowedLocally;
+        });
+      }
 
       // If the owner is viewing their own restaurant page, do not mark as Following
       if (userRole == 'shopowner' && userName == widget.brandName) {
@@ -123,7 +152,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
 
           if (statusResponse.statusCode == 200) {
             final statusData = jsonDecode(statusResponse.body);
-            final isF = statusData['following'] ?? false;
+            final isF = statusData['following'] ?? isFollowedLocally;
             await prefs.setBool('following_${widget.brandName}', isF);
             FeedPostFollowButton.globalFollowNotifier.value = {
               'username': widget.brandName,
@@ -289,11 +318,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
     );
   }
 
-  @override
-  void dispose() {
-    _tabController.dispose();
-    super.dispose();
-  }
+
 
   void _showFollowListBottomSheet(String type, int targetId) {
     showModalBottomSheet(
