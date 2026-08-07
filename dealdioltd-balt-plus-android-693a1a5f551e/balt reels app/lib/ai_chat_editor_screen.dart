@@ -2936,15 +2936,54 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
               final double x = (pos.dx * (w / 350.0)).clamp(0.0, w);
               final double y = (pos.dy * (h / 220.0)).clamp(0.0, h);
               final double scaleVal = idx < _stickerScales.length ? _stickerScales[idx] : 1.0;
+              final List<String> emojis = ['🔥', '✨', '😂', '👑', '😎', '🎉', '🌟', '💖', '🎬', '☕'];
+              final bool isEmoji = emojis.contains(sticker);
               return Positioned(
                 left: x,
                 top: y,
                 child: Transform.scale(
                   scale: scaleVal,
-                  child: Text(
-                    sticker,
-                    style: const TextStyle(fontSize: 28),
-                  ),
+                  child: isEmoji
+                      ? Text(
+                          sticker,
+                          style: const TextStyle(fontSize: 28),
+                        )
+                      : Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              colors: [Color(0xFFE9610B), Color(0xFFFF9E00)],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                            ),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Colors.white, width: 2.0),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withOpacity(0.3),
+                                blurRadius: 6,
+                                offset: const Offset(0, 3),
+                              ),
+                            ],
+                          ),
+                          child: Text(
+                            sticker.toUpperCase(),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 1.0,
+                              shadows: [
+                                Shadow(
+                                  color: Colors.black26,
+                                  offset: Offset(0, 1.0),
+                                  blurRadius: 1,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                 ),
               );
             }),

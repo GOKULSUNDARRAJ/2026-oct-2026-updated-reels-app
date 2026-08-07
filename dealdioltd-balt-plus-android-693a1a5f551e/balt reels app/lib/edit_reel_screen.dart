@@ -4124,47 +4124,130 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     );
   }
 
-  void _openStickersDialog() {
+  bool _isEmojiSticker(String sticker) {
     final List<String> emojis = ['🔥', '✨', '😂', '👑', '😎', '🎉', '🌟', '💖', '🎬', '☕'];
+    return emojis.contains(sticker);
+  }
+
+  void _openStickersDialog() {
+    final Map<String, List<String>> stickerCategories = {
+      'Emojis': ['🔥', '✨', '😂', '👑', '😎', '🎉', '🌟', '💖', '🎬', '☕'],
+      'Buy X Get Y': [
+        'Buy 1 Get 1 Free',
+        'Buy 1 Get 2 Free',
+        'Buy 2 Get 1 Free',
+        'Buy 2 Get 2 Free',
+        'Buy 3 Get 1 Free',
+        'Buy 4 Get 2 Free',
+        'Buy Any 2, Get 1 at 50% Off',
+      ],
+      'Combos': [
+        'Meal Deal – Burger + Fries + Drink',
+        'Family Feast (Serves 4)',
+        'Friends Combo (Serves 2)',
+        'Party Pack',
+        'Chicken Bucket Deal',
+        'Pizza & Wings Combo',
+        'Wrap Meal Deal',
+        'Kids Meal Deal',
+      ],
+      'Discounts': [
+        '10% Off',
+        '15% Off',
+        '20% Off',
+        '25% Off',
+        '30% Off',
+        '40% Off',
+        'Flat 50% Off on Selected Items',
+        'Happy Hour 3 PM – 6 PM',
+        'Buy 1 Drink, Get 1 Free',
+        '20% Off During Happy Hours',
+      ],
+      'Fixed Price': [
+        'Any Pizza for £9.99',
+        'Any 2 Burgers for £12.99',
+        'Lunch from £5.99',
+        'Family Meal for £24.99',
+        'Mix & Match – Any 3 Items for £15',
+      ],
+      'Free Items': [
+        'Free Fries with Any Burger',
+        'Free Garlic Bread with Pizza',
+        'Free Soft Drink with Wrap',
+        'Free Dessert on Orders Over £25',
+        'Free Dipping Sauce',
+      ],
+      'Spend Offers': [
+        'Spend £20 – Get Free Fries',
+        'Spend £30 – Get Free Pizza',
+        'Spend £40 – Get 10% Off',
+        'Spend £50 – Free Delivery',
+      ],
+      'Specials': [
+        'Student Discount – 15% Off',
+        'NHS Discount',
+        'Blue Light Discount',
+        'Teacher Discount',
+        'Buy 9 Coffees, Get 1 Free',
+        'Earn Points Every Order',
+        'Double Points Tuesday',
+        'Birthday Free Meal',
+      ],
+      'Weekly Deals': [
+        'Monday Burger Deal',
+        'Tuesday Taco Deal',
+        'Wednesday Wing Night',
+        'Thursday Pizza Night',
+        'Friday Family Feast',
+        'Saturday Grill Special',
+        'Sunday Roast Deal',
+      ],
+      'Seasonal': [
+        'Summer Specials',
+        'Christmas Meal Deals',
+        'Valentine\'s Dinner',
+        'Easter Offers',
+        'Ramadan Specials',
+        'Back to School Deals',
+      ],
+      'Flash Sales': [
+        'Today Only – 30% Off',
+        'Weekend Special',
+        '24-Hour Flash Deal',
+        'Limited Time Offer',
+        'First 100 Customers Only',
+        'Order via App & Save 20%',
+        'First Online Order – 25% Off',
+        'App Exclusive Combo',
+        'Exclusive Coupon Code',
+      ],
+      'Popular': [
+        'Kids Eat Free',
+        'All You Can Eat',
+        'Unlimited Wings',
+        'Bottomless Soft Drinks',
+        'Buy Any Pizza, Get the Second Half Price',
+        'Any 3 Sides for £9.99',
+        'Mix & Match Box',
+        'Chef\'s Special Combo',
+        'Early Bird Special',
+        'Date Night Meal for Two',
+      ]
+    };
+
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF1C1C1E),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (context) => Container(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'Add Sticker',
-              style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 20),
-            GridView.builder(
-              shrinkWrap: true,
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 5,
-                mainAxisSpacing: 16,
-                crossAxisSpacing: 16,
-              ),
-              itemCount: emojis.length,
-              itemBuilder: (context, index) {
-                return GestureDetector(
-                  onTap: () {
-                    setState(() {
-                      _selectedStickers.add(emojis[index]);
-                      _stickerPositions.add(const Offset(150, 200));
-                    });
-                    Navigator.pop(context);
-                  },
-                  child: Center(
-                    child: Text(emojis[index], style: const TextStyle(fontSize: 36)),
-                  ),
-                );
-              },
-            ),
-          ],
-        ),
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (context) => _StickersBottomSheet(
+        categories: stickerCategories,
+        onStickerSelected: (sticker) {
+          setState(() {
+            _selectedStickers.add(sticker);
+            _stickerPositions.add(const Offset(150, 200));
+          });
+          Navigator.pop(context);
+        },
       ),
     );
   }
@@ -5952,7 +6035,44 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                       ..scale(i < _stickerScales.length ? _stickerScales[i] : 1.0),
                                     child: RepaintBoundary(
                                       key: _clipKeys.putIfAbsent('sticker_$i', () => GlobalKey()),
-                                      child: Text(_selectedStickers[i], style: const TextStyle(fontSize: 48)),
+                                      child: _isEmojiSticker(_selectedStickers[i])
+                                          ? Text(_selectedStickers[i], style: const TextStyle(fontSize: 48))
+                                          : Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                                              decoration: BoxDecoration(
+                                                gradient: const LinearGradient(
+                                                  colors: [Color(0xFFE9610B), Color(0xFFFF9E00)],
+                                                  begin: Alignment.topLeft,
+                                                  end: Alignment.bottomRight,
+                                                ),
+                                                borderRadius: BorderRadius.circular(16),
+                                                border: Border.all(color: Colors.white, width: 2.5),
+                                                boxShadow: [
+                                                  BoxShadow(
+                                                    color: Colors.black.withOpacity(0.4),
+                                                    blurRadius: 8,
+                                                    offset: const Offset(0, 4),
+                                                  ),
+                                                ],
+                                              ),
+                                              child: Text(
+                                                _selectedStickers[i].toUpperCase(),
+                                                textAlign: TextAlign.center,
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 16,
+                                                  fontWeight: FontWeight.w900,
+                                                  letterSpacing: 1.1,
+                                                  shadows: [
+                                                    Shadow(
+                                                      color: Colors.black38,
+                                                      offset: Offset(0, 1.5),
+                                                      blurRadius: 2,
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
                                     ),
                                   ),
                                 ),
@@ -9380,4 +9500,163 @@ class _InstagramSliderTrackPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _StickersBottomSheet extends StatefulWidget {
+  final Map<String, List<String>> categories;
+  final Function(String) onStickerSelected;
+
+  const _StickersBottomSheet({
+    Key? key,
+    required this.categories,
+    required this.onStickerSelected,
+  }) : super(key: key);
+
+  @override
+  State<_StickersBottomSheet> createState() => _StickersBottomSheetState();
+}
+
+class _StickersBottomSheetState extends State<_StickersBottomSheet> {
+  late String _activeCategory;
+
+  @override
+  void initState() {
+    super.initState();
+    _activeCategory = widget.categories.keys.first;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<String> currentStickers = widget.categories[_activeCategory] ?? [];
+    final bool isEmoji = _activeCategory == 'Emojis';
+
+    return Container(
+      height: MediaQuery.of(context).size.height * 0.65,
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+      decoration: const BoxDecoration(
+        color: Color(0xFF1C1C1E),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Drag handle indicator
+          Center(
+            child: Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: Colors.white24,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          const Center(
+            child: Text(
+              'Add Sticker',
+              style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+            ),
+          ),
+          const SizedBox(height: 16),
+          // Category selector tabs (Horizontal list)
+          SizedBox(
+            height: 38,
+            child: ListView.builder(
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
+              itemCount: widget.categories.keys.length,
+              itemBuilder: (context, index) {
+                final catName = widget.categories.keys.elementAt(index);
+                final bool isSelected = catName == _activeCategory;
+                return GestureDetector(
+                  onTap: () {
+                    setState(() {
+                      _activeCategory = catName;
+                    });
+                  },
+                  child: Container(
+                    margin: const EdgeInsets.only(right: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: isSelected ? const Color(0xFF007AFF) : const Color(0xFF2C2C2E),
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: Text(
+                      catName,
+                      style: TextStyle(
+                        color: isSelected ? Colors.white : Colors.white70,
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 16),
+          // Stickers grid/list
+          Expanded(
+            child: GridView.builder(
+              padding: const EdgeInsets.only(bottom: 24),
+              physics: const BouncingScrollPhysics(),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: isEmoji ? 5 : 2,
+                mainAxisSpacing: 12,
+                crossAxisSpacing: 12,
+                childAspectRatio: isEmoji ? 1.0 : 2.5,
+              ),
+              itemCount: currentStickers.length,
+              itemBuilder: (context, index) {
+                final sticker = currentStickers[index];
+                return GestureDetector(
+                  onTap: () => widget.onStickerSelected(sticker),
+                  child: Container(
+                    decoration: isEmoji
+                        ? null
+                        : BoxDecoration(
+                            gradient: const LinearGradient(
+                              colors: [Color(0xFFE9610B), Color(0xFFFF9E00)],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                            ),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Colors.white, width: 1.5),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black26,
+                                blurRadius: 4,
+                                offset: const Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                    child: Center(
+                      child: isEmoji
+                          ? Text(
+                              sticker,
+                              style: const TextStyle(fontSize: 36),
+                            )
+                          : Padding(
+                              padding: const EdgeInsets.all(6.0),
+                              child: Text(
+                                sticker.toUpperCase(),
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
