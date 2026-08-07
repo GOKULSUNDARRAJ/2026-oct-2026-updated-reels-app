@@ -640,53 +640,79 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                           crossAxisAlignment: isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
                                           mainAxisSize: MainAxisSize.min,
                                           children: [
-                                            // Quoted message pill INSIDE message bubble
-                                            if (isReplyMsg)
-                                              Container(
-                                                margin: const EdgeInsets.only(bottom: 6),
-                                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                                decoration: BoxDecoration(
-                                                  color: Colors.white.withOpacity(0.15),
-                                                  borderRadius: BorderRadius.circular(14),
-                                                ),
-                                                child: Row(
-                                                  mainAxisSize: MainAxisSize.min,
-                                                  children: [
-                                                    if (replyImg.isNotEmpty && replyImg != 'REEL') ...[
-                                                      ClipRRect(
-                                                        borderRadius: BorderRadius.circular(8),
-                                                        child: Image.network(
-                                                          replyImg,
-                                                          width: 40,
-                                                          height: 52,
-                                                          fit: BoxFit.cover,
-                                                          errorBuilder: (_, __, ___) => Container(
-                                                            width: 40,
-                                                            height: 52,
-                                                            color: Colors.black54,
-                                                            child: const Center(
-                                                              child: Icon(Icons.movie_creation_outlined, color: Colors.white70, size: 20),
-                                                            ),
+                                            // Quoted message INSIDE message bubble
+                                            if (isReplyMsg) ...[
+                                              if (replyImg.isNotEmpty && replyImg != 'REEL') ...[
+                                                // Instagram Large Media Card Reply (for Posts & Photos)
+                                                Container(
+                                                  margin: const EdgeInsets.only(bottom: 6),
+                                                  width: 210,
+                                                  clipBehavior: Clip.antiAlias,
+                                                  decoration: BoxDecoration(
+                                                    color: Colors.black26,
+                                                    borderRadius: BorderRadius.circular(14),
+                                                  ),
+                                                  child: Column(
+                                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                                    mainAxisSize: MainAxisSize.min,
+                                                    children: [
+                                                      Image.network(
+                                                        replyImg,
+                                                        width: 210,
+                                                        height: 210,
+                                                        fit: BoxFit.cover,
+                                                        errorBuilder: (_, __, ___) => Container(
+                                                          width: 210,
+                                                          height: 180,
+                                                          color: Colors.black54,
+                                                          child: const Center(
+                                                            child: Icon(Icons.movie_creation_outlined, color: Colors.white70, size: 36),
                                                           ),
                                                         ),
                                                       ),
-                                                      const SizedBox(width: 8),
-                                                    ] else if (replyImg == 'REEL' || (quoteText.contains('Reel by @'))) ...[
-                                                      const Icon(Icons.movie_creation_outlined, color: Colors.white70, size: 18),
-                                                      const SizedBox(width: 6),
+                                                      if (quoteText.isNotEmpty && quoteText != 'Photo')
+                                                        Padding(
+                                                          padding: const EdgeInsets.all(8.0),
+                                                          child: Text(
+                                                            quoteText,
+                                                            style: const TextStyle(color: Colors.white70, fontSize: 12),
+                                                            maxLines: 2,
+                                                            overflow: TextOverflow.ellipsis,
+                                                          ),
+                                                        ),
                                                     ],
-                                                    Flexible(
-                                                      fit: FlexFit.loose,
-                                                      child: Text(
-                                                        quoteText.isNotEmpty ? quoteText : 'Reel',
-                                                        style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.2),
-                                                        maxLines: 2,
-                                                        overflow: TextOverflow.ellipsis,
-                                                      ),
-                                                    ),
-                                                  ],
+                                                  ),
                                                 ),
-                                              ),
+                                              ] else ...[
+                                                // Compact Pill Reply for text
+                                                Container(
+                                                  margin: const EdgeInsets.only(bottom: 6),
+                                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                                  decoration: BoxDecoration(
+                                                    color: Colors.white.withOpacity(0.15),
+                                                    borderRadius: BorderRadius.circular(14),
+                                                  ),
+                                                  child: Row(
+                                                    mainAxisSize: MainAxisSize.min,
+                                                    children: [
+                                                      if (replyImg == 'REEL' || quoteText.contains('Reel by @')) ...[
+                                                        const Icon(Icons.movie_creation_outlined, color: Colors.white70, size: 18),
+                                                        const SizedBox(width: 6),
+                                                      ],
+                                                      Flexible(
+                                                        fit: FlexFit.loose,
+                                                        child: Text(
+                                                          quoteText.isNotEmpty ? quoteText : 'Reel',
+                                                          style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.2),
+                                                          maxLines: 2,
+                                                          overflow: TextOverflow.ellipsis,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
 
                                             if (imgUrl != null && imgUrl.isNotEmpty)
                                               GestureDetector(
