@@ -36,6 +36,10 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
   bool _isLoading = true;
   int _followersCount = 578;
 
+  List<Map<String, dynamic>> _userReels = [];
+  List<Map<String, dynamic>> _userPosts = [];
+  bool _isLoadingMedia = true;
+
   // Static list of food deal images to populate the grid
   final List<Map<String, dynamic>> _deals = [
     {
@@ -50,30 +54,6 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
       'imageUrl': 'https://images.unsplash.com/photo-1571066811602-71683a3f680d?w=500',
       'isReel': false,
     },
-    {
-      'imageUrl': 'https://images.unsplash.com/photo-1606755962773-d324e0a13086?w=500',
-      'isReel': false,
-    },
-    {
-      'imageUrl': 'https://images.unsplash.com/photo-1594212699903-ec8a3eca50f5?w=500',
-      'isReel': true,
-    },
-    {
-      'imageUrl': 'https://images.unsplash.com/photo-1610614819513-58e34989848b?w=500',
-      'isReel': true,
-    },
-    {
-      'imageUrl': 'https://images.unsplash.com/photo-1586190848861-99aa4a171e90?w=500',
-      'isReel': true,
-    },
-    {
-      'imageUrl': 'https://images.unsplash.com/photo-1551782450-a2132b4ba21d?w=500',
-      'isReel': false,
-    },
-    {
-      'imageUrl': 'https://images.unsplash.com/photo-1534790566855-4cb788d389ec?w=500',
-      'isReel': true,
-    },
   ];
 
   @override
@@ -81,7 +61,60 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
     _initializeFollowStatus();
+    _fetchBrandMedia();
     FeedPostFollowButton.globalFollowNotifier.addListener(_onGlobalFollowChanged);
+  }
+
+  Future<void> _fetchBrandMedia() async {
+    try {
+      final url = '${ApiConfig.baseUrl}/user/reels?limit=50&username=${Uri.encodeComponent(widget.brandName)}';
+      final response = await http.get(Uri.parse(url));
+      if (response.statusCode == 200) {
+        final List<dynamic> rawMedia = jsonDecode(response.body);
+        final List<Map<String, dynamic>> parsedReels = [];
+        final List<Map<String, dynamic>> parsedPosts = [];
+
+        for (final item in rawMedia) {
+          final rawType = (item['type'] ?? 'REEL').toString().toUpperCase();
+          final isPost = rawType == 'POST' || rawType == 'POSE' || rawType == 'PHOTO';
+          final videoUrl = item['videoUrl'] ?? item['dealVideo'] ?? item['mediaUrl'] ?? '';
+          final imageUrl = item['imageUrl'] ?? item['productImage'] ?? item['dealImage'] ?? '';
+
+          final mediaItem = {
+            'id': item['id'],
+            'type': isPost ? 'POST' : 'REEL',
+            'videoUrl': videoUrl,
+            'imageUrl': imageUrl,
+            'caption': item['caption'] ?? '',
+            'username': item['userName'] ?? item['username'] ?? widget.brandName,
+            'userPhoto': item['userPhoto'] ?? widget.brandLogo,
+            'musicName': item['musicName'] ?? 'Original Sound',
+            'likes': item['likesCount'] ?? item['likes'] ?? '0',
+            'comments': item['commentsCount'] ?? item['comments'] ?? '0',
+            'shares': item['sharesCount'] ?? item['shares'] ?? '0',
+            'views': item['viewsCount'] ?? item['views'] ?? '0',
+          };
+
+          if (isPost) {
+            parsedPosts.add(mediaItem);
+          } else {
+            parsedReels.add(mediaItem);
+          }
+        }
+
+        if (mounted) {
+          setState(() {
+            _userReels = parsedReels;
+            _userPosts = parsedPosts;
+            _isLoadingMedia = false;
+          });
+        }
+      }
+    } catch (e) {
+      debugPrint("Error fetching brand media: $e");
+    } finally {
+      if (mounted) setState(() => _isLoadingMedia = false);
+    }
   }
 
   @override
@@ -484,23 +517,23 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
                             mainAxisAlignment: MainAxisAlignment.spaceAround,
                             children: [
                               Column(
-                                children: const [
+                                children: [
                                   Text(
-                                    '18',
-                                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black),
+                                    '${_userPosts.length}',
+                                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black),
                                   ),
-                                  SizedBox(height: 4),
-                                  Text('Posts', style: TextStyle(fontSize: 12, color: Colors.black54)),
+                                  const SizedBox(height: 4),
+                                  const Text('Posts', style: TextStyle(fontSize: 12, color: Colors.black54)),
                                 ],
                               ),
                               Column(
-                                children: const [
+                                children: [
                                   Text(
-                                    '12',
-                                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black),
+                                    '${_userReels.length}',
+                                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black),
                                   ),
-                                  SizedBox(height: 4),
-                                  Text('Reels', style: TextStyle(fontSize: 12, color: Colors.black54)),
+                                  const SizedBox(height: 4),
+                                  const Text('Reels', style: TextStyle(fontSize: 12, color: Colors.black54)),
                                 ],
                               ),
                               GestureDetector(
@@ -667,39 +700,85 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
         body: TabBarView(
           controller: _tabController,
           children: [
-            // Grid of Deals View
-            GridView.builder(
-              padding: const EdgeInsets.all(2.0),
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 3,
-                crossAxisSpacing: 2.0,
-                mainAxisSpacing: 2.0,
-                childAspectRatio: 1.0,
-              ),
-              itemCount: _deals.length,
-              itemBuilder: (context, index) {
-                final deal = _deals[index];
-                return Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Image.network(
-                      deal['imageUrl'],
-                      fit: BoxFit.cover,
-                    ),
-                    if (deal['isReel'])
-                      const Positioned(
-                        top: 8,
-                        right: 8,
-                        child: Icon(
-                          Icons.play_circle_outline,
-                          color: Colors.white,
-                          size: 24,
-                        ),
-                      ),
-                  ],
+            // Grid of Reels/Media View
+            Builder(builder: (context) {
+              final displayList = _userReels.isNotEmpty
+                  ? _userReels
+                  : (_userPosts.isNotEmpty ? _userPosts : _deals);
+
+              if (_isLoadingMedia) {
+                return const Center(child: CircularProgressIndicator(color: Colors.black26));
+              }
+
+              if (displayList.isEmpty) {
+                return const Center(
+                  child: Text(
+                    'No reels or posts available',
+                    style: TextStyle(color: Colors.black54, fontSize: 15),
+                  ),
                 );
-              },
-            ),
+              }
+
+              return GridView.builder(
+                padding: const EdgeInsets.all(2.0),
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 3,
+                  crossAxisSpacing: 2.0,
+                  mainAxisSpacing: 2.0,
+                  childAspectRatio: 1.0,
+                ),
+                itemCount: displayList.length,
+                itemBuilder: (context, index) {
+                  final item = displayList[index];
+                  final String imgUrl = (item['imageUrl'] ?? item['videoUrl'] ?? item['productImage'] ?? item['dealImage'] ?? '').toString();
+                  final bool isVideo = item['type'] == 'REEL' || (item['videoUrl'] != null && item['videoUrl'].toString().isNotEmpty) || (item['isReel'] == true);
+
+                  return GestureDetector(
+                    onTap: () {
+                      if (isVideo && _userReels.isNotEmpty) {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => ProfileReelsPlayerScreen(
+                              reels: _userReels,
+                              initialIndex: index < _userReels.length ? index : 0,
+                            ),
+                          ),
+                        );
+                      }
+                    },
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        imgUrl.isNotEmpty
+                            ? Image.network(
+                                imgUrl,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => Container(
+                                  color: Colors.grey[300],
+                                  child: const Icon(Icons.movie_creation_outlined, color: Colors.grey, size: 30),
+                                ),
+                              )
+                            : Container(
+                                color: Colors.grey[300],
+                                child: const Icon(Icons.movie_creation_outlined, color: Colors.grey, size: 30),
+                              ),
+                        if (isVideo)
+                          const Positioned(
+                            top: 8,
+                            right: 8,
+                            child: Icon(
+                              Icons.play_circle_outline,
+                              color: Colors.white,
+                              size: 24,
+                            ),
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              );
+            }),
             // Tags/Offers list view placeholder
             const Center(
               child: Text(
