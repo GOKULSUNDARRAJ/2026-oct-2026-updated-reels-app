@@ -32,6 +32,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
   bool _isLoading = true;
   String _currentUsername = 'balt.user';
   Timer? _pollingTimer;
+  Map<String, dynamic>? _replyingToMessage;
 
   @override
   void initState() {
@@ -173,13 +174,23 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
     final text = _messageController.text.trim();
     if (text.isEmpty) return;
 
-    _messageController.clear();
+    final replyData = _replyingToMessage;
+    setState(() {
+      _replyingToMessage = null;
+    });
+
+    String fullText = text;
+    if (replyData != null) {
+      final replySender = replyData['sender_username'] ?? replyData['sender'] ?? '';
+      final replyContent = replyData['message_text'] ?? (replyData['image_url'] != null ? 'Photo' : '');
+      fullText = '↪ Replying to @$replySender: "$replyContent"\n$text';
+    }
 
     // Optimistically add text message
     final tempMsg = {
       'sender_username': _currentUsername,
       'receiver_username': widget.targetUsername,
-      'message_text': text,
+      'message_text': fullText,
       'created_at': DateTime.now().toIso8601String(),
       'is_read': false,
     };
@@ -198,7 +209,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
         body: jsonEncode({
           'sender': _currentUsername,
           'receiver': widget.targetUsername,
-          'messageText': text,
+          'messageText': fullText,
         }),
       );
 
@@ -455,7 +466,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                           final isHasImage = imgUrl != null && imgUrl.isNotEmpty;
                           final isMediaMsg = isReelMsg || isHasImage;
 
-                          return Align(
+                          final msgWidget = Align(
                             alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
                             child: Container(
                               margin: const EdgeInsets.symmetric(vertical: 6),
@@ -748,9 +759,83 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                               ),
                             ),
                           );
+
+                          return Dismissible(
+                            key: Key(msg['id']?.toString() ?? UniqueKey().toString()),
+                            direction: DismissDirection.startToEnd,
+                            confirmDismiss: (direction) async {
+                              if (mounted) {
+                                setState(() {
+                                  _replyingToMessage = msg;
+                                });
+                              }
+                              return false; // Don't delete message, just trigger reply banner!
+                            },
+                            background: Container(
+                              alignment: Alignment.centerLeft,
+                              padding: const EdgeInsets.only(left: 20),
+                              child: const Icon(Icons.reply_rounded, color: Color(0xFFE9610B), size: 26),
+                            ),
+                            child: msgWidget,
+                          );
                         },
                       )),
           ),
+
+          // Replying Preview Banner (Instagram style)
+          if (_replyingToMessage != null)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              color: const Color(0xFF16181B),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          (_replyingToMessage!['sender_username'] == _currentUsername)
+                              ? 'Replying to yourself'
+                              : 'Replying to @${_replyingToMessage!['sender_username'] ?? widget.targetUsername}',
+                          style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          (_replyingToMessage!['image_url'] != null && _replyingToMessage!['image_url'].toString().isNotEmpty)
+                              ? 'Photo'
+                              : (_replyingToMessage!['message_text'] ?? 'Message'),
+                          style: const TextStyle(color: Colors.white38, fontSize: 13),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_replyingToMessage!['image_url'] != null && _replyingToMessage!['image_url'].toString().isNotEmpty) ...[
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: Image.network(
+                        _replyingToMessage!['image_url'],
+                        width: 32,
+                        height: 32,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => const Icon(Icons.image, color: Colors.white38, size: 24),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  GestureDetector(
+                    onTap: () {
+                      setState(() {
+                        _replyingToMessage = null;
+                      });
+                    },
+                    child: const Icon(Icons.close, color: Colors.white70, size: 20),
+                  ),
+                ],
+              ),
+            ),
 
           // Input Bar with Camera & Gallery Image Attachment
           Container(
