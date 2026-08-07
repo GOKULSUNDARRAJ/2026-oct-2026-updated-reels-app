@@ -547,10 +547,14 @@ class _HomeScreenState extends State<HomeScreen> {
         body: jsonEncode({
           'username': username,
           'bio': bio,
+          'description': bio,
           'phoneNumber': phone,
+          'phone': phone,
           'category': category,
+          'type': category,
           'website': website,
           'userPhoto': userPhoto,
+          'logo': userPhoto,
         }),
       );
 
