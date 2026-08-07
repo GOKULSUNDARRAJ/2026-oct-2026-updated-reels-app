@@ -372,6 +372,12 @@ class _HomeScreenState extends State<HomeScreen> {
 
       if (response.statusCode == 200) {
         final List<dynamic> list = jsonDecode(response.body);
+        for (final item in list) {
+          final uname = (item['username'] ?? item['name'] ?? item['restaurantName'] ?? '').toString();
+          if (uname.isNotEmpty) {
+            await prefs.setBool('following_$uname', true);
+          }
+        }
         setState(() {
           _followingRestaurants = list;
         });
@@ -3663,7 +3669,8 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
   Future<void> _checkFollowStatus() async {
     final prefs = await SharedPreferences.getInstance();
     final currentUsername = prefs.getString('userName') ?? prefs.getString('username') ?? '';
-    if (currentUsername == widget.targetUsername) {
+    if (currentUsername.isNotEmpty && widget.targetUsername.isNotEmpty &&
+        currentUsername.trim().toLowerCase() == widget.targetUsername.trim().toLowerCase()) {
       if (mounted) setState(() => _isMe = true);
       return;
     }
@@ -3673,6 +3680,27 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
         _isFollowing = isFollowedLocally;
       });
     }
+
+    try {
+      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
+      if (token != null && widget.targetUsername.isNotEmpty) {
+        final response = await http.get(
+          Uri.parse('${ApiConfig.baseUrl}/auth/follow-status-by-username?username=${widget.targetUsername}'),
+          headers: {'Authorization': 'Bearer $token'},
+        ).timeout(const Duration(seconds: 3));
+
+        if (response.statusCode == 200) {
+          final statusData = jsonDecode(response.body);
+          final isF = statusData['following'] == true;
+          await prefs.setBool('following_${widget.targetUsername}', isF);
+          if (mounted) {
+            setState(() {
+              _isFollowing = isF;
+            });
+          }
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> _toggleFollow() async {

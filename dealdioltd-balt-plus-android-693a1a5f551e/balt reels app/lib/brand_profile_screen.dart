@@ -122,8 +122,10 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
 
           if (statusResponse.statusCode == 200) {
             final statusData = jsonDecode(statusResponse.body);
+            final isF = statusData['following'] ?? false;
+            await prefs.setBool('following_${widget.brandName}', isF);
             setState(() {
-              _isFollowing = statusData['following'] ?? false;
+              _isFollowing = isF;
               _followersCount = statusData['followersCount'] ?? 578;
             });
           }
@@ -170,8 +172,10 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
       );
 
       if (response.statusCode == 200) {
+        final newFollow = !_isFollowing;
+        await prefs.setBool('following_${widget.brandName}', newFollow);
         setState(() {
-          _isFollowing = !_isFollowing;
+          _isFollowing = newFollow;
           if (_isFollowing) {
             _followersCount++;
           } else {
