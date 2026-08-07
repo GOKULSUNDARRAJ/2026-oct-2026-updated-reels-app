@@ -164,76 +164,87 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
         });
       }
 
-      // If the owner is viewing their own restaurant page, do not mark as Following
-      if (userRole == 'shopowner' && userName == widget.brandName) {
-        setState(() {
-          _isFollowing = false;
-          _isLoading = false;
-        });
-        return;
-      }
-
-      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
-      if (token == null) {
-        setState(() => _isLoading = false);
-        return;
-      }
-
-      // 1. Resolve brandName to user ID in the backend
-      final userResponse = await http.get(
-        Uri.parse('${ApiConfig.baseUrl}/auth/user-by-name/${Uri.encodeComponent(widget.brandName)}'),
-      );
-      if (userResponse.statusCode == 200) {
-        final userData = jsonDecode(userResponse.body);
-        _targetUserId = userData['id'];
-        _targetUserRole = userData['role'];
-
-        final b = (userData['bio'] ?? userData['description'] ?? '').toString();
-        final c = (userData['category'] ?? userData['type'] ?? '').toString();
-        final p = (userData['phone'] ?? userData['phoneNumber'] ?? '').toString();
-        final w = (userData['website'] ?? '').toString();
-        final l = (userData['userPhoto'] ?? userData['logo'] ?? '').toString();
+      // If viewing own restaurant profile, fill bio/category/phone/website from local prefs if present
+      if (userName.isNotEmpty && userName.trim().toLowerCase() == widget.brandName.trim().toLowerCase()) {
+        final localBio = prefs.getString('bio') ?? prefs.getString('userBio') ?? '';
+        final localCat = prefs.getString('category') ?? prefs.getString('userCategory') ?? '';
+        final localPhone = prefs.getString('phoneNumber') ?? prefs.getString('userPhone') ?? '';
+        final localWeb = prefs.getString('website') ?? prefs.getString('userWebsite') ?? '';
+        final localPhoto = prefs.getString('userPhoto') ?? '';
 
         if (mounted) {
           setState(() {
-            if (b.isNotEmpty) _bio = b;
-            if (c.isNotEmpty) _category = c;
-            if (p.isNotEmpty) _phone = p;
-            if (w.isNotEmpty) _website = w;
-            if (l.isNotEmpty) _logoUrl = l;
+            _isFollowing = false;
+            if (localBio.isNotEmpty) _bio = localBio;
+            if (localCat.isNotEmpty) _category = localCat;
+            if (localPhone.isNotEmpty) _phone = localPhone;
+            if (localWeb.isNotEmpty) _website = localWeb;
+            if (localPhoto.isNotEmpty) _logoUrl = localPhoto;
           });
         }
+      }
 
-        if (_targetUserId != null) {
-          // 2. Fetch current follow status
-          final statusResponse = await http.get(
-            Uri.parse('${ApiConfig.baseUrl}/auth/follow-status/$_targetUserId'),
-            headers: {'Authorization': 'Bearer $token'},
-          );
+      // 1. Resolve brandName to user profile in backend (no token required)
+      try {
+        final userResponse = await http.get(
+          Uri.parse('${ApiConfig.baseUrl}/auth/user-by-name/${Uri.encodeComponent(widget.brandName)}'),
+        );
 
-          if (statusResponse.statusCode == 200) {
-            final statusData = jsonDecode(statusResponse.body);
-            final isF = (statusData['following'] == true) || isFollowedLocally;
-            await prefs.setBool('following_${widget.brandName}', isF);
-            FeedPostFollowButton.globalFollowNotifier.value = {
-              'username': widget.brandName,
-              'isFollowing': isF,
-            };
-            int countVal = 0;
-            if (statusData['followersCount'] != null) {
-              countVal = int.tryParse(statusData['followersCount'].toString()) ?? 0;
-            } else if (statusData['followers'] != null) {
-              countVal = int.tryParse(statusData['followers'].toString()) ?? 0;
-            } else if (isF) {
-              countVal = 1;
-            }
+        if (userResponse.statusCode == 200) {
+          final userData = jsonDecode(userResponse.body);
+          _targetUserId = userData['id'];
+          _targetUserRole = userData['role'];
 
-            if (mounted) {
-              setState(() {
-                _isFollowing = isF;
-                _followersCount = countVal;
-              });
-            }
+          final b = (userData['bio'] ?? userData['description'] ?? '').toString();
+          final c = (userData['category'] ?? userData['type'] ?? '').toString();
+          final p = (userData['phone'] ?? userData['phoneNumber'] ?? '').toString();
+          final w = (userData['website'] ?? '').toString();
+          final l = (userData['userPhoto'] ?? userData['logo'] ?? '').toString();
+
+          if (mounted) {
+            setState(() {
+              if (b.isNotEmpty) _bio = b;
+              if (c.isNotEmpty) _category = c;
+              if (p.isNotEmpty) _phone = p;
+              if (w.isNotEmpty) _website = w;
+              if (l.isNotEmpty) _logoUrl = l;
+            });
+          }
+        }
+      } catch (e) {
+        debugPrint("Error fetching brand user info: $e");
+      }
+
+      // 2. Fetch follow status if token and targetUserId are available
+      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
+      if (token != null && _targetUserId != null && userName.trim().toLowerCase() != widget.brandName.trim().toLowerCase()) {
+        final statusResponse = await http.get(
+          Uri.parse('${ApiConfig.baseUrl}/auth/follow-status/$_targetUserId'),
+          headers: {'Authorization': 'Bearer $token'},
+        );
+
+        if (statusResponse.statusCode == 200) {
+          final statusData = jsonDecode(statusResponse.body);
+          final isF = (statusData['following'] == true) || isFollowedLocally;
+          await prefs.setBool('following_${widget.brandName}', isF);
+          FeedPostFollowButton.globalFollowNotifier.value = {
+            'username': widget.brandName,
+            'isFollowing': isF,
+          };
+          int countVal = 0;
+          if (statusData['followersCount'] != null) {
+            countVal = int.tryParse(statusData['followersCount'].toString()) ?? 0;
+          } else if (statusData['followers'] != null) {
+            countVal = int.tryParse(statusData['followers'].toString()) ?? 0;
+          } else if (isF) {
+            countVal = 1;
+          }
+
+          if (mounted) {
+            setState(() {
+              _isFollowing = isF;
+              _followersCount = countVal;
+            });
           }
         }
       }
