@@ -4124,6 +4124,152 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     );
   }
 
+  Map<String, String> _parseStickerText(String text) {
+    String topHeader = "SPECIAL OFFER";
+    String mainText = text;
+    String footer = "LIMITED TIME OFFER";
+
+    final upper = text.toUpperCase();
+
+    if (upper.startsWith("BUY ") && upper.contains(" GET ") && upper.endsWith(" FREE")) {
+      topHeader = upper.substring(0, upper.lastIndexOf(" FREE"));
+      mainText = "FREE";
+    } else if (upper.startsWith("BUY ")) {
+      topHeader = "BUY & SAVE";
+      mainText = upper;
+    } else if (upper.contains("MEAL DEAL") || upper.contains("COMBO") || upper.contains("FEAST") || upper.contains("PACK") || upper.contains("BUCKET") || upper.contains("COMBO")) {
+      topHeader = "COMBO DEAL";
+      mainText = upper;
+    } else if (upper.contains("OFF")) {
+      topHeader = "DISCOUNT";
+      mainText = upper;
+    } else if (upper.contains("HAPPY HOUR")) {
+      topHeader = "HAPPY HOUR";
+      mainText = upper;
+    } else if (upper.contains("LATE NIGHT")) {
+      topHeader = "LATE NIGHT";
+      mainText = upper;
+    } else if (upper.contains("£") || upper.contains("\$") || upper.contains("FOR £") || upper.contains("FOR \$") || upper.contains("FROM ")) {
+      topHeader = "BEST PRICE";
+      mainText = upper;
+    } else if (upper.startsWith("FREE ")) {
+      topHeader = "FREE OFFER";
+      mainText = upper.substring(5);
+    }
+
+    return {
+      'header': topHeader,
+      'main': mainText,
+      'footer': footer,
+    };
+  }
+
+  Widget _buildPhysicalSticker(String stickerText) {
+    final parts = _parseStickerText(stickerText);
+    final topHeader = parts['header']!;
+    final mainText = parts['main']!;
+    final footer = parts['footer']!;
+
+    return Container(
+      padding: const EdgeInsets.all(4.0),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.35),
+            blurRadius: 10,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFC72C),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: const Color(0xFFDAA520), width: 1.5),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+              decoration: BoxDecoration(
+                color: const Color(0xFFD12920),
+                borderRadius: BorderRadius.circular(4),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.15),
+                    blurRadius: 2,
+                    offset: const Offset(0, 1),
+                  ),
+                ],
+              ),
+              child: Text(
+                topHeader.toUpperCase(),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 1.2,
+                  decoration: TextDecoration.none,
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 220),
+              child: Text(
+                mainText.toUpperCase(),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: const Color(0xFF1E1E1E),
+                  fontSize: (mainText.length > 15 ? 12.0 : 16.0),
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.5,
+                  decoration: TextDecoration.none,
+                  shadows: const [
+                    Shadow(
+                      color: Colors.white70,
+                      offset: Offset(1, 1),
+                      blurRadius: 0,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(
+                color: const Color(0xFF6B1D0E),
+                borderRadius: BorderRadius.circular(4),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.15),
+                    blurRadius: 2,
+                    offset: const Offset(0, 1),
+                  ),
+                ],
+              ),
+              child: Text(
+                footer.toUpperCase(),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 8,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 1.0,
+                  decoration: TextDecoration.none,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   bool _isEmojiSticker(String sticker) {
     final List<String> emojis = ['🔥', '✨', '😂', '👑', '😎', '🎉', '🌟', '💖', '🎬', '☕'];
     return emojis.contains(sticker);
@@ -4615,29 +4761,100 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       textPainter.paint(canvas, Offset.zero);
       canvas.restore();
     } else {
-      final double fontSize = 16.0 * scaleFactor;
-      final double borderWidth = 2.5 * scaleFactor;
-      final double paddingX = 18.0 * scaleFactor;
-      final double paddingY = 10.0 * scaleFactor;
-      final double borderRadius = 16.0 * scaleFactor;
+      final double paddingOuter = 4.0 * scaleFactor;
+      final double paddingInnerX = 14.0 * scaleFactor;
+      final double paddingInnerY = 10.0 * scaleFactor;
+      final double borderRadiusOuter = 16.0 * scaleFactor;
+      final double borderRadiusInner = 12.0 * scaleFactor;
 
-      final textPainter = TextPainter(
+      String topHeader = "SPECIAL OFFER";
+      String mainText = emoji;
+      String footer = "LIMITED TIME OFFER";
+
+      final upperText = emoji.toUpperCase();
+      if (upperText.startsWith("BUY ") && upperText.contains(" GET ") && upperText.endsWith(" FREE")) {
+        topHeader = upperText.substring(0, upperText.lastIndexOf(" FREE"));
+        mainText = "FREE";
+      } else if (upperText.startsWith("BUY ")) {
+        topHeader = "BUY & SAVE";
+        mainText = upperText;
+      } else if (upperText.contains("MEAL DEAL") || upperText.contains("COMBO") || upperText.contains("FEAST") || upperText.contains("PACK") || upperText.contains("BUCKET") || upperText.contains("COMBO")) {
+        topHeader = "COMBO DEAL";
+        mainText = upperText;
+      } else if (upperText.contains("OFF")) {
+        topHeader = "DISCOUNT";
+        mainText = upperText;
+      } else if (upperText.contains("HAPPY HOUR")) {
+        topHeader = "HAPPY HOUR";
+        mainText = upperText;
+      } else if (upperText.contains("LATE NIGHT")) {
+        topHeader = "LATE NIGHT";
+        mainText = upperText;
+      } else if (upperText.contains("£") || upperText.contains("\$") || upperText.contains("FOR £") || upperText.contains("FOR \$") || upperText.contains("FROM ")) {
+        topHeader = "BEST PRICE";
+        mainText = upperText;
+      } else if (upperText.startsWith("FREE ")) {
+        topHeader = "FREE OFFER";
+        mainText = upperText.substring(5);
+      }
+
+      final headerPainter = TextPainter(
         text: TextSpan(
-          text: emoji.toUpperCase(),
+          text: topHeader.toUpperCase(),
           style: TextStyle(
             color: Colors.white,
-            fontSize: fontSize,
+            fontSize: 10.0 * scaleFactor,
             fontWeight: FontWeight.w900,
-            letterSpacing: 1.1 * scaleFactor,
+            letterSpacing: 1.2 * scaleFactor,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      );
+      headerPainter.layout();
+
+      final mainPainter = TextPainter(
+        text: TextSpan(
+          text: mainText.toUpperCase(),
+          style: TextStyle(
+            color: const Color(0xFF1E1E1E),
+            fontSize: (mainText.length > 15 ? 12.0 : 16.0) * scaleFactor,
+            fontWeight: FontWeight.w900,
+            letterSpacing: 0.5 * scaleFactor,
           ),
         ),
         textDirection: TextDirection.ltr,
         textAlign: TextAlign.center,
       );
-      textPainter.layout();
+      mainPainter.layout(maxWidth: 220.0 * scaleFactor);
 
-      final double boxWidth = textPainter.width + (paddingX * 2);
-      final double boxHeight = textPainter.height + (paddingY * 2);
+      final footerPainter = TextPainter(
+        text: TextSpan(
+          text: footer.toUpperCase(),
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: 8.0 * scaleFactor,
+            fontWeight: FontWeight.w900,
+            letterSpacing: 1.0 * scaleFactor,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      );
+      footerPainter.layout();
+
+      final double headerW = headerPainter.width + (16.0 * scaleFactor);
+      final double headerH = headerPainter.height + (6.0 * scaleFactor);
+
+      final double footerW = footerPainter.width + (16.0 * scaleFactor);
+      final double footerH = footerPainter.height + (4.0 * scaleFactor);
+
+      final double contentWidth = [headerW, mainPainter.width, footerW].reduce((a, b) => a > b ? a : b);
+      final double innerBoxWidth = contentWidth + (paddingInnerX * 2);
+
+      final double innerBoxHeight = paddingInnerY * 2 + headerH + (6.0 * scaleFactor) + mainPainter.height + (6.0 * scaleFactor) + footerH;
+
+      final double boxWidth = innerBoxWidth + (paddingOuter * 2);
+      final double boxHeight = innerBoxHeight + (paddingOuter * 2);
+
       final double centerX = posX + (boxWidth / 2);
       final double centerY = posY + (boxHeight / 2);
 
@@ -4651,27 +4868,98 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       }
       canvas.translate(-boxWidth / 2, -boxHeight / 2);
 
-      final paint = Paint()
-        ..shader = ui.Gradient.linear(
-          Offset.zero,
-          Offset(boxWidth, boxHeight),
-          [const Color(0xFFE9610B), const Color(0xFFFF9E00)],
-        )
-        ..style = PaintingStyle.fill;
-
-      final RRect rrect = RRect.fromRectAndRadius(
-        Rect.fromLTWH(0, 0, boxWidth, boxHeight),
-        Radius.circular(borderRadius),
-      );
-      canvas.drawRRect(rrect, paint);
-
-      final borderPaint = Paint()
+      final whitePaint = Paint()
         ..color = Colors.white
-        ..strokeWidth = borderWidth
-        ..style = PaintingStyle.stroke;
-      canvas.drawRRect(rrect, borderPaint);
+        ..style = PaintingStyle.fill;
+      final RRect outerRRect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(0, 0, boxWidth, boxHeight),
+        Radius.circular(borderRadiusOuter),
+      );
+      canvas.drawRRect(outerRRect, whitePaint);
 
-      textPainter.paint(canvas, Offset(paddingX, paddingY));
+      final shadowPaint = Paint()
+        ..color = Colors.black.withOpacity(0.2)
+        ..style = PaintingStyle.fill;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(0, 4.0 * scaleFactor, boxWidth, boxHeight),
+          Radius.circular(borderRadiusOuter),
+        ),
+        shadowPaint,
+      );
+      canvas.drawRRect(outerRRect, whitePaint);
+
+      final yellowPaint = Paint()
+        ..color = const Color(0xFFFFC72C)
+        ..style = PaintingStyle.fill;
+      final borderPaint = Paint()
+        ..color = const Color(0xFFDAA520)
+        ..strokeWidth = 1.5 * scaleFactor
+        ..style = PaintingStyle.stroke;
+
+      final RRect innerRRect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(paddingOuter, paddingOuter, innerBoxWidth, innerBoxHeight),
+        Radius.circular(borderRadiusInner),
+      );
+      canvas.drawRRect(innerRRect, yellowPaint);
+      canvas.drawRRect(innerRRect, borderPaint);
+
+      final double headerLeft = paddingOuter + (innerBoxWidth - headerW) / 2;
+      final double headerTop = paddingOuter + paddingInnerY;
+
+      final redPaint = Paint()
+        ..color = const Color(0xFFD12920)
+        ..style = PaintingStyle.fill;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(headerLeft, headerTop, headerW, headerH),
+          Radius.circular(4.0 * scaleFactor),
+        ),
+        redPaint,
+      );
+      headerPainter.paint(
+        canvas,
+        Offset(headerLeft + (8.0 * scaleFactor), headerTop + (3.0 * scaleFactor)),
+      );
+
+      final double mainLeft = paddingOuter + (innerBoxWidth - mainPainter.width) / 2;
+      final double mainTop = headerTop + headerH + (6.0 * scaleFactor);
+
+      final shadowPainter = TextPainter(
+        text: TextSpan(
+          text: mainText.toUpperCase(),
+          style: TextStyle(
+            color: Colors.white70,
+            fontSize: (mainText.length > 15 ? 12.0 : 16.0) * scaleFactor,
+            fontWeight: FontWeight.w900,
+            letterSpacing: 0.5 * scaleFactor,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+        textAlign: TextAlign.center,
+      );
+      shadowPainter.layout(maxWidth: 220.0 * scaleFactor);
+      shadowPainter.paint(canvas, Offset(mainLeft + 1.0 * scaleFactor, mainTop + 1.0 * scaleFactor));
+      mainPainter.paint(canvas, Offset(mainLeft, mainTop));
+
+      final double footerLeft = paddingOuter + (innerBoxWidth - footerW) / 2;
+      final double footerTop = mainTop + mainPainter.height + (6.0 * scaleFactor);
+
+      final maroonPaint = Paint()
+        ..color = const Color(0xFF6B1D0E)
+        ..style = PaintingStyle.fill;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(footerLeft, footerTop, footerW, footerH),
+          Radius.circular(4.0 * scaleFactor),
+        ),
+        maroonPaint,
+      );
+      footerPainter.paint(
+        canvas,
+        Offset(footerLeft + (8.0 * scaleFactor), footerTop + (2.0 * scaleFactor)),
+      );
+
       canvas.restore();
     }
 
@@ -6116,42 +6404,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                       key: _clipKeys.putIfAbsent('sticker_$i', () => GlobalKey()),
                                       child: _isEmojiSticker(_selectedStickers[i])
                                           ? Text(_selectedStickers[i], style: const TextStyle(fontSize: 48))
-                                          : Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-                                              decoration: BoxDecoration(
-                                                gradient: const LinearGradient(
-                                                  colors: [Color(0xFFE9610B), Color(0xFFFF9E00)],
-                                                  begin: Alignment.topLeft,
-                                                  end: Alignment.bottomRight,
-                                                ),
-                                                borderRadius: BorderRadius.circular(16),
-                                                border: Border.all(color: Colors.white, width: 2.5),
-                                                boxShadow: [
-                                                  BoxShadow(
-                                                    color: Colors.black.withOpacity(0.4),
-                                                    blurRadius: 8,
-                                                    offset: const Offset(0, 4),
-                                                  ),
-                                                ],
-                                              ),
-                                              child: Text(
-                                                _selectedStickers[i].toUpperCase(),
-                                                textAlign: TextAlign.center,
-                                                style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 16,
-                                                  fontWeight: FontWeight.w900,
-                                                  letterSpacing: 1.1,
-                                                  shadows: [
-                                                    Shadow(
-                                                      color: Colors.black38,
-                                                      offset: Offset(0, 1.5),
-                                                      blurRadius: 2,
-                                                    ),
-                                                  ],
-                                                ),
-                                              ),
-                                            ),
+                                          : _buildPhysicalSticker(_selectedStickers[i]),
                                     ),
                                   ),
                                 ),

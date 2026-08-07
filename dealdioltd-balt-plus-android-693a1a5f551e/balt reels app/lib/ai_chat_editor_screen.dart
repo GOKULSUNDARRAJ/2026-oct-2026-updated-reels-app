@@ -2948,42 +2948,7 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
                           sticker,
                           style: const TextStyle(fontSize: 28),
                         )
-                      : Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                          decoration: BoxDecoration(
-                            gradient: const LinearGradient(
-                              colors: [Color(0xFFE9610B), Color(0xFFFF9E00)],
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                            ),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: Colors.white, width: 2.0),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withOpacity(0.3),
-                                blurRadius: 6,
-                                offset: const Offset(0, 3),
-                              ),
-                            ],
-                          ),
-                          child: Text(
-                            sticker.toUpperCase(),
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: 1.0,
-                              shadows: [
-                                Shadow(
-                                  color: Colors.black26,
-                                  offset: Offset(0, 1.0),
-                                  blurRadius: 1,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
+                      : _buildPhysicalSticker(sticker),
                 ),
               );
             }),
@@ -4011,6 +3976,152 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
       const SizedBox(width: 8),
       _buildSuggestionChip('Reset edits 🔄', 'reset edits'),
     ];
+  }
+
+  Map<String, String> _parseStickerText(String text) {
+    String topHeader = "SPECIAL OFFER";
+    String mainText = text;
+    String footer = "LIMITED TIME OFFER";
+
+    final upper = text.toUpperCase();
+
+    if (upper.startsWith("BUY ") && upper.contains(" GET ") && upper.endsWith(" FREE")) {
+      topHeader = upper.substring(0, upper.lastIndexOf(" FREE"));
+      mainText = "FREE";
+    } else if (upper.startsWith("BUY ")) {
+      topHeader = "BUY & SAVE";
+      mainText = upper;
+    } else if (upper.contains("MEAL DEAL") || upper.contains("COMBO") || upper.contains("FEAST") || upper.contains("PACK") || upper.contains("BUCKET") || upper.contains("COMBO")) {
+      topHeader = "COMBO DEAL";
+      mainText = upper;
+    } else if (upper.contains("OFF")) {
+      topHeader = "DISCOUNT";
+      mainText = upper;
+    } else if (upper.contains("HAPPY HOUR")) {
+      topHeader = "HAPPY HOUR";
+      mainText = upper;
+    } else if (upper.contains("LATE NIGHT")) {
+      topHeader = "LATE NIGHT";
+      mainText = upper;
+    } else if (upper.contains("£") || upper.contains("\$") || upper.contains("FOR £") || upper.contains("FOR \$") || upper.contains("FROM ")) {
+      topHeader = "BEST PRICE";
+      mainText = upper;
+    } else if (upper.startsWith("FREE ")) {
+      topHeader = "FREE OFFER";
+      mainText = upper.substring(5);
+    }
+
+    return {
+      'header': topHeader,
+      'main': mainText,
+      'footer': footer,
+    };
+  }
+
+  Widget _buildPhysicalSticker(String stickerText) {
+    final parts = _parseStickerText(stickerText);
+    final topHeader = parts['header']!;
+    final mainText = parts['main']!;
+    final footer = parts['footer']!;
+
+    return Container(
+      padding: const EdgeInsets.all(4.0),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.35),
+            blurRadius: 10,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFC72C),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: const Color(0xFFDAA520), width: 1.5),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+              decoration: BoxDecoration(
+                color: const Color(0xFFD12920),
+                borderRadius: BorderRadius.circular(4),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.15),
+                    blurRadius: 2,
+                    offset: const Offset(0, 1),
+                  ),
+                ],
+              ),
+              child: Text(
+                topHeader.toUpperCase(),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 1.2,
+                  decoration: TextDecoration.none,
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 220),
+              child: Text(
+                mainText.toUpperCase(),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: const Color(0xFF1E1E1E),
+                  fontSize: (mainText.length > 15 ? 12.0 : 16.0),
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.5,
+                  decoration: TextDecoration.none,
+                  shadows: const [
+                    Shadow(
+                      color: Colors.white70,
+                      offset: Offset(1, 1),
+                      blurRadius: 0,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(
+                color: const Color(0xFF6B1D0E),
+                borderRadius: BorderRadius.circular(4),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.15),
+                    blurRadius: 2,
+                    offset: const Offset(0, 1),
+                  ),
+                ],
+              ),
+              child: Text(
+                footer.toUpperCase(),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 8,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 1.0,
+                  decoration: TextDecoration.none,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildStickerPickerWidget() {
