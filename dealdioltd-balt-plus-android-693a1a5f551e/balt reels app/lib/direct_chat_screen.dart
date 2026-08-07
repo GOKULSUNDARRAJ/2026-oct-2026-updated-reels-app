@@ -244,8 +244,11 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
         replyContent = lines.length > 1 ? lines.skip(1).join('\n') : replyContent;
       }
       // Remove surrounding quotes if present
-      replyContent = replyContent.replaceAll('"', '').trim();
-      replyImgUrl = replyData['image_url'] ?? replyData['imageUrl'];
+      replyImgUrl = replyData['image_url'] ?? replyData['imageUrl'] ?? replyData['videoUrl'] ?? replyData['video_url'] ?? replyData['reel_thumbnail'];
+      if (replyImgUrl == null && (replyData['message_text']?.toString().contains('Reel by @') == true || replyData['message_text']?.toString().contains('/reel/') == true)) {
+        // If quoted message is a Reel
+        replyImgUrl = 'REEL';
+      }
       fullText = '↪ Replying to @$actualReplySender: "$replyContent"\n$text';
     }
 
@@ -634,34 +637,51 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                             if (isReplyMsg)
                                               Container(
                                                 margin: const EdgeInsets.only(bottom: 6),
-                                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                                                 decoration: BoxDecoration(
                                                   color: Colors.white.withOpacity(0.15),
-                                                  borderRadius: BorderRadius.circular(16),
+                                                  borderRadius: BorderRadius.circular(14),
                                                 ),
                                                 child: Row(
                                                   mainAxisSize: MainAxisSize.min,
                                                   children: [
                                                     if (replyImg.isNotEmpty) ...[
                                                       ClipRRect(
-                                                        borderRadius: BorderRadius.circular(6),
-                                                        child: Image.network(
-                                                          replyImg,
-                                                          width: 32,
-                                                          height: 44,
-                                                          fit: BoxFit.cover,
-                                                        ),
+                                                        borderRadius: BorderRadius.circular(8),
+                                                        child: replyImg == 'REEL'
+                                                            ? Container(
+                                                                width: 40,
+                                                                height: 52,
+                                                                color: Colors.black54,
+                                                                child: const Center(
+                                                                  child: Icon(Icons.movie_creation_outlined, color: Colors.white70, size: 22),
+                                                                ),
+                                                              )
+                                                            : Image.network(
+                                                                replyImg,
+                                                                width: 40,
+                                                                height: 52,
+                                                                fit: BoxFit.cover,
+                                                                errorBuilder: (_, __, ___) => Container(
+                                                                  width: 40,
+                                                                  height: 52,
+                                                                  color: Colors.black54,
+                                                                  child: const Center(
+                                                                    child: Icon(Icons.movie_creation_outlined, color: Colors.white70, size: 22),
+                                                                  ),
+                                                                ),
+                                                              ),
                                                       ),
-                                                      const SizedBox(width: 6),
+                                                      const SizedBox(width: 8),
                                                     ],
                                                     Expanded(
-                                                       child: Text(
-                                                         quoteText.isNotEmpty ? quoteText : 'Photo',
-                                                         style: const TextStyle(color: Colors.white70, fontSize: 14),
-                                                         maxLines: 1,
-                                                         overflow: TextOverflow.ellipsis,
-                                                       ),
-                                                     ),
+                                                      child: Text(
+                                                        quoteText.isNotEmpty ? quoteText : (replyImg.isNotEmpty ? 'Shared Media' : ''),
+                                                        style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.2),
+                                                        maxLines: 2,
+                                                        overflow: TextOverflow.ellipsis,
+                                                      ),
+                                                    ),
                                                   ],
                                                 ),
                                               ),
