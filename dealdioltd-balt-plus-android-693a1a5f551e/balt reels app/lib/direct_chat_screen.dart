@@ -571,7 +571,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                       maxWidth: MediaQuery.of(context).size.width * (isReelMsg ? 0.60 : 0.75),
                                     ),
                                     decoration: BoxDecoration(
-                                      color: isMediaMsg ? Colors.transparent : (isMe ? const Color(0xFFE9610B) : const Color(0xFF2C2F36)),
+                                      color: isMediaMsg ? Colors.transparent : (isMe ? const Color(0xFF7000FF) : const Color(0xFF262626)),
                                       borderRadius: BorderRadius.only(
                                         topLeft: const Radius.circular(16),
                                         topRight: const Radius.circular(16),
@@ -798,61 +798,80 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                                 final quoteText = firstLine.contains('"') ? firstLine.split('"')[1] : '';
                                                 final replyImg = msg['reply_image_url'] ?? msg['replyImageUrl'];
 
-                                                return Container(
-                                                  margin: const EdgeInsets.only(bottom: 6),
-                                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                                  decoration: BoxDecoration(
-                                                    color: Colors.white.withOpacity(0.12),
-                                                    borderRadius: BorderRadius.circular(12),
-                                                    border: const Border(
-                                                      left: BorderSide(color: Colors.white70, width: 3),
+                                                // Exact Instagram label resolution
+                                                String headerLabel = '';
+                                                if (isMe) {
+                                                  headerLabel = isSelfReply ? 'You replied to yourself' : 'You replied';
+                                                } else {
+                                                  headerLabel = isSelfReply ? 'Replied to themselves' : 'Replied to you';
+                                                }
+
+                                                return Column(
+                                                  crossAxisAlignment: isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    // Header text ABOVE quote bubble
+                                                    Padding(
+                                                      padding: const EdgeInsets.only(bottom: 4, right: 2, left: 2),
+                                                      child: Text(
+                                                        headerLabel,
+                                                        style: const TextStyle(color: Colors.white60, fontSize: 12),
+                                                      ),
                                                     ),
-                                                  ),
-                                                  child: Row(
-                                                    mainAxisSize: MainAxisSize.min,
-                                                    children: [
-                                                      if (replyImg != null && replyImg.toString().isNotEmpty) ...[
-                                                        ClipRRect(
-                                                          borderRadius: BorderRadius.circular(8),
-                                                          child: Image.network(
-                                                            replyImg,
-                                                            width: 44,
-                                                            height: 56,
-                                                            fit: BoxFit.cover,
-                                                            errorBuilder: (_, __, ___) => Container(
-                                                              width: 44,
-                                                              height: 56,
-                                                              color: Colors.grey[800],
-                                                              child: const Icon(Icons.movie_creation_outlined, color: Colors.white54, size: 20),
-                                                            ),
+                                                    // Quoted Message Pill (rounded mini bubble with vertical accent line)
+                                                    Row(
+                                                      mainAxisSize: MainAxisSize.min,
+                                                      children: [
+                                                        if (isMe) ...[
+                                                          Container(
+                                                            width: 2,
+                                                            height: 32,
+                                                            margin: const EdgeInsets.only(right: 6),
+                                                            color: Colors.white24,
                                                           ),
-                                                        ),
-                                                        const SizedBox(width: 8),
-                                                      ],
-                                                      Column(
-                                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                                        mainAxisSize: MainAxisSize.min,
-                                                        children: [
-                                                          Text(
-                                                            isSelfReply
-                                                                ? 'You replied to yourself'
-                                                                : (isMe ? 'You replied to @$replySender' : 'Replied to @$replySender'),
-                                                            style: const TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.bold),
+                                                        ],
+                                                        Container(
+                                                          margin: const EdgeInsets.only(bottom: 6),
+                                                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                                          decoration: BoxDecoration(
+                                                            color: Colors.white.withOpacity(0.12),
+                                                            borderRadius: BorderRadius.circular(18),
                                                           ),
-                                                          if (quoteText.isNotEmpty && quoteText != 'Photo')
-                                                            Padding(
-                                                              padding: const EdgeInsets.only(top: 2),
-                                                              child: Text(
-                                                                quoteText,
-                                                                style: const TextStyle(color: Colors.white54, fontSize: 13),
-                                                                maxLines: 2,
+                                                          child: Row(
+                                                            mainAxisSize: MainAxisSize.min,
+                                                            children: [
+                                                              if (replyImg != null && replyImg.toString().isNotEmpty) ...[
+                                                                ClipRRect(
+                                                                  borderRadius: BorderRadius.circular(6),
+                                                                  child: Image.network(
+                                                                    replyImg,
+                                                                    width: 36,
+                                                                    height: 48,
+                                                                    fit: BoxFit.cover,
+                                                                  ),
+                                                                ),
+                                                                const SizedBox(width: 8),
+                                                              ],
+                                                              Text(
+                                                                quoteText.isNotEmpty ? quoteText : 'Photo',
+                                                                style: const TextStyle(color: Colors.white70, fontSize: 14),
+                                                                maxLines: 1,
                                                                 overflow: TextOverflow.ellipsis,
                                                               ),
-                                                            ),
+                                                            ],
+                                                          ),
+                                                        ),
+                                                        if (!isMe) ...[
+                                                          Container(
+                                                            width: 2,
+                                                            height: 32,
+                                                            margin: const EdgeInsets.only(left: 6),
+                                                            color: Colors.white24,
+                                                          ),
                                                         ],
-                                                      ),
-                                                    ],
-                                                  ),
+                                                      ],
+                                                    ),
+                                                  ],
                                                 );
                                               },
                                             ),
