@@ -98,8 +98,11 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
 
   Future<void> _clearAllChatMessages() async {
     try {
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_cacheKey);
+      await prefs.setInt('chat_cleared_timestamp_${_currentUsername}_${widget.targetUsername}', nowMs);
+      await prefs.setInt('chat_cleared_timestamp_${widget.targetUsername}_${_currentUsername}', nowMs);
 
       // Call backend API to delete chat thread for both sender & receiver
       await http.post(
@@ -116,7 +119,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
           _messages = [];
         });
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Chat thread deleted for both users 🧹')),
+          const SnackBar(content: Text('All chat messages deleted 🧹')),
         );
       }
     } catch (e) {
@@ -132,6 +135,9 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
     try {
       await _markAsRead();
 
+      final prefs = await SharedPreferences.getInstance();
+      final clearTimestamp = prefs.getInt('chat_cleared_timestamp_${_currentUsername}_${widget.targetUsername}') ?? 0;
+
       final response = await http.get(
         Uri.parse('${ApiConfig.baseUrl}/user/chat/messages?sender=$_currentUsername&receiver=${widget.targetUsername}'),
       ).timeout(const Duration(seconds: 8));
@@ -139,8 +145,17 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
       if (response.statusCode == 200) {
         final List<dynamic> decoded = jsonDecode(response.body);
         if (mounted) {
-          final List<Map<String, dynamic>> newMessages = List<Map<String, dynamic>>.from(decoded);
+          List<Map<String, dynamic>> newMessages = List<Map<String, dynamic>>.from(decoded);
           
+          if (clearTimestamp > 0) {
+            newMessages = newMessages.where((msg) {
+              final createdAtStr = msg['created_at'] ?? msg['createdAt'];
+              if (createdAtStr == null) return false;
+              final msgTime = DateTime.tryParse(createdAtStr.toString())?.millisecondsSinceEpoch ?? 0;
+              return msgTime > clearTimestamp;
+            }).toList();
+          }
+
           // Map local_file paths and uploading states onto incoming messages
           for (final newMsg in newMessages) {
             final newUrl = newMsg['image_url'] ?? newMsg['imageUrl'];
