@@ -40,6 +40,12 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
   List<Map<String, dynamic>> _userPosts = [];
   bool _isLoadingMedia = true;
 
+  String _bio = '';
+  String _category = '';
+  String _phone = '';
+  String _website = '';
+  String _logoUrl = '';
+
   // Static list of food deal images to populate the grid
   final List<Map<String, dynamic>> _deals = [
     {
@@ -60,6 +66,12 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
+    _bio = widget.bio;
+    _category = widget.category;
+    _phone = widget.phone;
+    _website = widget.website;
+    _logoUrl = widget.brandLogo;
+
     _initializeFollowStatus();
     _fetchBrandMedia();
     FeedPostFollowButton.globalFollowNotifier.addListener(_onGlobalFollowChanged);
@@ -171,11 +183,26 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
       final userResponse = await http.get(
         Uri.parse('${ApiConfig.baseUrl}/auth/user-by-name/${Uri.encodeComponent(widget.brandName)}'),
       );
-
       if (userResponse.statusCode == 200) {
         final userData = jsonDecode(userResponse.body);
         _targetUserId = userData['id'];
         _targetUserRole = userData['role'];
+
+        final b = (userData['bio'] ?? userData['description'] ?? '').toString();
+        final c = (userData['category'] ?? userData['type'] ?? '').toString();
+        final p = (userData['phone'] ?? userData['phoneNumber'] ?? '').toString();
+        final w = (userData['website'] ?? '').toString();
+        final l = (userData['userPhoto'] ?? userData['logo'] ?? '').toString();
+
+        if (mounted) {
+          setState(() {
+            if (b.isNotEmpty) _bio = b;
+            if (c.isNotEmpty) _category = c;
+            if (p.isNotEmpty) _phone = p;
+            if (w.isNotEmpty) _website = w;
+            if (l.isNotEmpty) _logoUrl = l;
+          });
+        }
 
         if (_targetUserId != null) {
           // 2. Fetch current follow status
@@ -507,15 +534,16 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
             fontWeight: FontWeight.bold,
           ),
         ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.notifications_none, color: Colors.black, size: 28),
-            onPressed: () {},
-          ),
-        ],
+        actions: const [],
       ),
       body: NestedScrollView(
         headerSliverBuilder: (context, innerBoxIsScrolled) {
+          final displayBio = _bio.isNotEmpty ? _bio : widget.bio;
+          final displayCat = _category.isNotEmpty ? _category : widget.category;
+          final displayPhone = _phone.isNotEmpty ? _phone : widget.phone;
+          final displayWeb = _website.isNotEmpty ? _website : widget.website;
+          final displayLogo = _logoUrl.isNotEmpty ? _logoUrl : widget.brandLogo;
+
           return [
             SliverToBoxAdapter(
               child: Padding(
@@ -534,7 +562,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
                             color: Colors.white,
                             border: Border.all(color: Colors.black12),
                             image: DecorationImage(
-                              image: NetworkImage(widget.brandLogo),
+                              image: NetworkImage(displayLogo),
                               fit: BoxFit.cover,
                             ),
                           ),
@@ -597,56 +625,63 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
                         color: Colors.black,
                       ),
                     ),
-                    const SizedBox(height: 6),
-
-                    // Bio
-                    Text(
-                      widget.bio,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        color: Colors.black87,
-                        height: 1.3,
+                    if (displayBio.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        displayBio,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          color: Colors.black87,
+                          height: 1.3,
+                        ),
                       ),
-                    ),
+                    ],
                     const SizedBox(height: 12),
 
                     // Tags & Details
-                    Row(
-                      children: [
-                        const Icon(Icons.restaurant_menu, size: 18, color: Colors.black54),
-                        const SizedBox(width: 8),
-                        Text(
-                          widget.category,
-                          style: const TextStyle(fontSize: 14, color: Colors.black87, fontWeight: FontWeight.w500),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        const Icon(Icons.phone, size: 18, color: Colors.black54),
-                        const SizedBox(width: 8),
-                        Text(
-                          widget.phone,
-                          style: const TextStyle(fontSize: 14, color: Colors.black87),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        const Icon(Icons.launch, size: 18, color: Color(0xFF1E88E5)),
-                        const SizedBox(width: 8),
-                        Text(
-                          widget.website,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            color: Color(0xFF1E88E5),
-                            fontWeight: FontWeight.w500,
+                    if (displayCat.isNotEmpty) ...[
+                      Row(
+                        children: [
+                          const Icon(Icons.restaurant_menu, size: 18, color: Colors.black54),
+                          const SizedBox(width: 8),
+                          Text(
+                            displayCat,
+                            style: const TextStyle(fontSize: 14, color: Colors.black87, fontWeight: FontWeight.w500),
                           ),
-                        ),
-                      ],
-                    ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    if (displayPhone.isNotEmpty) ...[
+                      Row(
+                        children: [
+                          const Icon(Icons.phone, size: 18, color: Colors.black54),
+                          const SizedBox(width: 8),
+                          Text(
+                            displayPhone,
+                            style: const TextStyle(fontSize: 14, color: Colors.black87),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    if (displayWeb.isNotEmpty) ...[
+                      Row(
+                        children: [
+                          const Icon(Icons.launch, size: 18, color: Color(0xFF1E88E5)),
+                          const SizedBox(width: 8),
+                          Text(
+                            displayWeb,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              color: Color(0xFF1E88E5),
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                    ],
                     const SizedBox(height: 20),
 
                     // Following and Message Buttons
