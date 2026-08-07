@@ -478,52 +478,46 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
                             ),
                           ),
                         ),
-                        const SizedBox(width: 32),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: const [
-                            Text(
-                              '18',
-                              style: TextStyle(
-                                fontSize: 20,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.black,
-                              ),
-                            ),
-                            SizedBox(height: 4),
-                            Text(
-                              'Deals',
-                              style: TextStyle(
-                                fontSize: 14,
-                                color: Colors.black54,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(width: 40),
-                         GestureDetector(
-                          onTap: () {
-                            if (_targetUserId != null) {
-                              _showFollowListBottomSheet('followers', _targetUserId!);
-                            }
-                          },
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceAround,
                             children: [
-                              Text(
-                                '$_followersCount',
-                                style: const TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.bold,
-                                  color: Colors.black,
-                                ),
+                              Column(
+                                children: const [
+                                  Text(
+                                    '18',
+                                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black),
+                                  ),
+                                  SizedBox(height: 4),
+                                  Text('Posts', style: TextStyle(fontSize: 12, color: Colors.black54)),
+                                ],
                               ),
-                              const SizedBox(height: 4),
-                              const Text(
-                                'Followers',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  color: Colors.black54,
+                              Column(
+                                children: const [
+                                  Text(
+                                    '12',
+                                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black),
+                                  ),
+                                  SizedBox(height: 4),
+                                  Text('Reels', style: TextStyle(fontSize: 12, color: Colors.black54)),
+                                ],
+                              ),
+                              GestureDetector(
+                                onTap: () {
+                                  if (_targetUserId != null) {
+                                    _showFollowListBottomSheet('followers', _targetUserId!);
+                                  }
+                                },
+                                child: Column(
+                                  children: [
+                                    Text(
+                                      '$_followersCount',
+                                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    const Text('Followers', style: TextStyle(fontSize: 12, color: Colors.black54)),
+                                  ],
                                 ),
                               ),
                             ],
