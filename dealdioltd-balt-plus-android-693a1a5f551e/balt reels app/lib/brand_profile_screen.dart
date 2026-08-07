@@ -34,7 +34,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
   int? _targetUserId;
   String? _targetUserRole;
   bool _isLoading = true;
-  int _followersCount = 578;
+  int _followersCount = 0;
 
   List<Map<String, dynamic>> _userReels = [];
   List<Map<String, dynamic>> _userPosts = [];
@@ -192,10 +192,19 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
               'username': widget.brandName,
               'isFollowing': isF,
             };
+            int countVal = 0;
+            if (statusData['followersCount'] != null) {
+              countVal = int.tryParse(statusData['followersCount'].toString()) ?? 0;
+            } else if (statusData['followers'] != null) {
+              countVal = int.tryParse(statusData['followers'].toString()) ?? 0;
+            } else if (isF) {
+              countVal = 1;
+            }
+
             if (mounted) {
               setState(() {
                 _isFollowing = isF;
-                _followersCount = statusData['followersCount'] ?? 578;
+                _followersCount = countVal;
               });
             }
           }

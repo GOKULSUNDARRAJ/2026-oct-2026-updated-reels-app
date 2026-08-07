@@ -364,10 +364,24 @@ class _HomeScreenState extends State<HomeScreen> {
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
+        int followersVal = 0;
+        if (data['followersCount'] != null) {
+          followersVal = int.tryParse(data['followersCount'].toString()) ?? 0;
+        } else if (data['followers'] != null) {
+          followersVal = int.tryParse(data['followers'].toString()) ?? 0;
+        }
+
+        int followingVal = 0;
+        if (data['followingCount'] != null) {
+          followingVal = int.tryParse(data['followingCount'].toString()) ?? 0;
+        } else if (data['following'] != null) {
+          followingVal = int.tryParse(data['following'].toString()) ?? 0;
+        }
+
         setState(() {
           _myUserId = data['id'];
-          _followersCount = data['followersCount'] ?? 0;
-          _followingCount = data['followingCount'] ?? 0;
+          _followersCount = followersVal;
+          _followingCount = followingVal;
           _shopownerBio = data['bio'] ?? 'Welcome to our restaurant profile!';
           _shopownerPhone = data['phoneNumber'] ?? '';
           _shopownerCategory = data['category'] ?? 'American - Chicken Burger';
@@ -387,9 +401,33 @@ class _HomeScreenState extends State<HomeScreen> {
           }
         });
         _fetchFollowingRestaurants();
+        _fetchFollowersCount();
       }
     } catch (e) {
       debugPrint("Error fetching profile stats: $e");
+    }
+  }
+
+  Future<void> _fetchFollowersCount() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
+      if (token != null && _myUserId != null) {
+        final response = await http.get(
+          Uri.parse('${ApiConfig.baseUrl}/user/followers/$_myUserId'),
+          headers: {'Authorization': 'Bearer $token'},
+        );
+        if (response.statusCode == 200) {
+          final List<dynamic> list = jsonDecode(response.body);
+          if (mounted) {
+            setState(() {
+              _followersCount = list.length;
+            });
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint("Error fetching followers count: $e");
     }
   }
 
