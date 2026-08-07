@@ -541,28 +541,54 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                                   decoration: BoxDecoration(
                                                     borderRadius: BorderRadius.circular(18),
                                                   ),
-                                                  child: (msg['local_file'] != null && File(msg['local_file']).existsSync())
-                                                      ? Image.file(
+                                                  child: Builder(
+                                                    builder: (context) {
+                                                      final displayUrl = (imgUrl != null && imgUrl.isNotEmpty)
+                                                          ? imgUrl
+                                                          : (msg['videoUrl']?.toString() ?? '');
+
+                                                      if (msg['local_file'] != null && File(msg['local_file']).existsSync()) {
+                                                        return Image.file(
                                                           File(msg['local_file']),
                                                           fit: BoxFit.cover,
                                                           width: isReelMsg ? 190 : 240,
                                                           height: isReelMsg ? 310 : 260,
-                                                        )
-                                                      : (imgUrl.startsWith('data:image')
-                                                          ? Image.memory(
-                                                              base64Decode(imgUrl.split(',').last),
-                                                              fit: BoxFit.cover,
-                                                              width: isReelMsg ? 190 : 240,
-                                                              height: isReelMsg ? 310 : 260,
-                                                            )
-                                                          : Image.network(
-                                                              imgUrl,
-                                                              fit: BoxFit.cover,
-                                                              width: isReelMsg ? 190 : 240,
-                                                              height: isReelMsg ? 310 : 260,
-                                                              gaplessPlayback: true,
-                                                              errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, color: Colors.white38),
-                                                            )),
+                                                        );
+                                                      }
+
+                                                      if (displayUrl.startsWith('data:image')) {
+                                                        return Image.memory(
+                                                          base64Decode(displayUrl.split(',').last),
+                                                          fit: BoxFit.cover,
+                                                          width: isReelMsg ? 190 : 240,
+                                                          height: isReelMsg ? 310 : 260,
+                                                        );
+                                                      }
+
+                                                      if (displayUrl.endsWith('.mp4') || displayUrl.contains('.mp4?')) {
+                                                        return Container(
+                                                          color: Colors.black87,
+                                                          child: const Center(
+                                                            child: Icon(Icons.movie_creation_outlined, color: Colors.white70, size: 48),
+                                                          ),
+                                                        );
+                                                      }
+
+                                                      return Image.network(
+                                                        displayUrl,
+                                                        fit: BoxFit.cover,
+                                                        width: isReelMsg ? 190 : 240,
+                                                        height: isReelMsg ? 310 : 260,
+                                                        gaplessPlayback: true,
+                                                        errorBuilder: (_, __, ___) => Container(
+                                                          color: Colors.black87,
+                                                          child: const Center(
+                                                            child: Icon(Icons.movie_creation_outlined, color: Colors.white70, size: 48),
+                                                          ),
+                                                        ),
+                                                      );
+                                                    },
+                                                  ),
                                                 ),
                                                 // Top Header overlay with Username (Instagram Reel style)
                                                 if (text.contains('Reel by @'))
