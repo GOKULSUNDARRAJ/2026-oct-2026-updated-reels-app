@@ -708,14 +708,60 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                               ],
                                             ),
                                           ),
-                                        if (text.isNotEmpty && text != '📷 Photo' && !text.contains('Reel by @') && !text.contains('/reel/'))
-                                          Padding(
-                                            padding: const EdgeInsets.only(top: 4),
-                                            child: Text(
-                                              text,
+                                          if (text.startsWith('↪ Replying to @')) ...[
+                                            Builder(
+                                              builder: (context) {
+                                                final firstLine = text.split('\n').first;
+                                                final actualMsg = text.split('\n').skip(1).join('\n');
+                                                final replySender = firstLine.split('Replying to @').last.split(':').first.trim();
+                                                final isSelfReply = replySender == _currentUsername;
+                                                final quoteText = firstLine.contains('"') ? firstLine.split('"')[1] : '';
+
+                                                return Container(
+                                                  margin: const EdgeInsets.only(bottom: 6),
+                                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                                  decoration: BoxDecoration(
+                                                    color: Colors.white.withOpacity(0.12),
+                                                    borderRadius: BorderRadius.circular(12),
+                                                    border: const Border(
+                                                      left: BorderSide(color: Colors.white70, width: 3),
+                                                    ),
+                                                  ),
+                                                  child: Column(
+                                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                                    mainAxisSize: MainAxisSize.min,
+                                                    children: [
+                                                      Text(
+                                                        isSelfReply ? 'You replied to yourself' : 'Replied to @$replySender',
+                                                        style: const TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.bold),
+                                                      ),
+                                                      if (quoteText.isNotEmpty)
+                                                        Padding(
+                                                          padding: const EdgeInsets.only(top: 2),
+                                                          child: Text(
+                                                            quoteText,
+                                                            style: const TextStyle(color: Colors.white54, fontSize: 13),
+                                                            maxLines: 2,
+                                                            overflow: TextOverflow.ellipsis,
+                                                          ),
+                                                        ),
+                                                    ],
+                                                  ),
+                                                );
+                                              },
+                                            ),
+                                            Text(
+                                              text.split('\n').skip(1).join('\n'),
                                               style: const TextStyle(color: Colors.white, fontSize: 15, height: 1.3),
                                             ),
-                                          ),
+                                          ] else if (text.isNotEmpty && text != '📷 Photo' && !text.contains('Reel by @') && !text.contains('/reel/'))
+                                            Padding(
+                                              padding: const EdgeInsets.only(top: 4),
+                                              child: Text(
+                                                text,
+                                                style: const TextStyle(color: Colors.white, fontSize: 15, height: 1.3),
+                                              ),
+                                            ),
                                         const SizedBox(height: 4),
                                         Row(
                                           mainAxisSize: MainAxisSize.min,
