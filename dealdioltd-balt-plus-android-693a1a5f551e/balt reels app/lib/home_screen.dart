@@ -1571,21 +1571,11 @@ class _HomeScreenState extends State<HomeScreen> {
                               Column(
                                 children: [
                                   Text(
-                                    '${_profilePosts.length}',
+                                    '${_profilePosts.length + _profileReels.length}',
                                     style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
                                   ),
                                   const SizedBox(height: 4),
-                                  const Text('Posts', style: TextStyle(color: Colors.white70, fontSize: 12)),
-                                ],
-                              ),
-                              Column(
-                                children: [
-                                  Text(
-                                    '${_profileReels.length}',
-                                    style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  const Text('Reels', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                                  const Text('Deals', style: TextStyle(color: Colors.white70, fontSize: 12)),
                                 ],
                               ),
                               GestureDetector(
