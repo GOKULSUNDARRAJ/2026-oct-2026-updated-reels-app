@@ -617,60 +617,38 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                           mainAxisSize: MainAxisSize.min,
                                           children: [
                                             // Quoted message pill INSIDE message bubble
-                                            if (isReplyMsg) ...[
-                                              Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  if (isMe) ...[
-                                                    Container(
-                                                      width: 2.5,
-                                                      height: 32,
-                                                      margin: const EdgeInsets.only(right: 8),
-                                                      color: Colors.white38,
-                                                    ),
-                                                  ],
-                                                  Container(
-                                                    margin: const EdgeInsets.only(bottom: 6),
-                                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                                    decoration: BoxDecoration(
-                                                      color: Colors.white.withOpacity(0.15),
-                                                      borderRadius: BorderRadius.circular(16),
-                                                    ),
-                                                    child: Row(
-                                                      mainAxisSize: MainAxisSize.min,
-                                                      children: [
-                                                        if (replyImg.isNotEmpty) ...[
-                                                          ClipRRect(
-                                                            borderRadius: BorderRadius.circular(6),
-                                                            child: Image.network(
-                                                              replyImg,
-                                                              width: 32,
-                                                              height: 44,
-                                                              fit: BoxFit.cover,
-                                                            ),
-                                                          ),
-                                                          const SizedBox(width: 6),
-                                                        ],
-                                                        Text(
-                                                          quoteText.isNotEmpty ? quoteText : 'Photo',
-                                                          style: const TextStyle(color: Colors.white70, fontSize: 14),
-                                                          maxLines: 1,
-                                                          overflow: TextOverflow.ellipsis,
+                                            if (isReplyMsg)
+                                              Container(
+                                                margin: const EdgeInsets.only(bottom: 6),
+                                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                                decoration: BoxDecoration(
+                                                  color: Colors.white.withOpacity(0.15),
+                                                  borderRadius: BorderRadius.circular(16),
+                                                ),
+                                                child: Row(
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    if (replyImg.isNotEmpty) ...[
+                                                      ClipRRect(
+                                                        borderRadius: BorderRadius.circular(6),
+                                                        child: Image.network(
+                                                          replyImg,
+                                                          width: 32,
+                                                          height: 44,
+                                                          fit: BoxFit.cover,
                                                         ),
-                                                      ],
-                                                    ),
-                                                  ),
-                                                  if (!isMe) ...[
-                                                    Container(
-                                                      width: 2.5,
-                                                      height: 32,
-                                                      margin: const EdgeInsets.only(left: 8),
-                                                      color: Colors.white38,
+                                                      ),
+                                                      const SizedBox(width: 6),
+                                                    ],
+                                                    Text(
+                                                      quoteText.isNotEmpty ? quoteText : 'Photo',
+                                                      style: const TextStyle(color: Colors.white70, fontSize: 14),
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
                                                     ),
                                                   ],
-                                                ],
+                                                ),
                                               ),
-                                            ],
 
                                             if (imgUrl != null && imgUrl.isNotEmpty)
                                               GestureDetector(
