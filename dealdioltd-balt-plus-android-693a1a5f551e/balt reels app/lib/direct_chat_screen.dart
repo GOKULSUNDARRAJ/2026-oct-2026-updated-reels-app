@@ -100,12 +100,23 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_cacheKey);
+
+      // Call backend API to delete chat thread for both sender & receiver
+      await http.post(
+        Uri.parse('${ApiConfig.baseUrl}/user/chat/clear'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'sender': _currentUsername,
+          'receiver': widget.targetUsername,
+        }),
+      );
+
       if (mounted) {
         setState(() {
           _messages = [];
         });
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Chat messages cleared 🧹')),
+          const SnackBar(content: Text('Chat thread deleted for both users 🧹')),
         );
       }
     } catch (e) {
