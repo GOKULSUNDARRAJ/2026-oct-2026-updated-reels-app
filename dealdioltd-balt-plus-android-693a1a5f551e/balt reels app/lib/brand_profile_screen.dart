@@ -62,6 +62,44 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
     },
   ];
 
+  /// Parse bio field that may contain encoded category and website.
+  /// Format: actualBio\n§CAT§category\n§WEB§website
+  static Map<String, String> _parseEncodedBio(String rawBio) {
+    String bio = rawBio;
+    String category = '';
+    String website = '';
+
+    final catIdx = rawBio.indexOf('§CAT§');
+    final webIdx = rawBio.indexOf('§WEB§');
+
+    if (catIdx >= 0 || webIdx >= 0) {
+      // Find the earliest delimiter to extract the actual bio text
+      int firstDelimIdx = rawBio.length;
+      if (catIdx >= 0 && catIdx < firstDelimIdx) firstDelimIdx = catIdx;
+      if (webIdx >= 0 && webIdx < firstDelimIdx) firstDelimIdx = webIdx;
+
+      // Get the pure bio (everything before the first delimiter, trimmed of trailing newline)
+      bio = rawBio.substring(0, firstDelimIdx).trimRight();
+
+      // Extract category
+      if (catIdx >= 0) {
+        final catStart = catIdx + 5; // length of '§CAT§'
+        int catEnd = rawBio.indexOf('\n', catStart);
+        if (catEnd < 0) catEnd = rawBio.length;
+        category = rawBio.substring(catStart, catEnd).trim();
+      }
+
+      // Extract website
+      if (webIdx >= 0) {
+        final webStart = webIdx + 5; // length of '§WEB§'
+        int webEnd = rawBio.indexOf('\n', webStart);
+        if (webEnd < 0) webEnd = rawBio.length;
+        website = rawBio.substring(webStart, webEnd).trim();
+      }
+    }
+
+    return {'bio': bio, 'category': category, 'website': website};
+  }
   @override
   void initState() {
     super.initState();
@@ -175,15 +213,17 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
           _targetUserId = userData['id'];
           _targetUserRole = userData['role'];
 
-          // Read ALL possible field name aliases from the API response
-          final b = (userData['bio'] ?? userData['description'] ?? userData['userBio'] ?? '').toString();
-          final c = (userData['category'] ?? userData['type'] ?? userData['userCategory'] ?? userData['cuisineType'] ?? '').toString();
-          final p = (userData['phone'] ?? userData['phoneNumber'] ?? userData['userPhone'] ?? userData['mobile'] ?? '').toString();
-          final w = (userData['website'] ?? userData['userWebsite'] ?? userData['websiteUrl'] ?? userData['url'] ?? '').toString();
-          final l = (userData['userPhoto'] ?? userData['logo'] ?? userData['profilePhoto'] ?? userData['avatar'] ?? '').toString();
+          // The backend only stores bio and phoneNumber.
+          // Category and website are encoded inside the bio field.
+          final rawBio = (userData['bio'] ?? userData['description'] ?? '').toString();
+          final parsed = _parseEncodedBio(rawBio);
+          final b = parsed['bio'] ?? '';
+          final c = (userData['category'] ?? parsed['category'] ?? '').toString();
+          final p = (userData['phone'] ?? userData['phoneNumber'] ?? '').toString();
+          final w = (userData['website'] ?? parsed['website'] ?? '').toString();
+          final l = (userData['userPhoto'] ?? userData['logo'] ?? '').toString();
 
-          debugPrint("BrandProfile API response for ${widget.brandName}: bio=$b, category=$c, phone=$p, website=$w, photo=$l");
-          debugPrint("BrandProfile full API response: ${userResponse.body}");
+          debugPrint("BrandProfile API for ${widget.brandName}: bio=$b, cat=$c, phone=$p, web=$w");
 
           if (mounted) {
             setState(() {
@@ -199,7 +239,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
         debugPrint("Error fetching brand user info: $e");
       }
 
-      // 1b. Also try /auth/restaurants as fallback to get category/website
+      // 1b. Also try /auth/restaurants as fallback to get category/website from encoded bio
       if (_category.isEmpty || _website.isEmpty) {
         try {
           final restResponse = await http.get(Uri.parse('${ApiConfig.baseUrl}/auth/restaurants'));
@@ -208,9 +248,11 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
             for (final r in restaurants) {
               final rName = (r['username'] ?? r['name'] ?? r['restaurantName'] ?? '').toString();
               if (rName.trim().toLowerCase() == widget.brandName.trim().toLowerCase()) {
-                final rc = (r['category'] ?? r['type'] ?? r['cuisineType'] ?? '').toString();
-                final rw = (r['website'] ?? r['websiteUrl'] ?? '').toString();
-                final rb = (r['bio'] ?? r['description'] ?? '').toString();
+                final rawRestBio = (r['bio'] ?? r['description'] ?? '').toString();
+                final restParsed = _parseEncodedBio(rawRestBio);
+                final rc = (r['category'] ?? restParsed['category'] ?? '').toString();
+                final rw = (r['website'] ?? restParsed['website'] ?? '').toString();
+                final rb = restParsed['bio'] ?? '';
                 final rp = (r['phone'] ?? r['phoneNumber'] ?? '').toString();
                 final rl = (r['userPhoto'] ?? r['logo'] ?? '').toString();
                 if (mounted) {

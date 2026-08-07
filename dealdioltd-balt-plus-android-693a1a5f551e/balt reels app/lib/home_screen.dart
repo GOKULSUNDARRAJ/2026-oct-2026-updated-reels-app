@@ -396,14 +396,44 @@ class _HomeScreenState extends State<HomeScreen> {
           followersVal = 1;
         }
 
+        // Parse encoded bio field that may contain category and website
+        final rawBio = (data['bio'] ?? data['description'] ?? '').toString();
+        String parsedBio = rawBio;
+        String parsedCategory = (data['category'] ?? data['type'] ?? '').toString();
+        String parsedWebsite = (data['website'] ?? '').toString();
+
+        final catIdx = rawBio.indexOf('§CAT§');
+        final webIdx = rawBio.indexOf('§WEB§');
+        if (catIdx >= 0 || webIdx >= 0) {
+          int firstDelimIdx = rawBio.length;
+          if (catIdx >= 0 && catIdx < firstDelimIdx) firstDelimIdx = catIdx;
+          if (webIdx >= 0 && webIdx < firstDelimIdx) firstDelimIdx = webIdx;
+          parsedBio = rawBio.substring(0, firstDelimIdx).trimRight();
+
+          if (catIdx >= 0) {
+            final catStart = catIdx + 5;
+            int catEnd = rawBio.indexOf('\n', catStart);
+            if (catEnd < 0) catEnd = rawBio.length;
+            final extractedCat = rawBio.substring(catStart, catEnd).trim();
+            if (extractedCat.isNotEmpty && parsedCategory.isEmpty) parsedCategory = extractedCat;
+          }
+          if (webIdx >= 0) {
+            final webStart = webIdx + 5;
+            int webEnd = rawBio.indexOf('\n', webStart);
+            if (webEnd < 0) webEnd = rawBio.length;
+            final extractedWeb = rawBio.substring(webStart, webEnd).trim();
+            if (extractedWeb.isNotEmpty && parsedWebsite.isEmpty) parsedWebsite = extractedWeb;
+          }
+        }
+
         setState(() {
           _myUserId = data['id'];
           _followersCount = followersVal;
           _followingCount = followingVal;
-          _shopownerBio = data['bio'] ?? data['description'] ?? '';
+          _shopownerBio = parsedBio;
           _shopownerPhone = data['phoneNumber'] ?? data['phone'] ?? '';
-          _shopownerCategory = data['category'] ?? data['type'] ?? '';
-          _shopownerWebsite = data['website'] ?? '';
+          _shopownerCategory = parsedCategory;
+          _shopownerWebsite = parsedWebsite;
           _profilePhotoUrl = data['userPhoto'] ?? '';
           _profileName = data['username'] ?? _profileName;
           _profileEmail = data['email'] ?? _profileEmail;
@@ -538,6 +568,12 @@ class _HomeScreenState extends State<HomeScreen> {
       final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
       if (token == null) return false;
 
+      // Encode category and website into bio field since backend only stores bio + phoneNumber
+      // Format: actualBio\n§CAT§category\n§WEB§website
+      String encodedBio = bio;
+      if (category.isNotEmpty) encodedBio += '\n§CAT§$category';
+      if (website.isNotEmpty) encodedBio += '\n§WEB§$website';
+
       final response = await http.post(
         Uri.parse('${ApiConfig.baseUrl}/user/update-profile'),
         headers: {
@@ -546,8 +582,8 @@ class _HomeScreenState extends State<HomeScreen> {
         },
         body: jsonEncode({
           'username': username,
-          'bio': bio,
-          'description': bio,
+          'bio': encodedBio,
+          'description': encodedBio,
           'phoneNumber': phone,
           'phone': phone,
           'category': category,
