@@ -391,23 +391,33 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
               Expanded(
                 child: FutureBuilder<List<dynamic>>(
                   future: () async {
+                    List<dynamic> list = [];
                     try {
                       final prefs = await SharedPreferences.getInstance();
                       final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
-                      if (token == null) return [];
+                      if (token != null) {
+                        final response = await http.get(
+                          Uri.parse('${ApiConfig.baseUrl}/user/$type/$targetId'),
+                          headers: {'Authorization': 'Bearer $token'},
+                        );
 
-                      final response = await http.get(
-                        Uri.parse('${ApiConfig.baseUrl}/user/$type/$targetId'),
-                        headers: {'Authorization': 'Bearer $token'},
-                      );
-
-                      if (response.statusCode == 200) {
-                        return jsonDecode(response.body) as List<dynamic>;
+                        if (response.statusCode == 200) {
+                          list = jsonDecode(response.body) as List<dynamic>;
+                        }
+                      }
+                      if (type == 'followers' && list.isEmpty && _isFollowing) {
+                        final myName = prefs.getString('userName') ?? 'You';
+                        list = [
+                          {
+                            'username': myName,
+                            'bio': 'Following ${widget.brandName}',
+                          }
+                        ];
                       }
                     } catch (e) {
                       debugPrint("Error fetching follow list: $e");
                     }
-                    return [];
+                    return list;
                   }(),
                   builder: (context, snapshot) {
                     if (snapshot.connectionState == ConnectionState.waiting) {

@@ -199,6 +199,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
       if (targetUser != null && targetUser.isNotEmpty) {
         setState(() {
+          if (_profileName.isNotEmpty && targetUser.trim().toLowerCase() == _profileName.trim().toLowerCase()) {
+            if (isF) {
+              _followersCount = (_followersCount == 0) ? 1 : _followersCount + 1;
+            } else if (_followersCount > 0) {
+              _followersCount--;
+            }
+          }
+
           if (isF) {
             final existingIndex = _followingRestaurants.indexWhere((r) {
               final uname = (r['username'] ?? r['name'] ?? r['restaurantName'] ?? '').toString();
