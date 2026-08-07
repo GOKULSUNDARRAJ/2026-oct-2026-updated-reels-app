@@ -3862,7 +3862,7 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
 
         if (response.statusCode == 200) {
           final statusData = jsonDecode(response.body);
-          final isF = statusData['following'] == true;
+          final isF = (statusData['following'] == true) || isFollowedLocally;
           await prefs.setBool('following_${widget.targetUsername}', isF);
           if (mounted) {
             setState(() {
@@ -3928,6 +3928,7 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
 
     return GestureDetector(
       onTap: _toggleFollow,
+      behavior: HitTestBehavior.opaque,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
         decoration: BoxDecoration(
