@@ -4563,58 +4563,127 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     return file;
   }
 
-  Future<File> _rasterizeEmojiToPng(String emoji, double videoHeight, int index) async {
-    // Attempt UI capture first (perfect color emojis rendering)
-    try {
-      final key = _clipKeys['sticker_$index'];
-      if (key != null) {
-        final boundary = key.currentContext?.findRenderObject() as RenderRepaintBoundary?;
-        if (boundary != null) {
-          final img = await boundary.toImage(pixelRatio: 3.0);
-          final byteData = await img.toByteData(format: ui.ImageByteFormat.png);
-          if (byteData != null) {
-            final buffer = byteData.buffer.asUint8List();
-            final tempDir = await getTemporaryDirectory();
-            final file = File('${tempDir.path}/emoji_$index.png');
-            await file.writeAsBytes(buffer);
-            print('Sticker #$index captured from UI successfully. Size: ${file.lengthSync()} bytes');
-            return file;
-          }
-        }
-      }
-    } catch (e) {
-      print('UI capture failed for sticker #$index: $e');
-    }
+  Future<File> _rasterizeEmojiToPng({
+    required String emoji,
+    required double videoWidth,
+    required double videoHeight,
+    required double parentWidth,
+    required double parentHeight,
+    required Offset position,
+    required double scale,
+    required double rotation,
+    required int index,
+  }) async {
+    final double posX = (position.dx / parentWidth) * videoWidth;
+    final double posY = (position.dy / parentHeight) * videoHeight;
+    final double scaleFactor = videoHeight / parentHeight;
 
-    // Fallback: Canvas-based rendering
-    print('Running canvas fallback for sticker #$index...');
-    final double size = videoHeight * 0.08;
-    final textPainter = TextPainter(
-      text: TextSpan(
-        text: emoji,
-        style: TextStyle(
-          fontSize: size,
-          fontFamily: 'Noto Color Emoji',
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-    );
-    textPainter.layout(minWidth: size, maxWidth: size * 2.0);
+    final List<String> emojisList = ['🔥', '✨', '😂', '👑', '😎', '🎉', '🌟', '💖', '🎬', '☕'];
+    final bool isEmoji = emojisList.contains(emoji);
 
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
-    textPainter.paint(canvas, Offset.zero);
+
+    if (isEmoji) {
+      final double emojiSize = videoHeight * 0.08;
+      final textPainter = TextPainter(
+        text: TextSpan(
+          text: emoji,
+          style: TextStyle(
+            fontSize: emojiSize,
+            fontFamily: 'Noto Color Emoji',
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      );
+      textPainter.layout();
+
+      final double boxWidth = textPainter.width;
+      final double boxHeight = textPainter.height;
+      final double centerX = posX + (boxWidth / 2);
+      final double centerY = posY + (boxHeight / 2);
+
+      canvas.save();
+      canvas.translate(centerX, centerY);
+      if (rotation != 0.0) {
+        canvas.rotate(rotation);
+      }
+      if (scale != 1.0) {
+        canvas.scale(scale);
+      }
+      canvas.translate(-boxWidth / 2, -boxHeight / 2);
+      textPainter.paint(canvas, Offset.zero);
+      canvas.restore();
+    } else {
+      final double fontSize = 16.0 * scaleFactor;
+      final double borderWidth = 2.5 * scaleFactor;
+      final double paddingX = 18.0 * scaleFactor;
+      final double paddingY = 10.0 * scaleFactor;
+      final double borderRadius = 16.0 * scaleFactor;
+
+      final textPainter = TextPainter(
+        text: TextSpan(
+          text: emoji.toUpperCase(),
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: fontSize,
+            fontWeight: FontWeight.w900,
+            letterSpacing: 1.1 * scaleFactor,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+        textAlign: TextAlign.center,
+      );
+      textPainter.layout();
+
+      final double boxWidth = textPainter.width + (paddingX * 2);
+      final double boxHeight = textPainter.height + (paddingY * 2);
+      final double centerX = posX + (boxWidth / 2);
+      final double centerY = posY + (boxHeight / 2);
+
+      canvas.save();
+      canvas.translate(centerX, centerY);
+      if (rotation != 0.0) {
+        canvas.rotate(rotation);
+      }
+      if (scale != 1.0) {
+        canvas.scale(scale);
+      }
+      canvas.translate(-boxWidth / 2, -boxHeight / 2);
+
+      final paint = Paint()
+        ..shader = ui.Gradient.linear(
+          Offset.zero,
+          Offset(boxWidth, boxHeight),
+          [const Color(0xFFE9610B), const Color(0xFFFF9E00)],
+        )
+        ..style = PaintingStyle.fill;
+
+      final RRect rrect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(0, 0, boxWidth, boxHeight),
+        Radius.circular(borderRadius),
+      );
+      canvas.drawRRect(rrect, paint);
+
+      final borderPaint = Paint()
+        ..color = Colors.white
+        ..strokeWidth = borderWidth
+        ..style = PaintingStyle.stroke;
+      canvas.drawRRect(rrect, borderPaint);
+
+      textPainter.paint(canvas, Offset(paddingX, paddingY));
+      canvas.restore();
+    }
 
     final picture = recorder.endRecording();
-    final int imgDim = (size * 1.5).round().clamp(1, 9999);
-    final img = await picture.toImage(imgDim, imgDim);
+    final img = await picture.toImage(videoWidth.round(), videoHeight.round());
     final byteData = await img.toByteData(format: ui.ImageByteFormat.png);
     final buffer = byteData!.buffer.asUint8List();
 
     final tempDir = await getTemporaryDirectory();
-    final file = File('${tempDir.path}/emoji_${emoji.hashCode}.png');
+    final file = File('${tempDir.path}/emoji_$index.png');
     await file.writeAsBytes(buffer);
-    print('Emoji PNG generated (fallback): ${file.path}, size: ${file.lengthSync()} bytes');
+    print('Sticker PNG generated programmatically: ${file.path}, size: ${file.lengthSync()} bytes');
     return file;
   }
 
@@ -5231,11 +5300,21 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             parentWidth = renderBox.size.width;
             parentHeight = renderBox.size.height;
           }
-          final relX = (pos.dx / parentWidth).clamp(0.0, 1.0);
-          final relY = (pos.dy / parentHeight).clamp(0.0, 1.0);
+          final scale = idx < _stickerScales.length ? _stickerScales[idx] : 1.0;
+          final rotation = idx < _stickerRotations.length ? _stickerRotations[idx] : 0.0;
           
           try {
-            final file = await _rasterizeEmojiToPng(emoji, videoHeight, idx);
+            final file = await _rasterizeEmojiToPng(
+              emoji: emoji,
+              videoWidth: 720.0,
+              videoHeight: 1280.0,
+              parentWidth: parentWidth,
+              parentHeight: parentHeight,
+              position: pos,
+              scale: scale,
+              rotation: rotation,
+              index: idx,
+            );
             overlayInputs += ' -i "${file.path}"';
             final inputIdx = idx + 1;
             final nextStream = '[v$inputIdx]';
@@ -5243,7 +5322,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             if (filterGraph.isNotEmpty) {
               filterGraph += ';';
             }
-            filterGraph += '${currentStream}[$inputIdx:v]overlay=x=w*$relX:y=h*$relY$nextStream';
+            filterGraph += '${currentStream}[$inputIdx:v]overlay=x=0:y=0$nextStream';
             currentStream = nextStream;
           } catch (e, s) {
             print('Error rasterizing emoji #$idx: $e');
