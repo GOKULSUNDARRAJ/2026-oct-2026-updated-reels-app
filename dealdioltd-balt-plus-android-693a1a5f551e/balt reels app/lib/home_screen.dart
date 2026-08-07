@@ -1170,16 +1170,19 @@ class _HomeScreenState extends State<HomeScreen> {
                       itemCount: _followingRestaurants.length,
                       itemBuilder: (context, index) {
                         final rest = _followingRestaurants[index];
-                        final name = rest['username'] ?? 'Restaurant';
-                        final phone = rest['phoneNumber'] ?? '';
-                        final website = 'www.${name.toString().toLowerCase().replaceAll(' ', '')}.com';
+                        final name = rest['username'] ?? rest['name'] ?? 'Restaurant';
+                        final bio = rest['bio'] ?? rest['description'] ?? '';
+                        final category = rest['category'] ?? rest['type'] ?? '';
+                        final phone = rest['phoneNumber'] ?? rest['phone'] ?? '';
+                        final website = rest['website'] ?? '';
+                        final logo = rest['userPhoto'] ?? rest['logo'] ?? 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=150';
                         return _buildBrandStory(
                           name,
-                          'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=150',
-                          'Welcome to our restaurant profile!',
-                          'American - Chicken Burger',
-                          phone.isNotEmpty ? phone : '767746766',
-                          'www.mcdonalds.com',
+                          logo,
+                          bio,
+                          category,
+                          phone,
+                          website,
                         );
                       },
                     ),
