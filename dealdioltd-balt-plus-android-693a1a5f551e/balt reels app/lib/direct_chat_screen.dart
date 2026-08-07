@@ -235,8 +235,8 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
     String fullText = text;
     String? replyImgUrl;
     if (replyData != null) {
-      final replySender = replyData['sender_username'] ?? replyData['sender'] ?? '';
-      final replyContent = replyData['message_text'] ?? (replyData['image_url'] != null ? 'Photo' : '');
+      final replySender = replyData['sender_username'] ?? replyData['sender'] ?? replyData['senderUsername'] ?? widget.targetUsername;
+      final replyContent = replyData['message_text'] ?? replyData['messageText'] ?? (replyData['image_url'] != null ? 'Photo' : '');
       replyImgUrl = replyData['image_url'] ?? replyData['imageUrl'];
       fullText = '↪ Replying to @$replySender: "$replyContent"\n$text';
     }
@@ -793,7 +793,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                                 final firstLine = text.split('\n').first;
                                                 final actualMsg = text.split('\n').skip(1).join('\n');
                                                 final replySender = firstLine.split('Replying to @').last.split(':').first.trim();
-                                                final isSelfReply = replySender == _currentUsername;
+                                                final isSelfReply = (replySender.toLowerCase() == _currentUsername.toLowerCase());
                                                 final quoteText = firstLine.contains('"') ? firstLine.split('"')[1] : '';
                                                 final replyImg = msg['reply_image_url'] ?? msg['replyImageUrl'];
 
@@ -833,7 +833,9 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                                         mainAxisSize: MainAxisSize.min,
                                                         children: [
                                                           Text(
-                                                            isSelfReply ? 'You replied' : 'Replied to @$replySender',
+                                                            isSelfReply
+                                                                ? 'You replied to yourself'
+                                                                : (isMe ? 'You replied to @$replySender' : 'Replied to @$replySender'),
                                                             style: const TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.bold),
                                                           ),
                                                           if (quoteText.isNotEmpty && quoteText != 'Photo')
