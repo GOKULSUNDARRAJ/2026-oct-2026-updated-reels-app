@@ -3643,6 +3643,8 @@ class _FeedPostSaveButtonState extends State<FeedPostSaveButton> {
 }
 
 class FeedPostFollowButton extends StatefulWidget {
+  static final ValueNotifier<Map<String, dynamic>?> globalFollowNotifier = ValueNotifier<Map<String, dynamic>?>(null);
+
   final String targetUsername;
   final bool isDarkTheme;
 
@@ -3664,6 +3666,26 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
   void initState() {
     super.initState();
     _checkFollowStatus();
+    FeedPostFollowButton.globalFollowNotifier.addListener(_onGlobalFollowChanged);
+  }
+
+  @override
+  void dispose() {
+    FeedPostFollowButton.globalFollowNotifier.removeListener(_onGlobalFollowChanged);
+    super.dispose();
+  }
+
+  void _onGlobalFollowChanged() {
+    final event = FeedPostFollowButton.globalFollowNotifier.value;
+    if (event != null && mounted) {
+      final uname = event['username']?.toString();
+      final isF = event['isFollowing'] == true;
+      if (uname != null && uname.trim().toLowerCase() == widget.targetUsername.trim().toLowerCase()) {
+        setState(() {
+          _isFollowing = isF;
+        });
+      }
+    }
   }
 
   Future<void> _checkFollowStatus() async {
@@ -3704,11 +3726,17 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
   }
 
   Future<void> _toggleFollow() async {
+    final newStatus = !_isFollowing;
     setState(() {
-      _isFollowing = !_isFollowing;
+      _isFollowing = newStatus;
     });
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('following_${widget.targetUsername}', _isFollowing);
+    await prefs.setBool('following_${widget.targetUsername}', newStatus);
+
+    FeedPostFollowButton.globalFollowNotifier.value = {
+      'username': widget.targetUsername,
+      'isFollowing': newStatus,
+    };
 
     try {
       final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
@@ -3720,7 +3748,7 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
         },
         body: jsonEncode({
           'targetUsername': widget.targetUsername,
-          'action': _isFollowing ? 'follow' : 'unfollow',
+          'action': newStatus ? 'follow' : 'unfollow',
         }),
       );
     } catch (e) {

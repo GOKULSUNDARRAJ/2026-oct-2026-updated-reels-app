@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'api_config.dart';
 import 'direct_chat_screen.dart';
+import 'home_screen.dart';
 
 class BrandProfileScreen extends StatefulWidget {
   final String brandName;
@@ -124,6 +125,10 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
             final statusData = jsonDecode(statusResponse.body);
             final isF = statusData['following'] ?? false;
             await prefs.setBool('following_${widget.brandName}', isF);
+            FeedPostFollowButton.globalFollowNotifier.value = {
+              'username': widget.brandName,
+              'isFollowing': isF,
+            };
             setState(() {
               _isFollowing = isF;
               _followersCount = statusData['followersCount'] ?? 578;
@@ -174,6 +179,10 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
       if (response.statusCode == 200) {
         final newFollow = !_isFollowing;
         await prefs.setBool('following_${widget.brandName}', newFollow);
+        FeedPostFollowButton.globalFollowNotifier.value = {
+          'username': widget.brandName,
+          'isFollowing': newFollow,
+        };
         setState(() {
           _isFollowing = newFollow;
           if (_isFollowing) {
