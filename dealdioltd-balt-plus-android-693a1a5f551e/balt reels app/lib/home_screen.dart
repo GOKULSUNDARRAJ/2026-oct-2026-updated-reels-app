@@ -178,6 +178,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _loadUserRole();
     _feedPageController = PageController();
     HomeScreen.newPostNotifier.addListener(_handleNewPost);
+    FeedPostFollowButton.globalFollowNotifier.addListener(_handleGlobalFollowStateChange);
     _loadCachedFeedAndReels();
     _fetchFeedFromApi();
     _syncUserWithBackend();
@@ -188,6 +189,14 @@ class _HomeScreenState extends State<HomeScreen> {
     _startChatNotificationPolling();
     NotificationService().init();
     NotificationService.notificationTapNotifier.addListener(_handleNotificationTap);
+  }
+
+  void _handleGlobalFollowStateChange() {
+    final event = FeedPostFollowButton.globalFollowNotifier.value;
+    if (event != null && mounted) {
+      _fetchFollowingRestaurants();
+      _fetchProfileStats();
+    }
   }
 
   Future<void> _loadCachedConversations() async {
@@ -624,6 +633,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _chatNotificationTimer?.cancel();
     NotificationService.notificationTapNotifier.removeListener(_handleNotificationTap);
     HomeScreen.newPostNotifier.removeListener(_handleNewPost);
+    FeedPostFollowButton.globalFollowNotifier.removeListener(_handleGlobalFollowStateChange);
     _feedPageController.dispose();
     super.dispose();
   }
