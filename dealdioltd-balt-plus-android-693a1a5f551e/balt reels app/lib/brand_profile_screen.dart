@@ -880,8 +880,8 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
                 labelColor: Colors.black,
                 unselectedLabelColor: Colors.black26,
                 tabs: const [
+                  Tab(icon: Icon(Icons.video_library_outlined, size: 28)),
                   Tab(icon: Icon(Icons.grid_on, size: 28)),
-                  Tab(icon: Icon(Icons.local_offer_outlined, size: 28)),
                 ],
               ),
             ),
@@ -890,95 +890,109 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
         body: TabBarView(
           controller: _tabController,
           children: [
-            // Grid of Reels/Media View
-            Builder(builder: (context) {
-              final displayList = _userReels.isNotEmpty
-                  ? _userReels
-                  : (_userPosts.isNotEmpty ? _userPosts : _deals);
-
-              if (_isLoadingMedia) {
-                return const Center(child: CircularProgressIndicator(color: Colors.black26));
-              }
-
-              if (displayList.isEmpty) {
-                return const Center(
-                  child: Text(
-                    'No reels or posts available',
-                    style: TextStyle(color: Colors.black54, fontSize: 15),
-                  ),
-                );
-              }
-
-              return GridView.builder(
-                padding: const EdgeInsets.all(2.0),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 3,
-                  crossAxisSpacing: 2.0,
-                  mainAxisSpacing: 2.0,
-                  childAspectRatio: 1.0,
-                ),
-                itemCount: displayList.length,
-                itemBuilder: (context, index) {
-                  final item = displayList[index];
-                  final String imgUrl = (item['imageUrl'] ?? item['videoUrl'] ?? item['productImage'] ?? item['dealImage'] ?? '').toString();
-                  final bool isVideo = item['type'] == 'REEL' || (item['videoUrl'] != null && item['videoUrl'].toString().isNotEmpty) || (item['isReel'] == true);
-
-                  return GestureDetector(
-                    onTap: () {
-                      if (isVideo && _userReels.isNotEmpty) {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => ProfileReelsPlayerScreen(
-                              reels: _userReels,
-                              initialIndex: index < _userReels.length ? index : 0,
-                            ),
-                          ),
-                        );
-                      }
-                    },
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        imgUrl.isNotEmpty
-                            ? Image.network(
-                                imgUrl,
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => Container(
-                                  color: Colors.grey[300],
-                                  child: const Icon(Icons.movie_creation_outlined, color: Colors.grey, size: 30),
-                                ),
-                              )
-                            : Container(
-                                color: Colors.grey[300],
-                                child: const Icon(Icons.movie_creation_outlined, color: Colors.grey, size: 30),
-                              ),
-                        if (isVideo)
-                          const Positioned(
-                            top: 8,
-                            right: 8,
-                            child: Icon(
-                              Icons.play_circle_outline,
-                              color: Colors.white,
-                              size: 24,
-                            ),
-                          ),
-                      ],
-                    ),
-                  );
-                },
-              );
-            }),
-            // Tags/Offers list view placeholder
-            const Center(
-              child: Text(
-                'Exclusive Coupons & Tags',
-                style: TextStyle(color: Colors.black54, fontSize: 16),
-              ),
+            // Tab 0: Reels
+            _buildMediaGrid(
+              _userReels.isNotEmpty 
+                  ? _userReels 
+                  : _deals.where((d) => d['isReel'] == true).toList(), 
+              isReelTab: true,
+            ),
+            // Tab 1: Posts
+            _buildMediaGrid(
+              _userPosts.isNotEmpty 
+                  ? _userPosts 
+                  : _deals.where((d) => d['isReel'] != true).toList(), 
+              isReelTab: false,
             ),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildMediaGrid(List<Map<String, dynamic>> mediaList, {required bool isReelTab}) {
+    if (_isLoadingMedia) {
+      return const Center(child: CircularProgressIndicator(color: Colors.black26));
+    }
+
+    if (mediaList.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              isReelTab ? Icons.video_library_outlined : Icons.grid_on_outlined,
+              color: Colors.black26,
+              size: 48,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              isReelTab ? 'No Reels shared yet' : 'No Posts shared yet',
+              style: const TextStyle(color: Colors.black54, fontSize: 15),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return GridView.builder(
+      padding: const EdgeInsets.all(2.0),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 3,
+        crossAxisSpacing: 2.0,
+        mainAxisSpacing: 2.0,
+        childAspectRatio: 1.0,
+      ),
+      itemCount: mediaList.length,
+      itemBuilder: (context, index) {
+        final item = mediaList[index];
+        final String imgUrl = (item['imageUrl'] ?? item['videoUrl'] ?? item['productImage'] ?? item['dealImage'] ?? '').toString();
+        final bool isVideo = item['type'] == 'REEL' || (item['videoUrl'] != null && item['videoUrl'].toString().isNotEmpty) || (item['isReel'] == true);
+
+        return GestureDetector(
+          onTap: () {
+            if (isVideo) {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => ProfileReelsPlayerScreen(
+                    reels: mediaList,
+                    initialIndex: index,
+                  ),
+                ),
+              );
+            }
+          },
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              imgUrl.isNotEmpty
+                  ? Image.network(
+                      imgUrl,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => Container(
+                        color: Colors.grey[300],
+                        child: const Icon(Icons.movie_creation_outlined, color: Colors.grey, size: 30),
+                      ),
+                    )
+                  : Container(
+                      color: Colors.grey[300],
+                      child: const Icon(Icons.movie_creation_outlined, color: Colors.grey, size: 30),
+                    ),
+              if (isVideo)
+                const Positioned(
+                  top: 8,
+                  right: 8,
+                  child: Icon(
+                    Icons.play_circle_outline,
+                    color: Colors.white,
+                    size: 24,
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

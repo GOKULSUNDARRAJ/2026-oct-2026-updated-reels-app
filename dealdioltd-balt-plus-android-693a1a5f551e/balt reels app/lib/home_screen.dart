@@ -1811,7 +1811,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             const SizedBox(width: 8),
                             Text(
                               _shopownerWebsite.isNotEmpty ? _shopownerWebsite : 'Add Website',
-                              style: const TextStyle(color: Colors.blueAccent, fontSize: 14, decoration: TextDecoration.underline),
+                              style: const TextStyle(color: Colors.blueAccent, fontSize: 14),
                             ),
                           ],
                         ),
