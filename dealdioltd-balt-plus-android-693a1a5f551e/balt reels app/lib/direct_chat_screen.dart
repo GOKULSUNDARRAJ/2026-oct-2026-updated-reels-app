@@ -579,6 +579,13 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                              } else if (firstLine.contains(':')) {
                                quoteText = firstLine.split(':').skip(1).join(':').replaceAll('"', '').trim();
                              }
+
+                             if (quoteText.contains('Reel by @')) {
+                               final parts = quoteText.split(':');
+                               if (parts.length > 1) {
+                                 quoteText = parts.skip(1).join(':').trim();
+                               }
+                             }
                              replyImg = msg['reply_image_url'] ?? msg['replyImageUrl'] ?? '';
 
                             if (isMe) {
@@ -645,39 +652,33 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                                 child: Row(
                                                   mainAxisSize: MainAxisSize.min,
                                                   children: [
-                                                    if (replyImg.isNotEmpty) ...[
+                                                    if (replyImg.isNotEmpty && replyImg != 'REEL') ...[
                                                       ClipRRect(
                                                         borderRadius: BorderRadius.circular(8),
-                                                        child: replyImg == 'REEL'
-                                                            ? Container(
-                                                                width: 40,
-                                                                height: 52,
-                                                                color: Colors.black54,
-                                                                child: const Center(
-                                                                  child: Icon(Icons.movie_creation_outlined, color: Colors.white70, size: 22),
-                                                                ),
-                                                              )
-                                                            : Image.network(
-                                                                replyImg,
-                                                                width: 40,
-                                                                height: 52,
-                                                                fit: BoxFit.cover,
-                                                                errorBuilder: (_, __, ___) => Container(
-                                                                  width: 40,
-                                                                  height: 52,
-                                                                  color: Colors.black54,
-                                                                  child: const Center(
-                                                                    child: Icon(Icons.movie_creation_outlined, color: Colors.white70, size: 22),
-                                                                  ),
-                                                                ),
-                                                              ),
+                                                        child: Image.network(
+                                                          replyImg,
+                                                          width: 40,
+                                                          height: 52,
+                                                          fit: BoxFit.cover,
+                                                          errorBuilder: (_, __, ___) => Container(
+                                                            width: 40,
+                                                            height: 52,
+                                                            color: Colors.black54,
+                                                            child: const Center(
+                                                              child: Icon(Icons.movie_creation_outlined, color: Colors.white70, size: 20),
+                                                            ),
+                                                          ),
+                                                        ),
                                                       ),
                                                       const SizedBox(width: 8),
+                                                    ] else if (replyImg == 'REEL' || (quoteText.contains('Reel by @'))) ...[
+                                                      const Icon(Icons.movie_creation_outlined, color: Colors.white70, size: 18),
+                                                      const SizedBox(width: 6),
                                                     ],
                                                     Flexible(
                                                       fit: FlexFit.loose,
                                                       child: Text(
-                                                        quoteText.isNotEmpty ? quoteText : (replyImg.isNotEmpty ? 'Shared Media' : ''),
+                                                        quoteText.isNotEmpty ? quoteText : 'Reel',
                                                         style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.2),
                                                         maxLines: 2,
                                                         overflow: TextOverflow.ellipsis,
