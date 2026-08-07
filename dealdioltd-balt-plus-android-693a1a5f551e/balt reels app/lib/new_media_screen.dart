@@ -598,7 +598,7 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
           isVideo: _activeMode == 'REEL',
           mockUrl: _activeMode == 'REEL'
                ? 'https://media.w3.org/2010/05/sintel/trailer_hd.mp4'
-               : item['url'],
+               : (item['url'] ?? ''),
         ),
       ),
     );
@@ -621,7 +621,7 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
           context,
           MaterialPageRoute(
             builder: (context) => EditReelScreen(
-              isVideo: asset.type == AssetType.video,
+              isVideo: _activeMode == 'POST' ? false : (asset.type == AssetType.video),
               mediaPath: file.path,
               thumbnailBytes: thumb,
             ),
