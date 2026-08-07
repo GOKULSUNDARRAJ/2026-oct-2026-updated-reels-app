@@ -13,6 +13,7 @@ class BrandProfileScreen extends StatefulWidget {
   final String category;
   final String phone;
   final String website;
+  final String email;
 
   const BrandProfileScreen({
     Key? key,
@@ -22,6 +23,7 @@ class BrandProfileScreen extends StatefulWidget {
     required this.category,
     required this.phone,
     required this.website,
+    this.email = '',
   }) : super(key: key);
 
   @override
@@ -44,6 +46,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
   String _category = '';
   String _phone = '';
   String _website = '';
+  String _email = '';
   String _logoUrl = '';
 
   // Static list of food deal images to populate the grid
@@ -62,21 +65,24 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
     },
   ];
 
-  /// Parse bio field that may contain encoded category and website.
-  /// Format: actualBio\n§CAT§category\n§WEB§website
+  /// Parse bio field that may contain encoded category, website, and email.
+  /// Format: actualBio\n§CAT§category\n§WEB§website\n§EMA§email
   static Map<String, String> _parseEncodedBio(String rawBio) {
     String bio = rawBio;
     String category = '';
     String website = '';
+    String email = '';
 
     final catIdx = rawBio.indexOf('§CAT§');
     final webIdx = rawBio.indexOf('§WEB§');
+    final emaIdx = rawBio.indexOf('§EMA§');
 
-    if (catIdx >= 0 || webIdx >= 0) {
+    if (catIdx >= 0 || webIdx >= 0 || emaIdx >= 0) {
       // Find the earliest delimiter to extract the actual bio text
       int firstDelimIdx = rawBio.length;
       if (catIdx >= 0 && catIdx < firstDelimIdx) firstDelimIdx = catIdx;
       if (webIdx >= 0 && webIdx < firstDelimIdx) firstDelimIdx = webIdx;
+      if (emaIdx >= 0 && emaIdx < firstDelimIdx) firstDelimIdx = emaIdx;
 
       // Get the pure bio (everything before the first delimiter, trimmed of trailing newline)
       bio = rawBio.substring(0, firstDelimIdx).trimRight();
@@ -96,21 +102,30 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
         if (webEnd < 0) webEnd = rawBio.length;
         website = rawBio.substring(webStart, webEnd).trim();
       }
+
+      // Extract email
+      if (emaIdx >= 0) {
+        final emaStart = emaIdx + 5; // length of '§EMA§'
+        int emaEnd = rawBio.indexOf('\n', emaStart);
+        if (emaEnd < 0) emaEnd = rawBio.length;
+        email = rawBio.substring(emaStart, emaEnd).trim();
+      }
     }
 
-    return {'bio': bio, 'category': category, 'website': website};
+    return {'bio': bio, 'category': category, 'website': website, 'email': email};
   }
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
 
-    // Parse encoded bio to extract category and website
+    // Parse encoded bio to extract category, website, and email
     final parsed = _parseEncodedBio(widget.bio);
     _bio = parsed['bio'] ?? widget.bio;
     _category = (widget.category.isNotEmpty) ? widget.category : (parsed['category'] ?? '');
     _phone = widget.phone;
     _website = (widget.website.isNotEmpty) ? widget.website : (parsed['website'] ?? '');
+    _email = (widget.email.isNotEmpty) ? widget.email : (parsed['email'] ?? '');
     _logoUrl = widget.brandLogo;
 
     _initializeFollowStatus();
@@ -224,9 +239,10 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
           final c = (userData['category'] ?? parsed['category'] ?? '').toString();
           final p = (userData['phone'] ?? userData['phoneNumber'] ?? '').toString();
           final w = (userData['website'] ?? parsed['website'] ?? '').toString();
+          final em = (userData['email'] ?? parsed['email'] ?? '').toString();
           final l = (userData['userPhoto'] ?? userData['logo'] ?? '').toString();
 
-          debugPrint("BrandProfile API for ${widget.brandName}: bio=$b, cat=$c, phone=$p, web=$w");
+          debugPrint("BrandProfile API for ${widget.brandName}: bio=$b, cat=$c, phone=$p, web=$w, email=$em");
 
           if (mounted) {
             setState(() {
@@ -234,6 +250,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
               if (c.isNotEmpty) _category = c;
               if (p.isNotEmpty) _phone = p;
               if (w.isNotEmpty) _website = w;
+              if (em.isNotEmpty) _email = em;
               if (l.isNotEmpty) _logoUrl = l;
             });
           }
@@ -256,6 +273,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
               final rw = (r['website'] ?? restParsed['website'] ?? '').toString();
               final rb = restParsed['bio'] ?? '';
               final rp = (r['phone'] ?? r['phoneNumber'] ?? '').toString();
+              final rem = (r['email'] ?? restParsed['email'] ?? '').toString();
               final rl = (r['userPhoto'] ?? r['logo'] ?? '').toString();
               if (mounted) {
                 setState(() {
@@ -264,6 +282,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
                   if (rc.isNotEmpty) _category = rc;
                   if (rw.isNotEmpty) _website = rw;
                   if (rp.isNotEmpty) _phone = rp;
+                  if (rem.isNotEmpty) _email = rem;
                   if (rl.isNotEmpty) _logoUrl = rl;
                 });
               }
@@ -281,6 +300,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
       final savedCat = prefs.getString('profile_category_${widget.brandName}');
       final savedPhone = prefs.getString('profile_phone_${widget.brandName}');
       final savedWeb = prefs.getString('profile_website_${widget.brandName}');
+      final savedEmail = prefs.getString('profile_email_${widget.brandName}');
       final savedPhoto = prefs.getString('profile_photo_${widget.brandName}');
 
       if (mounted) {
@@ -289,6 +309,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
           if (savedCat != null && savedCat.isNotEmpty) _category = savedCat;
           if (savedPhone != null && savedPhone.isNotEmpty) _phone = savedPhone;
           if (savedWeb != null && savedWeb.isNotEmpty) _website = savedWeb;
+          if (savedEmail != null && savedEmail.isNotEmpty) _email = savedEmail;
           if (savedPhoto != null && savedPhoto.isNotEmpty) _logoUrl = savedPhoto;
         });
       }
@@ -634,6 +655,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
           final displayCat = _category.isNotEmpty ? _category : (displayParsed['category'] ?? widget.category);
           final displayPhone = _phone.isNotEmpty ? _phone : widget.phone;
           final displayWeb = _website.isNotEmpty ? _website : (displayParsed['website'] ?? widget.website);
+          final displayEmail = _email.isNotEmpty ? _email : (displayParsed['email'] ?? widget.email);
           final displayLogo = _logoUrl.isNotEmpty ? _logoUrl : widget.brandLogo;
 
           return [
@@ -769,6 +791,19 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
                               color: Color(0xFF1E88E5),
                               fontWeight: FontWeight.w500,
                             ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    if (displayEmail.isNotEmpty) ...[
+                      Row(
+                        children: [
+                          const Icon(Icons.email, size: 18, color: Colors.black54),
+                          const SizedBox(width: 8),
+                          Text(
+                            displayEmail,
+                            style: const TextStyle(fontSize: 14, color: Colors.black87),
                           ),
                         ],
                       ),

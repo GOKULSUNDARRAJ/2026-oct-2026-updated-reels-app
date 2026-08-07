@@ -562,17 +562,18 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<bool> _updateProfile(String username, String bio, String phone, String category, String website, String userPhoto) async {
+  Future<bool> _updateProfile(String username, String bio, String phone, String category, String website, String email, String userPhoto) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
       if (token == null) return false;
 
-      // Encode category and website into bio field since backend only stores bio + phoneNumber
-      // Format: actualBio\n§CAT§category\n§WEB§website
+      // Encode category, website, and email into bio field since backend only stores bio + phoneNumber
+      // Format: actualBio\n§CAT§category\n§WEB§website\n§EMA§email
       String encodedBio = bio;
       if (category.isNotEmpty) encodedBio += '\n§CAT§$category';
       if (website.isNotEmpty) encodedBio += '\n§WEB§$website';
+      if (email.isNotEmpty) encodedBio += '\n§EMA§$email';
 
       final response = await http.post(
         Uri.parse('${ApiConfig.baseUrl}/user/update-profile'),
@@ -589,6 +590,7 @@ class _HomeScreenState extends State<HomeScreen> {
           'category': category,
           'type': category,
           'website': website,
+          'email': email,
           'userPhoto': userPhoto,
           'logo': userPhoto,
         }),
@@ -604,6 +606,7 @@ class _HomeScreenState extends State<HomeScreen> {
         await prefs.setString('userCategory', category);
         await prefs.setString('website', website);
         await prefs.setString('userWebsite', website);
+        await prefs.setString('userEmail', email);
         if (userPhoto.isNotEmpty) {
           await prefs.setString('userPhoto', userPhoto);
         }
@@ -614,6 +617,7 @@ class _HomeScreenState extends State<HomeScreen> {
             await prefs.setString('profile_category_$targetName', category);
             await prefs.setString('profile_phone_$targetName', phone);
             await prefs.setString('profile_website_$targetName', website);
+            await prefs.setString('profile_email_$targetName', email);
             if (userPhoto.isNotEmpty) {
               await prefs.setString('profile_photo_$targetName', userPhoto);
             }
@@ -627,6 +631,7 @@ class _HomeScreenState extends State<HomeScreen> {
             _shopownerPhone = phone;
             _shopownerCategory = category;
             _shopownerWebsite = website;
+            _profileEmail = email;
             if (userPhoto.isNotEmpty) _profilePhotoUrl = userPhoto;
           });
         }
@@ -648,6 +653,7 @@ class _HomeScreenState extends State<HomeScreen> {
     String currentPhone,
     String currentCategory,
     String currentWebsite,
+    String currentEmail,
   ) {
     Navigator.push(
       context,
@@ -658,9 +664,10 @@ class _HomeScreenState extends State<HomeScreen> {
           currentPhone: currentPhone,
           currentCategory: currentCategory,
           currentWebsite: currentWebsite,
+          currentEmail: currentEmail,
           currentPhotoUrl: _profilePhotoUrl,
-          onSave: (name, bio, phone, category, website, userPhoto) async {
-            final success = await _updateProfile(name, bio, phone, category, website, userPhoto);
+          onSave: (name, bio, phone, category, website, email, userPhoto) async {
+            final success = await _updateProfile(name, bio, phone, category, website, email, userPhoto);
             return success;
           },
         ),
@@ -1215,6 +1222,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         final category = rest['category'] ?? rest['type'] ?? '';
                         final phone = rest['phoneNumber'] ?? rest['phone'] ?? '';
                         final website = rest['website'] ?? '';
+                        final email = rest['email'] ?? '';
                         final logo = rest['userPhoto'] ?? rest['logo'] ?? 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=150';
                         return _buildBrandStory(
                           name,
@@ -1223,6 +1231,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           category,
                           phone,
                           website,
+                          email,
                         );
                       },
                     ),
@@ -1265,7 +1274,8 @@ class _HomeScreenState extends State<HomeScreen> {
     String bio, 
     String category, 
     String phone, 
-    String website
+    String website,
+    String email,
   ) {
     return GestureDetector(
       onTap: () {
@@ -1279,6 +1289,7 @@ class _HomeScreenState extends State<HomeScreen> {
               category: category,
               phone: phone,
               website: website,
+              email: email,
             ),
           ),
         );
@@ -1521,6 +1532,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           category: rest['category'],
                           phone: rest['phone'],
                           website: rest['website'],
+                          email: rest['email'] ?? '',
                         ),
                       ),
                     );
@@ -1818,6 +1830,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 _shopownerPhone,
                                 _shopownerCategory,
                                 _shopownerWebsite,
+                                email,
                               ),
                               icon: const Icon(Icons.edit, size: 14, color: Colors.white),
                               label: const Text('Edit Profile', style: TextStyle(fontSize: 12, color: Colors.white)),
@@ -2089,6 +2102,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               _shopownerPhone,
                               _shopownerCategory,
                               _shopownerWebsite,
+                              email,
                             ),
                             child: Container(
                               padding: const EdgeInsets.symmetric(vertical: 12),
@@ -2989,6 +3003,7 @@ class _LikesAndPlaysBottomSheetState extends State<LikesAndPlaysBottomSheet> {
                                     category: '',
                                     phone: '',
                                     website: '',
+                                    email: '',
                                   ),
                                 ),
                               );
@@ -5499,8 +5514,9 @@ class EditProfileScreen extends StatefulWidget {
   final String currentPhone;
   final String currentCategory;
   final String currentWebsite;
+  final String currentEmail;
   final String currentPhotoUrl;
-  final Future<bool> Function(String name, String bio, String phone, String category, String website, String userPhoto) onSave;
+  final Future<bool> Function(String name, String bio, String phone, String category, String website, String email, String userPhoto) onSave;
 
   const EditProfileScreen({
     Key? key,
@@ -5509,6 +5525,7 @@ class EditProfileScreen extends StatefulWidget {
     required this.currentPhone,
     required this.currentCategory,
     required this.currentWebsite,
+    required this.currentEmail,
     required this.currentPhotoUrl,
     required this.onSave,
   }) : super(key: key);
@@ -5523,6 +5540,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   late TextEditingController _categoryController;
   late TextEditingController _phoneController;
   late TextEditingController _websiteController;
+  late TextEditingController _emailController;
   late String _avatarUrl;
   bool _isUploadingAvatar = false;
   bool _isSaving = false;
@@ -5535,6 +5553,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     _categoryController = TextEditingController(text: widget.currentCategory);
     _phoneController = TextEditingController(text: widget.currentPhone);
     _websiteController = TextEditingController(text: widget.currentWebsite);
+    _emailController = TextEditingController(text: widget.currentEmail);
     _avatarUrl = widget.currentPhotoUrl;
   }
 
@@ -5545,6 +5564,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     _categoryController.dispose();
     _phoneController.dispose();
     _websiteController.dispose();
+    _emailController.dispose();
     super.dispose();
   }
 
@@ -5644,6 +5664,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                   _phoneController.text.trim(),
                   _categoryController.text.trim(),
                   _websiteController.text.trim(),
+                  _emailController.text.trim(),
                   _avatarUrl,
                 );
                 setState(() => _isSaving = false);
@@ -5725,6 +5746,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
             // Website Field
             _buildInstagramTextField('Website', _websiteController),
+
+            // Email Field
+            _buildInstagramTextField('Email Address', _emailController),
 
             const SizedBox(height: 40),
           ],
