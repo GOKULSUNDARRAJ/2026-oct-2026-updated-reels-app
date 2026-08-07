@@ -555,14 +555,19 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                             final firstLine = text.split('\n').first;
                             actualMsgText = text.split('\n').skip(1).join('\n');
                             final replySender = firstLine.split('Replying to @').last.split(':').first.trim();
-                            final isSelfReply = (replySender.toLowerCase() == _currentUsername.toLowerCase());
-                            quoteText = firstLine.contains('"') ? firstLine.split('"')[1] : '';
-                            replyImg = msg['reply_image_url'] ?? msg['replyImageUrl'] ?? '';
+                            // msg['sender_username'] is the sender of this reply message
+                            // replySender is the sender of the original message being replied to
+                            final replyMsgAuthor = (msg['sender_username'] ?? msg['sender'] ?? '').toString().toLowerCase();
+
+                            final isAuthorSelfReply = replySender.isNotEmpty && (replySender.toLowerCase() == replyMsgAuthor);
+
+                             quoteText = firstLine.contains('"') ? firstLine.split('"')[1] : '';
+                             replyImg = msg['reply_image_url'] ?? msg['replyImageUrl'] ?? '';
 
                             if (isMe) {
-                              headerLabel = isSelfReply ? 'You replied to yourself' : 'You replied';
+                              headerLabel = isAuthorSelfReply ? 'You replied to yourself' : 'You replied';
                             } else {
-                              headerLabel = isSelfReply ? 'Replied to themselves' : 'Replied to you';
+                              headerLabel = isAuthorSelfReply ? 'Replied to themselves' : 'Replied to you';
                             }
                           }
 
