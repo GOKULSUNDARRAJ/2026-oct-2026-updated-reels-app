@@ -228,6 +228,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
     if (text.isEmpty) return;
 
     final replyData = _replyingToMessage;
+    _messageController.clear();
     setState(() {
       _replyingToMessage = null;
     });
