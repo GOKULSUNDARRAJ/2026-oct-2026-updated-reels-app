@@ -237,7 +237,13 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
     if (replyData != null) {
       final replySender = (replyData['sender_username'] ?? replyData['sender'] ?? replyData['senderUsername'] ?? '').toString();
       final actualReplySender = replySender.isNotEmpty ? replySender : (replyData['isMe'] == true ? _currentUsername : widget.targetUsername);
-      final replyContent = replyData['message_text'] ?? replyData['messageText'] ?? (replyData['image_url'] != null ? 'Photo' : '');
+      var replyContent = (replyData['message_text'] ?? replyData['messageText'] ?? (replyData['image_url'] != null ? 'Photo' : '')).toString();
+      if (replyContent.startsWith('↪ Replying to @')) {
+        final lines = replyContent.split('\n');
+        replyContent = lines.length > 1 ? lines.skip(1).join('\n') : replyContent;
+      }
+      // Remove surrounding quotes if present
+      replyContent = replyContent.replaceAll('"', '').trim();
       replyImgUrl = replyData['image_url'] ?? replyData['imageUrl'];
       fullText = '↪ Replying to @$actualReplySender: "$replyContent"\n$text';
     }
@@ -562,7 +568,13 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
 
                             final isAuthorSelfReply = replySender.isNotEmpty && (replySender.toLowerCase() == replyMsgAuthor);
 
-                             quoteText = firstLine.contains('"') ? firstLine.split('"')[1] : '';
+                             if (firstLine.contains('": "')) {
+                               quoteText = firstLine.split('": "').last.replaceAll('"', '');
+                             } else if (firstLine.contains(': "')) {
+                               quoteText = firstLine.split(': "').last.replaceAll('"', '');
+                             } else if (firstLine.contains(':')) {
+                               quoteText = firstLine.split(':').skip(1).join(':').replaceAll('"', '').trim();
+                             }
                              replyImg = msg['reply_image_url'] ?? msg['replyImageUrl'] ?? '';
 
                             if (isMe) {
