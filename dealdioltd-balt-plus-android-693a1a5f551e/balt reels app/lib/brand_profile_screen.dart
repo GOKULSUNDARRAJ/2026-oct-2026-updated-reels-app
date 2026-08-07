@@ -234,6 +234,15 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
       }
       final newFollow = !_isFollowing;
       await prefs.setBool('following_${widget.brandName}', newFollow);
+
+      final countKey = 'follower_count_${widget.brandName}';
+      final currentCount = prefs.getInt(countKey) ?? 0;
+      if (newFollow) {
+        await prefs.setInt(countKey, currentCount + 1 > 0 ? currentCount + 1 : 1);
+      } else {
+        await prefs.setInt(countKey, currentCount > 0 ? currentCount - 1 : 0);
+      }
+
       FeedPostFollowButton.globalFollowNotifier.value = {
         'username': widget.brandName,
         'isFollowing': newFollow,

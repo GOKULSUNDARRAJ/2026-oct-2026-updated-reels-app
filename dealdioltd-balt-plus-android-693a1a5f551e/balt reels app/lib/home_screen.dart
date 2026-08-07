@@ -388,6 +388,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
         final targetName = data['username'] ?? _profileName;
         final isFollowedLocally = prefs.getBool('following_$targetName') == true;
+        final savedFollowerCount = prefs.getInt('follower_count_$targetName') ?? 0;
+        if (followersVal < savedFollowerCount) {
+          followersVal = savedFollowerCount;
+        }
         if (followersVal == 0 && isFollowedLocally) {
           followersVal = 1;
         }
@@ -439,6 +443,10 @@ class _HomeScreenState extends State<HomeScreen> {
       }
 
       final isFollowedLocally = prefs.getBool('following_$_profileName') == true;
+      final savedFollowerCount = prefs.getInt('follower_count_$_profileName') ?? 0;
+      if (count < savedFollowerCount) {
+        count = savedFollowerCount;
+      }
       if (count == 0 && isFollowedLocally) {
         count = 1;
       }
@@ -3873,6 +3881,14 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
     });
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('following_${widget.targetUsername}', newStatus);
+
+    final countKey = 'follower_count_${widget.targetUsername}';
+    final currentCount = prefs.getInt(countKey) ?? 0;
+    if (newStatus) {
+      await prefs.setInt(countKey, currentCount + 1 > 0 ? currentCount + 1 : 1);
+    } else {
+      await prefs.setInt(countKey, currentCount > 0 ? currentCount - 1 : 0);
+    }
 
     FeedPostFollowButton.globalFollowNotifier.value = {
       'username': widget.targetUsername,
