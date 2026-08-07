@@ -674,7 +674,8 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                                       ),
                                                       const SizedBox(width: 8),
                                                     ],
-                                                    Expanded(
+                                                    Flexible(
+                                                      fit: FlexFit.loose,
                                                       child: Text(
                                                         quoteText.isNotEmpty ? quoteText : (replyImg.isNotEmpty ? 'Shared Media' : ''),
                                                         style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.2),
