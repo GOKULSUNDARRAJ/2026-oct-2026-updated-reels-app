@@ -400,10 +400,10 @@ class _HomeScreenState extends State<HomeScreen> {
           _myUserId = data['id'];
           _followersCount = followersVal;
           _followingCount = followingVal;
-          _shopownerBio = data['bio'] ?? 'Welcome to our restaurant profile!';
-          _shopownerPhone = data['phoneNumber'] ?? '';
-          _shopownerCategory = data['category'] ?? 'American - Chicken Burger';
-          _shopownerWebsite = data['website'] ?? 'www.mcdonalds.com';
+          _shopownerBio = data['bio'] ?? data['description'] ?? '';
+          _shopownerPhone = data['phoneNumber'] ?? data['phone'] ?? '';
+          _shopownerCategory = data['category'] ?? data['type'] ?? '';
+          _shopownerWebsite = data['website'] ?? '';
           _profilePhotoUrl = data['userPhoto'] ?? '';
           _profileName = data['username'] ?? _profileName;
           _profileEmail = data['email'] ?? _profileEmail;

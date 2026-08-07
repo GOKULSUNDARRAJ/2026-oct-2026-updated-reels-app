@@ -175,11 +175,15 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
           _targetUserId = userData['id'];
           _targetUserRole = userData['role'];
 
-          final b = (userData['bio'] ?? userData['description'] ?? '').toString();
-          final c = (userData['category'] ?? userData['type'] ?? '').toString();
-          final p = (userData['phone'] ?? userData['phoneNumber'] ?? '').toString();
-          final w = (userData['website'] ?? '').toString();
-          final l = (userData['userPhoto'] ?? userData['logo'] ?? '').toString();
+          // Read ALL possible field name aliases from the API response
+          final b = (userData['bio'] ?? userData['description'] ?? userData['userBio'] ?? '').toString();
+          final c = (userData['category'] ?? userData['type'] ?? userData['userCategory'] ?? userData['cuisineType'] ?? '').toString();
+          final p = (userData['phone'] ?? userData['phoneNumber'] ?? userData['userPhone'] ?? userData['mobile'] ?? '').toString();
+          final w = (userData['website'] ?? userData['userWebsite'] ?? userData['websiteUrl'] ?? userData['url'] ?? '').toString();
+          final l = (userData['userPhoto'] ?? userData['logo'] ?? userData['profilePhoto'] ?? userData['avatar'] ?? '').toString();
+
+          debugPrint("BrandProfile API response for ${widget.brandName}: bio=$b, category=$c, phone=$p, website=$w, photo=$l");
+          debugPrint("BrandProfile full API response: ${userResponse.body}");
 
           if (mounted) {
             setState(() {
@@ -195,12 +199,45 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
         debugPrint("Error fetching brand user info: $e");
       }
 
-      // 2. Always load saved profile values from SharedPreferences (takes precedence over stale backend data)
-      final savedBio = prefs.getString('profile_bio_${widget.brandName}') ?? prefs.getString('bio') ?? prefs.getString('userBio');
-      final savedCat = prefs.getString('profile_category_${widget.brandName}') ?? prefs.getString('category') ?? prefs.getString('userCategory');
-      final savedPhone = prefs.getString('profile_phone_${widget.brandName}') ?? prefs.getString('phoneNumber') ?? prefs.getString('userPhone');
-      final savedWeb = prefs.getString('profile_website_${widget.brandName}') ?? prefs.getString('website') ?? prefs.getString('userWebsite');
-      final savedPhoto = prefs.getString('profile_photo_${widget.brandName}') ?? prefs.getString('userPhoto');
+      // 1b. Also try /auth/restaurants as fallback to get category/website
+      if (_category.isEmpty || _website.isEmpty) {
+        try {
+          final restResponse = await http.get(Uri.parse('${ApiConfig.baseUrl}/auth/restaurants'));
+          if (restResponse.statusCode == 200) {
+            final List<dynamic> restaurants = jsonDecode(restResponse.body);
+            for (final r in restaurants) {
+              final rName = (r['username'] ?? r['name'] ?? r['restaurantName'] ?? '').toString();
+              if (rName.trim().toLowerCase() == widget.brandName.trim().toLowerCase()) {
+                final rc = (r['category'] ?? r['type'] ?? r['cuisineType'] ?? '').toString();
+                final rw = (r['website'] ?? r['websiteUrl'] ?? '').toString();
+                final rb = (r['bio'] ?? r['description'] ?? '').toString();
+                final rp = (r['phone'] ?? r['phoneNumber'] ?? '').toString();
+                final rl = (r['userPhoto'] ?? r['logo'] ?? '').toString();
+                if (mounted) {
+                  setState(() {
+                    if (rc.isNotEmpty && _category.isEmpty) _category = rc;
+                    if (rw.isNotEmpty && _website.isEmpty) _website = rw;
+                    if (rb.isNotEmpty && _bio.isEmpty) _bio = rb;
+                    if (rp.isNotEmpty && _phone.isEmpty) _phone = rp;
+                    if (rl.isNotEmpty && _logoUrl.isEmpty) _logoUrl = rl;
+                  });
+                }
+                break;
+              }
+            }
+          }
+        } catch (e) {
+          debugPrint("Error fetching restaurants fallback: $e");
+        }
+      }
+
+      // 2. Load brand-specific saved profile values from SharedPreferences (takes precedence)
+      // Only use brand-specific keys — generic keys belong to the logged-in user, not this brand
+      final savedBio = prefs.getString('profile_bio_${widget.brandName}');
+      final savedCat = prefs.getString('profile_category_${widget.brandName}');
+      final savedPhone = prefs.getString('profile_phone_${widget.brandName}');
+      final savedWeb = prefs.getString('profile_website_${widget.brandName}');
+      final savedPhoto = prefs.getString('profile_photo_${widget.brandName}');
 
       if (mounted) {
         setState(() {
