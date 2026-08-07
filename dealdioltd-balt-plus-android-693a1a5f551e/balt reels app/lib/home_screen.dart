@@ -1142,10 +1142,10 @@ class _HomeScreenState extends State<HomeScreen> {
                         return _buildBrandStory(
                           name,
                           'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=150',
-                          'Fresh deals & unique tastes from $name.',
-                          'Restaurant / Café',
-                          phone,
-                          website,
+                          'Welcome to our restaurant profile!',
+                          'American - Chicken Burger',
+                          phone.isNotEmpty ? phone : '767746766',
+                          'www.mcdonalds.com',
                         );
                       },
                     ),

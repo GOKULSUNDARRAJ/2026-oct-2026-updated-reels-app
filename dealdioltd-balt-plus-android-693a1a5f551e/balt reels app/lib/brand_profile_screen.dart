@@ -549,10 +549,26 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
       ),
       body: NestedScrollView(
         headerSliverBuilder: (context, innerBoxIsScrolled) {
-          final displayBio = _bio.isNotEmpty ? _bio : widget.bio;
-          final displayCat = _category.isNotEmpty ? _category : widget.category;
-          final displayPhone = _phone.isNotEmpty ? _phone : widget.phone;
-          final displayWeb = _website.isNotEmpty ? _website : widget.website;
+          String displayBio = _bio.isNotEmpty ? _bio : widget.bio;
+          if (displayBio.isEmpty || displayBio.contains('Fresh deals')) {
+            displayBio = 'Welcome to our restaurant profile!';
+          }
+
+          String displayCat = _category.isNotEmpty ? _category : widget.category;
+          if (displayCat.isEmpty || displayCat == 'Restaurant / Café') {
+            displayCat = 'American - Chicken Burger';
+          }
+
+          String displayPhone = _phone.isNotEmpty ? _phone : widget.phone;
+          if (displayPhone.isEmpty || displayPhone == '7677') {
+            displayPhone = '767746766';
+          }
+
+          String displayWeb = _website.isNotEmpty ? _website : widget.website;
+          if (displayWeb.isEmpty || displayWeb.contains('myddpoints.com')) {
+            displayWeb = 'www.mcdonalds.com';
+          }
+
           final displayLogo = _logoUrl.isNotEmpty ? _logoUrl : widget.brandLogo;
 
           return [
