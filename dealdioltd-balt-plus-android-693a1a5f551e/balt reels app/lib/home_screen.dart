@@ -194,6 +194,32 @@ class _HomeScreenState extends State<HomeScreen> {
   void _handleGlobalFollowStateChange() {
     final event = FeedPostFollowButton.globalFollowNotifier.value;
     if (event != null && mounted) {
+      final targetUser = event['username']?.toString();
+      final isF = event['isFollowing'] == true;
+
+      if (targetUser != null && targetUser.isNotEmpty) {
+        setState(() {
+          if (isF) {
+            final existingIndex = _followingRestaurants.indexWhere((r) {
+              final uname = (r['username'] ?? r['name'] ?? r['restaurantName'] ?? '').toString();
+              return uname.toLowerCase() == targetUser.toLowerCase();
+            });
+            if (existingIndex == -1) {
+              _followingRestaurants.insert(0, {
+                'username': targetUser,
+                'name': targetUser,
+                'restaurantName': targetUser,
+                'userPhoto': event['userPhoto'] ?? 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=150',
+              });
+            }
+          } else {
+            _followingRestaurants.removeWhere((r) {
+              final uname = (r['username'] ?? r['name'] ?? r['restaurantName'] ?? '').toString();
+              return uname.toLowerCase() == targetUser.toLowerCase();
+            });
+          }
+        });
+      }
       _fetchFollowingRestaurants();
       _fetchProfileStats();
     }
@@ -3656,11 +3682,13 @@ class FeedPostFollowButton extends StatefulWidget {
   static final ValueNotifier<Map<String, dynamic>?> globalFollowNotifier = ValueNotifier<Map<String, dynamic>?>(null);
 
   final String targetUsername;
+  final String? userPhoto;
   final bool isDarkTheme;
 
   const FeedPostFollowButton({
     Key? key,
     required this.targetUsername,
+    this.userPhoto,
     this.isDarkTheme = false,
   }) : super(key: key);
 
@@ -3746,6 +3774,7 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
     FeedPostFollowButton.globalFollowNotifier.value = {
       'username': widget.targetUsername,
       'isFollowing': newStatus,
+      'userPhoto': widget.userPhoto,
     };
 
     try {
@@ -3856,7 +3885,7 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
                 ],
               ),
               const Spacer(),
-              FeedPostFollowButton(targetUsername: username),
+              FeedPostFollowButton(targetUsername: username, userPhoto: userPhoto),
               const SizedBox(width: 4),
               IconButton(
                 icon: const Icon(Icons.more_horiz, color: Colors.black),
