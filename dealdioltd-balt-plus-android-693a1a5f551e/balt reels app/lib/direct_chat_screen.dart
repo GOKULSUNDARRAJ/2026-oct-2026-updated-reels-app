@@ -594,7 +594,17 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                  quoteText = parts.skip(1).join(':').trim();
                                }
                              }
-                             replyImg = msg['reply_image_url'] ?? msg['replyImageUrl'] ?? '';
+                             replyImg = (msg['reply_image_url'] ?? msg['replyImageUrl'] ?? '').toString();
+                             if (replyImg.isEmpty) {
+                               final refMsg = _messages.firstWhere(
+                                 (m) => (m['message_text']?.toString().contains(quoteText) == true) ||
+                                        (quoteText.isNotEmpty && m['message_text']?.toString().endsWith(quoteText) == true),
+                                 orElse: () => {},
+                               );
+                               if (refMsg.isNotEmpty) {
+                                 replyImg = (refMsg['image_url'] ?? refMsg['imageUrl'] ?? refMsg['videoUrl'] ?? refMsg['video_url'] ?? '').toString();
+                               }
+                             }
 
                             if (isMe) {
                               headerLabel = isAuthorSelfReply ? 'You replied to yourself' : 'You replied';
