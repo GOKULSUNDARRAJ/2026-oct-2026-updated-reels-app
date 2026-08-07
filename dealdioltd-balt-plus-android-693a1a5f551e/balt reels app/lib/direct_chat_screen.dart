@@ -688,11 +688,11 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                                   },
                                                   child: Container(
                                                     margin: const EdgeInsets.only(bottom: 6),
-                                                    width: 140,
+                                                    width: double.infinity,
                                                     height: 220,
                                                     clipBehavior: Clip.antiAlias,
                                                     decoration: BoxDecoration(
-                                                      borderRadius: BorderRadius.circular(16),
+                                                      borderRadius: BorderRadius.circular(14),
                                                       color: Colors.black45,
                                                     ),
                                                     child: Stack(
@@ -700,7 +700,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                                       children: [
                                                         Image.network(
                                                           replyImg,
-                                                          width: 140,
+                                                          width: double.infinity,
                                                           height: 220,
                                                           fit: BoxFit.cover,
                                                           errorBuilder: (_, __, ___) => Container(
