@@ -166,17 +166,24 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
             }).toList();
           }
 
-          // Map local_file paths and uploading states onto incoming messages
+          // Map local_file paths, reply_image_url, and uploading states onto incoming messages
           for (final newMsg in newMessages) {
             final newUrl = newMsg['image_url'] ?? newMsg['imageUrl'];
             final newId = newMsg['id']?.toString();
+            final newText = newMsg['message_text'] ?? newMsg['messageText'];
             final existing = _messages.firstWhere(
               (m) => (newId != null && m['id']?.toString() == newId) ||
-                     (newUrl != null && newUrl.toString().isNotEmpty && m['image_url'] == newUrl),
+                     (newUrl != null && newUrl.toString().isNotEmpty && (m['image_url'] == newUrl || m['imageUrl'] == newUrl)) ||
+                     (newText != null && m['message_text'] == newText),
               orElse: () => {},
             );
-            if (existing.isNotEmpty && existing['local_file'] != null) {
-              newMsg['local_file'] = existing['local_file'];
+            if (existing.isNotEmpty) {
+              if (existing['local_file'] != null) {
+                newMsg['local_file'] = existing['local_file'];
+              }
+              if (newMsg['reply_image_url'] == null && existing['reply_image_url'] != null) {
+                newMsg['reply_image_url'] = existing['reply_image_url'];
+              }
             }
           }
 
@@ -277,6 +284,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
           'sender': _currentUsername,
           'receiver': widget.targetUsername,
           'messageText': fullText,
+          'replyImageUrl': replyImgUrl,
         }),
       );
 
