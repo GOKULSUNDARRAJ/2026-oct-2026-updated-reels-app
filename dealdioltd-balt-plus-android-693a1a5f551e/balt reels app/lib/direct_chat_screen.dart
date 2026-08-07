@@ -661,44 +661,78 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                             // Quoted message INSIDE message bubble
                                             if (isReplyMsg) ...[
                                               if (replyImg.isNotEmpty && replyImg != 'REEL') ...[
-                                                // Instagram Large Media Card Reply (for Posts & Photos)
-                                                Container(
-                                                  margin: const EdgeInsets.only(bottom: 6),
-                                                  width: 210,
-                                                  clipBehavior: Clip.antiAlias,
-                                                  decoration: BoxDecoration(
-                                                    color: Colors.black26,
-                                                    borderRadius: BorderRadius.circular(14),
-                                                  ),
-                                                  child: Column(
-                                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                                    mainAxisSize: MainAxisSize.min,
-                                                    children: [
-                                                      Image.network(
-                                                        replyImg,
-                                                        width: 210,
-                                                        height: 210,
-                                                        fit: BoxFit.cover,
-                                                        errorBuilder: (_, __, ___) => Container(
-                                                          width: 210,
-                                                          height: 180,
-                                                          color: Colors.black54,
-                                                          child: const Center(
-                                                            child: Icon(Icons.movie_creation_outlined, color: Colors.white70, size: 36),
-                                                          ),
+                                                // Instagram 9:16 Portrait Media Card Reply
+                                                GestureDetector(
+                                                  onTap: () {
+                                                    String authorName = widget.targetUsername;
+                                                    if (quoteText.contains('Reel by @')) {
+                                                      authorName = quoteText.split('Reel by @').last.split(':').first.trim();
+                                                    }
+                                                    Navigator.push(
+                                                      context,
+                                                      MaterialPageRoute(
+                                                        builder: (context) => ProfileReelsPlayerScreen(
+                                                          reels: [
+                                                            {
+                                                              'id': '1',
+                                                              'videoUrl': replyImg,
+                                                              'imageUrl': replyImg,
+                                                              'caption': quoteText,
+                                                              'username': authorName,
+                                                            }
+                                                          ],
+                                                          initialIndex: 0,
                                                         ),
                                                       ),
-                                                      if (quoteText.isNotEmpty && quoteText != 'Photo')
-                                                        Padding(
-                                                          padding: const EdgeInsets.all(8.0),
-                                                          child: Text(
-                                                            quoteText,
-                                                            style: const TextStyle(color: Colors.white70, fontSize: 12),
-                                                            maxLines: 2,
-                                                            overflow: TextOverflow.ellipsis,
+                                                    );
+                                                  },
+                                                  child: Container(
+                                                    margin: const EdgeInsets.only(bottom: 6),
+                                                    width: 140,
+                                                    height: 220,
+                                                    clipBehavior: Clip.antiAlias,
+                                                    decoration: BoxDecoration(
+                                                      borderRadius: BorderRadius.circular(16),
+                                                      color: Colors.black45,
+                                                    ),
+                                                    child: Stack(
+                                                      alignment: Alignment.center,
+                                                      children: [
+                                                        Image.network(
+                                                          replyImg,
+                                                          width: 140,
+                                                          height: 220,
+                                                          fit: BoxFit.cover,
+                                                          errorBuilder: (_, __, ___) => Container(
+                                                            color: Colors.black54,
+                                                            child: const Center(
+                                                              child: Icon(Icons.movie_creation_outlined, color: Colors.white70, size: 36),
+                                                            ),
                                                           ),
                                                         ),
-                                                    ],
+                                                        Container(
+                                                          padding: const EdgeInsets.all(8),
+                                                          decoration: const BoxDecoration(
+                                                            color: Colors.black45,
+                                                            shape: BoxShape.circle,
+                                                          ),
+                                                          child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 28),
+                                                        ),
+                                                        // Bottom Left Reel Play Badge
+                                                        Positioned(
+                                                          bottom: 8,
+                                                          left: 8,
+                                                          child: Container(
+                                                            padding: const EdgeInsets.all(3),
+                                                            decoration: const BoxDecoration(
+                                                              color: Colors.black54,
+                                                              shape: BoxShape.circle,
+                                                            ),
+                                                            child: const Icon(Icons.play_arrow, color: Colors.white, size: 12),
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
                                                   ),
                                                 ),
                                               ] else ...[
