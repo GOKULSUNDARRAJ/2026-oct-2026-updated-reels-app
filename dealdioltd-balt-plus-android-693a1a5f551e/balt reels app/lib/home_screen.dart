@@ -386,6 +386,12 @@ class _HomeScreenState extends State<HomeScreen> {
           followingVal = int.tryParse(data['following'].toString()) ?? 0;
         }
 
+        final targetName = data['username'] ?? _profileName;
+        final isFollowedLocally = prefs.getBool('following_$targetName') == true;
+        if (followersVal == 0 && isFollowedLocally) {
+          followersVal = 1;
+        }
+
         setState(() {
           _myUserId = data['id'];
           _followersCount = followersVal;
@@ -419,6 +425,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _fetchFollowersCount() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      int count = 0;
       final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
       if (token != null && _myUserId != null) {
         final response = await http.get(
@@ -427,12 +434,19 @@ class _HomeScreenState extends State<HomeScreen> {
         );
         if (response.statusCode == 200) {
           final List<dynamic> list = jsonDecode(response.body);
-          if (mounted) {
-            setState(() {
-              _followersCount = list.length;
-            });
-          }
+          count = list.length;
         }
+      }
+
+      final isFollowedLocally = prefs.getBool('following_$_profileName') == true;
+      if (count == 0 && isFollowedLocally) {
+        count = 1;
+      }
+
+      if (mounted) {
+        setState(() {
+          _followersCount = count;
+        });
       }
     } catch (e) {
       debugPrint("Error fetching followers count: $e");
