@@ -4647,11 +4647,9 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       builder: (context) => AlertDialog(
         backgroundColor: const Color(0xFF1C1C1E),
         title: const Text('Save draft?', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-        content: Text(
-          widget.isVideo 
-              ? 'Do you want to save this reel as a draft or discard your edits?'
-              : 'Do you want to save this post as a draft or discard your edits?',
-          style: const TextStyle(color: Colors.white70),
+        content: const Text(
+          'Do you want to save this reel as a draft or discard your edits?',
+          style: TextStyle(color: Colors.white70),
         ),
         actions: [
           TextButton(
@@ -4696,35 +4694,22 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     // Reset notifier
     backgroundExportNotifier.value = null;
     
-    if (widget.isVideo) {
-      // Trigger render thread in background
-      _renderVideoWithFFmpeg();
-      
-      // Push Publish Screen immediately
-      final tempDir = Directory.systemTemp.path;
-      final finalOutputPath = '$tempDir/final_output.mp4';
-      
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (context) => PublishReelScreen(
-            mediaPath: finalOutputPath,
-            isVideo: true,
-            isMuted: _isMuted,
-          ),
+    // Trigger render thread in background
+    _renderVideoWithFFmpeg();
+    
+    // Push Publish Screen immediately
+    final tempDir = Directory.systemTemp.path;
+    final finalOutputPath = '$tempDir/final_output.mp4';
+    
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => PublishReelScreen(
+          mediaPath: finalOutputPath,
+          isVideo: true,
+          isMuted: _isMuted,
         ),
-      );
-    } else {
-      // Push Publish Screen immediately with original image path
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (context) => PublishReelScreen(
-            mediaPath: widget.mediaPath ?? widget.mockUrl ?? '',
-            isVideo: false,
-            isMuted: false,
-          ),
-        ),
-      );
-    }
+      ),
+    );
   }
 
   void _showLogDialog(BuildContext context, String logText) {
@@ -6178,9 +6163,9 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                     color: const Color(0xFF1C1C1E),
                                     borderRadius: BorderRadius.circular(24),
                                   ),
-                                  child: Text(
-                                    widget.isVideo ? 'Edit video' : 'Edit post',
-                                    style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
+                                  child: const Text(
+                                    'Edit video',
+                                    style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
                                   ),
                                 ),
                               ),
@@ -6623,23 +6608,6 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         }),
       ];
     } else {
-      if (!widget.isVideo) {
-        return [
-          _buildToolButton(Icons.color_lens_outlined, 'Filters', onTap: _openFiltersDialog),
-          _buildToolButton(Icons.text_fields_rounded, 'Text', onTap: _openTextDialog),
-          _buildToolButton(Icons.emoji_emotions_outlined, 'Stickers', onTap: _openStickersDialog),
-          _buildToolButton(
-            Icons.chat_bubble_outline_rounded,
-            'AI Chat',
-            onTap: _openAIChatEditor,
-          ),
-          _buildToolButton(
-            Icons.auto_awesome,
-            'AI Gen/Edit',
-            onTap: _openAIGenerationScreen,
-          ),
-        ];
-      }
       return [
         _buildToolButton(Icons.music_note_rounded, 'Audio', onTap: _openAudioDialog),
         _buildToolButton(Icons.text_fields_rounded, 'Text', onTap: _openTextDialog),
