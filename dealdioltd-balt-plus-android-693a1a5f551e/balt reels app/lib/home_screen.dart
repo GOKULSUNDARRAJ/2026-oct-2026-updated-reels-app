@@ -2497,16 +2497,6 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               actions: [
                 IconButton(
-                  icon: const Icon(Icons.storefront_outlined, color: Color(0xFFFF8000)),
-                  tooltip: 'Admin Panel - Create Shop',
-                  onPressed: _showCreateShopAdminModal,
-                ),
-                IconButton(
-                  icon: const Icon(Icons.badge_outlined, color: Colors.white),
-                  tooltip: 'Login & Account Details',
-                  onPressed: _showAccountLoginDetailsModal,
-                ),
-                IconButton(
                   icon: const Icon(Icons.logout, color: Colors.redAccent),
                   onPressed: () async {
                     await prefs.clear();
