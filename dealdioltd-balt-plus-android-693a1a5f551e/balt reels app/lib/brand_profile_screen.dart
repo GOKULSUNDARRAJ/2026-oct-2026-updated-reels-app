@@ -128,9 +128,44 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
     _email = (widget.email.isNotEmpty) ? widget.email : (parsed['email'] ?? '');
     _logoUrl = widget.brandLogo;
 
+    _loadCachedBrandMedia();
     _initializeFollowStatus();
     _fetchBrandMedia();
     FeedPostFollowButton.globalFollowNotifier.addListener(_onGlobalFollowChanged);
+  }
+
+  Future<void> _loadCachedBrandMedia() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final brandKey = widget.brandName.trim().toLowerCase();
+      final cachedReelsJson = prefs.getString('cached_brand_reels_$brandKey');
+      final cachedPostsJson = prefs.getString('cached_brand_posts_$brandKey');
+      final cachedLogo = prefs.getString('cached_brand_logo_$brandKey');
+
+      List<Map<String, dynamic>> cachedReels = [];
+      List<Map<String, dynamic>> cachedPosts = [];
+
+      if (cachedReelsJson != null && cachedReelsJson.isNotEmpty) {
+        cachedReels = List<Map<String, dynamic>>.from(jsonDecode(cachedReelsJson));
+      }
+      if (cachedPostsJson != null && cachedPostsJson.isNotEmpty) {
+        cachedPosts = List<Map<String, dynamic>>.from(jsonDecode(cachedPostsJson));
+      }
+
+      if (mounted && (cachedReels.isNotEmpty || cachedPosts.isNotEmpty)) {
+        debugPrint("LOGCAT_DEBUG: [BrandProfile] Loaded ${cachedReels.length} reels instantly from local cache for ${widget.brandName}");
+        setState(() {
+          _userReels = cachedReels;
+          _userPosts = cachedPosts;
+          if (cachedLogo != null && cachedLogo.isNotEmpty) {
+            _logoUrl = cachedLogo;
+          }
+          _isLoadingMedia = false;
+        });
+      }
+    } catch (e) {
+      debugPrint("Error loading cached brand media: $e");
+    }
   }
 
   Future<void> _fetchBrandMedia() async {
@@ -185,6 +220,20 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
               _logoUrl = foundUserPhoto;
             }
           });
+
+          // Save to local disk cache (SharedPreferences) for 0ms instant loading next time
+          try {
+            final prefs = await SharedPreferences.getInstance();
+            final brandKey = widget.brandName.trim().toLowerCase();
+            await prefs.setString('cached_brand_reels_$brandKey', jsonEncode(parsedReels));
+            await prefs.setString('cached_brand_posts_$brandKey', jsonEncode(parsedPosts));
+            if (foundUserPhoto != null && foundUserPhoto.isNotEmpty) {
+              await prefs.setString('cached_brand_logo_$brandKey', foundUserPhoto);
+            }
+            debugPrint("LOGCAT_DEBUG: [BrandProfile] Saved ${parsedReels.length} reels to local cache for ${widget.brandName}");
+          } catch (e) {
+            debugPrint("Error saving brand media cache: $e");
+          }
         }
       }
     } catch (e) {
