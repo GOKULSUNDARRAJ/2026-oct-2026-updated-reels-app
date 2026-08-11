@@ -811,7 +811,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
                     if (displayWeb.isNotEmpty) ...[
                       Row(
                         children: [
-                          const Icon(Icons.launch, size: 18, color: Color(0xFF1E88E5)),
+                          const Icon(Icons.launch, size: 18, color: Colors.black54),
                           const SizedBox(width: 8),
                           Text(
                             displayWeb,

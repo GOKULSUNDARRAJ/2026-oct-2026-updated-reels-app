@@ -2590,7 +2590,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         const SizedBox(height: 8),
                         Row(
                           children: [
-                            const Icon(Icons.restaurant_menu, color: Colors.purpleAccent, size: 16),
+                            const Icon(Icons.restaurant_menu, color: Colors.white70, size: 16),
                             const SizedBox(width: 8),
                             Text(
                               _shopownerCategory,
@@ -2601,7 +2601,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         const SizedBox(height: 6),
                         Row(
                           children: [
-                            const Icon(Icons.phone, color: Colors.redAccent, size: 16),
+                            const Icon(Icons.phone, color: Colors.white70, size: 16),
                             const SizedBox(width: 8),
                             Text(
                               _shopownerPhone.isNotEmpty ? _shopownerPhone : 'Add Phone',
@@ -2612,7 +2612,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         const SizedBox(height: 6),
                         Row(
                           children: [
-                            const Icon(Icons.link, color: Colors.orangeAccent, size: 16),
+                            const Icon(Icons.link, color: Colors.white70, size: 16),
                             const SizedBox(width: 8),
                             Text(
                               _shopownerWebsite.isNotEmpty ? _shopownerWebsite : 'Add Website',
@@ -2623,7 +2623,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         const SizedBox(height: 6),
                         Row(
                           children: [
-                            const Icon(Icons.email, color: Colors.tealAccent, size: 16),
+                            const Icon(Icons.email, color: Colors.white70, size: 16),
                             const SizedBox(width: 8),
                             Text(
                               email.isNotEmpty ? email : 'Add Email',
