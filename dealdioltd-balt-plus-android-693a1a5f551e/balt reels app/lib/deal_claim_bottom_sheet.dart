@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'dart:math';
 
 void showDealClaimBottomSheet(BuildContext context, Map<String, dynamic> dealData) {
   showModalBottomSheet(
@@ -7,6 +8,22 @@ void showDealClaimBottomSheet(BuildContext context, Map<String, dynamic> dealDat
     backgroundColor: Colors.transparent,
     builder: (context) => DealClaimBottomSheet(dealData: dealData),
   );
+}
+
+void _triggerPartyConfettiAnimation(BuildContext context) {
+  try {
+    OverlayEntry? overlayEntry;
+    overlayEntry = OverlayEntry(
+      builder: (context) => FullPartyConfettiOverlay(
+        onFinished: () {
+          overlayEntry?.remove();
+        },
+      ),
+    );
+    Overlay.of(context).insert(overlayEntry);
+  } catch (e) {
+    debugPrint('Confetti overlay error: $e');
+  }
 }
 
 class DealClaimBottomSheet extends StatefulWidget {
@@ -321,23 +338,28 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
 
   Widget _buildSwipeWidget(BuildContext context) {
     if (_isClaimed) {
-      return Container(
-        width: double.infinity,
-        height: _containerHeight,
-        decoration: BoxDecoration(
-          color: const Color(0xFF0B6638),
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: const [
-            Icon(Icons.check_circle_outline, color: Colors.white, size: 26),
-            SizedBox(width: 8),
-            Text(
-              "Deal Claimed! 🎉",
-              style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
-            ),
-          ],
+      return GestureDetector(
+        onTap: () {
+          _triggerPartyConfettiAnimation(context);
+        },
+        child: Container(
+          width: double.infinity,
+          height: _containerHeight,
+          decoration: BoxDecoration(
+            color: const Color(0xFF0B6638),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: const [
+              Icon(Icons.check_circle_outline, color: Colors.white, size: 26),
+              SizedBox(width: 8),
+              Text(
+                "Deal Claimed! 🎉",
+                style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -379,6 +401,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                         _dragPosition = maxDrag;
                         _isClaimed = true;
                       });
+                      _triggerPartyConfettiAnimation(context);
                     } else {
                       setState(() {
                         _dragPosition = 0;
@@ -403,4 +426,179 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
       },
     );
   }
+}
+
+// FULL PARTY CONFETTI ANIMATION OVERLAY
+class ConfettiParticle {
+  double x;
+  double y;
+  double vx;
+  double vy;
+  double size;
+  Color color;
+  double rotation;
+  double rotationSpeed;
+  int shape;
+
+  ConfettiParticle({
+    required this.x,
+    required this.y,
+    required this.vx,
+    required this.vy,
+    required this.size,
+    required this.color,
+    required this.rotation,
+    required this.rotationSpeed,
+    required this.shape,
+  });
+}
+
+class FullPartyConfettiOverlay extends StatefulWidget {
+  final VoidCallback? onFinished;
+
+  const FullPartyConfettiOverlay({Key? key, this.onFinished}) : super(key: key);
+
+  @override
+  State<FullPartyConfettiOverlay> createState() => _FullPartyConfettiOverlayState();
+}
+
+class _FullPartyConfettiOverlayState extends State<FullPartyConfettiOverlay>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+  final List<ConfettiParticle> _particles = [];
+  final Random _random = Random();
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      duration: const Duration(milliseconds: 3200),
+      vsync: this,
+    );
+
+    _spawnParticles();
+
+    _controller.addListener(() {
+      _updateParticles();
+    });
+
+    _controller.forward().then((_) {
+      if (mounted && widget.onFinished != null) {
+        widget.onFinished!();
+      }
+    });
+  }
+
+  void _spawnParticles() {
+    final colors = [
+      const Color(0xFFFFD700), // Gold
+      const Color(0xFFFF4081), // Pink
+      const Color(0xFF00E676), // Emerald Green
+      const Color(0xFF00B0FF), // Sky Blue
+      const Color(0xFFFF9100), // Orange
+      const Color(0xFFD500F9), // Purple
+      const Color(0xFFFF1744), // Bright Red
+    ];
+
+    // Spawn 100 festive confetti particles bursting upwards across the screen
+    for (int i = 0; i < 100; i++) {
+      final angle = _random.nextDouble() * pi * 0.9 + (pi * 0.05); // 0.05pi to 0.95pi
+      final speed = _random.nextDouble() * 14 + 6;
+      _particles.add(
+        ConfettiParticle(
+          x: 0.5 + (_random.nextDouble() * 0.4 - 0.2),
+          y: 0.55,
+          vx: cos(angle) * (speed * 0.015),
+          vy: -sin(angle) * (speed * 0.024),
+          size: _random.nextDouble() * 9 + 6,
+          color: colors[_random.nextInt(colors.length)],
+          rotation: _random.nextDouble() * pi * 2,
+          rotationSpeed: (_random.nextDouble() - 0.5) * 0.25,
+          shape: _random.nextInt(4),
+        ),
+      );
+    }
+  }
+
+  void _updateParticles() {
+    const dt = 0.016;
+    const gravity = 0.010;
+
+    setState(() {
+      for (var p in _particles) {
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += gravity * dt;
+        p.vx *= 0.98;
+        p.rotation += p.rotationSpeed;
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: CustomPaint(
+        size: Size.infinite,
+        painter: ConfettiPainter(particles: _particles),
+      ),
+    );
+  }
+}
+
+class ConfettiPainter extends CustomPainter {
+  final List<ConfettiParticle> particles;
+
+  ConfettiPainter({required this.particles});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (var p in particles) {
+      final px = p.x * size.width;
+      final py = p.y * size.height;
+
+      if (px < -20 || px > size.width + 20 || py > size.height + 50) continue;
+
+      canvas.save();
+      canvas.translate(px, py);
+      canvas.rotate(p.rotation);
+
+      final paint = Paint()
+        ..color = p.color
+        ..style = PaintingStyle.fill;
+
+      if (p.shape == 0) {
+        canvas.drawCircle(Offset.zero, p.size / 2, paint);
+      } else if (p.shape == 1) {
+        canvas.drawRect(
+          Rect.fromCenter(center: Offset.zero, width: p.size, height: p.size * 0.5),
+          paint,
+        );
+      } else if (p.shape == 2) {
+        final path = Path();
+        path.moveTo(0, -p.size / 2);
+        path.lineTo(p.size / 3, 0);
+        path.lineTo(0, p.size / 2);
+        path.lineTo(-p.size / 3, 0);
+        path.close();
+        canvas.drawPath(path, paint);
+      } else {
+        canvas.drawOval(
+          Rect.fromCenter(center: Offset.zero, width: p.size * 1.3, height: p.size * 0.4),
+          paint,
+        );
+      }
+
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant ConfettiPainter oldDelegate) => true;
 }
