@@ -473,7 +473,7 @@ class _FullPartyConfettiOverlayState extends State<FullPartyConfettiOverlay>
   void initState() {
     super.initState();
     _controller = AnimationController(
-      duration: const Duration(milliseconds: 7000),
+      duration: const Duration(milliseconds: 1500),
       vsync: this,
     );
 
@@ -501,21 +501,20 @@ class _FullPartyConfettiOverlayState extends State<FullPartyConfettiOverlay>
       const Color(0xFFFF1744), // Bright Red
     ];
 
-    // Spawn 150 festive confetti particles bursting in staggered waves across the screen
-    for (int i = 0; i < 150; i++) {
+    // Spawn 120 festive confetti particles bursting upwards
+    for (int i = 0; i < 120; i++) {
       final angle = _random.nextDouble() * pi * 0.9 + (pi * 0.05);
-      final speed = _random.nextDouble() * 10 + 4;
-      final startY = i % 2 == 0 ? 0.55 : 0.35;
+      final speed = _random.nextDouble() * 14 + 6;
       _particles.add(
         ConfettiParticle(
-          x: 0.5 + (_random.nextDouble() * 0.6 - 0.3),
-          y: startY,
-          vx: cos(angle) * (speed * 0.008),
-          vy: -sin(angle) * (speed * 0.015),
-          size: _random.nextDouble() * 10 + 6,
+          x: 0.5 + (_random.nextDouble() * 0.4 - 0.2),
+          y: 0.55,
+          vx: cos(angle) * (speed * 0.015),
+          vy: -sin(angle) * (speed * 0.024),
+          size: _random.nextDouble() * 9 + 6,
           color: colors[_random.nextInt(colors.length)],
           rotation: _random.nextDouble() * pi * 2,
-          rotationSpeed: (_random.nextDouble() - 0.5) * 0.15,
+          rotationSpeed: (_random.nextDouble() - 0.5) * 0.25,
           shape: _random.nextInt(4),
         ),
       );
@@ -524,14 +523,14 @@ class _FullPartyConfettiOverlayState extends State<FullPartyConfettiOverlay>
 
   void _updateParticles() {
     const dt = 0.016;
-    const gravity = 0.0028; // Slow gentle floating gravity
+    const gravity = 0.012;
 
     setState(() {
       for (var p in _particles) {
-        p.x += p.vx + sin(p.y * 12 + p.rotation) * 0.0012; // Realistic fluttering wind sway
+        p.x += p.vx;
         p.y += p.vy;
         p.vy += gravity * dt;
-        p.vx *= 0.985;
+        p.vx *= 0.98;
         p.rotation += p.rotationSpeed;
       }
     });
