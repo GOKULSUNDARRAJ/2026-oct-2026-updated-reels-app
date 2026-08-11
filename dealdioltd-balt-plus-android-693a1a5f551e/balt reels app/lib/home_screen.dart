@@ -1834,35 +1834,27 @@ class _HomeScreenState extends State<HomeScreen> {
           physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
           padding: EdgeInsets.zero,
           children: [
-          // 1. Header Row (Instagram Style Logo Header & Location Selector)
+          // 1. Header Row (Location Selector & Chat Icon)
           Padding(
             padding: const EdgeInsets.fromLTRB(16.0, 4.0, 16.0, 8.0),
             child: Row(
               children: [
-                Text(
-                  'Instagram',
-                  style: GoogleFonts.grandHotel(
-                    color: Colors.black,
-                    fontSize: 32,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(width: 10),
                 GestureDetector(
                   onTap: _showLocationSelectorBottomSheet,
                   child: Row(
                     children: [
-                      const Icon(Icons.location_on, color: Color(0xFFE9610B), size: 18),
-                      const SizedBox(width: 2),
+                      const Icon(Icons.location_on, color: Color(0xFFE9610B), size: 24),
+                      const SizedBox(width: 4),
                       Text(
                         _currentCity,
                         style: GoogleFonts.inter(
-                          color: Colors.black87,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
+                          color: Colors.black,
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
                         ),
                       ),
-                      const Icon(Icons.keyboard_arrow_down, color: Colors.black54, size: 18),
+                      const SizedBox(width: 2),
+                      const Icon(Icons.keyboard_arrow_down, color: Colors.black, size: 22),
                     ],
                   ),
                 ),
