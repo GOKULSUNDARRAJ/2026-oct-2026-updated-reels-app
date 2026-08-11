@@ -41,11 +41,11 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
         'A feast of favourites, made for sharing. $title on $product. Terms apply.';
 
     // Dynamic Shop Details
-    final shopName = widget.dealData['username']?.toString() ??
+    final rawShop = widget.dealData['username']?.toString() ??
         widget.dealData['userName']?.toString() ??
         widget.dealData['name']?.toString() ??
-        widget.dealData['shopName']?.toString() ??
-        'Saffron Kitchen';
+        widget.dealData['shopName']?.toString();
+    final shopName = (rawShop != null && rawShop.trim().isNotEmpty) ? rawShop.trim() : 'Balt Shop';
 
     final userPhoto = widget.dealData['userPhoto']?.toString() ??
         widget.dealData['user_photo']?.toString() ??

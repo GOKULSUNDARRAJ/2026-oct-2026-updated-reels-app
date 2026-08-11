@@ -5577,7 +5577,9 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
   }
 
   Widget _buildDynamicFeedPost(Map<String, dynamic> post) {
-    final username = post['username'] ?? 'balt.user';
+    final username = post['username'] ?? post['userName'] ?? post['name'] ?? 'balt.user';
+    final userPhoto = post['userPhoto'] ?? post['user_photo'] ?? post['profilePic'] ?? '';
+    final location = (post['location'] ?? post['city'] ?? '1.2 miles away').toString();
     String captionText = post['caption']?.toString() ?? '';
 
     Map<String, dynamic> dealData = {
@@ -5587,6 +5589,9 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
       'dealExpiry': post['dealExpiry'] ?? post['expiryDate'],
       'buyProduct': post['buyProduct'],
       'getProduct': post['getProduct'],
+      'username': username,
+      'userPhoto': userPhoto,
+      'location': location,
     };
     if (captionText.contains('||DEAL_DATA:')) {
       try {
@@ -5611,9 +5616,7 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
     }
     final videoUrl = post['videoUrl']?.toString() ?? '';
     final imageUrl = post['imageUrl']?.toString() ?? '';
-    final userPhoto = post['userPhoto'] ?? 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png';
-
-    final location = (post['location'] ?? '').toString();
+    final displayUserPhoto = userPhoto.isNotEmpty ? userPhoto : 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -6519,11 +6522,20 @@ class _ReelPlayerState extends State<ReelPlayer> {
   Widget build(BuildContext context) {
     final isPost = widget.reelData['type'] == 'POST';
     String captionText = widget.reelData['caption']?.toString() ?? '';
+    final reelUsername = widget.reelData['username'] ?? widget.reelData['userName'] ?? widget.reelData['name'] ?? 'balt.user';
+    final reelUserPhoto = widget.reelData['userPhoto'] ?? widget.reelData['user_photo'] ?? widget.reelData['profilePic'] ?? '';
+    final reelLocation = (widget.reelData['location'] ?? widget.reelData['city'] ?? '1.2 miles away').toString();
 
     Map<String, dynamic> dealData = {
       'dealTitle': widget.reelData['dealTitle'],
       'dealDescription': widget.reelData['dealDescription'],
       'dealPrice': widget.reelData['dealPrice'],
+      'dealExpiry': widget.reelData['dealExpiry'] ?? widget.reelData['expiryDate'],
+      'buyProduct': widget.reelData['buyProduct'],
+      'getProduct': widget.reelData['getProduct'],
+      'username': reelUsername,
+      'userPhoto': reelUserPhoto,
+      'location': reelLocation,
     };
     if (captionText.contains('||DEAL_DATA:')) {
       try {
@@ -6535,6 +6547,9 @@ class _ReelPlayerState extends State<ReelPlayer> {
           dealData['dealTitle'] = extracted['title'];
           dealData['dealDescription'] = extracted['description'];
           dealData['dealPrice'] = extracted['price'];
+          if (extracted['buyProduct'] != null) dealData['buyProduct'] = extracted['buyProduct'];
+          if (extracted['getProduct'] != null) dealData['getProduct'] = extracted['getProduct'];
+          if (extracted['dealExpiry'] != null) dealData['dealExpiry'] = extracted['dealExpiry'];
         }
       } catch (_) {}
     }
@@ -7920,11 +7935,11 @@ class _DealCardOverlayState extends State<DealCardOverlay> {
         'A feast of favourites, made for sharing. $title on $product. Terms apply.';
 
     // Dynamic Shop Details
-    final shopName = widget.post['username']?.toString() ??
+    final rawShop = widget.post['username']?.toString() ??
         widget.post['userName']?.toString() ??
         widget.post['name']?.toString() ??
-        widget.post['shopName']?.toString() ??
-        'Saffron Kitchen';
+        widget.post['shopName']?.toString();
+    final shopName = (rawShop != null && rawShop.trim().isNotEmpty) ? rawShop.trim() : 'Balt Shop';
 
     final userPhoto = widget.post['userPhoto']?.toString() ??
         widget.post['user_photo']?.toString() ??
