@@ -2729,9 +2729,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   
                   // Tab selection row
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const SizedBox(width: 8),
                       IconButton(
                         icon: Icon(
                           Icons.video_library_outlined,
@@ -2744,7 +2743,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           });
                         },
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 24),
                       IconButton(
                         icon: Icon(
                           _selectedProfileTab == 2 ? Icons.bookmark : Icons.bookmark_border,
