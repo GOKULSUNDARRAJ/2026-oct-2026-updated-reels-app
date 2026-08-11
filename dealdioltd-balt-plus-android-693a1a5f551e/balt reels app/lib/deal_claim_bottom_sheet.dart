@@ -26,15 +26,47 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final title = widget.dealData['dealTitle']?.toString() ?? widget.dealData['title']?.toString() ?? 'Curry, Rice & Naan Deal';
-    final product = widget.dealData['buyProduct']?.toString() ?? widget.dealData['productName']?.toString() ?? 'Chicken Tikka Masala';
-    final price = widget.dealData['dealPrice']?.toString() ?? widget.dealData['price']?.toString() ?? '£13.99';
-    final description = widget.dealData['dealDescription']?.toString() ?? widget.dealData['description']?.toString() ?? '';
-    final shopName = widget.dealData['username']?.toString() ?? widget.dealData['name']?.toString() ?? 'Saffron Kitchen';
+    final title = widget.dealData['dealTitle']?.toString() ??
+        widget.dealData['title']?.toString() ??
+        'Curry, Rice & Naan Deal';
+    final product = widget.dealData['buyProduct']?.toString() ??
+        widget.dealData['productName']?.toString() ??
+        widget.dealData['buy_product']?.toString() ??
+        'Chicken Tikka Masala';
+    final price = widget.dealData['dealPrice']?.toString() ??
+        widget.dealData['price']?.toString() ??
+        '£13.99';
+    final description = widget.dealData['dealDescription']?.toString() ??
+        widget.dealData['description']?.toString() ??
+        'A feast of favourites, made for sharing. $title on $product. Terms apply.';
+
+    // Dynamic Shop Details
+    final shopName = widget.dealData['username']?.toString() ??
+        widget.dealData['userName']?.toString() ??
+        widget.dealData['name']?.toString() ??
+        widget.dealData['shopName']?.toString() ??
+        'Saffron Kitchen';
+
+    final userPhoto = widget.dealData['userPhoto']?.toString() ??
+        widget.dealData['user_photo']?.toString() ??
+        widget.dealData['profilePic']?.toString() ??
+        widget.dealData['user_image']?.toString() ??
+        '';
+
+    final rawLocation = widget.dealData['location']?.toString() ??
+        widget.dealData['city']?.toString() ??
+        '1.2 miles away';
+    final locationSub = rawLocation.contains('Sponsored')
+        ? rawLocation
+        : '$rawLocation · Sponsored deal';
+
     final expiry = widget.dealData['dealExpiry']?.toString() ?? '';
 
     String formattedPrice = price.trim();
-    if (formattedPrice.isNotEmpty && !formattedPrice.startsWith('£') && !formattedPrice.startsWith(r'$') && RegExp(r'^\d').hasMatch(formattedPrice)) {
+    if (formattedPrice.isNotEmpty &&
+        !formattedPrice.startsWith('£') &&
+        !formattedPrice.startsWith(r'$') &&
+        RegExp(r'^\d').hasMatch(formattedPrice)) {
       formattedPrice = '£$formattedPrice';
     }
     if (formattedPrice.isEmpty) formattedPrice = '£13.99';
@@ -62,7 +94,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
             ),
           ),
 
-          // Live Customer Preview Card (Matches Merchant Studio Design)
+          // FULL Live Customer Preview Card with Dynamic Shop Details
           Container(
             decoration: BoxDecoration(
               color: Colors.white,
@@ -70,8 +102,8 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
               border: Border.all(color: Colors.grey[200]!),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withOpacity(0.06),
-                  blurRadius: 10,
+                  color: Colors.black.withOpacity(0.08),
+                  blurRadius: 12,
                   offset: const Offset(0, 4),
                 ),
               ],
@@ -80,9 +112,9 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // Top Gradient Card Header
+                // Top Gradient Header
                 Container(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(18),
                   decoration: const BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topLeft,
@@ -97,15 +129,15 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                     children: [
                       // Sun Graphic Background Accent
                       Positioned(
-                        right: -15,
-                        top: -15,
+                        right: -20,
+                        top: -10,
                         child: Container(
-                          width: 110,
-                          height: 110,
+                          width: 130,
+                          height: 130,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
                             color: const Color(0xFFF1AE3E).withOpacity(0.35),
-                            border: Border.all(color: const Color(0xFFBC4C23).withOpacity(0.4), width: 12),
+                            border: Border.all(color: const Color(0xFFBC4C23).withOpacity(0.4), width: 14),
                           ),
                         ),
                       ),
@@ -113,7 +145,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                             decoration: BoxDecoration(
                               color: const Color(0xFFFAD055),
                               borderRadius: BorderRadius.circular(20),
@@ -133,7 +165,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                             title,
                             style: const TextStyle(
                               color: Colors.white,
-                              fontSize: 20,
+                              fontSize: 22,
                               fontWeight: FontWeight.bold,
                               height: 1.1,
                             ),
@@ -159,28 +191,43 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
 
                 // Card Body
                 Padding(
-                  padding: const EdgeInsets.all(14),
+                  padding: const EdgeInsets.all(16),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      // Shop Details Row (Avatar + Shop Name + Location Subtitle)
                       Row(
                         children: [
-                          Container(
-                            width: 36,
-                            height: 36,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: const Color(0xFFFAF5EF),
-                              border: Border.all(color: Colors.grey[200]!),
-                            ),
-                            child: const Center(
-                              child: Icon(
-                                Icons.soup_kitchen_outlined,
-                                color: Color(0xFFB34B22),
-                                size: 20,
-                              ),
-                            ),
-                          ),
+                          userPhoto.isNotEmpty
+                              ? Container(
+                                  width: 38,
+                                  height: 38,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: const Color(0xFFFAF5EF),
+                                    border: Border.all(color: Colors.grey[200]!),
+                                    image: DecorationImage(
+                                      image: NetworkImage(userPhoto),
+                                      fit: BoxFit.cover,
+                                    ),
+                                  ),
+                                )
+                              : Container(
+                                  width: 38,
+                                  height: 38,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: const Color(0xFFFAF5EF),
+                                    border: Border.all(color: Colors.grey[200]!),
+                                  ),
+                                  child: const Center(
+                                    child: Icon(
+                                      Icons.soup_kitchen_outlined,
+                                      color: Color(0xFFB34B22),
+                                      size: 20,
+                                    ),
+                                  ),
+                                ),
                           const SizedBox(width: 10),
                           Expanded(
                             child: Column(
@@ -194,9 +241,9 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                                     fontWeight: FontWeight.bold,
                                   ),
                                 ),
-                                const Text(
-                                  '1.2 miles away · Sponsored deal',
-                                  style: TextStyle(
+                                Text(
+                                  locationSub,
+                                  style: const TextStyle(
                                     color: Color(0xFF7A8A7A),
                                     fontSize: 12,
                                   ),
@@ -206,15 +253,15 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 12),
+
+                      // Description Text
                       Text(
-                        description.isNotEmpty
-                            ? description
-                            : 'A feast of favourites, made for sharing. $title on $product. Terms apply.',
+                        description,
                         style: const TextStyle(
                           color: Color(0xFF3A4A3A),
                           fontSize: 13,
-                          height: 1.3,
+                          height: 1.4,
                         ),
                       ),
                       if (expiry.isNotEmpty) ...[
@@ -228,7 +275,9 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                           ),
                         ),
                       ],
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 12),
+
+                      // Coupon Info Action Bar
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                         decoration: BoxDecoration(
@@ -240,9 +289,9 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                             Icon(
                               Icons.confirmation_number_outlined,
                               color: Color(0xFF556655),
-                              size: 18,
+                              size: 20,
                             ),
-                            SizedBox(width: 8),
+                            SizedBox(width: 10),
                             Expanded(
                               child: Text(
                                 'Tap "Claim deal" and add eligible items to your basket',
@@ -276,7 +325,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
         width: double.infinity,
         height: _containerHeight,
         decoration: BoxDecoration(
-          color: const Color(0xFF0B6638), // Dark Green for success
+          color: const Color(0xFF0B6638),
           borderRadius: BorderRadius.circular(12),
         ),
         child: Row(
@@ -301,7 +350,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
           width: double.infinity,
           height: _containerHeight,
           decoration: BoxDecoration(
-            color: const Color(0xFFF05123), // Orange accent
+            color: const Color(0xFFF05123),
             borderRadius: BorderRadius.circular(12),
           ),
           child: Stack(
