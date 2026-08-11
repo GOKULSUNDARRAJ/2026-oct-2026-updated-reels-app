@@ -6928,53 +6928,65 @@ class _ReelPlayerState extends State<ReelPlayer> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // Prominent Bouncing Arrow Deal Claim Pill
+                  // Deal Claim Section
                   if (dealData['dealTitle'] != null &&
-                      dealData['dealTitle'].toString().isNotEmpty &&
-                      !_hideDealOverlayFor5Sec) ...[
-                    GestureDetector(
-                      onTap: () {
-                        _trigger5SecDealHide();
-                        showDealClaimBottomSheet(context, dealData);
-                      },
-                      child: Container(
-                        margin: const EdgeInsets.only(bottom: 12),
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            colors: [Color(0xFFF05123), Color(0xFFFF6B00)],
+                      dealData['dealTitle'].toString().isNotEmpty) ...[
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // Curved Hand-Drawn Arrow (Hides for 5 seconds when Claim button is clicked)
+                        if (!_hideDealOverlayFor5Sec) ...[
+                          const Padding(
+                            padding: EdgeInsets.only(left: 36.0, bottom: 2.0),
+                            child: CurvedHandDrawnArrowWidget(),
                           ),
-                          borderRadius: BorderRadius.circular(24),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withOpacity(0.35),
-                              blurRadius: 10,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.local_offer_rounded, color: Colors.white, size: 16),
-                            const SizedBox(width: 8),
-                            Flexible(
-                              child: Text(
-                                'Claim: ${dealData['dealTitle']}',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 13,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                        ],
+
+                        // Claim Button (ALWAYS VISIBLE!)
+                        GestureDetector(
+                          onTap: () {
+                            _trigger5SecDealHide();
+                            showDealClaimBottomSheet(context, dealData);
+                          },
+                          child: Container(
+                            margin: const EdgeInsets.only(bottom: 12),
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                            decoration: BoxDecoration(
+                              gradient: const LinearGradient(
+                                colors: [Color(0xFFF05123), Color(0xFFFF6B00)],
                               ),
+                              borderRadius: BorderRadius.circular(24),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withOpacity(0.35),
+                                  blurRadius: 10,
+                                  offset: const Offset(0, 4),
+                                ),
+                              ],
                             ),
-                            const SizedBox(width: 8),
-                            const AnimatedClaimArrowIndicator(),
-                          ],
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.local_offer_rounded, color: Colors.white, size: 16),
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  child: Text(
+                                    'Claim: ${dealData['dealTitle']}',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
-                      ),
+                      ],
                     ),
                   ],
 
@@ -9577,27 +9589,27 @@ class _VideoThumbnailTileState extends State<VideoThumbnailTile> {
   }
 }
 
-// Bouncing Arrow Indicator pointing to deal claim button
-class AnimatedClaimArrowIndicator extends StatefulWidget {
-  const AnimatedClaimArrowIndicator({Key? key}) : super(key: key);
+// Hand-drawn Curved Bouncing Arrow Widget pointing down at Claim button
+class CurvedHandDrawnArrowWidget extends StatefulWidget {
+  const CurvedHandDrawnArrowWidget({Key? key}) : super(key: key);
 
   @override
-  State<AnimatedClaimArrowIndicator> createState() => _AnimatedClaimArrowIndicatorState();
+  State<CurvedHandDrawnArrowWidget> createState() => _CurvedHandDrawnArrowWidgetState();
 }
 
-class _AnimatedClaimArrowIndicatorState extends State<AnimatedClaimArrowIndicator>
+class _CurvedHandDrawnArrowWidgetState extends State<CurvedHandDrawnArrowWidget>
     with SingleTickerProviderStateMixin {
   late AnimationController _controller;
-  late Animation<double> _offsetAnimation;
+  late Animation<double> _bounceAnimation;
 
   @override
   void initState() {
     super.initState();
     _controller = AnimationController(
-      duration: const Duration(milliseconds: 700),
+      duration: const Duration(milliseconds: 750),
       vsync: this,
     )..repeat(reverse: true);
-    _offsetAnimation = Tween<double>(begin: -4, end: 4).animate(
+    _bounceAnimation = Tween<double>(begin: -3, end: 3).animate(
       CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
     );
   }
@@ -9611,47 +9623,59 @@ class _AnimatedClaimArrowIndicatorState extends State<AnimatedClaimArrowIndicato
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: _offsetAnimation,
+      animation: _bounceAnimation,
       builder: (context, child) {
         return Transform.translate(
-          offset: Offset(0, _offsetAnimation.value),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF05123),
-              borderRadius: BorderRadius.circular(12),
-              boxShadow: const [
-                BoxShadow(
-                  color: Colors.black38,
-                  blurRadius: 4,
-                  offset: Offset(0, 2),
-                ),
-              ],
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: const [
-                Icon(
-                  Icons.arrow_downward_rounded,
-                  color: Colors.white,
-                  size: 11,
-                ),
-                SizedBox(width: 2),
-                Text(
-                  'Claim',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
-            ),
+          offset: Offset(0, _bounceAnimation.value),
+          child: CustomPaint(
+            size: const Size(45, 35),
+            painter: CurvedArrowPainter(),
           ),
         );
       },
     );
   }
+}
+
+class CurvedArrowPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = const Color(0xFFFFB800) // Golden Yellow stroke
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.2
+      ..strokeCap = StrokeCap.round;
+
+    final shadowPaint = Paint()
+      ..color = Colors.black54
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4.2
+      ..strokeCap = StrokeCap.round
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2);
+
+    final path = Path();
+    // Arc curving from top-right down towards bottom-left
+    path.moveTo(size.width * 0.85, 2);
+    path.quadraticBezierTo(
+      size.width * 0.55, 0,
+      size.width * 0.22, size.height * 0.78,
+    );
+
+    canvas.drawPath(path, shadowPaint);
+    canvas.drawPath(path, paint);
+
+    // Arrowhead at (size.width * 0.22, size.height * 0.78)
+    final headPath = Path();
+    headPath.moveTo(size.width * 0.04, size.height * 0.52);
+    headPath.lineTo(size.width * 0.22, size.height * 0.82);
+    headPath.lineTo(size.width * 0.44, size.height * 0.62);
+
+    canvas.drawPath(headPath, shadowPaint);
+    canvas.drawPath(headPath, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 
