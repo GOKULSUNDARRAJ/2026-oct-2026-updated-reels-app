@@ -2921,68 +2921,32 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     const SizedBox(height: 24),
 
-                    // Edit Profile & Dynamic Following Buttons row
-                    Row(
-                      children: [
-                        Expanded(
-                          child: GestureDetector(
-                            onTap: () => _showEditProfileDialog(
-                              name,
-                              _shopownerBio,
-                              _shopownerPhone,
-                              _shopownerCategory,
-                              _shopownerWebsite,
-                              email,
-                            ),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: Colors.black12, width: 1.5),
-                              ),
-                              child: const Center(
-                                child: Text(
-                                  'Edit Profile',
-                                  style: TextStyle(
-                                    color: Colors.black,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 16,
-                                  ),
-                                ),
-                              ),
+                    // Following Button
+                    GestureDetector(
+                      onTap: () {
+                        if (_myUserId != null) {
+                          _showFollowListBottomSheet('following', _myUserId!);
+                        }
+                      },
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: Colors.black12, width: 1.5),
+                        ),
+                        child: Center(
+                          child: Text(
+                            '$_followingCount Following',
+                            style: const TextStyle(
+                              color: Colors.black,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 16,
                             ),
                           ),
                         ),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: GestureDetector(
-                            onTap: () {
-                              if (_myUserId != null) {
-                                _showFollowListBottomSheet('following', _myUserId!);
-                              }
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: Colors.black12, width: 1.5),
-                              ),
-                              child: Center(
-                                child: Text(
-                                  '$_followingCount Following',
-                                  style: const TextStyle(
-                                    color: Colors.black,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 16,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                     const SizedBox(height: 36),
 
@@ -2993,13 +2957,25 @@ class _HomeScreenState extends State<HomeScreen> {
                         MaterialPageRoute(builder: (_) => const SavedReelsScreen()),
                       );
                     }),
-                    _buildCustomerMenuItem(Icons.storefront_outlined, 'Admin Panel - Create Shop', () => _showCreateShopAdminModal()),
-                    _buildCustomerMenuItem(Icons.badge_outlined, 'Login & Account Details', () => _showAccountLoginDetailsModal()),
                     _buildCustomerMenuItem(Icons.notifications_none, 'Notification', () {}),
                     _buildCustomerMenuItem(Icons.lock_outline, 'Account privacy', () {}),
                     _buildCustomerMenuItem(Icons.favorite_border, 'Favourites', () {}),
                     _buildCustomerMenuItem(Icons.logout, 'Logout', () async {
-                      await prefs.clear();
+                      try {
+                        final prefs = await SharedPreferences.getInstance();
+                        await prefs.clear();
+                        await ReelsCacheManager.instance.emptyCache();
+                        final tempDir = await getTemporaryDirectory();
+                        if (tempDir.existsSync()) {
+                          try {
+                            tempDir.deleteSync(recursive: true);
+                          } catch (_) {}
+                        }
+                        await FirebaseAuth.instance.signOut();
+                        debugPrint("LOGCAT_DEBUG: [Logout] Cleared all local cache, preferences, and disk storage.");
+                      } catch (e) {
+                        debugPrint("LOGCAT_DEBUG: [Logout] Cache clear error: $e");
+                      }
                       if (!mounted) return;
                       Navigator.pushAndRemoveUntil(
                         context,
