@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import axios from 'axios';
-import { LayoutDashboard, LogOut, X, Users, Store, Search, MapPin, Pencil, Trash2 } from 'lucide-react';
+import { LayoutDashboard, LogOut, X, Users, Store, Search, MapPin, Pencil, Trash2, Plus } from 'lucide-react';
 import './App.css';
 
 const API_BASE = window.location.hostname === 'localhost' ? 'http://localhost:3000/api' : '/api';
@@ -391,16 +391,39 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
             </button>
           </div>
 
-          {/* Right Search Input Box */}
-          <div style={{ position: 'relative', width: '280px' }}>
-            <Search size={16} color="#94A3B8" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }} />
-            <input 
-              type="text" 
-              value={tableSearchQuery} 
-              onChange={(e) => setTableSearchQuery(e.target.value)}
-              placeholder="Search accounts..." 
-              style={{ width: '100%', padding: '9px 14px 9px 36px', borderRadius: '10px', border: '1px solid #E2E8F0', fontSize: '13px', outline: 'none', backgroundColor: 'white', boxSizing: 'border-box' }}
-            />
+          {/* Right Side Controls: Add Shop Owner Button & Search Input Box */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+            <button 
+              onClick={() => { setEditingUser(null); setShowAddModal(true); }}
+              style={{
+                backgroundColor: '#E95325',
+                color: 'white',
+                border: 'none',
+                borderRadius: '10px',
+                padding: '9px 16px',
+                fontWeight: 'bold',
+                fontSize: '13px',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                boxShadow: '0 2px 6px rgba(233, 83, 37, 0.25)',
+                whiteSpace: 'nowrap'
+              }}
+            >
+              <Plus size={16} /> Add Shop Owner
+            </button>
+
+            <div style={{ position: 'relative', width: '240px' }}>
+              <Search size={16} color="#94A3B8" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }} />
+              <input 
+                type="text" 
+                value={tableSearchQuery} 
+                onChange={(e) => setTableSearchQuery(e.target.value)}
+                placeholder="Search accounts..." 
+                style={{ width: '100%', padding: '9px 14px 9px 36px', borderRadius: '10px', border: '1px solid #E2E8F0', fontSize: '13px', outline: 'none', backgroundColor: 'white', boxSizing: 'border-box' }}
+              />
+            </div>
           </div>
         </div>
 
