@@ -1854,13 +1854,13 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _showNotificationsModal() {
+    final username = _profileName.isNotEmpty ? _profileName : 'balt.user';
+    debugPrint("LOGCAT_DEBUG: [_showNotificationsModal] Opening NotificationScreen with currentUsername='$username'");
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => NotificationScreen(
-          currentUsername: _profileName.isNotEmpty
-              ? _profileName
-              : 'balt.user',
+          currentUsername: username,
           currentUserPhoto: _profilePhotoUrl,
           homeFeedData: _homeFeedData,
         ),
@@ -1872,7 +1872,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _refreshNotificationCount() async {
     final username = _profileName.isNotEmpty ? _profileName : 'balt.user';
+    debugPrint("LOGCAT_DEBUG: [_refreshNotificationCount] Checking unread for username='$username'");
     final count = await NotificationStorage.getUnreadCount(username);
+    debugPrint("LOGCAT_DEBUG: [_refreshNotificationCount] Unread count=$count");
     if (mounted) {
       setState(() {
         _unreadNotificationCount = count;
@@ -4859,9 +4861,10 @@ class _ReelCommentsBottomSheetState extends State<ReelCommentsBottomSheet> {
         // Create notification for comment or reply
         final reelOwner = widget.reelData['username']?.toString() ?? '';
         final reelThumb = widget.reelData['imageUrl']?.toString() ?? widget.reelData['thumbnailUrl']?.toString() ?? '';
+        debugPrint("LOGCAT_DEBUG: [_postComment] isReply=$isReply, replyTarget='$replyTargetUsername', reelOwner='$reelOwner', currentUser='$_currentUsername'");
 
         if (isReply && replyTargetUsername != null && replyTargetUsername != _currentUsername) {
-          // Reply to another user's comment
+          debugPrint("LOGCAT_DEBUG: [_postComment] Creating REPLY notification from='$_currentUsername' to='$replyTargetUsername'");
           await NotificationStorage.createNotification(
             type: 'reply',
             fromUsername: _currentUsername,
@@ -4871,8 +4874,9 @@ class _ReelCommentsBottomSheetState extends State<ReelCommentsBottomSheet> {
             reelId: reelId.toString(),
             reelThumbnail: reelThumb,
           );
+          debugPrint("LOGCAT_DEBUG: [_postComment] Reply notification created");
         } else if (!isReply && reelOwner.isNotEmpty && reelOwner != _currentUsername) {
-          // Top-level comment on a reel
+          debugPrint("LOGCAT_DEBUG: [_postComment] Creating COMMENT notification from='$_currentUsername' to='$reelOwner'");
           await NotificationStorage.createNotification(
             type: 'comment',
             fromUsername: _currentUsername,
@@ -4882,10 +4886,13 @@ class _ReelCommentsBottomSheetState extends State<ReelCommentsBottomSheet> {
             reelId: reelId.toString(),
             reelThumbnail: reelThumb,
           );
+          debugPrint("LOGCAT_DEBUG: [_postComment] Comment notification created");
+        } else {
+          debugPrint("LOGCAT_DEBUG: [_postComment] Notification skipped (same user or empty owner)");
         }
       }
     } catch (e) {
-      debugPrint('Post comment error: $e');
+      debugPrint('LOGCAT_DEBUG: [_postComment] Post comment error: $e');
     }
   }
 
@@ -5445,6 +5452,7 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
 
   Future<void> _toggleFollow() async {
     final newStatus = !_isFollowing;
+    debugPrint("LOGCAT_DEBUG: [_toggleFollow] called, newStatus=$newStatus, targetUsername='${widget.targetUsername}'");
     setState(() {
       _isFollowing = newStatus;
     });
@@ -5465,8 +5473,26 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
       'userPhoto': widget.userPhoto,
     };
 
+    // Create follow notification BEFORE the API call (so it works even if API fails)
+    if (newStatus && widget.targetUsername.isNotEmpty) {
+      final myUsername = prefs.getString('userName') ?? prefs.getString('username') ?? 'balt.user';
+      final myPhoto = prefs.getString('userPhoto') ?? prefs.getString('profilePhoto') ?? '';
+      debugPrint("LOGCAT_DEBUG: [_toggleFollow] Creating follow notification from='$myUsername' to='${widget.targetUsername}'");
+      await NotificationStorage.createNotification(
+        type: 'follow',
+        fromUsername: myUsername,
+        fromUserPhoto: myPhoto,
+        toUsername: widget.targetUsername,
+        message: 'started following your shop.',
+      );
+      debugPrint("LOGCAT_DEBUG: [_toggleFollow] Follow notification created successfully");
+    } else {
+      debugPrint("LOGCAT_DEBUG: [_toggleFollow] Skipped notification: newStatus=$newStatus, targetUsername='${widget.targetUsername}'");
+    }
+
     try {
       final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
+      debugPrint("LOGCAT_DEBUG: [_toggleFollow] token=${token != null ? 'exists' : 'null'}, _targetUserId=$_targetUserId");
       if (_targetUserId == null && widget.targetUsername.isNotEmpty) {
         final userResponse = await http.get(
           Uri.parse('${ApiConfig.baseUrl}/auth/user-by-name/${Uri.encodeComponent(widget.targetUsername)}'),
@@ -5490,22 +5516,9 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
           },
           body: jsonEncode({'followingId': _targetUserId}),
         );
-
-        // Create follow notification for the target shop/user
-        if (newStatus) {
-          final myUsername = prefs.getString('userName') ?? prefs.getString('username') ?? 'balt.user';
-          final myPhoto = prefs.getString('userPhoto') ?? prefs.getString('profilePhoto') ?? '';
-          await NotificationStorage.createNotification(
-            type: 'follow',
-            fromUsername: myUsername,
-            fromUserPhoto: myPhoto,
-            toUsername: widget.targetUsername,
-            message: 'started following your shop.',
-          );
-        }
       }
     } catch (e) {
-      debugPrint("Follow toggle error: $e");
+      debugPrint("LOGCAT_DEBUG: [_toggleFollow] Follow toggle error: $e");
     }
   }
 
@@ -5983,6 +5996,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
   Future<void> _syncLikeWithApi() async {
     final reelId = widget.reelData['id'];
+    debugPrint("LOGCAT_DEBUG: [_syncLikeWithApi] called, reelId=$reelId, _isLiked=$_isLiked");
     if (reelId != null) {
       try {
         final prefs = await SharedPreferences.getInstance();
@@ -5994,6 +6008,28 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
         final currentUsername = prefs.getString('userName') ?? prefs.getString('username') ?? 'balt.user';
         final currentPhoto = prefs.getString('userPhoto') ?? prefs.getString('profilePhoto') ?? '';
+
+        // Create like notification BEFORE the API call
+        if (_isLiked) {
+          final reelOwner = widget.reelData['username']?.toString() ?? '';
+          debugPrint("LOGCAT_DEBUG: [_syncLikeWithApi] reelOwner='$reelOwner', currentUsername='$currentUsername'");
+          if (reelOwner.isNotEmpty && reelOwner != currentUsername) {
+            final reelThumb = widget.reelData['imageUrl']?.toString() ?? widget.reelData['thumbnailUrl']?.toString() ?? '';
+            debugPrint("LOGCAT_DEBUG: [_syncLikeWithApi] Creating like notification from='$currentUsername' to='$reelOwner'");
+            await NotificationStorage.createNotification(
+              type: 'like',
+              fromUsername: currentUsername,
+              fromUserPhoto: currentPhoto,
+              toUsername: reelOwner,
+              message: 'liked your reel.',
+              reelId: reelId.toString(),
+              reelThumbnail: reelThumb,
+            );
+            debugPrint("LOGCAT_DEBUG: [_syncLikeWithApi] Like notification created successfully");
+          } else {
+            debugPrint("LOGCAT_DEBUG: [_syncLikeWithApi] Skipped: reelOwner='$reelOwner' == currentUsername='$currentUsername' or empty");
+          }
+        }
 
         final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
         final response = await http.post(
@@ -6024,26 +6060,9 @@ class _ReelPlayerState extends State<ReelPlayer> {
               });
             }
           }
-
-          // Create like notification for the reel owner
-          if (_isLiked) {
-            final reelOwner = widget.reelData['username']?.toString() ?? '';
-            if (reelOwner.isNotEmpty && reelOwner != currentUsername) {
-              final reelThumb = widget.reelData['imageUrl']?.toString() ?? widget.reelData['thumbnailUrl']?.toString() ?? '';
-              await NotificationStorage.createNotification(
-                type: 'like',
-                fromUsername: currentUsername,
-                fromUserPhoto: currentPhoto,
-                toUsername: reelOwner,
-                message: 'liked your reel.',
-                reelId: reelId.toString(),
-                reelThumbnail: reelThumb,
-              );
-            }
-          }
         }
       } catch (e) {
-        debugPrint('Like sync error: $e');
+        debugPrint('LOGCAT_DEBUG: [_syncLikeWithApi] Like sync error: $e');
       }
     }
   }

@@ -30,7 +30,12 @@ class _NotificationScreenState extends State<NotificationScreen> {
   }
 
   Future<void> _loadNotifications() async {
+    debugPrint("LOGCAT_DEBUG: [NotificationScreen] _loadNotifications called for username='${widget.currentUsername}'");
     final items = await NotificationStorage.getNotifications(widget.currentUsername);
+    debugPrint("LOGCAT_DEBUG: [NotificationScreen] Loaded ${items.length} notifications for '${widget.currentUsername}'");
+    for (final item in items) {
+      debugPrint("LOGCAT_DEBUG: [NotificationScreen] -> type='${item.type}', from='${item.fromUsername}', msg='${item.message}', read=${item.isRead}");
+    }
     await NotificationStorage.markAllAsRead(widget.currentUsername);
     if (mounted) {
       setState(() {
