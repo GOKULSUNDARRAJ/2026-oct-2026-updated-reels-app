@@ -482,19 +482,19 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
             </h3>
             <p style={{ margin: '0 0 16px 0', fontSize: '13px', color: '#64748b' }}>Pick location pin or search store city address (e.g. Salem, Chennai, London)</p>
 
-            {/* Search Bar with Live Geocoding - Wide Input Box & Small Compact Search Button */}
-            <form onSubmit={(e) => { e.preventDefault(); handleMapSearch(mapSearchQuery); }} style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '16px', width: '100%' }}>
+            {/* Search Bar with Live Geocoding — CSS Grid Layout: 1fr Wide Input + 140px Fixed Search Button */}
+            <form onSubmit={(e) => { e.preventDefault(); handleMapSearch(mapSearchQuery); }} style={{ display: 'grid', gridTemplateColumns: '1fr 140px', gap: '10px', marginBottom: '16px', width: '100%' }}>
               <input 
                 type="text" 
                 value={mapSearchQuery} 
                 onChange={(e) => setMapSearchQuery(e.target.value)}
                 placeholder="Type location (e.g. Salem, Chennai, London)..." 
-                style={{ flex: 1, minWidth: 0, padding: '10px 14px', borderRadius: '8px', border: '1.5px solid #CBD5E1', fontSize: '13px', boxSizing: 'border-box', outline: 'none' }}
+                style={{ width: '100%', height: '42px', padding: '0 14px', borderRadius: '8px', border: '1.5px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box', outline: 'none' }}
               />
               <button 
                 type="submit"
                 disabled={isGeocoding}
-                style={{ flexShrink: 0, padding: '10px 16px', backgroundColor: '#E9610B', color: 'white', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', whiteSpace: 'nowrap', fontSize: '13px' }}
+                style={{ width: '100%', height: '42px', backgroundColor: '#E9610B', color: 'white', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', fontSize: '14px' }}
               >
                 {isGeocoding ? 'Searching...' : 'Search'}
               </button>
