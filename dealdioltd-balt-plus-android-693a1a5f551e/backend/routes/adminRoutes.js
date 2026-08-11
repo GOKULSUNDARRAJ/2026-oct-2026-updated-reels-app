@@ -90,4 +90,24 @@ router.delete('/users/:id', requireAdmin, async (req, res) => {
   }
 });
 
+// PUT /api/admin/users/:id/location — Update user/shop location after registration
+router.put('/users/:id/location', requireAdmin, async (req, res) => {
+  try {
+    const { location, address, latitude, longitude } = req.body;
+    const user = await User.findByPk(req.params.id);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+
+    if (location) user.location = location;
+    if (address) user.address = address;
+    if (latitude) user.latitude = latitude;
+    if (longitude) user.longitude = longitude;
+
+    await user.save();
+    res.json({ message: 'Shop location updated successfully', user });
+  } catch (err) {
+    console.error('Update user location error:', err);
+    res.status(500).json({ error: 'Failed to update location' });
+  }
+});
+
 module.exports = router;

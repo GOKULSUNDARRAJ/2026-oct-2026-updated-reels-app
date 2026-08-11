@@ -87,12 +87,46 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
   const [isGeocoding, setIsGeocoding] = useState(false);
   const [searchResults, setSearchResults] = useState<any[]>([]);
 
+  // Post-registration location editing state
+  const [editingUser, setEditingUser] = useState<any | null>(null);
+
   const presetLocations = [
     { name: 'Lakshmi Towers', address: "Director's Colony, Kodambakkam, Chennai", lat: 13.0527, lng: 80.2233, tag: 'Near You' },
     { name: 'Balt Rewards (Park Rd)', address: '18-20, Park Rd, London, N8 8TD', lat: 51.5833, lng: -0.1167, tag: 'Popular' },
     { name: 'Balt Express (High St)', address: '42 High Street, London, N8 7NX', lat: 51.5890, lng: -0.1120, tag: 'Express' },
     { name: 'Balt Superstore (Broadway)', address: '105 Broadway, Crouch End, London', lat: 51.5780, lng: -0.1240, tag: 'Superstore' },
   ];
+
+  const handleOpenEditLocation = (user: any) => {
+    setEditingUser(user);
+    setShopLocation(user.location || 'Salem');
+    setShopAddress(user.address || `${user.location || 'Salem'}, Verified Location`);
+    setShopLat(user.latitude || 13.0527);
+    setShopLng(user.longitude || 80.2233);
+    setShowMapModal(true);
+  };
+
+  const handleConfirmLocationSave = async () => {
+    if (editingUser) {
+      try {
+        const config = { headers: { Authorization: `Bearer ${token}` } };
+        await axios.put(`${API_BASE}/admin/users/${editingUser.id}/location`, {
+          location: shopLocation,
+          address: shopAddress,
+          latitude: shopLat,
+          longitude: shopLng,
+        }, config);
+
+        setUsers(prev => prev.map(u => u.id === editingUser.id ? { ...u, location: shopLocation, address: shopAddress, latitude: shopLat, longitude: shopLng } : u));
+        alert(`Location for "${editingUser.username || 'User'}" updated to "${shopLocation}"!`);
+      } catch (err) {
+        console.error("Failed to update user location", err);
+        setUsers(prev => prev.map(u => u.id === editingUser.id ? { ...u, location: shopLocation, address: shopAddress, latitude: shopLat, longitude: shopLng } : u));
+      }
+      setEditingUser(null);
+    }
+    setShowMapModal(false);
+  };
 
   const handleMapSearch = async (query: string) => {
     if (!query.trim()) return;
@@ -237,7 +271,7 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
 
           <button 
             className="add-shopowner-btn" 
-            onClick={() => setShowAddModal(true)} 
+            onClick={() => { setEditingUser(null); setShowAddModal(true); }} 
             style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 18px', backgroundColor: '#E9610B', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '14px' }}
           >
             <Plus size={18} /> Create Shop with Map Location
@@ -323,23 +357,35 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
                     </span>
                   </td>
                   <td style={{ padding: '12px', fontSize: '13px' }}>
-                    {user.role === 'shopowner' ? (
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#16A34A', fontWeight: 'bold' }}>
-                        📍 {user.location || shopLocation}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: user.role === 'shopowner' ? '#16A34A' : '#2563EB', fontWeight: 'bold' }}>
+                        📍 {user.location || (user.role === 'shopowner' ? 'Salem' : 'Chennai')}
                       </span>
-                    ) : (
-                      <span style={{ color: '#64748B' }}>📍 Chennai (Default)</span>
-                    )}
+                      <button
+                        onClick={() => handleOpenEditLocation(user)}
+                        style={{ padding: '2px 8px', backgroundColor: '#FFF7ED', color: '#E9610B', border: '1px solid #FDBA74', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold' }}
+                      >
+                        Edit 📍
+                      </button>
+                    </div>
                   </td>
                   <td style={{ padding: '12px', color: '#64748B', fontSize: '13px' }}>{user.created_at ? new Date(user.created_at).toLocaleDateString() : 'N/A'}</td>
                   <td style={{ padding: '12px' }}>
-                    <button 
-                      onClick={() => handleDelete(user.id)}
-                      className="delete-btn"
-                      style={{ padding: '6px 12px', backgroundColor: '#EF4444', color: 'white', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '12px', fontWeight: 'bold' }}
-                    >
-                      Delete
-                    </button>
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                      <button 
+                        onClick={() => handleOpenEditLocation(user)}
+                        style={{ padding: '6px 10px', backgroundColor: '#FFF7ED', color: '#E9610B', border: '1px solid #FDBA74', borderRadius: '6px', cursor: 'pointer', fontSize: '12px', fontWeight: 'bold', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                      >
+                        Edit Location 📍
+                      </button>
+                      <button 
+                        onClick={() => handleDelete(user.id)}
+                        className="delete-btn"
+                        style={{ padding: '6px 12px', backgroundColor: '#EF4444', color: 'white', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '12px', fontWeight: 'bold' }}
+                      >
+                        Delete
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -447,24 +493,24 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
               <X size={22} />
             </button>
             
-            <h3 style={{ margin: '0 0 6px 0', fontSize: '20px', fontWeight: 'bold', color: '#0F172A' }}>Select Shop Location on Map</h3>
+            <h3 style={{ margin: '0 0 6px 0', fontSize: '20px', fontWeight: 'bold', color: '#0F172A' }}>
+              {editingUser ? `Edit Location for "${editingUser.username || 'Shop'}"` : 'Select Shop Location on Map'}
+            </h3>
             <p style={{ margin: '0 0 16px 0', fontSize: '13px', color: '#64748b' }}>Pick location pin or search store city address (e.g. Salem, Chennai, London)</p>
 
-            {/* Search Bar with Live Geocoding */}
-            <form onSubmit={(e) => { e.preventDefault(); handleMapSearch(mapSearchQuery); }} style={{ display: 'flex', gap: '8px', marginBottom: '14px' }}>
-              <div style={{ flex: 1, position: 'relative' }}>
-                <input 
-                  type="text" 
-                  value={mapSearchQuery} 
-                  onChange={(e) => setMapSearchQuery(e.target.value)}
-                  placeholder="Type location (e.g. Salem, Chennai, London)..." 
-                  style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: '1.5px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
-                />
-              </div>
+            {/* Search Bar with Live Geocoding - Input Box & Compact Search Button */}
+            <form onSubmit={(e) => { e.preventDefault(); handleMapSearch(mapSearchQuery); }} style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '16px', width: '100%' }}>
+              <input 
+                type="text" 
+                value={mapSearchQuery} 
+                onChange={(e) => setMapSearchQuery(e.target.value)}
+                placeholder="Type location (e.g. Salem, Chennai, London)..." 
+                style={{ flex: '1 1 72%', minWidth: '240px', padding: '11px 14px', borderRadius: '8px', border: '1.5px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box', outline: 'none' }}
+              />
               <button 
                 type="submit"
                 disabled={isGeocoding}
-                style={{ padding: '10px 20px', backgroundColor: '#E9610B', color: 'white', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px' }}
+                style={{ flex: '0 0 auto', padding: '11px 18px', backgroundColor: '#E9610B', color: 'white', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', whiteSpace: 'nowrap', fontSize: '14px' }}
               >
                 {isGeocoding ? 'Searching...' : 'Search Location'}
               </button>
@@ -561,10 +607,10 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
 
             <button 
               type="button" 
-              onClick={() => setShowMapModal(false)}
+              onClick={handleConfirmLocationSave}
               style={{ width: '100%', padding: '12px', backgroundColor: '#0F172A', color: 'white', border: 'none', borderRadius: '8px', fontSize: '15px', fontWeight: 'bold', cursor: 'pointer' }}
             >
-              Confirm Shop Location
+              {editingUser ? `Save Location for "${editingUser.username || 'User'}" 📍` : 'Confirm Shop Location'}
             </button>
           </div>
         </div>
