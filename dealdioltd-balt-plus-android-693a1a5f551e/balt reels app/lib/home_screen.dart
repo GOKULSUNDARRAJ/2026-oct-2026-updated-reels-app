@@ -9138,6 +9138,7 @@ class VideoThumbnailTile extends StatefulWidget {
 }
 
 class _VideoThumbnailTileState extends State<VideoThumbnailTile> {
+  static int _activeDecoders = 0;
   VideoPlayerController? _controller;
   bool _isInitialized = false;
   File? _cachedImageFile;
@@ -9153,6 +9154,8 @@ class _VideoThumbnailTileState extends State<VideoThumbnailTile> {
     final vUrl = widget.videoUrl.trim();
     final fallback = (widget.fallbackImageUrl ?? '').trim();
 
+    debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Starting init for url: $vUrl (fallback: $fallback)");
+
     // 1. Check local persistent thumbnail cache in SharedPreferences / Disk
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -9160,6 +9163,7 @@ class _VideoThumbnailTileState extends State<VideoThumbnailTile> {
       if (localThumbPath != null && localThumbPath.isNotEmpty) {
         final file = File(localThumbPath);
         if (file.existsSync()) {
+          debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Found local persistent image thumbnail: $localThumbPath");
           if (mounted) {
             setState(() {
               _cachedImageFile = file;
@@ -9168,38 +9172,59 @@ class _VideoThumbnailTileState extends State<VideoThumbnailTile> {
           return;
         }
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] SharedPreferences check error: $e");
+    }
 
     // 2. Check if fallback image is cached locally via ReelsCacheManager
     if (fallback.isNotEmpty && fallback.startsWith('http') && !fallback.contains('photo-1568901346375') && !fallback.contains('8e84d22af5a169fc')) {
       try {
         final cacheFile = await ReelsCacheManager.instance.getSingleFile(fallback);
         if (cacheFile.existsSync() && mounted) {
+          debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Loaded fallback image from cache: ${cacheFile.path}");
           setState(() {
             _cachedImageFile = cacheFile;
           });
           return;
         }
-      } catch (_) {}
+      } catch (e) {
+        debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Fallback cache error: $e");
+      }
     }
 
-    // 3. Fast Video Frame Initialization (No blocking full file download!)
+    if (vUrl.isEmpty) {
+      debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Video URL is empty, skipping video init");
+      return;
+    }
+
+    // 3. Limit active hardware decoders to 2 max to prevent Android MediaCodec resource exhaustion!
+    if (_activeDecoders >= 2) {
+      debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Decoder limit reached ($_activeDecoders/2). Queuing $vUrl...");
+    }
+    while (_activeDecoders >= 2) {
+      await Future.delayed(const Duration(milliseconds: 150));
+      if (!mounted) return;
+    }
+
+    _activeDecoders++;
+    debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Active decoders count: $_activeDecoders/2. Initializing video: $vUrl");
+
     try {
       if (vUrl.startsWith('http')) {
-        // Check if ALREADY cached on disk (instant 0ms)
         final fileInfo = await ReelsCacheManager.instance.getFileFromCache(vUrl);
         if (fileInfo != null && fileInfo.file.existsSync()) {
+          debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Video is pre-cached on disk: ${fileInfo.file.path}");
           _cachedVideoFile = fileInfo.file;
           _controller = VideoPlayerController.file(_cachedVideoFile!);
         } else {
-          // Stream frame directly over HTTP range requests (~200ms instant!)
+          debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Streaming frame over network: $vUrl");
           _controller = VideoPlayerController.networkUrl(Uri.parse(vUrl));
-          // Pre-cache full video in background silently without blocking UI
           ReelsCacheManager.instance.getSingleFile(vUrl).catchError((_) => null);
         }
       } else {
         final f = File(vUrl);
         if (f.existsSync()) {
+          debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Local video file found: ${f.path}");
           _cachedVideoFile = f;
           _controller = VideoPlayerController.file(f);
         }
@@ -9210,18 +9235,22 @@ class _VideoThumbnailTileState extends State<VideoThumbnailTile> {
         await _controller!.seekTo(const Duration(milliseconds: 500));
         await _controller!.pause();
         if (mounted) {
+          debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Video frame successfully initialized & paused for $vUrl");
           setState(() {
             _isInitialized = true;
           });
         }
       }
     } catch (e) {
-      debugPrint("VideoThumbnailTile error for $vUrl: $e");
+      debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] ERROR initializing video thumbnail for $vUrl: $e");
       if (mounted) {
         setState(() {
           _isInitialized = false;
         });
       }
+    } finally {
+      _activeDecoders = (_activeDecoders - 1).clamp(0, 999);
+      debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Released decoder slot. Active decoders remaining: $_activeDecoders");
     }
   }
 
