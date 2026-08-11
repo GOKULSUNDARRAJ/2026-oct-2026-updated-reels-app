@@ -1768,10 +1768,35 @@ class _HomeScreenState extends State<HomeScreen> {
               }
             }
 
+            List<Map<String, dynamic>> finalFeed = mergedReels;
+
+            // Role-based Home Feed filtering:
+            // 1) Shop owner login (_userRole == 'shopowner'): show ONLY that shop's reels on the home page!
+            // 2) User/customer login (_userRole == 'user'): show ALL shops' reels on the home page!
+            final roleLower = _userRole.trim().toLowerCase();
+            if (roleLower == 'shopowner' || roleLower == 'shop' || roleLower == 'vendor') {
+              final myShopName = _profileName.isNotEmpty
+                  ? _profileName
+                  : (prefs.getString('userName') ?? prefs.getString('username') ?? '');
+              if (myShopName.isNotEmpty) {
+                final shopOnlyReels = mergedReels.where((item) {
+                  final uname = (item['username'] ?? item['userName'] ?? '').toString().trim().toLowerCase();
+                  return uname == myShopName.trim().toLowerCase();
+                }).toList();
+
+                if (shopOnlyReels.isNotEmpty) {
+                  finalFeed = shopOnlyReels;
+                  debugPrint("LOGCAT_DEBUG: [HomeFeed] Filtered home feed for shop owner '$myShopName': ${finalFeed.length} reels");
+                }
+              }
+            } else {
+              debugPrint("LOGCAT_DEBUG: [HomeFeed] Showing all ${finalFeed.length} reels for user role '$roleLower'");
+            }
+
             _reelsData.clear();
-            _reelsData.addAll(mergedReels);
+            _reelsData.addAll(finalFeed);
             _homeFeedData.clear();
-            _homeFeedData.addAll(mergedReels);
+            _homeFeedData.addAll(finalFeed);
           }
         });
 
