@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import axios from 'axios';
-import { LayoutDashboard, LogOut, Plus, X } from 'lucide-react';
+import { LayoutDashboard, LogOut, X, Users, Store, Search, MapPin, Pencil, Trash2 } from 'lucide-react';
 import './App.css';
 
 const API_BASE = window.location.hostname === 'localhost' ? 'http://localhost:3000/api' : '/api';
@@ -66,7 +66,6 @@ function Login({ onLogin }: { onLogin: (token: string) => void }) {
 function Dashboard({ token, onLogout }: { token: string, onLogout: () => void }) {
   const [users, setUsers] = useState<any[]>([]);
   const [stats, setStats] = useState({ totalUsers: 0 });
-  const [activeTab, setActiveTab] = useState('dashboard');
   const [roleFilter, setRoleFilter] = useState<'all' | 'customer' | 'shopowner'>('all');
   
   // Modal states for creating shop owner / restaurant
@@ -258,6 +257,22 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
     }
   };
 
+  const [tableSearchQuery, setTableSearchQuery] = useState('');
+
+  const getInitials = (name: string) => {
+    if (!name) return 'U';
+    const parts = name.trim().split(' ');
+    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+    return name.substring(0, 2).toUpperCase();
+  };
+
+  const getAvatarBg = (user: any) => {
+    if (user.role === 'shopowner') {
+      return user.id % 2 === 0 ? '#E95325' : '#1E5A50';
+    }
+    return '#2C3A5A';
+  };
+
   const customersList = users.filter(u => u.role !== 'shopowner');
   const shopOwnersList = users.filter(u => u.role === 'shopowner');
 
@@ -266,6 +281,17 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
     : roleFilter === 'shopowner' 
       ? shopOwnersList 
       : users;
+
+  const searchedUsers = filteredUsers.filter(u => {
+    if (!tableSearchQuery.trim()) return true;
+    const q = tableSearchQuery.toLowerCase();
+    return (
+      (u.username && u.username.toLowerCase().includes(q)) ||
+      (u.email && u.email.toLowerCase().includes(q)) ||
+      (u.phoneNumber && u.phoneNumber.toLowerCase().includes(q)) ||
+      (u.location && u.location.toLowerCase().includes(q))
+    );
+  });
 
   return (
     <div className="dashboard-layout">
@@ -279,134 +305,207 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
         <button className="logout-btn" onClick={onLogout}><LogOut size={18} /> Logout</button>
       </aside>
       
-      <main className="content">
-        <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div>
-            <h1>
-              {activeTab === 'dashboard' && 'Dashboard Overview'}
-              {activeTab === 'customers' && '👤 Customer Accounts & Login Details'}
-              {activeTab === 'shops' && '🏪 Shop Owner Accounts & Login Details'}
-            </h1>
-            <p style={{ margin: '4px 0 0 0', color: '#64748b', fontSize: '14px' }}>
-              {activeTab === 'customers' && 'Overview of regular customer profiles and login credentials'}
-              {activeTab === 'shops' && 'Overview of shop owner merchants, locations, and API credentials'}
-              {activeTab === 'dashboard' && 'Separated view of customer users and merchant shop accounts'}
-            </p>
+      <main className="content" style={{ backgroundColor: '#FAFAFC', padding: '32px 40px' }}>
+        {/* Header Breadcrumb & Title */}
+        <div style={{ marginBottom: '24px' }}>
+          <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#64748B', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: '8px' }}>
+            ACCOUNTS &gt; Shop owners &amp; locations
+          </div>
+          <h1 style={{ fontSize: '32px', fontWeight: '800', color: '#0F172A', margin: 0, fontFamily: 'sans-serif' }}>
+            Merchant accounts
+          </h1>
+          <p style={{ margin: '6px 0 0 0', color: '#64748B', fontSize: '14px' }}>
+            Track every shop owner, their login, and where their pin sits on the map.
+          </p>
+        </div>
+
+        {/* 3 Summary Stat Cards with Colored Circle Accent Badges */}
+        <div className="stats-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '16px', marginBottom: '28px' }}>
+          {/* Card 1 */}
+          <div style={{ backgroundColor: 'white', padding: '20px 24px', borderRadius: '16px', border: '1px solid #E2E8F0', position: 'relative', overflow: 'hidden', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+            <div style={{ fontSize: '13px', color: '#334155', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
+              <Users size={16} color="#334155" /> Total registered users
+            </div>
+            <div style={{ fontSize: '28px', fontWeight: '800', color: '#0F172A' }}>{stats.totalUsers}</div>
+            <div style={{ position: 'absolute', top: '-14px', right: '-14px', width: '58px', height: '58px', borderRadius: '50%', backgroundColor: '#181829' }} />
           </div>
 
-          <button 
-            className="add-shopowner-btn" 
-            onClick={() => { setEditingUser(null); setShowAddModal(true); }} 
-            style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 18px', backgroundColor: '#E9610B', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '14px' }}
-          >
-            <Plus size={18} /> Create Shop with Map Location
-          </button>
-        </header>
+          {/* Card 2 */}
+          <div style={{ backgroundColor: 'white', padding: '20px 24px', borderRadius: '16px', border: '1px solid #E2E8F0', position: 'relative', overflow: 'hidden', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+            <div style={{ fontSize: '13px', color: '#334155', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
+              <Users size={16} color="#334155" /> Customer accounts
+            </div>
+            <div style={{ fontSize: '28px', fontWeight: '800', color: '#0F172A' }}>{customersList.length}</div>
+            <div style={{ position: 'absolute', top: '-14px', right: '-14px', width: '58px', height: '58px', borderRadius: '50%', backgroundColor: '#2D4270' }} />
+          </div>
 
-        {/* Overview Stat Cards */}
-        <div className="stats-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '16px', marginBottom: '24px' }}>
-          <div className="stat-card" style={{ backgroundColor: 'white', padding: '18px', borderRadius: '12px', boxShadow: '0 1px 4px rgba(0,0,0,0.06)', borderLeft: '4px solid #3B82F6' }}>
-            <h3 style={{ margin: '0 0 6px 0', fontSize: '13px', color: '#64748b' }}>TOTAL REGISTERED USERS</h3>
-            <p className="stat-value" style={{ margin: 0, fontSize: '28px', fontWeight: 'bold', color: '#0F172A' }}>{stats.totalUsers}</p>
-          </div>
-          <div className="stat-card" style={{ backgroundColor: 'white', padding: '18px', borderRadius: '12px', boxShadow: '0 1px 4px rgba(0,0,0,0.06)', borderLeft: '4px solid #2563EB' }}>
-            <h3 style={{ margin: '0 0 6px 0', fontSize: '13px', color: '#2563EB' }}>👤 CUSTOMER ACCOUNTS</h3>
-            <p className="stat-value" style={{ margin: 0, fontSize: '28px', fontWeight: 'bold', color: '#2563EB' }}>{customersList.length}</p>
-          </div>
-          <div className="stat-card" style={{ backgroundColor: 'white', padding: '18px', borderRadius: '12px', boxShadow: '0 1px 4px rgba(0,0,0,0.06)', borderLeft: '4px solid #E9610B' }}>
-            <h3 style={{ margin: '0 0 6px 0', fontSize: '13px', color: '#E9610B' }}>🏪 SHOP OWNER / RESTAURANTS</h3>
-            <p className="stat-value" style={{ margin: 0, fontSize: '28px', fontWeight: 'bold', color: '#E9610B' }}>{shopOwnersList.length}</p>
+          {/* Card 3 */}
+          <div style={{ backgroundColor: 'white', padding: '20px 24px', borderRadius: '16px', border: '1px solid #E2E8F0', position: 'relative', overflow: 'hidden', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+            <div style={{ fontSize: '13px', color: '#334155', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
+              <Store size={16} color="#E95325" /> Shop owners / restaurants
+            </div>
+            <div style={{ fontSize: '28px', fontWeight: '800', color: '#0F172A' }}>{shopOwnersList.length}</div>
+            <div style={{ position: 'absolute', top: '-14px', right: '-14px', width: '58px', height: '58px', borderRadius: '50%', backgroundColor: '#E95325' }} />
           </div>
         </div>
 
-        {/* User Type Filter Tabs */}
-        <div style={{ display: 'flex', gap: '10px', marginBottom: '16px' }}>
-          <button 
-            onClick={() => { setRoleFilter('customer'); setActiveTab('customers'); }}
-            style={{ padding: '8px 18px', borderRadius: '20px', border: '1px solid #93c5fd', backgroundColor: roleFilter === 'customer' ? '#2563EB' : 'white', color: roleFilter === 'customer' ? 'white' : '#1e40af', fontWeight: 'bold', cursor: 'pointer', fontSize: '14px' }}
-          >
-            👤 Customer Login Details ({customersList.length})
-          </button>
-          <button 
-            onClick={() => { setRoleFilter('shopowner'); setActiveTab('shops'); }}
-            style={{ padding: '8px 18px', borderRadius: '20px', border: '1px solid #fdba74', backgroundColor: roleFilter === 'shopowner' ? '#E9610B' : 'white', color: roleFilter === 'shopowner' ? 'white' : '#c2410c', fontWeight: 'bold', cursor: 'pointer', fontSize: '14px' }}
-          >
-            🏪 Shop Owner Login Details ({shopOwnersList.length})
-          </button>
+        {/* Tab Filters Bar & Search Accounts Input */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+          {/* Left Tabs */}
+          <div style={{ display: 'flex', gap: '10px' }}>
+            <button 
+              onClick={() => setRoleFilter('customer')}
+              style={{ 
+                padding: '8px 20px', 
+                borderRadius: '10px', 
+                border: roleFilter === 'customer' ? '2px solid #0F172A' : '1px solid #E2E8F0', 
+                backgroundColor: 'white', 
+                color: '#0F172A', 
+                fontWeight: 'bold', 
+                cursor: 'pointer', 
+                fontSize: '13px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px'
+              }}
+            >
+              <Users size={16} /> Customers <span style={{ color: '#64748B', fontWeight: '500' }}>{customersList.length}</span>
+            </button>
+            <button 
+              onClick={() => setRoleFilter('shopowner')}
+              style={{ 
+                padding: '8px 20px', 
+                borderRadius: '10px', 
+                border: roleFilter === 'shopowner' ? '2px solid #0F172A' : '1px solid #E2E8F0', 
+                backgroundColor: 'white', 
+                color: '#0F172A', 
+                fontWeight: 'bold', 
+                cursor: 'pointer', 
+                fontSize: '13px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px'
+              }}
+            >
+              <Store size={16} /> Shop owners <span style={{ color: '#64748B', fontWeight: '500' }}>{shopOwnersList.length}</span>
+            </button>
+          </div>
+
+          {/* Right Search Input Box */}
+          <div style={{ position: 'relative', width: '280px' }}>
+            <Search size={16} color="#94A3B8" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }} />
+            <input 
+              type="text" 
+              value={tableSearchQuery} 
+              onChange={(e) => setTableSearchQuery(e.target.value)}
+              placeholder="Search accounts..." 
+              style={{ width: '100%', padding: '9px 14px 9px 36px', borderRadius: '10px', border: '1px solid #E2E8F0', fontSize: '13px', outline: 'none', backgroundColor: 'white', boxSizing: 'border-box' }}
+            />
+          </div>
         </div>
 
-        {/* User Table */}
-        <div className="table-container" style={{ backgroundColor: 'white', borderRadius: '12px', padding: '20px', boxShadow: '0 1px 4px rgba(0,0,0,0.06)' }}>
-          <h2 style={{ fontSize: '18px', fontWeight: 'bold', marginBottom: '16px', color: '#0F172A' }}>
-            {roleFilter === 'customer' ? '👤 Customer User Login Details' : '🏪 Shop Owner Merchant Details & Map Locations'}
+        {/* High-Fidelity Data Table Container */}
+        <div className="table-container" style={{ backgroundColor: 'white', borderRadius: '16px', padding: '24px', border: '1px solid #E2E8F0', boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
+          <h2 style={{ fontSize: '16px', fontWeight: '700', marginBottom: '20px', color: '#0F172A', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <MapPin size={18} color="#0F172A" />
+            {roleFilter === 'customer' ? 'Customer login details' : 'Shop merchant details & map locations'}
           </h2>
+
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead>
-              <tr style={{ backgroundColor: '#F8FAFC', textAlign: 'left', borderBottom: '2px solid #E2E8F0' }}>
-                <th style={{ padding: '12px' }}>ID</th>
-                <th style={{ padding: '12px' }}>Account / Shop Name</th>
-                <th style={{ padding: '12px' }}>Email</th>
-                <th style={{ padding: '12px' }}>Phone Number</th>
-                <th style={{ padding: '12px' }}>Role</th>
-                <th style={{ padding: '12px' }}>Shop Location & Map Pin</th>
-                <th style={{ padding: '12px' }}>Joined Date</th>
-                <th style={{ padding: '12px' }}>Actions</th>
+              <tr style={{ backgroundColor: 'white', textAlign: 'left', borderBottom: '1.5px solid #F1F5F9' }}>
+                <th style={{ padding: '12px 14px', fontSize: '11px', fontWeight: 'bold', color: '#64748B', letterSpacing: '0.06em', textTransform: 'uppercase' }}>ACCOUNT</th>
+                <th style={{ padding: '12px 14px', fontSize: '11px', fontWeight: 'bold', color: '#64748B', letterSpacing: '0.06em', textTransform: 'uppercase' }}>EMAIL</th>
+                <th style={{ padding: '12px 14px', fontSize: '11px', fontWeight: 'bold', color: '#64748B', letterSpacing: '0.06em', textTransform: 'uppercase' }}>PHONE</th>
+                <th style={{ padding: '12px 14px', fontSize: '11px', fontWeight: 'bold', color: '#64748B', letterSpacing: '0.06em', textTransform: 'uppercase' }}>ROLE</th>
+                <th style={{ padding: '12px 14px', fontSize: '11px', fontWeight: 'bold', color: '#64748B', letterSpacing: '0.06em', textTransform: 'uppercase' }}>LOCATION</th>
+                <th style={{ padding: '12px 14px', fontSize: '11px', fontWeight: 'bold', color: '#64748B', letterSpacing: '0.06em', textTransform: 'uppercase' }}>JOINED</th>
+                <th style={{ padding: '12px 14px', fontSize: '11px', fontWeight: 'bold', color: '#64748B', letterSpacing: '0.06em', textTransform: 'uppercase', textAlign: 'right' }}>ACTIONS</th>
               </tr>
             </thead>
             <tbody>
-              {filteredUsers.map(user => (
-                <tr key={user.id} style={{ borderBottom: '1px solid #F1F5F9' }}>
-                  <td style={{ padding: '12px' }}>{user.id}</td>
-                  <td style={{ padding: '12px', fontWeight: 'bold' }}>{user.username || 'N/A'}</td>
-                  <td style={{ padding: '12px' }}>{user.email || 'N/A'}</td>
-                  <td style={{ padding: '12px' }}>{user.phoneNumber || 'N/A'}</td>
-                  <td style={{ padding: '12px' }}>
+              {searchedUsers.map(user => (
+                <tr key={user.id} style={{ borderBottom: '1px solid #F8FAFC' }}>
+                  {/* ACCOUNT COLUMN WITH INITIALS AVATAR CIRCLE BADGE */}
+                  <td style={{ padding: '14px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                      <div style={{ 
+                        width: '38px', 
+                        height: '38px', 
+                        borderRadius: '50%', 
+                        backgroundColor: getAvatarBg(user), 
+                        color: 'white', 
+                        fontWeight: 'bold', 
+                        fontSize: '13px', 
+                        display: 'flex', 
+                        alignItems: 'center', 
+                        justifyContent: 'center',
+                        flexShrink: 0
+                      }}>
+                        {getInitials(user.username)}
+                      </div>
+                      <div>
+                        <div style={{ fontWeight: 'bold', fontSize: '14px', color: '#0F172A' }}>{user.username || 'Account'}</div>
+                        <div style={{ fontSize: '11px', color: '#64748B', marginTop: '1px' }}>ID #{String(user.id).padStart(4, '0')}</div>
+                      </div>
+                    </div>
+                  </td>
+
+                  <td style={{ padding: '14px', fontSize: '13px', color: '#334155' }}>{user.email || 'N/A'}</td>
+                  <td style={{ padding: '14px', fontSize: '13px', color: '#334155' }}>{user.phoneNumber || 'N/A'}</td>
+                  
+                  {/* ROLE BADGE */}
+                  <td style={{ padding: '14px' }}>
                     <span style={{ 
-                      padding: '4px 10px', 
-                      borderRadius: '12px', 
-                      fontSize: '12px', 
-                      fontWeight: 'bold',
-                      backgroundColor: user.role === 'shopowner' ? '#FFF7ED' : '#EFF6FF',
-                      color: user.role === 'shopowner' ? '#E9610B' : '#2563EB',
-                      border: `1px solid ${user.role === 'shopowner' ? '#FDBA74' : '#93C5FD'}`
+                      padding: '4px 12px', 
+                      borderRadius: '16px', 
+                      fontSize: '11px', 
+                      fontWeight: '700',
+                      backgroundColor: user.role === 'shopowner' ? '#FFF0E6' : '#EFF6FF',
+                      color: user.role === 'shopowner' ? '#E95325' : '#3B82F6',
+                      border: `1px solid ${user.role === 'shopowner' ? '#FFD0B8' : '#DBEAFE'}`
                     }}>
-                      {user.role === 'shopowner' ? 'Shop Owner' : (user.role || 'Customer')}
+                      {user.role === 'shopowner' ? 'Shop owner' : (user.role || 'Customer')}
                     </span>
                   </td>
-                  <td style={{ padding: '12px', fontSize: '13px' }}>
+
+                  {/* LOCATION COLUMN */}
+                  <td style={{ padding: '14px', fontSize: '13px' }}>
                     {user.role === 'shopowner' ? (
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#16A34A', fontWeight: 'bold' }}>
-                        📍 {user.location || 'Salem'}
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#0F172A', fontWeight: '600' }}>
+                        <MapPin size={14} color="#0F172A" /> {user.location || 'Vadapalani'}
                       </span>
                     ) : (
-                      <span style={{ color: '#94A3B8', fontSize: '12px' }}>-</span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#0F172A', fontWeight: '600' }}>
+                        <MapPin size={14} color="#0F172A" /> {user.location || 'T. Nagar'}
+                      </span>
                     )}
                   </td>
-                  <td style={{ padding: '12px', color: '#64748B', fontSize: '13px' }}>{user.created_at ? new Date(user.created_at).toLocaleDateString() : 'N/A'}</td>
-                  <td style={{ padding: '12px' }}>
-                    <div style={{ display: 'flex', gap: '6px' }}>
-                      {user.role === 'shopowner' && (
-                        <button 
-                          onClick={() => handleOpenEditLocation(user)}
-                          style={{ padding: '6px 10px', backgroundColor: '#FFF7ED', color: '#E9610B', border: '1px solid #FDBA74', borderRadius: '6px', cursor: 'pointer', fontSize: '12px', fontWeight: 'bold', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-                        >
-                          Edit Location 📍
-                        </button>
-                      )}
+
+                  <td style={{ padding: '14px', color: '#475569', fontSize: '13px' }}>{user.created_at ? new Date(user.created_at).toLocaleDateString() : '8/4/2026'}</td>
+                  
+                  {/* ACTIONS COLUMN */}
+                  <td style={{ padding: '14px', textAlign: 'right' }}>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', justifyContent: 'flex-end' }}>
+                      <button 
+                        onClick={() => handleOpenEditLocation(user)}
+                        style={{ padding: '6px 14px', backgroundColor: 'white', color: '#0F172A', border: '1px solid #E2E8F0', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '600', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                      >
+                        <Pencil size={13} color="#475569" /> Edit location
+                      </button>
                       <button 
                         onClick={() => handleDelete(user.id)}
-                        className="delete-btn"
-                        style={{ padding: '6px 12px', backgroundColor: '#EF4444', color: 'white', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '12px', fontWeight: 'bold' }}
+                        style={{ padding: '6px 12px', backgroundColor: 'white', color: '#0F172A', border: 'none', cursor: 'pointer', fontSize: '12px', fontWeight: '600', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
                       >
-                        Delete
+                        <Trash2 size={13} color="#475569" /> Delete
                       </button>
                     </div>
                   </td>
                 </tr>
               ))}
-              {filteredUsers.length === 0 && (
+              {searchedUsers.length === 0 && (
                 <tr>
-                  <td colSpan={8} style={{ textAlign: 'center', padding: '24px', color: '#64748b' }}>No accounts found for this category.</td>
+                  <td colSpan={7} style={{ textAlign: 'center', padding: '32px', color: '#64748b' }}>No accounts found.</td>
                 </tr>
               )}
             </tbody>
