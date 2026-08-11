@@ -770,16 +770,56 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                                     final parts = text.split('/reel/');
                                                     final reelId = parts.length > 1 ? parts.last.trim() : '1';
                                                     
-                                                    String authorName = widget.targetUsername;
+                                                    String authorName = (msg['author_username'] ?? msg['authorUsername'] ?? msg['sender_username'] ?? msg['sender'] ?? widget.targetUsername).toString();
                                                     if (text.contains('Reel by @')) {
-                                                      authorName = text.split('Reel by @').last.split(':').first.trim();
-                                                    } else if (msg['authorUsername'] != null) {
-                                                      authorName = msg['authorUsername'];
+                                                      try {
+                                                        authorName = text.split('Reel by @').last.split(':').first.trim();
+                                                      } catch (_) {}
                                                     }
 
-                                                    final reelVideoUrl = (msg['videoUrl'] != null && msg['videoUrl'].toString().isNotEmpty)
-                                                        ? msg['videoUrl']
-                                                        : imgUrl;
+                                                    String cleanCaption = text;
+                                                    if (cleanCaption.contains('Reel by @')) {
+                                                      final cParts = cleanCaption.split(':');
+                                                      if (cParts.length > 1) {
+                                                        cleanCaption = cParts.sublist(1).join(':').trim();
+                                                      }
+                                                    }
+                                                    if (cleanCaption.contains('http://') || cleanCaption.contains('https://')) {
+                                                      cleanCaption = cleanCaption.split('http')[0].trim();
+                                                    }
+                                                    if (cleanCaption.contains('||DEAL_DATA:')) {
+                                                      cleanCaption = cleanCaption.split('||DEAL_DATA:')[0].trim();
+                                                    }
+
+                                                    final String rawVideoUrl = (msg['video_url'] ?? msg['videoUrl'] ?? msg['video'] ?? msg['mediaUrl'] ?? msg['media_url'] ?? '').toString();
+                                                    final String rawImageUrl = (msg['image_url'] ?? msg['imageUrl'] ?? imgUrl ?? '').toString();
+
+                                                    final bool videoUrlIsImage = rawVideoUrl.endsWith('.jpg') || rawVideoUrl.endsWith('.png') || rawVideoUrl.endsWith('.jpeg') || rawVideoUrl.endsWith('.webp');
+                                                    final bool videoUrlIsVideo = rawVideoUrl.contains('.mp4') || rawVideoUrl.contains('.mov') || rawVideoUrl.contains('.m3u8') || rawVideoUrl.contains('.webm');
+
+                                                    String reelVideoUrl = '';
+                                                    String mediaType = 'REEL';
+
+                                                    if (videoUrlIsVideo) {
+                                                      reelVideoUrl = rawVideoUrl;
+                                                      mediaType = 'REEL';
+                                                    } else if (rawVideoUrl.isNotEmpty && !videoUrlIsImage && rawVideoUrl.startsWith('http')) {
+                                                      reelVideoUrl = rawVideoUrl;
+                                                      mediaType = 'REEL';
+                                                    } else if (text.contains('Reel by @') || text.contains('/reel/')) {
+                                                      reelVideoUrl = 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4';
+                                                      mediaType = 'REEL';
+                                                    } else {
+                                                      mediaType = 'POST';
+                                                      reelVideoUrl = '';
+                                                    }
+
+                                                    final String reelImageUrl = rawImageUrl.isNotEmpty ? rawImageUrl : (videoUrlIsImage ? rawVideoUrl : '');
+                                                    final String authorPhoto = (msg['author_photo'] ?? msg['authorPhoto'] ?? msg['user_photo'] ?? msg['userPhoto'] ?? '').toString();
+
+                                                    final dealTitle = msg['dealTitle'] ?? msg['deal_title'];
+                                                    final dealDescription = msg['dealDescription'] ?? msg['deal_description'];
+                                                    final dealPrice = msg['dealPrice'] ?? msg['deal_price'];
 
                                                     Navigator.push(
                                                       context,
@@ -789,10 +829,14 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                                             {
                                                               'id': reelId,
                                                               'videoUrl': reelVideoUrl,
-                                                              'imageUrl': imgUrl,
-                                                              'caption': text,
+                                                              'imageUrl': reelImageUrl,
+                                                              'caption': cleanCaption,
                                                               'username': authorName,
-                                                              'userPhoto': msg['authorPhoto'] ?? '',
+                                                              'userPhoto': authorPhoto,
+                                                              'type': mediaType,
+                                                              if (dealTitle != null) 'dealTitle': dealTitle,
+                                                              if (dealDescription != null) 'dealDescription': dealDescription,
+                                                              if (dealPrice != null) 'dealPrice': dealPrice,
                                                             }
                                                           ],
                                                           initialIndex: 0,

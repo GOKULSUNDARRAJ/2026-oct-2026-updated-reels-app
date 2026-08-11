@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'edit_reel_screen.dart';
+import 'edit_post_screen.dart';
 import 'instagram_camera_screen.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:path_provider/path_provider.dart';
@@ -18,18 +19,41 @@ class NewMediaScreen extends StatefulWidget {
 }
 
 class _NewMediaScreenState extends State<NewMediaScreen> {
+  static List<AssetEntity> _staticAssetsCache = [];
+  final ScrollController _scrollController = ScrollController();
   String _activeMode = 'REEL'; // 'POST' or 'REEL'
   bool _isMultipleSelect = false;
   final List<int> _selectedIndices = [];
   List<AssetEntity> _assets = [];
   bool _hasPermission = false;
   bool _isShopOwner = false;
+  
+  AssetPathEntity? _recentPath;
+  int _currentPage = 0;
+  bool _isLoadingMore = false;
+  bool _hasMoreAssets = true;
 
   @override
   void initState() {
     super.initState();
+    if (_staticAssetsCache.isNotEmpty) {
+      _assets = List.from(_staticAssetsCache);
+    }
+    _scrollController.addListener(_onScroll);
     _checkRole();
     _requestAssets();
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (_scrollController.position.pixels >= _scrollController.position.maxScrollExtent - 400) {
+      _loadMoreAssets();
+    }
   }
 
   Future<void> _checkRole() async {
@@ -46,44 +70,86 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
     try {
       final PermissionState ps = await PhotoManager.requestPermissionExtend();
       if (ps.isAuth) {
-        setState(() {
-          _hasPermission = true;
-        });
-        final List<AssetPathEntity> paths = await PhotoManager.getAssetPathList(
-          type: _activeMode == 'REEL' ? RequestType.all : RequestType.image,
-        );
-        debugPrint("PHOTO_MANAGER: activeMode=$_activeMode, pathsCount=${paths.length}");
-        if (paths.isNotEmpty) {
-          List<AssetEntity> allAssets = [];
-          for (var path in paths) {
-            try {
-              final List<AssetEntity> assets = await path.getAssetListRange(start: 0, end: 80);
-              allAssets.addAll(assets);
-            } catch (pathErr) {
-              debugPrint("PHOTO_MANAGER_PATH_ERROR: $pathErr");
-            }
-          }
-          final seenIds = <String>{};
-          allAssets = allAssets.where((asset) => seenIds.add(asset.id)).toList();
-          allAssets.sort((a, b) => b.createDateTime.compareTo(a.createDateTime));
-
-          debugPrint("PHOTO_MANAGER: mergedAssetsCount=${allAssets.length}");
+        if (mounted) {
           setState(() {
-            _assets = allAssets;
+            _hasPermission = true;
           });
+        }
+        
+        final filterOption = FilterOptionGroup(
+          orders: [
+            const OrderOption(
+              type: OrderOptionType.createDate,
+              asc: false,
+            ),
+          ],
+        );
+
+        final List<AssetPathEntity> paths = await PhotoManager.getAssetPathList(
+          type: RequestType.all,
+          onlyAll: true,
+          filterOption: filterOption,
+        );
+        
+        if (paths.isNotEmpty) {
+          _recentPath = paths.first;
+          _currentPage = 0;
+          _hasMoreAssets = true;
+          
+          final List<AssetEntity> freshAssets = await _recentPath!.getAssetListPaged(
+            page: 0,
+            size: 200,
+          );
+          
+          _staticAssetsCache = List.from(freshAssets);
+          if (mounted) {
+            setState(() {
+              _assets = List.from(freshAssets);
+            });
+          }
         } else {
+          if (mounted) {
+            setState(() {
+              _assets = [];
+            });
+          }
+        }
+      } else {
+        if (mounted) {
           setState(() {
+            _hasPermission = false;
             _assets = [];
           });
         }
-      } else {
-        setState(() {
-          _hasPermission = false;
-          _assets = [];
-        });
       }
     } catch (e) {
-      print('Error loading assets: $e');
+      debugPrint('Error loading assets: $e');
+    }
+  }
+
+  Future<void> _loadMoreAssets() async {
+    if (_isLoadingMore || !_hasMoreAssets || _recentPath == null) return;
+    _isLoadingMore = true;
+    try {
+      _currentPage++;
+      final List<AssetEntity> newPage = await _recentPath!.getAssetListPaged(
+        page: _currentPage,
+        size: 200,
+      );
+      if (newPage.isEmpty) {
+        _hasMoreAssets = false;
+      } else {
+        if (mounted) {
+          setState(() {
+            _assets.addAll(newPage);
+            _staticAssetsCache = List.from(_assets);
+          });
+        }
+      }
+    } catch (e) {
+      debugPrint('Error loading more assets: $e');
+    } finally {
+      _isLoadingMore = false;
     }
   }
 
@@ -171,8 +237,7 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
           Navigator.push(
             context,
             MaterialPageRoute(
-              builder: (context) => EditReelScreen(
-                isVideo: false,
+              builder: (context) => EditPostScreen(
                 mediaPath: image.path,
               ),
             ),
@@ -590,18 +655,46 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
     });
   }
 
-  void _navigateToDetailsScreen(Map<String, dynamic> item) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => EditReelScreen(
-          isVideo: _activeMode == 'REEL',
-          mockUrl: _activeMode == 'REEL'
-               ? 'https://media.w3.org/2010/05/sintel/trailer_hd.mp4'
-               : (item['url'] ?? ''),
+  Future<void> _navigateToDetailsScreen(Map<String, dynamic> item) async {
+    final asset = item['asset'] as AssetEntity?;
+    if (asset != null) {
+      final File? file = await asset.file;
+      final Uint8List? thumb = await asset.thumbnailData;
+      if (file != null && mounted) {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => _activeMode == 'POST'
+                ? EditPostScreen(
+                    mediaPath: file.path,
+                    thumbnailBytes: thumb,
+                  )
+                : EditReelScreen(
+                    isVideo: asset.type == AssetType.video,
+                    mediaPath: file.path,
+                    thumbnailBytes: thumb,
+                  ),
+          ),
+        );
+      }
+    } else {
+      final String path = item['url'] ?? item['path'] ?? '';
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => _activeMode == 'POST'
+              ? EditPostScreen(
+                  mediaPath: path.startsWith('/') ? path : null,
+                  mockUrl: path.startsWith('http') ? path : null,
+                )
+              : EditReelScreen(
+                  isVideo: true,
+                  mediaPath: path.startsWith('/') ? path : null,
+                  mockUrl: path.startsWith('http') ? path : null,
+                ),
         ),
-      ),
-    );
+      );
+    }
   }
 
   Future<void> _handleAssetTap(AssetEntity asset, int index) async {
@@ -620,11 +713,16 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
         Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (context) => EditReelScreen(
-              isVideo: _activeMode == 'POST' ? false : (asset.type == AssetType.video),
-              mediaPath: file.path,
-              thumbnailBytes: thumb,
-            ),
+            builder: (context) => _activeMode == 'POST'
+                ? EditPostScreen(
+                    mediaPath: file.path,
+                    thumbnailBytes: thumb,
+                  )
+                : EditReelScreen(
+                    isVideo: asset.type == AssetType.video,
+                    mediaPath: file.path,
+                    thumbnailBytes: thumb,
+                  ),
           ),
         );
       }
@@ -682,20 +780,9 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       IconButton(
-                        icon: Icon(_isShopOwner ? Icons.logout_rounded : Icons.close_rounded, color: Colors.white, size: 28),
-                        onPressed: () async {
-                          if (_isShopOwner) {
-                            final prefs = await SharedPreferences.getInstance();
-                            await prefs.clear();
-                            if (!mounted) return;
-                            Navigator.pushAndRemoveUntil(
-                              context,
-                              MaterialPageRoute(builder: (_) => const LoginScreen()),
-                              (route) => false,
-                            );
-                          } else {
-                            Navigator.pop(context);
-                          }
+                        icon: const Icon(Icons.close_rounded, color: Colors.white, size: 28),
+                        onPressed: () {
+                          Navigator.pop(context);
                         },
                         padding: EdgeInsets.zero,
                         constraints: const BoxConstraints(),
@@ -708,12 +795,7 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
                           fontWeight: FontWeight.w900,
                         ),
                       ),
-                      IconButton(
-                        icon: const Icon(Icons.settings_outlined, color: Colors.white, size: 26),
-                        onPressed: () {},
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(),
-                      ),
+                      const SizedBox(width: 28), // Spacer to keep title centered
                     ],
                   ),
                 ),
@@ -780,39 +862,6 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
                           ],
                         ),
                       ),
-                      GestureDetector(
-                        onTap: () {
-                          setState(() {
-                            _isMultipleSelect = !_isMultipleSelect;
-                            _selectedIndices.clear();
-                          });
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: _isMultipleSelect ? const Color(0xFF3A3A3C) : const Color(0xFF1C1C1E),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.filter_none_rounded,
-                                color: _isMultipleSelect ? Colors.blue : Colors.white,
-                                size: 14,
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                'Select',
-                                style: TextStyle(
-                                  color: _isMultipleSelect ? Colors.blue : Colors.white,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
                     ],
                   ),
                 ),
@@ -820,6 +869,7 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
                 // 4. Media Grid
                 Expanded(
                   child: GridView.builder(
+                    controller: _scrollController,
                     padding: const EdgeInsets.symmetric(horizontal: 1),
                     gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                       crossAxisCount: 3,
@@ -938,38 +988,6 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
                   ),
                 ),
               ],
-            ),
-
-            // 5. Bottom Segmented Selector Pill (POST / REEL)
-            Positioned(
-              bottom: 24,
-              left: 0,
-              right: 0,
-              child: Center(
-                child: Container(
-                  height: 48,
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF1C1C1E).withOpacity(0.95),
-                    borderRadius: BorderRadius.circular(30),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withOpacity(0.4),
-                        blurRadius: 10,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _buildModeButton('POST'),
-                      const SizedBox(width: 4),
-                      _buildModeButton('REEL'),
-                    ],
-                  ),
-                ),
-              ),
             ),
           ],
         ),

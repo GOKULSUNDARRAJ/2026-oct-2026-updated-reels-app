@@ -141,12 +141,18 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
         final List<dynamic> rawMedia = jsonDecode(response.body);
         final List<Map<String, dynamic>> parsedReels = [];
         final List<Map<String, dynamic>> parsedPosts = [];
+        String? foundUserPhoto;
 
         for (final item in rawMedia) {
           final rawType = (item['type'] ?? 'REEL').toString().toUpperCase();
           final isPost = rawType == 'POST' || rawType == 'POSE' || rawType == 'PHOTO';
           final videoUrl = item['videoUrl'] ?? item['dealVideo'] ?? item['mediaUrl'] ?? '';
           final imageUrl = item['imageUrl'] ?? item['productImage'] ?? item['dealImage'] ?? '';
+          final uPhoto = (item['userPhoto'] ?? item['user_photo'] ?? item['authorPhoto'] ?? '').toString();
+
+          if (uPhoto.isNotEmpty && uPhoto.startsWith('http') && !uPhoto.contains('photo-1568901346375') && foundUserPhoto == null) {
+            foundUserPhoto = uPhoto;
+          }
 
           final mediaItem = {
             'id': item['id'],
@@ -155,7 +161,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
             'imageUrl': imageUrl,
             'caption': item['caption'] ?? '',
             'username': item['userName'] ?? item['username'] ?? widget.brandName,
-            'userPhoto': item['userPhoto'] ?? widget.brandLogo,
+            'userPhoto': uPhoto.isNotEmpty ? uPhoto : widget.brandLogo,
             'musicName': item['musicName'] ?? 'Original Sound',
             'likes': item['likesCount'] ?? item['likes'] ?? '0',
             'comments': item['commentsCount'] ?? item['comments'] ?? '0',
@@ -175,6 +181,9 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
             _userReels = parsedReels;
             _userPosts = parsedPosts;
             _isLoadingMedia = false;
+            if (foundUserPhoto != null && foundUserPhoto.isNotEmpty) {
+              _logoUrl = foundUserPhoto;
+            }
           });
         }
       }
@@ -209,7 +218,18 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
     try {
       final prefs = await SharedPreferences.getInstance();
       final userRole = prefs.getString('userRole') ?? 'user';
-      final userName = prefs.getString('userName') ?? '';
+      final userName = prefs.getString('userName') ?? prefs.getString('username') ?? '';
+      final myUserPhoto = prefs.getString('userPhoto') ?? prefs.getString('profilePhoto') ?? '';
+
+      if (userName.isNotEmpty && userName.trim().toLowerCase() == widget.brandName.trim().toLowerCase()) {
+        if (myUserPhoto.isNotEmpty && myUserPhoto.startsWith('http') && !myUserPhoto.contains('photo-1568901346375')) {
+          if (mounted) {
+            setState(() {
+              _logoUrl = myUserPhoto;
+            });
+          }
+        }
+      }
 
       // 0. Check local SharedPreferences immediately!
       final isFollowedLocally = prefs.getBool('following_${widget.brandName}') == true;
@@ -673,29 +693,38 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
                           height: 85,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            color: Colors.white,
+                            color: const Color(0xFFF5F5F5),
                             border: Border.all(color: Colors.black12),
-                            image: DecorationImage(
-                              image: NetworkImage(displayLogo),
-                              fit: BoxFit.cover,
-                            ),
+                            image: displayLogo.isNotEmpty &&
+                                    displayLogo.startsWith('http') &&
+                                    !displayLogo.contains('photo-1568901346375')
+                                ? DecorationImage(
+                                    image: NetworkImage(displayLogo),
+                                    fit: BoxFit.cover,
+                                  )
+                                : null,
                           ),
+                          child: (displayLogo.isEmpty ||
+                                  !displayLogo.startsWith('http') ||
+                                  displayLogo.contains('photo-1568901346375'))
+                              ? Center(
+                                  child: Text(
+                                    widget.brandName.isNotEmpty ? widget.brandName[0].toUpperCase() : 'S',
+                                    style: const TextStyle(
+                                      color: Color(0xFFE9610B),
+                                      fontSize: 32,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                )
+                              : null,
                         ),
                         const SizedBox(width: 16),
                         Expanded(
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.spaceAround,
                             children: [
-                              Column(
-                                children: [
-                                  Text(
-                                    '${_userPosts.length}',
-                                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  const Text('Posts', style: TextStyle(fontSize: 12, color: Colors.black54)),
-                                ],
-                              ),
+
                               Column(
                                 children: [
                                   Text(
@@ -881,7 +910,6 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
                 unselectedLabelColor: Colors.black26,
                 tabs: const [
                   Tab(icon: Icon(Icons.video_library_outlined, size: 28)),
-                  Tab(icon: Icon(Icons.grid_on, size: 28)),
                 ],
               ),
             ),
@@ -950,17 +978,24 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
         final bool isVideo = item['type'] == 'REEL' || (item['videoUrl'] != null && item['videoUrl'].toString().isNotEmpty) || (item['isReel'] == true);
 
         return GestureDetector(
-          onTap: () {
+          onTap: () async {
             if (isVideo) {
-              Navigator.push(
+              final bool? isDeleted = await Navigator.push(
                 context,
                 MaterialPageRoute(
                   builder: (_) => ProfileReelsPlayerScreen(
                     reels: mediaList,
                     initialIndex: index,
+                    onReelDeleted: () {
+                      _fetchBrandMedia();
+                    },
                   ),
                 ),
               );
+              if (isDeleted == true) {
+                _fetchBrandMedia();
+                if (mounted) setState(() {});
+              }
             }
           },
           child: Stack(

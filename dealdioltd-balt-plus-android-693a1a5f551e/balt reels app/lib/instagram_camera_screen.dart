@@ -1592,112 +1592,62 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            // Gallery Preview Tile
-                            GestureDetector(
-                              onTap: () async {
-                                final picker = ImagePicker();
-                                if (_activeMode == 'REEL') {
-                                  // Pick image or video for REEL mode
-                                  final XFile? media = await picker.pickMedia();
-                                  if (media != null && mounted) {
-                                    final path = media.path.toLowerCase();
-                                    final bool isVideoFile = path.endsWith('.mp4') || path.endsWith('.mov') ||
-                                        path.endsWith('.avi') || path.endsWith('.mkv') ||
-                                        path.endsWith('.webm') || path.endsWith('.3gp');
-                                    Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder: (context) => EditReelScreen(
-                                          isVideo: isVideoFile,
-                                          mediaPath: media.path,
-                                          initialFilterName: activeEffect['name'],
-                                          initialAudio: _selectedAudioMap,
-                                        ),
-                                      ),
-                                    );
-                                  }
-                                } else {
-                                  // POST/STORY mode: Pick image only
-                                  final XFile? media = await picker.pickImage(source: ImageSource.gallery);
-                                  if (media != null && mounted) {
-                                    Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder: (context) => EditReelScreen(
-                                          isVideo: false, // Go to picture edit page in POST/STORY mode
-                                          mediaPath: media.path,
-                                          initialFilterName: activeEffect['name'],
-                                          initialAudio: _selectedAudioMap,
-                                        ),
-                                      ),
-                                    );
-                                  }
-                                }
-                              },
-                              child: Container(
-                                width: 44,
-                                height: 44,
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(color: Colors.white, width: 2),
-                                  image: const DecorationImage(
-                                    image: NetworkImage('https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150'),
-                                    fit: BoxFit.cover,
-                                  ),
-                                ),
-                              ),
-                            ),
+                            // Left spacer balancing flip camera button
+                            const SizedBox(width: 44, height: 44),
 
-                            // Dynamic Filters Carousel Row (centered)
+                            // Dynamic Filters Carousel Row (centered with fixed shutter ring)
                             Expanded(
-                              child: _activeMode == 'REEL'
-                                  ? SizedBox(
-                                      height: 86,
-                                      child: PageView.builder(
-                                        controller: _effectPageController,
-                                        itemCount: _effects.length,
-                                        physics: const BouncingScrollPhysics(),
-                                        onPageChanged: (index) {
-                                          setState(() {
-                                            _selectedEffectIndex = index;
-                                          });
-                                        },
-                                        itemBuilder: (context, index) {
-                                          final isCenter = index == _selectedEffectIndex;
-                                          return Center(
-                                            child: UnconstrainedBox(
-                                              child: _buildEffectPreviewCircle(
-                                                index,
-                                                size: isCenter ? 76 : 42,
-                                                isCenter: isCenter,
-                                              ),
-                                            ),
-                                          );
-                                        },
-                                      ),
-                                    )
-                                  : Center(
-                                      // Simple plain capture button for POST mode
-                                      child: GestureDetector(
-                                        onTap: _takePhotoAndProceed,
-                                        child: Container(
-                                          width: 80,
-                                          height: 80,
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            border: Border.all(color: Colors.white, width: 5),
-                                            color: Colors.transparent,
+                              child: Stack(
+                                alignment: Alignment.center,
+                                children: [
+                                  SizedBox(
+                                    height: 80,
+                                    child: PageView.builder(
+                                      controller: _effectPageController,
+                                      itemCount: _effects.length,
+                                      physics: const BouncingScrollPhysics(),
+                                      onPageChanged: (index) {
+                                        setState(() {
+                                          _selectedEffectIndex = index;
+                                        });
+                                      },
+                                      itemBuilder: (context, index) {
+                                        final isCenter = index == _selectedEffectIndex;
+                                        return Center(
+                                          child: _buildEffectPreviewCircle(
+                                            index,
+                                            size: isCenter ? 54 : 38,
+                                            isCenter: isCenter,
                                           ),
-                                          padding: const EdgeInsets.all(4),
-                                          child: Container(
-                                            decoration: const BoxDecoration(
-                                              shape: BoxShape.circle,
-                                              color: Colors.white,
-                                            ),
-                                          ),
-                                        ),
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                  // Fixed Instagram White Shutter Ring
+                                  GestureDetector(
+                                    onTap: () {
+                                      if (_activeMode == 'POST') {
+                                        _takePhotoAndProceed();
+                                      } else {
+                                        if (_isRecording) {
+                                          _stopRecordingAndProceed();
+                                        } else {
+                                          _startRecording();
+                                        }
+                                      }
+                                    },
+                                    child: Container(
+                                      width: 72,
+                                      height: 72,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        border: Border.all(color: Colors.white, width: 4.5),
+                                        color: Colors.transparent,
                                       ),
                                     ),
+                                  ),
+                                ],
+                              ),
                             ),
 
                             // Camera Flip Switch Button
@@ -1715,82 +1665,48 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
                             ),
                           ],
                         ),
-                        if (_activeMode == 'REEL') ...[
-                          const SizedBox(height: 18),
-                          // Active filter name badge pill: [Bookmark] Name [Close]
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withOpacity(0.55),
-                              borderRadius: BorderRadius.circular(24),
-                              border: Border.all(color: Colors.white12),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                GestureDetector(
-                                  onTap: () => setState(() => _isBookmarked = !_isBookmarked),
-                                  child: Icon(
-                                    _isBookmarked ? Icons.bookmark : Icons.bookmark_border,
-                                    color: Colors.white,
-                                    size: 18,
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                Text(
-                                  activeEffect['name'] ?? 'Normal',
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.bold,
-                                    letterSpacing: 0.5,
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                GestureDetector(
-                                  onTap: () {
-                                    setState(() => _selectedEffectIndex = 0); // Reset to 'No effect'
-                                  },
-                                  child: const Icon(Icons.close, color: Colors.white70, size: 16),
-                                ),
-                              ],
-                            ),
+                        const SizedBox(height: 12),
+                        // Active filter name badge pill: [Bookmark] Name [Close]
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withOpacity(0.55),
+                            borderRadius: BorderRadius.circular(24),
+                            border: Border.all(color: Colors.white12),
                           ),
-                        ],
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              GestureDetector(
+                                onTap: () => setState(() => _isBookmarked = !_isBookmarked),
+                                child: Icon(
+                                  _isBookmarked ? Icons.bookmark : Icons.bookmark_border,
+                                  color: Colors.white,
+                                  size: 18,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Text(
+                                activeEffect['name'] ?? 'Normal',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                  letterSpacing: 0.5,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              GestureDetector(
+                                onTap: () {
+                                  setState(() => _selectedEffectIndex = 0); // Reset to 'No effect'
+                                },
+                                child: const Icon(Icons.close, color: Colors.white70, size: 16),
+                              ),
+                            ],
+                          ),
+                        ),
                       ],
                     ),
-            ),
-
-            // Mode Selector Bar: [ POST | STORY | REEL ]
-            Positioned(
-              bottom: 12,
-              left: 0,
-              right: 0,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: (_activeMode == 'POST' ? ['POST', 'STORY', 'REEL'] : ['POST', 'REEL']).map((mode) {
-                  final isSelected = mode == _activeMode || (mode == 'STORY' && _activeMode == 'POST');
-                  return GestureDetector(
-                    onTap: () {
-                      if (mode != 'STORY') {
-                        setState(() => _activeMode = mode);
-                      }
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 18),
-                      child: Text(
-                        mode,
-                        style: TextStyle(
-                          color: isSelected ? Colors.white : Colors.white54,
-                          fontSize: 14,
-                          fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                          letterSpacing: 1.5,
-                        ),
-                      ),
-                    ),
-                  );
-                }).toList(),
-              ),
             ),
 
             if (_isMusicOpen)
@@ -2025,13 +1941,9 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
       child: Container(
         width: size,
         height: size,
-        decoration: BoxDecoration(
+        decoration: const BoxDecoration(
           shape: BoxShape.circle,
-          border: Border.all(
-            color: isCenter ? Colors.white : Colors.transparent, // Only center circle has white border ring
-            width: isCenter ? 4.0 : 0.0,
-          ),
-          color: isCenter ? Colors.transparent : Colors.black26,
+          color: Colors.black26,
         ),
         alignment: Alignment.center,
         child: content,

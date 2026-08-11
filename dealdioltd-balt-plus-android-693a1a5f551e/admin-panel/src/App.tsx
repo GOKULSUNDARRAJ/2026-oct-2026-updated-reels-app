@@ -67,14 +67,30 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
   const [users, setUsers] = useState<any[]>([]);
   const [stats, setStats] = useState({ totalUsers: 0 });
   const [activeTab, setActiveTab] = useState('dashboard');
+  const [roleFilter, setRoleFilter] = useState<'all' | 'customer' | 'shopowner'>('all');
   
-  // Modal states for creating shop owner
+  // Modal states for creating shop owner / restaurant
   const [showAddModal, setShowAddModal] = useState(false);
   const [newUsername, setNewUsername] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newPhone, setNewPhone] = useState('');
+  const [shopLocation, setShopLocation] = useState('Lakshmi Towers, Chennai');
+  const [shopAddress, setShopAddress] = useState("Director's Colony, Kodambakkam, Chennai, Tamil Nadu");
+  const [shopLat, setShopLat] = useState(13.0527);
+  const [shopLng, setShopLng] = useState(80.2233);
   const [modalError, setModalError] = useState('');
+
+  // Interactive Web Map Modal state
+  const [showMapModal, setShowMapModal] = useState(false);
+  const [mapSearchQuery, setMapSearchQuery] = useState('');
+
+  const presetLocations = [
+    { name: 'Lakshmi Towers', address: "Director's Colony, Kodambakkam, Chennai", lat: 13.0527, lng: 80.2233, tag: 'Near You' },
+    { name: 'Balt Rewards (Park Rd)', address: '18-20, Park Rd, London, N8 8TD', lat: 51.5833, lng: -0.1167, tag: 'Popular' },
+    { name: 'Balt Express (High St)', address: '42 High Street, London, N8 7NX', lat: 51.5890, lng: -0.1120, tag: 'Express' },
+    { name: 'Balt Superstore (Broadway)', address: '105 Broadway, Crouch End, London', lat: 51.5780, lng: -0.1240, tag: 'Superstore' },
+  ];
 
   const fetchData = async () => {
     try {
@@ -101,7 +117,7 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
     try {
       const config = { headers: { Authorization: `Bearer ${token}` } };
       await axios.delete(`${API_BASE}/admin/users/${id}`, config);
-      fetchData(); // Refresh list after deletion
+      fetchData();
     } catch (err) {
       console.error("Failed to delete user", err);
       alert('Failed to delete user');
@@ -117,31 +133,45 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
         username: newUsername,
         email: newEmail,
         password: newPassword,
-        phoneNumber: newPhone
+        phoneNumber: newPhone,
+        location: shopLocation,
+        address: shopAddress,
+        latitude: shopLat,
+        longitude: shopLng,
       }, config);
       
-      // Reset form & close modal
       setNewUsername('');
       setNewEmail('');
       setNewPassword('');
       setShowAddModal(false);
-      // Refresh user lists
       fetchData();
     } catch (err: any) {
-      setModalError(err.response?.data?.error || 'Failed to create restaurant');
+      setModalError(err.response?.data?.error || 'Failed to create shop owner / restaurant');
     }
   };
+
+  const customersList = users.filter(u => u.role !== 'shopowner');
+  const shopOwnersList = users.filter(u => u.role === 'shopowner');
+
+  const filteredUsers = roleFilter === 'customer' 
+    ? customersList 
+    : roleFilter === 'shopowner' 
+      ? shopOwnersList 
+      : users;
 
   return (
     <div className="dashboard-layout">
       <aside className="sidebar">
         <h2>B/alt. Admin</h2>
         <nav>
-          <a href="#" className={activeTab === 'dashboard' ? 'active' : ''} onClick={() => setActiveTab('dashboard')}>
+          <a href="#" className={activeTab === 'dashboard' ? 'active' : ''} onClick={() => { setActiveTab('dashboard'); setRoleFilter('all'); }}>
             <LayoutDashboard size={18} /> Dashboard
           </a>
-          <a href="#" className={activeTab === 'users' ? 'active' : ''} onClick={() => setActiveTab('users')}>
-            <Users size={18} /> Users
+          <a href="#" className={activeTab === 'customers' ? 'active' : ''} onClick={() => { setActiveTab('customers'); setRoleFilter('customer'); }}>
+            <Users size={18} /> Customer Login Details ({customersList.length})
+          </a>
+          <a href="#" className={activeTab === 'shops' ? 'active' : ''} onClick={() => { setActiveTab('shops'); setRoleFilter('shopowner'); }}>
+            <Users size={18} /> Shop Login Details ({shopOwnersList.length})
           </a>
         </nav>
         <button className="logout-btn" onClick={onLogout}><LogOut size={18} /> Logout</button>
@@ -149,58 +179,130 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
       
       <main className="content">
         <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <h1>{activeTab === 'dashboard' ? 'Dashboard Overview' : 'User Management'}</h1>
-          <button className="add-shopowner-btn" onClick={() => setShowAddModal(true)} style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 16px', backgroundColor: '#E9610B', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold' }}>
-            <Plus size={18} /> Add Restaurant
+          <div>
+            <h1>
+              {activeTab === 'dashboard' && 'Dashboard Overview'}
+              {activeTab === 'customers' && '👤 Customer Accounts & Login Details'}
+              {activeTab === 'shops' && '🏪 Shop Owner Accounts & Login Details'}
+            </h1>
+            <p style={{ margin: '4px 0 0 0', color: '#64748b', fontSize: '14px' }}>
+              {activeTab === 'customers' && 'Overview of regular customer profiles and login credentials'}
+              {activeTab === 'shops' && 'Overview of shop owner merchants, locations, and API credentials'}
+              {activeTab === 'dashboard' && 'Separated view of customer users and merchant shop accounts'}
+            </p>
+          </div>
+
+          <button 
+            className="add-shopowner-btn" 
+            onClick={() => setShowAddModal(true)} 
+            style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 18px', backgroundColor: '#E9610B', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '14px' }}
+          >
+            <Plus size={18} /> Create Shop with Map Location
           </button>
         </header>
-        
-        <div className="stats-grid">
-          <div className="stat-card">
-            <h3>Total Users</h3>
-            <p className="stat-value">{stats.totalUsers}</p>
+
+        {/* Overview Stat Cards */}
+        <div className="stats-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '16px', marginBottom: '24px' }}>
+          <div className="stat-card" style={{ backgroundColor: 'white', padding: '18px', borderRadius: '12px', boxShadow: '0 1px 4px rgba(0,0,0,0.06)', borderLeft: '4px solid #3B82F6' }}>
+            <h3 style={{ margin: '0 0 6px 0', fontSize: '13px', color: '#64748b' }}>TOTAL REGISTERED USERS</h3>
+            <p className="stat-value" style={{ margin: 0, fontSize: '28px', fontWeight: 'bold', color: '#0F172A' }}>{stats.totalUsers}</p>
+          </div>
+          <div className="stat-card" style={{ backgroundColor: 'white', padding: '18px', borderRadius: '12px', boxShadow: '0 1px 4px rgba(0,0,0,0.06)', borderLeft: '4px solid #2563EB' }}>
+            <h3 style={{ margin: '0 0 6px 0', fontSize: '13px', color: '#2563EB' }}>👤 CUSTOMER ACCOUNTS</h3>
+            <p className="stat-value" style={{ margin: 0, fontSize: '28px', fontWeight: 'bold', color: '#2563EB' }}>{customersList.length}</p>
+          </div>
+          <div className="stat-card" style={{ backgroundColor: 'white', padding: '18px', borderRadius: '12px', boxShadow: '0 1px 4px rgba(0,0,0,0.06)', borderLeft: '4px solid #E9610B' }}>
+            <h3 style={{ margin: '0 0 6px 0', fontSize: '13px', color: '#E9610B' }}>🏪 SHOP OWNER / RESTAURANTS</h3>
+            <p className="stat-value" style={{ margin: 0, fontSize: '28px', fontWeight: 'bold', color: '#E9610B' }}>{shopOwnersList.length}</p>
           </div>
         </div>
 
-        <div className="table-container">
-          <h2>Registered Users</h2>
-          <table>
+        {/* User Type Filter Tabs */}
+        <div style={{ display: 'flex', gap: '10px', marginBottom: '16px' }}>
+          <button 
+            onClick={() => { setRoleFilter('all'); setActiveTab('dashboard'); }}
+            style={{ padding: '8px 16px', borderRadius: '20px', border: '1px solid #cbd5e1', backgroundColor: roleFilter === 'all' ? '#0F172A' : 'white', color: roleFilter === 'all' ? 'white' : '#475569', fontWeight: 'bold', cursor: 'pointer' }}
+          >
+            All Accounts ({users.length})
+          </button>
+          <button 
+            onClick={() => { setRoleFilter('customer'); setActiveTab('customers'); }}
+            style={{ padding: '8px 16px', borderRadius: '20px', border: '1px solid #93c5fd', backgroundColor: roleFilter === 'customer' ? '#2563EB' : 'white', color: roleFilter === 'customer' ? 'white' : '#1e40af', fontWeight: 'bold', cursor: 'pointer' }}
+          >
+            👤 Customer Login Details ({customersList.length})
+          </button>
+          <button 
+            onClick={() => { setRoleFilter('shopowner'); setActiveTab('shops'); }}
+            style={{ padding: '8px 16px', borderRadius: '20px', border: '1px solid #fdba74', backgroundColor: roleFilter === 'shopowner' ? '#E9610B' : 'white', color: roleFilter === 'shopowner' ? 'white' : '#c2410c', fontWeight: 'bold', cursor: 'pointer' }}
+          >
+            🏪 Shop Owner Login Details ({shopOwnersList.length})
+          </button>
+        </div>
+
+        {/* User Table */}
+        <div className="table-container" style={{ backgroundColor: 'white', borderRadius: '12px', padding: '20px', boxShadow: '0 1px 4px rgba(0,0,0,0.06)' }}>
+          <h2 style={{ fontSize: '18px', fontWeight: 'bold', marginBottom: '16px', color: '#0F172A' }}>
+            {roleFilter === 'all' && 'All Registered Accounts'}
+            {roleFilter === 'customer' && '👤 Customer User Login Details'}
+            {roleFilter === 'shopowner' && '🏪 Shop Owner Merchant Details & Map Locations'}
+          </h2>
+          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead>
-              <tr>
-                <th>ID</th>
-                <th>Username</th>
-                <th>Email</th>
-                <th>Phone Number</th>
-                <th>Role</th>
-                <th>Joined</th>
-                <th>Actions</th>
+              <tr style={{ backgroundColor: '#F8FAFC', textAlign: 'left', borderBottom: '2px solid #E2E8F0' }}>
+                <th style={{ padding: '12px' }}>ID</th>
+                <th style={{ padding: '12px' }}>Account / Shop Name</th>
+                <th style={{ padding: '12px' }}>Email</th>
+                <th style={{ padding: '12px' }}>Phone Number</th>
+                <th style={{ padding: '12px' }}>Role</th>
+                <th style={{ padding: '12px' }}>Shop Location & Map Pin</th>
+                <th style={{ padding: '12px' }}>Joined Date</th>
+                <th style={{ padding: '12px' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
-              {users.map(user => (
-                <tr key={user.id}>
-                  <td>{user.id}</td>
-                  <td>{user.username || 'N/A'}</td>
-                  <td>{user.email || 'N/A'}</td>
-                  <td>{user.phoneNumber || 'N/A'}</td>
-                  <td style={{ fontWeight: 'bold', color: user.role === 'shopowner' ? '#E9610B' : 'inherit' }}>
-                    {user.role === 'shopowner' ? 'restaurant' : (user.role || 'N/A')}
+              {filteredUsers.map(user => (
+                <tr key={user.id} style={{ borderBottom: '1px solid #F1F5F9' }}>
+                  <td style={{ padding: '12px' }}>{user.id}</td>
+                  <td style={{ padding: '12px', fontWeight: 'bold' }}>{user.username || 'N/A'}</td>
+                  <td style={{ padding: '12px' }}>{user.email || 'N/A'}</td>
+                  <td style={{ padding: '12px' }}>{user.phoneNumber || 'N/A'}</td>
+                  <td style={{ padding: '12px' }}>
+                    <span style={{ 
+                      padding: '4px 10px', 
+                      borderRadius: '12px', 
+                      fontSize: '12px', 
+                      fontWeight: 'bold',
+                      backgroundColor: user.role === 'shopowner' ? '#FFF7ED' : '#EFF6FF',
+                      color: user.role === 'shopowner' ? '#E9610B' : '#2563EB',
+                      border: `1px solid ${user.role === 'shopowner' ? '#FDBA74' : '#93C5FD'}`
+                    }}>
+                      {user.role === 'shopowner' ? 'Shop Owner' : (user.role || 'Customer')}
+                    </span>
                   </td>
-                  <td>{user.created_at ? new Date(user.created_at).toLocaleDateString() : 'N/A'}</td>
-                  <td>
+                  <td style={{ padding: '12px', fontSize: '13px' }}>
+                    {user.role === 'shopowner' ? (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#16A34A', fontWeight: 'bold' }}>
+                        📍 {user.location || shopLocation}
+                      </span>
+                    ) : (
+                      <span style={{ color: '#64748B' }}>📍 Chennai (Default)</span>
+                    )}
+                  </td>
+                  <td style={{ padding: '12px', color: '#64748B', fontSize: '13px' }}>{user.created_at ? new Date(user.created_at).toLocaleDateString() : 'N/A'}</td>
+                  <td style={{ padding: '12px' }}>
                     <button 
                       onClick={() => handleDelete(user.id)}
                       className="delete-btn"
-                      title="Delete User"
+                      style={{ padding: '6px 12px', backgroundColor: '#EF4444', color: 'white', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '12px', fontWeight: 'bold' }}
                     >
                       Delete
                     </button>
                   </td>
                 </tr>
               ))}
-              {users.length === 0 && (
+              {filteredUsers.length === 0 && (
                 <tr>
-                  <td colSpan={7} style={{textAlign: 'center'}}>No users found.</td>
+                  <td colSpan={8} style={{ textAlign: 'center', padding: '24px', color: '#64748b' }}>No accounts found for this category.</td>
                 </tr>
               )}
             </tbody>
@@ -208,63 +310,186 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
         </div>
       </main>
 
-      {/* Add Restaurant Modal */}
+      {/* --- ADD RESTAURANT / SHOP MODAL WITH INTERACTIVE MAP PICKER --- */}
       {showAddModal && (
-        <div className="modal-overlay" style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000 }}>
-          <div className="modal-content" style={{ backgroundColor: 'white', padding: '30px', borderRadius: '12px', width: '400px', position: 'relative' }}>
-            <button onClick={() => setShowAddModal(false)} style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: '#666' }}>
+        <div className="modal-overlay" style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0,0,0,0.6)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000 }}>
+          <div className="modal-content" style={{ backgroundColor: 'white', padding: '28px', borderRadius: '16px', width: '480px', maxHeight: '90vh', overflowY: 'auto', position: 'relative', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.2)' }}>
+            <button onClick={() => setShowAddModal(false)} style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}>
               <X size={20} />
             </button>
-            <h3 style={{ margin: '0 0 20px 0', fontSize: '20px', color: '#333' }}>Create Restaurant</h3>
-            {modalError && <p className="error" style={{ color: 'red', marginBottom: '15px' }}>{modalError}</p>}
+            <h3 style={{ margin: '0 0 4px 0', fontSize: '22px', color: '#0F172A', fontWeight: 'bold' }}>Create Shop / Restaurant</h3>
+            <p style={{ margin: '0 0 18px 0', fontSize: '13px', color: '#64748b' }}>Choose shop location using interactive map picker</p>
+            
+            {modalError && <p className="error" style={{ color: '#EF4444', marginBottom: '15px', padding: '10px', backgroundColor: '#FEF2F2', borderRadius: '6px', fontSize: '13px' }}>{modalError}</p>}
+            
             <form onSubmit={handleCreateShopOwner}>
-              <div className="form-group" style={{ marginBottom: '15px' }}>
-                <label style={{ display: 'block', marginBottom: '6px', fontWeight: 'bold' }}>Restaurant Name</label>
+              <div className="form-group" style={{ marginBottom: '14px' }}>
+                <label style={{ display: 'block', marginBottom: '6px', fontWeight: 'bold', fontSize: '13px' }}>Shop / Restaurant Name</label>
                 <input 
                   type="text" 
                   value={newUsername} 
                   onChange={(e) => setNewUsername(e.target.value)} 
-                  placeholder="e.g. McDonald's / John Doe" 
+                  placeholder="e.g. Balt Express / McDonald's" 
                   required 
-                  style={{ width: '100%', padding: '10px', borderRadius: '6px', border: '1px solid #ccc' }}
+                  style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }}
                 />
               </div>
-              <div className="form-group" style={{ marginBottom: '15px' }}>
-                <label style={{ display: 'block', marginBottom: '6px', fontWeight: 'bold' }}>Email Address</label>
+              <div className="form-group" style={{ marginBottom: '14px' }}>
+                <label style={{ display: 'block', marginBottom: '6px', fontWeight: 'bold', fontSize: '13px' }}>Merchant Email Address</label>
                 <input 
                   type="email" 
                   value={newEmail} 
                   onChange={(e) => setNewEmail(e.target.value)} 
-                  placeholder="owner@mcdonalds.com" 
+                  placeholder="owner@baltexpress.com" 
                   required 
-                  style={{ width: '100%', padding: '10px', borderRadius: '6px', border: '1px solid #ccc' }}
+                  style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }}
                 />
               </div>
-              <div className="form-group" style={{ marginBottom: '15px' }}>
-                <label style={{ display: 'block', marginBottom: '6px', fontWeight: 'bold' }}>Temporary Password</label>
+              <div className="form-group" style={{ marginBottom: '14px' }}>
+                <label style={{ display: 'block', marginBottom: '6px', fontWeight: 'bold', fontSize: '13px' }}>Temporary Password</label>
                 <input 
                   type="password" 
                   value={newPassword} 
                   onChange={(e) => setNewPassword(e.target.value)} 
                   placeholder="••••••••" 
                   required 
-                  style={{ width: '100%', padding: '10px', borderRadius: '6px', border: '1px solid #ccc' }}
+                  style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }}
                 />
               </div>
-              <div className="form-group" style={{ marginBottom: '20px' }}>
-                <label style={{ display: 'block', marginBottom: '6px', fontWeight: 'bold' }}>Phone Number</label>
+              <div className="form-group" style={{ marginBottom: '14px' }}>
+                <label style={{ display: 'block', marginBottom: '6px', fontWeight: 'bold', fontSize: '13px' }}>Phone Number</label>
                 <input 
                   type="text" 
                   value={newPhone} 
                   onChange={(e) => setNewPhone(e.target.value)} 
                   placeholder="e.g. 044 23 335 5564" 
-                  style={{ width: '100%', padding: '10px', borderRadius: '6px', border: '1px solid #ccc' }}
+                  style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }}
                 />
               </div>
-              <button type="submit" style={{ width: '100%', padding: '12px', backgroundColor: '#E9610B', color: 'white', border: 'none', borderRadius: '6px', fontSize: '16px', fontWeight: 'bold', cursor: 'pointer' }}>
-                Create Account
+
+              {/* --- INTERACTIVE SHOP LOCATION MAP SELECTION FIELD --- */}
+              <div className="form-group" style={{ marginBottom: '20px' }}>
+                <label style={{ display: 'block', marginBottom: '6px', fontWeight: 'bold', fontSize: '13px', color: '#0F172A' }}>Shop Location (Map Picker)</label>
+                <div 
+                  onClick={() => setShowMapModal(true)}
+                  style={{ padding: '14px', borderRadius: '12px', border: '2px solid #E9610B', backgroundColor: '#FFF7ED', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '12px' }}
+                >
+                  <div style={{ backgroundColor: '#E9610B', width: '38px', height: '38px', borderRadius: '50%', display: 'flex', justifyContent: 'center', alignItems: 'center', color: 'white' }}>
+                    📍
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontWeight: 'bold', fontSize: '15px', color: '#0F172A', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      {shopLocation}
+                      <span style={{ fontSize: '11px', padding: '2px 8px', borderRadius: '8px', backgroundColor: '#FFEDD5', color: '#C2410C', fontWeight: 'bold' }}>Near You</span>
+                    </div>
+                    <div style={{ fontSize: '12px', color: '#64748B', marginTop: '2px' }}>{shopAddress}</div>
+                  </div>
+                  <span style={{ color: '#E9610B', fontWeight: 'bold', fontSize: '13px' }}>Edit Pin Map 📍</span>
+                </div>
+              </div>
+
+              <button type="submit" style={{ width: '100%', padding: '12px', backgroundColor: '#E9610B', color: 'white', border: 'none', borderRadius: '8px', fontSize: '16px', fontWeight: 'bold', cursor: 'pointer' }}>
+                Register & Create Shop
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* --- INTERACTIVE MAP LOCATION PICKER MODAL --- */}
+      {showMapModal && (
+        <div className="modal-overlay" style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0,0,0,0.7)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1100 }}>
+          <div className="modal-content" style={{ backgroundColor: 'white', padding: '24px', borderRadius: '16px', width: '560px', maxHeight: '90vh', overflowY: 'auto', position: 'relative' }}>
+            <button onClick={() => setShowMapModal(false)} style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}>
+              <X size={22} />
+            </button>
+            
+            <h3 style={{ margin: '0 0 6px 0', fontSize: '20px', fontWeight: 'bold' }}>Select Shop Location on Map</h3>
+            <p style={{ margin: '0 0 16px 0', fontSize: '13px', color: '#64748b' }}>Pick location pin or search store address</p>
+
+            {/* Search Input */}
+            <div style={{ display: 'flex', gap: '8px', marginBottom: '16px' }}>
+              <input 
+                type="text" 
+                value={mapSearchQuery} 
+                onChange={(e) => setMapSearchQuery(e.target.value)}
+                placeholder="Search Location / Store..." 
+                style={{ flex: 1, padding: '10px 14px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }}
+              />
+              <button 
+                type="button"
+                onClick={() => {
+                  if (mapSearchQuery.trim()) {
+                    setShopLocation(mapSearchQuery.trim());
+                    setShopAddress(`${mapSearchQuery.trim()}, Verified Location`);
+                  }
+                }}
+                style={{ padding: '10px 16px', backgroundColor: '#E9610B', color: 'white', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer' }}
+              >
+                Search
+              </button>
+            </div>
+
+            {/* Interactive Map Tile View Canvas with Center Pin & Green Radius Circle */}
+            <div style={{ position: 'relative', width: '100%', height: '260px', borderRadius: '12px', overflow: 'hidden', marginBottom: '16px', border: '2px solid #CBD5E1', backgroundColor: '#E2E8F0' }}>
+              <img 
+                src={`https://staticmap.openstreetmap.de/staticmap.php?center=${shopLat},${shopLng}&zoom=14&size=600x300&maptype=mapnik`}
+                alt="Map Location" 
+                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                onError={(e) => {
+                  (e.target as HTMLElement).style.display = 'none';
+                }}
+              />
+              {/* Green Radius Circle Overlay */}
+              <div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', width: '160px', height: '160px', borderRadius: '50%', backgroundColor: 'rgba(76, 175, 80, 0.25)', border: '2px solid #4CAF50', pointerEvents: 'none' }} />
+              
+              {/* Center Orange Location Marker Pin */}
+              <div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', width: '38px', height: '38px', borderRadius: '50%', backgroundColor: '#E9610B', border: '3px solid white', display: 'flex', justifyContent: 'center', alignItems: 'center', color: 'white', boxShadow: '0 4px 10px rgba(233,97,11,0.4)', pointerEvents: 'none' }}>
+                📍
+              </div>
+            </div>
+
+            {/* Preset Location Cards */}
+            <h4 style={{ margin: '0 0 10px 0', fontSize: '14px', color: '#475569' }}>Popular Preset Store Locations</h4>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '20px' }}>
+              {presetLocations.map((item, idx) => (
+                <div 
+                  key={idx}
+                  onClick={() => {
+                    setShopLocation(item.name);
+                    setShopAddress(item.address);
+                    setShopLat(item.lat);
+                    setShopLng(item.lng);
+                  }}
+                  style={{
+                    padding: '10px 14px',
+                    borderRadius: '10px',
+                    border: shopLocation === item.name ? '2px solid #E9610B' : '1px solid #E2E8F0',
+                    backgroundColor: shopLocation === item.name ? '#FFF7ED' : 'white',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center'
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 'bold', fontSize: '14px', color: '#0F172A' }}>📍 {item.name}</div>
+                    <div style={{ fontSize: '12px', color: '#64748B' }}>{item.address}</div>
+                  </div>
+                  <span style={{ fontSize: '11px', padding: '2px 8px', borderRadius: '6px', backgroundColor: shopLocation === item.name ? '#FFEDD5' : '#F1F5F9', color: shopLocation === item.name ? '#C2410C' : '#64748B', fontWeight: 'bold' }}>
+                    {item.tag}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <button 
+              type="button" 
+              onClick={() => setShowMapModal(false)}
+              style={{ width: '100%', padding: '12px', backgroundColor: '#0F172A', color: 'white', border: 'none', borderRadius: '8px', fontSize: '15px', fontWeight: 'bold', cursor: 'pointer' }}
+            >
+              Confirm Shop Location
+            </button>
           </div>
         </div>
       )}

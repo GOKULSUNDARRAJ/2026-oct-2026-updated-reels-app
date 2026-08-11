@@ -202,4 +202,65 @@ class NotificationService {
       payload: payload,
     );
   }
+
+  Future<void> showUploadProgressNotification({
+    required int id,
+    required String title,
+    required int progress,
+    int maxProgress = 100,
+  }) async {
+    final AndroidNotificationDetails androidDetails = AndroidNotificationDetails(
+      'reel_upload_channel',
+      'Reel Uploads',
+      channelDescription: 'Progress notifications for uploading reels and posts',
+      importance: Importance.low,
+      priority: Priority.low,
+      onlyAlertOnce: true,
+      showProgress: true,
+      maxProgress: maxProgress,
+      progress: progress,
+      ongoing: progress < maxProgress,
+      autoCancel: false,
+    );
+    final NotificationDetails details = NotificationDetails(
+      android: androidDetails,
+      iOS: const DarwinNotificationDetails(presentAlert: true, presentBadge: false, presentSound: false),
+    );
+
+    await _localNotifications.show(
+      id,
+      title,
+      progress < maxProgress ? 'Uploading Reel... $progress%' : 'Finishing upload...',
+      details,
+    );
+  }
+
+  Future<void> showUploadCompleteNotification({
+    required int id,
+    required String title,
+    required String body,
+  }) async {
+    final AndroidNotificationDetails androidDetails = AndroidNotificationDetails(
+      'reel_upload_channel',
+      'Reel Uploads',
+      channelDescription: 'Progress notifications for uploading reels and posts',
+      importance: Importance.high,
+      priority: Priority.high,
+      playSound: true,
+      enableVibration: true,
+      ongoing: false,
+      autoCancel: true,
+    );
+    final NotificationDetails details = NotificationDetails(
+      android: androidDetails,
+      iOS: const DarwinNotificationDetails(presentAlert: true, presentBadge: true, presentSound: true),
+    );
+
+    await _localNotifications.show(
+      id,
+      title,
+      body,
+      details,
+    );
+  }
 }

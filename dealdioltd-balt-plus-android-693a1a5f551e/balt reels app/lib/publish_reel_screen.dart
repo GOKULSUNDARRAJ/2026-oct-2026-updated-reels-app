@@ -14,6 +14,7 @@ import 'api_config.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
+import 'notification_service.dart';
 
 class PublishReelScreen extends StatefulWidget {
   final String mediaPath;
@@ -54,6 +55,8 @@ class PublishReelScreen extends StatefulWidget {
 class _PublishReelScreenState extends State<PublishReelScreen> {
   final TextEditingController _captionController = TextEditingController();
   String? _selectedLocation;
+  Map<String, dynamic>? _selectedDeal;
+  bool _isDealEnabled = false;
   bool _isPublishing = false;
   VideoPlayerController? _videoPlayerController;
   AudioPlayer? _previewAudioPlayer;
@@ -75,6 +78,9 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
   @override
   void initState() {
     super.initState();
+    if (backgroundExportNotifier.value != widget.mediaPath) {
+      backgroundExportNotifier.value = null;
+    }
     final rawClips = widget.videoClips;
     if (rawClips != null && rawClips.isNotEmpty) {
       _videoClipsData = List<Map<String, dynamic>>.from(rawClips);
@@ -165,22 +171,29 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
   }
 
   Future<void> _initVideoThumbnail() async {
-    if (_videoClipsData.isNotEmpty) {
-      await _loadClipAtIndex(_currentClipIndex);
-    } else if (widget.mediaPath.isNotEmpty) {
+    debugPrint("LOGCAT_DEBUG: [PublishScreen] Initializing video preview. Path: ${widget.mediaPath}, IsVideo: ${widget.isVideo}");
+    if (widget.mediaPath.isNotEmpty) {
       final file = File(widget.mediaPath);
       if (file.existsSync() && file.lengthSync() > 1000) {
+        debugPrint("LOGCAT_DEBUG: [PublishScreen] Compiled video file exists (${file.lengthSync()} bytes). Loading video...");
         await _loadVideoFromUrlOrPath(widget.mediaPath, null);
       } else {
+        debugPrint("LOGCAT_DEBUG: [PublishScreen] Compiled video file not ready yet. Waiting for background export...");
         backgroundExportNotifier.addListener(_onBackgroundExportComplete);
       }
+    } else if (_videoClipsData.isNotEmpty) {
+      await _loadClipAtIndex(_currentClipIndex);
     }
   }
 
   void _onBackgroundExportComplete() {
-    if (backgroundExportNotifier.value != null) {
-      backgroundExportNotifier.removeListener(_onBackgroundExportComplete);
-      _loadVideoFromUrlOrPath(backgroundExportNotifier.value!, null);
+    final exportedPath = backgroundExportNotifier.value;
+    if (exportedPath != null && exportedPath.isNotEmpty) {
+      debugPrint("LOGCAT_DEBUG: [PublishScreen] Background export completed! Path: $exportedPath (Expected: ${widget.mediaPath})");
+      if (exportedPath == widget.mediaPath || File(exportedPath).existsSync()) {
+        backgroundExportNotifier.removeListener(_onBackgroundExportComplete);
+        _loadVideoFromUrlOrPath(exportedPath, null);
+      }
     }
   }
 
@@ -197,6 +210,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     oldController?.removeListener(_videoListener);
 
     try {
+      debugPrint("LOGCAT_DEBUG: [PublishScreen] Loading video in preview player: $path");
       if (path.startsWith('http')) {
         _videoPlayerController = VideoPlayerController.networkUrl(Uri.parse(path));
       } else {
@@ -204,8 +218,9 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       }
 
       await _videoPlayerController!.initialize();
-      _videoPlayerController!.setLooping(false);
+      _videoPlayerController!.setLooping(true);
       _videoPlayerController!.addListener(_videoListener);
+      debugPrint("LOGCAT_DEBUG: [PublishScreen] Preview VideoPlayer initialized successfully! Duration: ${_videoPlayerController!.value.duration}");
 
       // Speed
       final speed = (clipData?['speed'] as num?)?.toDouble() ?? 1.0;
@@ -213,8 +228,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
         await _videoPlayerController!.setPlaybackSpeed(speed);
       }
 
-      // Volume: If it is a locally rendered video (which already has the correct mix and mute logic applied to the file itself),
-      // play it at 1.0 volume so the background music is audible.
+      // Volume
       final bool isLocalRender = path.contains('final_output.mp4') || path.contains('cache/');
       final isMuted = widget.isMuted;
       final vol = isLocalRender ? 1.0 : (isMuted ? 0.0 : ((clipData?['volume'] as num?)?.toDouble() ?? 1.0));
@@ -235,8 +249,8 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       }
 
       oldController?.dispose();
-    } catch (e) {
-      print('Thumbnail video error: $e');
+    } catch (e, stack) {
+      debugPrint("LOGCAT_DEBUG: [PublishScreen] ERROR initializing VideoPlayer in PublishScreen for $path: $e\n$stack");
     }
   }
 
@@ -316,9 +330,12 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
   @override
   void dispose() {
     backgroundExportNotifier.removeListener(_onBackgroundExportComplete);
+    backgroundExportNotifier.value = null;
     _captionController.dispose();
     _videoPlayerController?.removeListener(_videoListener);
+    _videoPlayerController?.pause();
     _videoPlayerController?.dispose();
+    _videoPlayerController = null;
     _previewAudioPlayer?.stop();
     _previewAudioPlayer?.dispose();
     for (final p in _audioPlayersList) {
@@ -370,6 +387,506 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     );
   }
 
+  void _showAddDealModal() {
+    final titleController = TextEditingController(text: _selectedDeal?['title'] ?? '');
+    final priceController = TextEditingController(text: _selectedDeal?['originalPrice'] ?? _selectedDeal?['price'] ?? '');
+    final buyProductController = TextEditingController(text: _selectedDeal?['buyProduct'] ?? 'Chicken Biryani');
+    final getProductController = TextEditingController(text: _selectedDeal?['getProduct'] ?? 'Pepsi 25ml');
+    String offerType = _selectedDeal?['offerType'] ?? 'Buy 1 Get 1 Free';
+    DateTime selectedExpiryDate = _selectedDeal?['dealExpiry'] != null
+        ? (DateTime.tryParse(_selectedDeal!['dealExpiry'].toString()) ?? DateTime.now().add(const Duration(days: 30)))
+        : DateTime.now().add(const Duration(days: 30));
+
+    final offerOptions = [
+      'Buy 1 Get 1 Free',
+      'Buy 2 Get 1 Free',
+      '50% Off Second Item',
+      'Flat 20% Off',
+      'Special Bundle Deal',
+    ];
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            return Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+                left: 20,
+                right: 20,
+                top: 20,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Centered Header Title
+                    const Center(
+                      child: Text(
+                        'Create a Deal (Optional)',
+                        style: TextStyle(
+                          color: Colors.black87,
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+
+                    // Live Deal Design Preview Card
+                    Builder(
+                      builder: (context) {
+                        final pTitle = titleController.text.trim().isNotEmpty ? titleController.text.trim() : 'CHICKEN BIRYANI';
+                        final pPrice = priceController.text.trim().isNotEmpty ? priceController.text.trim() : '£10.99';
+                        final pOffer = offerType.isNotEmpty ? offerType : 'Buy 1 Get 1 Free';
+
+                        String formattedPrice = pPrice;
+                        if (!formattedPrice.startsWith('£') && !formattedPrice.startsWith(r'$') && RegExp(r'^\d').hasMatch(formattedPrice)) {
+                          formattedPrice = '£$formattedPrice';
+                        }
+
+                        return Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: Colors.grey[200]!),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withOpacity(0.08),
+                                blurRadius: 10,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Container(
+                                width: 70,
+                                height: 70,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF9F9F9),
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: const Center(
+                                  child: Icon(
+                                    Icons.shopping_bag_outlined,
+                                    color: Color(0xFFFF6B00),
+                                    size: 38,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 14),
+                              // Right Details Column
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      pTitle.toUpperCase(),
+                                      style: const TextStyle(
+                                        color: Color(0xFF0D1B2A),
+                                        fontWeight: FontWeight.w900,
+                                        fontSize: 14,
+                                        height: 1.2,
+                                      ),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Row(
+                                      children: [
+                                        Text(
+                                          pOffer,
+                                          style: const TextStyle(
+                                            color: Colors.black,
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 13,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          formattedPrice,
+                                          style: TextStyle(
+                                            color: Colors.grey[400],
+                                            fontSize: 12,
+                                            decoration: TextDecoration.lineThrough,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    if (buyProductController.text.trim().isNotEmpty || getProductController.text.trim().isNotEmpty) ...[
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        buyProductController.text.trim().isNotEmpty && getProductController.text.trim().isNotEmpty
+                                            ? 'Buy: ${buyProductController.text.trim()} | Get: ${getProductController.text.trim()}'
+                                            : (buyProductController.text.trim().isNotEmpty
+                                                ? 'Buy: ${buyProductController.text.trim()}'
+                                                : 'Get: ${getProductController.text.trim()}'),
+                                        style: const TextStyle(
+                                          color: Color(0xFF007AFF),
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ],
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      'Expiry on: ${selectedExpiryDate.year}-${selectedExpiryDate.month.toString().padLeft(2, '0')}-${selectedExpiryDate.day.toString().padLeft(2, '0')}',
+                                      style: const TextStyle(
+                                        color: Color(0xFFE53935),
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 16),
+
+                    // 1. Product name
+                    const Text(
+                      'Product name',
+                      style: TextStyle(
+                        color: Colors.black87,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: titleController,
+                      onChanged: (val) => setModalState(() {}),
+                      style: const TextStyle(color: Colors.black87, fontSize: 15),
+                      decoration: InputDecoration(
+                        hintText: 'e.g. Chicken Biryani',
+                        hintStyle: TextStyle(color: Colors.grey[400], fontSize: 14),
+                        filled: true,
+                        fillColor: Colors.white,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: BorderSide(color: Colors.grey[300]!),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: const BorderSide(color: Color(0xFF007AFF), width: 1.5),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+
+                    // 2. Original price
+                    const Text(
+                      'Original price',
+                      style: TextStyle(
+                        color: Colors.black87,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: priceController,
+                      onChanged: (val) => setModalState(() {}),
+                      style: const TextStyle(color: Colors.black87, fontSize: 15),
+                      keyboardType: TextInputType.text,
+                      decoration: InputDecoration(
+                        hintText: 'e.g. £10.99',
+                        hintStyle: TextStyle(color: Colors.grey[400], fontSize: 14),
+                        filled: true,
+                        fillColor: Colors.white,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: BorderSide(color: Colors.grey[300]!),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: const BorderSide(color: Color(0xFF007AFF), width: 1.5),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+
+                    // 3. Buy X Get Y Offers (Dropdown)
+                    const Text(
+                      'Buy X Get Y Offers',
+                      style: TextStyle(
+                        color: Colors.black87,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: Colors.grey[300]!),
+                      ),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          dropdownColor: Colors.white,
+                          value: offerOptions.contains(offerType) ? offerType : offerOptions.first,
+                          isExpanded: true,
+                          icon: const Icon(Icons.keyboard_arrow_down, color: Colors.black87),
+                          style: const TextStyle(color: Colors.black87, fontSize: 15, fontWeight: FontWeight.w500),
+                          onChanged: (String? newValue) {
+                            if (newValue != null) {
+                              setModalState(() {
+                                offerType = newValue;
+                              });
+                            }
+                          },
+                          items: offerOptions.map<DropdownMenuItem<String>>((String value) {
+                            return DropdownMenuItem<String>(
+                              value: value,
+                              child: Text(
+                                value,
+                                style: const TextStyle(color: Colors.black87),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+
+                    // 4. Side-by-side Buy product & Get product
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Buy product',
+                                style: TextStyle(
+                                  color: Colors.black87,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              TextField(
+                                controller: buyProductController,
+                                onChanged: (val) => setModalState(() {}),
+                                style: const TextStyle(color: Colors.black87, fontSize: 14),
+                                decoration: InputDecoration(
+                                  filled: true,
+                                  fillColor: Colors.white,
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                    borderSide: BorderSide(color: Colors.grey[300]!),
+                                  ),
+                                  focusedBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                    borderSide: const BorderSide(color: Color(0xFF007AFF), width: 1.5),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Get product',
+                                style: TextStyle(
+                                  color: Colors.black87,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              TextField(
+                                controller: getProductController,
+                                onChanged: (val) => setModalState(() {}),
+                                style: const TextStyle(color: Colors.black87, fontSize: 14),
+                                decoration: InputDecoration(
+                                  filled: true,
+                                  fillColor: Colors.white,
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                    borderSide: BorderSide(color: Colors.grey[300]!),
+                                  ),
+                                  focusedBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                    borderSide: const BorderSide(color: Color(0xFF007AFF), width: 1.5),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+
+                    // 5. Deal Expiry Date Field
+                    const Text(
+                      'Deal Expiry Date',
+                      style: TextStyle(
+                        color: Colors.black87,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    GestureDetector(
+                      onTap: () async {
+                        final picked = await showDatePicker(
+                          context: ctx,
+                          initialDate: selectedExpiryDate,
+                          firstDate: DateTime.now(),
+                          lastDate: DateTime.now().add(const Duration(days: 3650)),
+                        );
+                        if (picked != null) {
+                          setModalState(() {
+                            selectedExpiryDate = picked;
+                          });
+                        }
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: Colors.grey[300]!),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              '${selectedExpiryDate.year}-${selectedExpiryDate.month.toString().padLeft(2, '0')}-${selectedExpiryDate.day.toString().padLeft(2, '0')}',
+                              style: const TextStyle(color: Colors.black87, fontSize: 15, fontWeight: FontWeight.w500),
+                            ),
+                            const Icon(Icons.calendar_today_rounded, color: Color(0xFF007AFF), size: 20),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+
+                    // 5. Action Buttons (Cancel & Publish)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: SizedBox(
+                            height: 48,
+                            child: ElevatedButton(
+                              onPressed: () {
+                                if (_selectedDeal == null) {
+                                  setState(() {
+                                    _isDealEnabled = false;
+                                  });
+                                }
+                                Navigator.pop(ctx);
+                              },
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFFF04D23), // Orange
+                                elevation: 0,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                              child: const Text(
+                                'Cancel',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: SizedBox(
+                            height: 48,
+                            child: ElevatedButton(
+                              onPressed: () {
+                                final title = titleController.text.trim();
+                                final price = priceController.text.trim();
+                                final buyProd = buyProductController.text.trim();
+                                final getProd = getProductController.text.trim();
+
+                                if (title.isNotEmpty || buyProd.isNotEmpty) {
+                                  setState(() {
+                                    _selectedDeal = {
+                                      'title': title.isNotEmpty ? title : buyProd,
+                                      'originalPrice': price,
+                                      'offerType': offerType,
+                                      'buyProduct': buyProd,
+                                      'getProduct': getProd,
+                                      'description': '$offerType: Buy $buyProd get $getProd free',
+                                      'price': price.isNotEmpty ? price : offerType,
+                                      'dealExpiry': '${selectedExpiryDate.year}-${selectedExpiryDate.month.toString().padLeft(2, '0')}-${selectedExpiryDate.day.toString().padLeft(2, '0')}',
+                                    };
+                                    _isDealEnabled = true;
+                                  });
+                                } else {
+                                  setState(() {
+                                    _selectedDeal = null;
+                                  });
+                                }
+                                Navigator.pop(ctx);
+                              },
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF007AFF), // Bright Blue
+                                elevation: 0,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                              child: const Text(
+                                'Publish',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   void _onSharePressed() async {
     if (widget.isVideo && backgroundExportNotifier.value == null && !File(widget.mediaPath).existsSync()) {
       showDialog(
@@ -405,38 +922,10 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       });
       if (mounted) Navigator.pop(context);
     }
+    _handleSharePost();
+  }
 
-    setState(() {
-      _isPublishing = true;
-    });
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        backgroundColor: const Color(0xFF007AFF),
-        behavior: SnackBarBehavior.floating,
-        content: Row(
-          children: const [
-            SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-            ),
-            SizedBox(width: 12),
-            Text('Sharing your post to Balt...', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-          ],
-        ),
-        duration: const Duration(milliseconds: 1000),
-      ),
-    );
-
-    await Future.delayed(const Duration(milliseconds: 1000));
-
-    final prefs = await SharedPreferences.getInstance();
-    final currentShopName = prefs.getString('userName') ?? 'balt.user';
-    final currentUserPhoto = prefs.getString('userPhoto') ?? '';
-
-    debugPrint("LOGCAT_DEBUG: [ShareScreen] Share clicked. Path: ${widget.mediaPath}, IsVideo: ${widget.isVideo}");
-
+  void _handleSharePost() async {
     if (widget.isVideo && widget.mediaPath.startsWith('/') && !File(widget.mediaPath).existsSync()) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -444,156 +933,249 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
           backgroundColor: Colors.redAccent,
         ),
       );
-      setState(() {
-        _isPublishing = false;
-      });
       return;
     }
 
-    String mediaUrl = widget.mediaPath;
+    final mediaPath = widget.mediaPath;
+    final isVideo = widget.isVideo;
+    final customCoverPath = _customCoverPath;
+    final captionText = _captionController.text.trim();
+    final isDealEnabled = _isDealEnabled;
+    final selectedDeal = _selectedDeal;
+    final audioTitle = widget.audioTitle;
+    final audioUrl = widget.audioUrl;
+    final audioPath = widget.audioPath;
+    final filterName = widget.filterName;
+    final videoClips = widget.videoClips;
+    final textClips = widget.textClips;
+    final audioClips = widget.audioClips;
+    final stickers = widget.stickers;
+    final trimStartMs = widget.trimStartMs;
+    final trimEndMs = widget.trimEndMs;
+    final isMuted = widget.isMuted;
+    final alsoShareToFeed = _alsoShareToFeed;
+    final selectedLocation = _selectedLocation;
+
+    // 1. Immediately return to Home Screen like Instagram silently!
+    Navigator.of(context).popUntil((route) => route.isFirst);
+
+    // 2. Launch background upload & notification task
+    _startBackgroundUploadAndCleanup(
+      mediaPath: mediaPath,
+      isVideo: isVideo,
+      customCoverPath: customCoverPath,
+      captionText: captionText,
+      isDealEnabled: isDealEnabled,
+      selectedDeal: selectedDeal,
+      audioTitle: audioTitle,
+      audioUrl: audioUrl,
+      audioPath: audioPath,
+      filterName: filterName,
+      videoClips: videoClips,
+      textClips: textClips,
+      audioClips: audioClips,
+      stickers: stickers,
+      trimStartMs: trimStartMs,
+      trimEndMs: trimEndMs,
+      isMuted: isMuted,
+      alsoShareToFeed: alsoShareToFeed,
+      selectedLocation: selectedLocation,
+    );
+  }
+
+  static Future<void> _startBackgroundUploadAndCleanup({
+    required String mediaPath,
+    required bool isVideo,
+    required String? customCoverPath,
+    required String captionText,
+    required bool isDealEnabled,
+    required Map<String, dynamic>? selectedDeal,
+    required String? audioTitle,
+    required String? audioUrl,
+    required String? audioPath,
+    required String? filterName,
+    required List<Map<String, dynamic>>? videoClips,
+    required List<Map<String, dynamic>>? textClips,
+    required List<Map<String, dynamic>>? audioClips,
+    required List<String>? stickers,
+    required int? trimStartMs,
+    required int? trimEndMs,
+    required bool? isMuted,
+    required bool alsoShareToFeed,
+    required String? selectedLocation,
+  }) async {
+    const int notifId = 999;
+    await NotificationService().showUploadProgressNotification(
+      id: notifId,
+      title: 'Uploading Reel...',
+      progress: 5,
+    );
+
+    final prefs = await SharedPreferences.getInstance();
+    final currentShopName = prefs.getString('userName') ?? 'balt.user';
+    final currentUserPhoto = prefs.getString('userPhoto') ?? '';
+
+    String uploadedMediaUrl = mediaPath;
     String? thumbUrl;
 
-    if (widget.mediaPath.isNotEmpty && File(widget.mediaPath).existsSync()) {
+    if (mediaPath.isNotEmpty && File(mediaPath).existsSync()) {
       try {
-        final file = File(widget.mediaPath);
-        final fileSize = file.lengthSync();
+        final file = File(mediaPath);
         final timestamp = DateTime.now().millisecondsSinceEpoch;
         final cleanShopName = currentShopName.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_');
-        final originalName = widget.mediaPath.split('/').last;
+        final originalName = mediaPath.split('/').last;
         final uniqueFileName = "${cleanShopName}_${timestamp}_$originalName";
 
-        // 1. Upload Video or Post Media to Firebase Storage
         try {
           final storageRef = FirebaseStorage.instanceFor(bucket: 'thirai-tv.firebasestorage.app').ref().child('reels/$uniqueFileName');
-          debugPrint("FIREBASE_STORAGE: Uploading reel media ($fileSize bytes) to Thirai TV Firebase Storage...");
-          final uploadTask = await storageRef.putFile(
+          final uploadTask = storageRef.putFile(
             file,
-            SettableMetadata(contentType: widget.isVideo ? 'video/mp4' : 'image/jpeg'),
+            SettableMetadata(contentType: isVideo ? 'video/mp4' : 'image/jpeg'),
           );
-          mediaUrl = await uploadTask.ref.getDownloadURL();
-          debugPrint("FIREBASE_STORAGE: Reel media upload successful! Permanent URL: $mediaUrl");
+
+          uploadTask.snapshotEvents.listen((event) {
+            if (event.totalBytes > 0) {
+              final progress = (event.bytesTransferred / event.totalBytes * 75).round() + 10;
+              NotificationService().showUploadProgressNotification(
+                id: notifId,
+                title: 'Uploading Reel...',
+                progress: progress.clamp(10, 85),
+              );
+            }
+          });
+
+          await uploadTask;
+          uploadedMediaUrl = await storageRef.getDownloadURL();
         } catch (fbErr) {
-          debugPrint("FIREBASE_STORAGE: Primary Thirai TV bucket error: $fbErr. Retrying default...");
           try {
             final fallbackRef = FirebaseStorage.instance.ref().child('reels/$uniqueFileName');
-            final uploadTask = await fallbackRef.putFile(
+            final uploadTask = fallbackRef.putFile(
               file,
-              SettableMetadata(contentType: widget.isVideo ? 'video/mp4' : 'image/jpeg'),
+              SettableMetadata(contentType: isVideo ? 'video/mp4' : 'image/jpeg'),
             );
-            mediaUrl = await uploadTask.ref.getDownloadURL();
-          } catch (e2) {
-            debugPrint("FIREBASE_STORAGE: Default bucket error: $e2");
-          }
+            await uploadTask;
+            uploadedMediaUrl = await fallbackRef.getDownloadURL();
+          } catch (_) {}
         }
 
-        // 2. Upload Custom Cover Image to Firebase Storage
-        if (_customCoverPath != null && File(_customCoverPath!).existsSync()) {
+        // Upload custom cover thumbnail if present
+        if (customCoverPath != null && File(customCoverPath).existsSync()) {
           try {
-            final customFile = File(_customCoverPath!);
+            final customFile = File(customCoverPath);
             final thumbFileName = "thumb_${cleanShopName}_$timestamp.jpg";
             final thumbRef = FirebaseStorage.instanceFor(bucket: 'thirai-tv.firebasestorage.app').ref().child('reels_covers/$thumbFileName');
-            debugPrint("FIREBASE_STORAGE: Uploading custom cover image to Thirai TV Firebase Storage...");
             final thumbTask = await thumbRef.putFile(customFile, SettableMetadata(contentType: 'image/jpeg'));
             thumbUrl = await thumbTask.ref.getDownloadURL();
-            debugPrint("FIREBASE_STORAGE: Custom cover uploaded successfully! Permanent URL: $thumbUrl");
-          } catch (ce) {
-            debugPrint("FIREBASE_STORAGE: Exception uploading custom cover: $ce");
-          }
-        }
-
-        // 3. Fallback FFmpeg Generated Cover Thumbnail to Firebase Storage
-        if (thumbUrl == null && widget.isVideo) {
-          try {
-            final tempDir = Directory.systemTemp.path;
-            final thumbPath = '$tempDir/thumb_$timestamp.jpg';
-            final thumbCmd = '-y -i "${widget.mediaPath}" -ss 00:00:00 -vframes 1 -f image2 "$thumbPath"';
-            debugPrint("FIREBASE_STORAGE: Generating video cover thumbnail with FFmpeg: $thumbCmd");
-            final session = await FFmpegKit.execute(thumbCmd);
-            final returnCode = await session.getReturnCode();
-            if (returnCode != null && ReturnCode.isSuccess(returnCode)) {
-              final thumbFile = File(thumbPath);
-              if (thumbFile.existsSync()) {
-                final thumbFileName = "thumb_${cleanShopName}_$timestamp.jpg";
-                final thumbRef = FirebaseStorage.instanceFor(bucket: 'thirai-tv.firebasestorage.app').ref().child('reels_covers/$thumbFileName');
-                final thumbTask = await thumbRef.putFile(thumbFile, SettableMetadata(contentType: 'image/jpeg'));
-                thumbUrl = await thumbTask.ref.getDownloadURL();
-                debugPrint("FIREBASE_STORAGE: Video thumbnail uploaded to Thirai TV Firebase Storage! Permanent URL: $thumbUrl");
-                try { thumbFile.deleteSync(); } catch (_) {}
-              }
-            }
-          } catch (te) {
-            debugPrint("FIREBASE_STORAGE: Exception generating/uploading thumbnail: $te");
-          }
+          } catch (_) {}
         }
       } catch (e) {
-        debugPrint("FIREBASE_STORAGE: Exception during media upload: $e");
+        debugPrint("Background upload exception: $e");
       }
+    }
+
+    await NotificationService().showUploadProgressNotification(
+      id: notifId,
+      title: 'Uploading Reel...',
+      progress: 90,
+    );
+
+    String finalCaption = captionText.isNotEmpty
+        ? captionText
+        : (isVideo ? 'My new Reel 🔥 #balt' : 'My new Post 📸 #balt');
+
+    if (isDealEnabled && selectedDeal != null) {
+      final dealJsonStr = jsonEncode(selectedDeal);
+      finalCaption += ' ||DEAL_DATA:$dealJsonStr||';
     }
 
     final newFeedItem = {
       'id': DateTime.now().millisecondsSinceEpoch,
-      'type': widget.isVideo ? 'REEL' : 'POST',
-      'videoUrl': widget.isVideo ? mediaUrl : null,
-      'imageUrl': widget.isVideo ? (thumbUrl ?? 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=500') : mediaUrl,
+      'type': isVideo ? 'REEL' : 'POST',
+      'videoUrl': isVideo ? uploadedMediaUrl : null,
+      'localVideoPath': mediaPath,
+      'imageUrl': isVideo ? (thumbUrl ?? 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=500') : uploadedMediaUrl,
       'username': currentShopName,
-      'caption': _captionController.text.trim().isNotEmpty
-          ? _captionController.text.trim()
-          : (widget.isVideo ? 'My new Reel 🔥 #balt' : 'My new Post 📸 #balt'),
-      'musicName': widget.audioTitle ?? 'Original Sound - balt.user',
-      'audioUrl': widget.audioUrl ?? widget.audioPath ?? 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3',
-      'audioPath': widget.audioPath ?? widget.audioUrl,
-      'filterName': widget.filterName,
-      'videoClips': widget.videoClips,
-      'textClips': widget.textClips,
-      'audioClips': widget.audioClips,
-      'stickers': widget.stickers,
-      'trimStartMs': widget.trimStartMs,
-      'trimEndMs': widget.trimEndMs,
-      'isMuted': widget.isMuted,
-      'alsoShareToFeed': _alsoShareToFeed,
+      'caption': finalCaption,
+      'musicName': audioTitle ?? 'Original Sound - balt.user',
+      'audioUrl': audioUrl ?? audioPath ?? 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3',
+      'audioPath': audioPath ?? audioUrl,
+      'filterName': filterName,
+      'videoClips': videoClips,
+      'textClips': textClips,
+      'audioClips': audioClips,
+      'stickers': stickers,
+      'trimStartMs': trimStartMs,
+      'trimEndMs': trimEndMs,
+      'isMuted': isMuted,
+      'alsoShareToFeed': alsoShareToFeed,
       'likes': '0',
       'comments': '0',
       'shares': '0',
       'isLiked': false,
       'userPhoto': currentUserPhoto,
-      'location': _selectedLocation,
+      'location': selectedLocation,
+      if (isDealEnabled && selectedDeal != null) 'dealTitle': selectedDeal['title'],
+      if (isDealEnabled && selectedDeal != null) 'dealDescription': selectedDeal['description'],
+      if (isDealEnabled && selectedDeal != null) 'dealPrice': selectedDeal['price'],
+      if (isDealEnabled && selectedDeal != null) 'dealExpiry': selectedDeal['dealExpiry'],
+      if (isDealEnabled && selectedDeal != null) 'buyProduct': selectedDeal['buyProduct'],
+      if (isDealEnabled && selectedDeal != null) 'getProduct': selectedDeal['getProduct'],
     };
 
-    debugPrint("LOGCAT_DEBUG: [ShareScreen] Posting reel metadata to database...");
-    debugPrint("LOGCAT_DEBUG: [ShareScreen] Metadata Payload: ${jsonEncode(newFeedItem)}");
-
+    // POST metadata to API server
     try {
       final shareUrl = '${ApiConfig.baseUrl}/user/share-reel';
-      debugPrint("LOGCAT_DEBUG: [ShareScreen] POSTing metadata to: $shareUrl");
       final response = await http.post(
         Uri.parse(shareUrl),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode(newFeedItem),
       );
-      debugPrint("LOGCAT_DEBUG: [ShareScreen] Share reel response status: ${response.statusCode}");
-      if (response.statusCode == 201) {
-        debugPrint("LOGCAT_DEBUG: [ShareScreen] Reel posted to backend database successfully! Body: ${response.body}");
-      } else {
-        debugPrint("LOGCAT_DEBUG: [ShareScreen] Failed to share reel: ${response.body}");
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        try {
+          final resData = jsonDecode(response.body);
+          if (resData is Map) {
+            final serverId = resData['id'] ?? resData['reel']?['id'] ?? resData['reelId'];
+            if (serverId != null) {
+              newFeedItem['id'] = serverId;
+            }
+          }
+        } catch (_) {}
       }
     } catch (e) {
-      debugPrint("LOGCAT_DEBUG: [ShareScreen] Exception during sharing metadata: $e");
+      debugPrint("API share error: $e");
     }
 
-    // Save to SharedPreferences local persistence backup
+    // Save to SharedPreferences local persistence
     try {
       final savedReels = prefs.getStringList('local_shared_reels') ?? [];
       savedReels.insert(0, jsonEncode(newFeedItem));
       await prefs.setStringList('local_shared_reels', savedReels);
-      debugPrint("Reel saved to SharedPreferences local persistence successfully!");
-    } catch (e) {
-      debugPrint("Error saving reel to SharedPreferences: $e");
+    } catch (_) {}
+
+    // CLEANUP LOCAL VIDEO FILE AND CACHE ON COMPLETION
+    if (mediaPath.isNotEmpty && File(mediaPath).existsSync()) {
+      try {
+        File(mediaPath).deleteSync();
+        debugPrint("LOGCAT_DEBUG: [Cleanup] Deleted local raw video file after successful upload: $mediaPath");
+      } catch (e) {
+        debugPrint("LOGCAT_DEBUG: [Cleanup] Error deleting local file: $e");
+      }
+    }
+    if (customCoverPath != null && File(customCoverPath).existsSync()) {
+      try {
+        File(customCoverPath).deleteSync();
+      } catch (_) {}
     }
 
-    HomeScreen.newPostNotifier.value = newFeedItem;
+    // Show Instagram-style complete push notification
+    await NotificationService().showUploadCompleteNotification(
+      id: notifId,
+      title: 'Upload Complete! 🎉',
+      body: 'Your reel is now live on Balt.',
+    );
 
-    if (!mounted) return;
-    Navigator.of(context).popUntil((route) => route.isFirst);
+    // Notify HomeScreen to show newly published reel
+    HomeScreen.newPostNotifier.value = newFeedItem;
   }
 
   Future<void> _onSaveDraftPressed() async {
@@ -961,6 +1543,70 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                       icon: Icons.location_on_outlined,
                       title: 'Add location',
                       onTap: () {},
+                    ),
+
+                    const SizedBox(height: 12),
+
+                    // Enable / Disable Deal Switch Row
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1C1C1E),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Column(
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Icons.local_offer_outlined, color: Colors.white, size: 24),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Text(
+                                  _isDealEnabled
+                                      ? (_selectedDeal == null ? 'Deal Enabled (Tap to setup)' : 'Deal: ${_selectedDeal!['title']}')
+                                      : 'Add deal',
+                                  style: TextStyle(
+                                    color: _isDealEnabled ? Colors.white : Colors.white70,
+                                    fontSize: 16,
+                                    fontWeight: _isDealEnabled ? FontWeight.bold : FontWeight.normal,
+                                  ),
+                                ),
+                              ),
+                              Switch(
+                                value: _isDealEnabled,
+                                activeColor: const Color(0xFF007AFF),
+                                onChanged: (value) {
+                                  setState(() {
+                                    _isDealEnabled = value;
+                                    if (value && _selectedDeal == null) {
+                                      _showAddDealModal();
+                                    }
+                                  });
+                                },
+                              ),
+                            ],
+                          ),
+                          if (_isDealEnabled) ...[
+                            const Divider(color: Colors.white12, height: 1),
+                            InkWell(
+                              onTap: _showAddDealModal,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 10),
+                                child: Row(
+                                  children: [
+                                    Text(
+                                      _selectedDeal == null ? 'Setup Deal Offer Details' : 'Edit Deal Offer Details',
+                                      style: const TextStyle(color: Color(0xFF007AFF), fontSize: 14, fontWeight: FontWeight.bold),
+                                    ),
+                                    const Spacer(),
+                                    const Icon(Icons.chevron_right, color: Colors.white54, size: 20),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
                     ),
 
                     const SizedBox(height: 12),

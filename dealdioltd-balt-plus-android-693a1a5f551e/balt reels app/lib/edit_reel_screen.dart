@@ -5134,22 +5134,40 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     // Reset notifier
     backgroundExportNotifier.value = null;
     
-    // Trigger render thread in background
-    _renderVideoWithFFmpeg();
-    
-    // Push Publish Screen immediately
-    final tempDir = Directory.systemTemp.path;
-    final finalOutputPath = '$tempDir/final_output.mp4';
-    
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (context) => PublishReelScreen(
-          mediaPath: finalOutputPath,
-          isVideo: true,
-          isMuted: _isMuted,
+    final bool hasVideoClips = widget.isVideo ||
+        _videoClips.any((c) => c.isVideo) ||
+        _videoClips.length > 1;
+
+    if (hasVideoClips) {
+      final tempDir = Directory.systemTemp.path;
+      final sessionOutputPath = '$tempDir/final_output_${DateTime.now().millisecondsSinceEpoch}.mp4';
+      
+      // Trigger render thread in background for video reels
+      _renderVideoWithFFmpeg(targetOutputPath: sessionOutputPath);
+      
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => PublishReelScreen(
+            mediaPath: sessionOutputPath,
+            isVideo: true,
+            isMuted: _isMuted,
+          ),
         ),
-      ),
-    );
+      );
+    } else {
+      // Image Post mode: pass original image path and set isVideo to false
+      final imagePath = widget.mediaPath ?? widget.mockUrl ?? '';
+      
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => PublishReelScreen(
+            mediaPath: imagePath,
+            isVideo: false,
+            isMuted: _isMuted,
+          ),
+        ),
+      );
+    }
   }
 
   void _showLogDialog(BuildContext context, String logText) {
@@ -5187,7 +5205,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     );
   }
 
-  Future<void> _renderVideoWithFFmpeg() async {
+  Future<void> _renderVideoWithFFmpeg({String? targetOutputPath}) async {
     final StringBuffer renderLog = StringBuffer();
     renderLog.writeln('=== REEL EXPORT DIAGNOSTIC LOG ===');
     renderLog.writeln('Timestamp: ${DateTime.now().toIso8601String()}');
@@ -5352,31 +5370,57 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           }
         }
 
-        final cmd = '-ss $startSec -t $durationSec -i "$inputPath" -filter_complex "[0:v]$videoFilter[v];[0:a]$audioFilter[a]" -map "[v]" -map "[a]" -preset superfast -y "$outputPath"';
+        final bool isImageClip = !clip.isVideo ||
+            inputPath.toLowerCase().endsWith('.jpg') ||
+            inputPath.toLowerCase().endsWith('.jpeg') ||
+            inputPath.toLowerCase().endsWith('.png') ||
+            inputPath.toLowerCase().endsWith('.webp');
+
+        String filterForClip = videoFilter;
+        if (isImageClip) {
+          filterForClip = filterForClip.replaceAll(RegExp(r'setpts=[^,]+,?'), '');
+          if (filterForClip.startsWith(',')) {
+            filterForClip = filterForClip.substring(1);
+          }
+        }
+        if (filterForClip.trim().isEmpty) {
+          filterForClip = 'null';
+        }
+
+        final String cmd;
+        if (isImageClip) {
+          cmd = '-loop 1 -i "$inputPath" -f lavfi -i anullsrc=r=44100:cl=stereo -filter_complex "[0:v]$filterForClip,format=yuv420p[v];[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]" -map "[v]" -map "[a]" -t $durationSec -preset superfast -y "$outputPath"';
+        } else {
+          cmd = '-ss $startSec -t $durationSec -i "$inputPath" -filter_complex "[0:v]$filterForClip,format=yuv420p[v];[0:a]$audioFilter[a]" -map "[v]" -map "[a]" -preset superfast -y "$outputPath"';
+        }
+
         renderLog.writeln('Step 1 Clip #$i Primary Command: $cmd');
-        debugPrint('LOGCAT_DEBUG: Executing FFmpeg command for Clip #$i:');
+        debugPrint('LOGCAT_DEBUG: Executing FFmpeg command for Clip #$i (IsImage: $isImageClip):');
         debugPrint('LOGCAT_DEBUG:   Command: $cmd');
         final session = await FFmpegKit.execute(cmd);
         final returnCode = await session.getReturnCode();
+        final logs = await session.getOutput();
         renderLog.writeln('Step 1 Clip #$i Primary Return Code: $returnCode');
-        debugPrint('LOGCAT_DEBUG:   Return Code: $returnCode');
+        debugPrint('LOGCAT_DEBUG:   Return Code: $returnCode | Logs: $logs');
  
         if (ReturnCode.isSuccess(returnCode)) {
           renderLog.writeln('Step 1 Clip #$i Primary Success: $outputPath');
           debugPrint('LOGCAT_DEBUG:   Clip #$i processed successfully. Output: $outputPath');
           processedClipPaths.add(outputPath);
         } else {
-          renderLog.writeln('Step 1 Clip #$i Primary Failed ($returnCode). Trying fallback command...');
+          renderLog.writeln('Step 1 Clip #$i Primary Failed ($returnCode). Logs: $logs. Trying fallback command...');
           debugPrint('LOGCAT_DEBUG:   Failed with audio filter. Trying fallback command without audio...');
-          final fallbackCmd = '-ss $startSec -t $durationSec -i "$inputPath" -filter_complex "[0:v]$videoFilter[v]" -map "[v]" -an -preset superfast -y "$outputPath"';
+          final fallbackCmd = isImageClip
+              ? '-loop 1 -i "$inputPath" -filter_complex "[0:v]$filterForClip,format=yuv420p[v]" -map "[v]" -t $durationSec -an -preset superfast -y "$outputPath"'
+              : '-ss $startSec -t $durationSec -i "$inputPath" -filter_complex "[0:v]$filterForClip,format=yuv420p[v]" -map "[v]" -an -preset superfast -y "$outputPath"';
           renderLog.writeln('Step 1 Clip #$i Fallback Command: $fallbackCmd');
-          print('  Fallback Command: $fallbackCmd');
+          debugPrint('LOGCAT_DEBUG:   Fallback Command: $fallbackCmd');
           final fallbackSession = await FFmpegKit.execute(fallbackCmd);
           final fallbackCode = await fallbackSession.getReturnCode();
           final fallbackLogs = await fallbackSession.getOutput();
           renderLog.writeln('Step 1 Clip #$i Fallback Return Code: $fallbackCode');
           renderLog.writeln('Step 1 Clip #$i Fallback Logs:\n$fallbackLogs');
-          print('  Fallback Return Code: $fallbackCode');
+          debugPrint('LOGCAT_DEBUG:   Fallback Return Code: $fallbackCode | Logs: $fallbackLogs');
 
           if (ReturnCode.isSuccess(fallbackCode)) {
             renderLog.writeln('Step 1 Clip #$i Fallback Success: $outputPath');
@@ -5652,7 +5696,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
       // 3. Mix background music tracks onto the concat video
       print('Mixing background music...');
-      final finalOutputPath = '${tempDir.path}/final_output.mp4';
+      final finalOutputPath = targetOutputPath ?? '${tempDir.path}/final_output_${DateTime.now().millisecondsSinceEpoch}.mp4';
       final finalOutputFile = File(finalOutputPath);
       if (finalOutputFile.existsSync()) {
         finalOutputFile.deleteSync();
@@ -5741,65 +5785,43 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       String displayMsg = 'Video saved successfully!';
       final srcFile = File(finalOutputPath);
       if (srcFile.existsSync()) {
-        final importPm = await PhotoManager.editor.saveVideo(
-          srcFile,
-          title: 'EditedReel_${DateTime.now().millisecondsSinceEpoch}',
-        );
-        if (importPm != null) {
-          displayMsg = 'Video saved successfully to Gallery!';
-        } else {
-          final dir = Directory('/storage/emulated/0/Download');
-          if (!dir.existsSync()) {
-            dir.createSync(recursive: true);
+        try {
+          final importPm = await PhotoManager.editor.saveVideo(
+            srcFile,
+            title: 'EditedReel_${DateTime.now().millisecondsSinceEpoch}',
+          );
+          if (importPm != null) {
+            displayMsg = 'Video saved successfully to Gallery!';
           }
-          final fileName = 'EditedReel_${DateTime.now().millisecondsSinceEpoch}.mp4';
-          final destFile = File('${dir.path}/$fileName');
-          await srcFile.copy(destFile.path);
-          displayMsg = 'Video saved to Downloads: $fileName';
+        } catch (pmErr) {
+          debugPrint("PhotoManager save video warning: $pmErr");
         }
       }
 
-      // Write diagnostic logs to Downloads folder and application documents directory
+      // Write diagnostic logs to application documents directory
       try {
         final String fullLog = renderLog.toString();
-        final downloadDir = Directory('/storage/emulated/0/Download');
-        if (!downloadDir.existsSync()) downloadDir.createSync(recursive: true);
-        final logFileDownload = File('${downloadDir.path}/ffmpeg_logs.txt');
-        await logFileDownload.writeAsString(fullLog);
-        
         final docDir = await getApplicationDocumentsDirectory();
         final logsFile = File('${docDir.path}/ffmpeg_logs.txt');
         await logsFile.writeAsString(fullLog);
-        print('Saved compilation diagnostics to: ${logsFile.path}');
-
-        // if (mounted) {
-        //   _showLogDialog(context, fullLog);
-        // }
+        debugPrint('Saved compilation diagnostics to: ${logsFile.path}');
       } catch (e) {
-        print('Could not write log file: $e');
+        debugPrint('Could not write log file: $e');
       }
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(displayMsg),
-          backgroundColor: Colors.green,
-          duration: const Duration(seconds: 4),
-        ),
-      );
       debugPrint("LOGCAT_DEBUG: [FFmpeg] Export successfully completed! Path: $finalOutputPath");
       backgroundExportNotifier.value = finalOutputPath;
 
     } catch (e) {
       debugPrint("LOGCAT_DEBUG: [FFmpeg] Rendering exception occurred: $e");
+      // Even if an exception occurred, if finalOutputPath exists, set it so PublishScreen unblocks
+      final fallbackFile = File(targetOutputPath ?? '${Directory.systemTemp.path}/final_output.mp4');
+      if (fallbackFile.existsSync()) {
+        backgroundExportNotifier.value = fallbackFile.path;
+      }
       setState(() {
         _isExportingVideo = false;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Failed to render edited video: $e'),
-          backgroundColor: Colors.red,
-        ),
-      );
     }
   }
 
@@ -6109,7 +6131,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                             ? ColorFiltered(
                                                 colorFilter: _effectiveColorFilter!,
                                                 child: SizedBox.expand(
-                                                  child: (_currentPlayingVideoClip?.isVideo ?? widget.isVideo)
+                                                  child: ((_videoController != null && _isInitialized) || (_currentPlayingVideoClip?.isVideo == true) || widget.isVideo)
                                                       ? (_isInitialized && _videoController != null && !_isVideoInitializing
                                                           ? FittedBox(
                                                               fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
@@ -6158,7 +6180,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                                 ),
                                               )
                                             : SizedBox.expand(
-                                                child: (_currentPlayingVideoClip?.isVideo ?? widget.isVideo)
+                                                child: ((_videoController != null && _isInitialized) || (_currentPlayingVideoClip?.isVideo == true) || widget.isVideo)
                                                     ? (_isInitialized && _videoController != null && !_isVideoInitializing
                                                         ? FittedBox(
                                                             fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
@@ -6494,31 +6516,47 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                       padding: const EdgeInsets.symmetric(horizontal: 16),
                                       child: Row(
                                         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                                        children: [
-                                          _buildToolButton(Icons.music_note_rounded, 'Audio', onTap: _openAudioDialog),
-                                          const SizedBox(width: 24),
-                                          _buildToolButton(Icons.text_fields_rounded, 'Text', onTap: _openTextDialog),
-                                          const SizedBox(width: 24),
-                                          _buildToolButton(
-                                            _isVoiceRecording ? Icons.mic : Icons.mic_none_rounded,
-                                            'Voice',
-                                            color: _isVoiceRecording ? Colors.red : Colors.white,
-                                            onTap: _toggleVoiceover,
-                                          ),
-                                          const SizedBox(width: 24),
-                                          _buildToolButton(
-                                            _captionsEnabled ? Icons.closed_caption : Icons.closed_caption_outlined,
-                                            'Captions',
-                                            color: _captionsEnabled ? Colors.green : Colors.white,
-                                            onTap: () {
-                                              setState(() {
-                                                _captionsEnabled = !_captionsEnabled;
-                                              });
-                                            },
-                                          ),
-                                          const SizedBox(width: 24),
-                                          _buildToolButton(Icons.emoji_emotions_outlined, 'Stickers', onTap: _openStickersDialog),
-                                        ],
+                                        children: widget.isVideo
+                                            ? [
+                                                _buildToolButton(Icons.music_note_rounded, 'Audio', onTap: _openAudioDialog),
+                                                const SizedBox(width: 24),
+                                                _buildToolButton(Icons.text_fields_rounded, 'Text', onTap: _openTextDialog),
+                                                const SizedBox(width: 24),
+                                                _buildToolButton(
+                                                  _isVoiceRecording ? Icons.mic : Icons.mic_none_rounded,
+                                                  'Voice',
+                                                  color: _isVoiceRecording ? Colors.red : Colors.white,
+                                                  onTap: _toggleVoiceover,
+                                                ),
+                                                const SizedBox(width: 24),
+                                                _buildToolButton(
+                                                  _captionsEnabled ? Icons.closed_caption : Icons.closed_caption_outlined,
+                                                  'Captions',
+                                                  color: _captionsEnabled ? Colors.green : Colors.white,
+                                                  onTap: () {
+                                                    setState(() {
+                                                      _captionsEnabled = !_captionsEnabled;
+                                                    });
+                                                  },
+                                                ),
+                                                const SizedBox(width: 24),
+                                                _buildToolButton(Icons.emoji_emotions_outlined, 'Stickers', onTap: _openStickersDialog),
+                                              ]
+                                            : [
+                                                _buildToolButton(Icons.music_note_rounded, 'Audio', onTap: _openAudioDialog),
+                                                const SizedBox(width: 24),
+                                                _buildToolButton(Icons.text_fields_rounded, 'Text', onTap: _openTextDialog),
+                                                const SizedBox(width: 24),
+                                                _buildToolButton(Icons.color_lens_outlined, 'Filter', onTap: _openFiltersDialog),
+                                                const SizedBox(width: 24),
+                                                _buildToolButton(Icons.crop_rotate_rounded, 'Fit', onTap: () {
+                                                  setState(() {
+                                                    _isFitMode = !_isFitMode;
+                                                  });
+                                                }),
+                                                const SizedBox(width: 24),
+                                                _buildToolButton(Icons.emoji_emotions_outlined, 'Stickers', onTap: _openStickersDialog),
+                                              ],
                                       ),
                                     ),
                                   ),
@@ -6606,8 +6644,12 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                             children: [
                               GestureDetector(
                                 onTap: () {
-                                  _slideController.forward();
-                                  setState(() => _isTimelineMode = true);
+                                  if (widget.isVideo) {
+                                    _slideController.forward();
+                                    setState(() => _isTimelineMode = true);
+                                  } else {
+                                    _openFiltersDialog();
+                                  }
                                 },
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
@@ -6615,9 +6657,9 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                     color: const Color(0xFF1C1C1E),
                                     borderRadius: BorderRadius.circular(24),
                                   ),
-                                  child: const Text(
-                                    'Edit video',
-                                    style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
+                                  child: Text(
+                                    widget.isVideo ? 'Edit video' : 'Edit photo',
+                                    style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
                                   ),
                                 ),
                               ),
