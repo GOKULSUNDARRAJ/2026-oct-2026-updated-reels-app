@@ -26,38 +26,35 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final title = widget.dealData['dealTitle']?.toString() ?? widget.dealData['title']?.toString() ?? 'Special Deal';
-    final price = widget.dealData['dealPrice']?.toString() ?? widget.dealData['price']?.toString() ?? '£11.99';
-    final originalPrice = widget.dealData['originalPrice']?.toString() ?? '£10.99';
-    final buyProduct = widget.dealData['buyProduct']?.toString() ?? '';
-    final getProduct = widget.dealData['getProduct']?.toString() ?? '';
-    final expiry = widget.dealData['dealExpiry']?.toString() ?? '2026-08-18';
-    final imageUrl = widget.dealData['imageUrl']?.toString() ?? widget.dealData['productImage']?.toString() ?? '';
+    final title = widget.dealData['dealTitle']?.toString() ?? widget.dealData['title']?.toString() ?? 'Curry, Rice & Naan Deal';
+    final product = widget.dealData['buyProduct']?.toString() ?? widget.dealData['productName']?.toString() ?? 'Chicken Tikka Masala';
+    final price = widget.dealData['dealPrice']?.toString() ?? widget.dealData['price']?.toString() ?? '£13.99';
+    final description = widget.dealData['dealDescription']?.toString() ?? widget.dealData['description']?.toString() ?? '';
+    final shopName = widget.dealData['username']?.toString() ?? widget.dealData['name']?.toString() ?? 'Saffron Kitchen';
+    final expiry = widget.dealData['dealExpiry']?.toString() ?? '';
 
-    String cleanPrice(String raw) {
-      final s = raw.trim();
-      if (s.isEmpty) return '£11.99';
-      if (s.startsWith('£') || s.startsWith(r'$') || s.startsWith('€')) return s;
-      if (RegExp(r'^\d').hasMatch(s)) return '£$s';
-      return s;
+    String formattedPrice = price.trim();
+    if (formattedPrice.isNotEmpty && !formattedPrice.startsWith('£') && !formattedPrice.startsWith(r'$') && RegExp(r'^\d').hasMatch(formattedPrice)) {
+      formattedPrice = '£$formattedPrice';
     }
+    if (formattedPrice.isEmpty) formattedPrice = '£13.99';
 
     return Container(
       decoration: const BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.only(topLeft: Radius.circular(24), topRight: Radius.circular(24)),
       ),
-      padding: const EdgeInsets.all(20).copyWith(bottom: MediaQuery.of(context).padding.bottom + 20),
+      padding: const EdgeInsets.all(18).copyWith(bottom: MediaQuery.of(context).padding.bottom + 16),
       child: Column(
         mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // Top Drag Handle
           Center(
             child: Container(
               width: 44,
               height: 5,
-              margin: const EdgeInsets.only(bottom: 20),
+              margin: const EdgeInsets.only(bottom: 16),
               decoration: BoxDecoration(
                 color: Colors.grey[300],
                 borderRadius: BorderRadius.circular(3),
@@ -65,111 +62,197 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
             ),
           ),
 
-          // Old Compact Deal Card (Exact Match to Requested Design)
+          // Live Customer Preview Card (Matches Merchant Studio Design)
           Container(
-            padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.circular(20),
               border: Border.all(color: Colors.grey[200]!),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withOpacity(0.08),
+                  color: Colors.black.withOpacity(0.06),
                   blurRadius: 10,
                   offset: const Offset(0, 4),
                 ),
               ],
             ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // Left Icon Box
+                // Top Gradient Card Header
                 Container(
-                  width: 75,
-                  height: 75,
-                  decoration: BoxDecoration(
-                    color: Colors.grey[100],
-                    borderRadius: BorderRadius.circular(16),
-                    image: imageUrl.isNotEmpty
-                        ? DecorationImage(
-                            image: NetworkImage(imageUrl),
-                            fit: BoxFit.cover,
-                          )
-                        : null,
+                  padding: const EdgeInsets.all(16),
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        Color(0xFF5A200B),
+                        Color(0xFF2C0F06),
+                      ],
+                    ),
                   ),
-                  child: imageUrl.isEmpty
-                      ? const Center(
-                          child: Icon(
-                            Icons.shopping_bag_outlined,
-                            color: Color(0xFFFF6B00),
-                            size: 38,
-                          ),
-                        )
-                      : null,
-                ),
-                const SizedBox(width: 14),
-
-                // Right Details Column
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
+                  child: Stack(
                     children: [
-                      Text(
-                        title.toUpperCase(),
-                        style: const TextStyle(
-                          color: Color(0xFF0D1B2A),
-                          fontWeight: FontWeight.w900,
-                          fontSize: 14,
-                          height: 1.2,
+                      // Sun Graphic Background Accent
+                      Positioned(
+                        right: -15,
+                        top: -15,
+                        child: Container(
+                          width: 110,
+                          height: 110,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: const Color(0xFFF1AE3E).withOpacity(0.35),
+                            border: Border.all(color: const Color(0xFFBC4C23).withOpacity(0.4), width: 12),
+                          ),
                         ),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
                       ),
-                      const SizedBox(height: 6),
-                      Row(
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            cleanPrice(price),
-                            style: const TextStyle(
-                              color: Colors.black,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 15,
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFAD055),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: const Text(
+                              'LIMITED TIME',
+                              style: TextStyle(
+                                color: Color(0xFF301807),
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: 0.4,
+                              ),
                             ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(height: 10),
                           Text(
-                            cleanPrice(originalPrice),
-                            style: TextStyle(
-                              color: Colors.grey[400],
-                              fontSize: 12,
-                              decoration: TextDecoration.lineThrough,
+                            title,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 20,
+                              fontWeight: FontWeight.bold,
+                              height: 1.1,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '$product · $formattedPrice',
+                            style: const TextStyle(
+                              color: Color(0xFFF0D8C8),
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+
+                // Card Body
+                Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: const Color(0xFFFAF5EF),
+                              border: Border.all(color: Colors.grey[200]!),
+                            ),
+                            child: const Center(
+                              child: Icon(
+                                Icons.soup_kitchen_outlined,
+                                color: Color(0xFFB34B22),
+                                size: 20,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  shopName,
+                                  style: const TextStyle(
+                                    color: Color(0xFF1F291F),
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                const Text(
+                                  '1.2 miles away · Sponsored deal',
+                                  style: TextStyle(
+                                    color: Color(0xFF7A8A7A),
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ],
                       ),
-                      if (buyProduct.isNotEmpty || getProduct.isNotEmpty) ...[
-                        const SizedBox(height: 3),
+                      const SizedBox(height: 10),
+                      Text(
+                        description.isNotEmpty
+                            ? description
+                            : 'A feast of favourites, made for sharing. $title on $product. Terms apply.',
+                        style: const TextStyle(
+                          color: Color(0xFF3A4A3A),
+                          fontSize: 13,
+                          height: 1.3,
+                        ),
+                      ),
+                      if (expiry.isNotEmpty) ...[
+                        const SizedBox(height: 6),
                         Text(
-                          buyProduct.isNotEmpty && getProduct.isNotEmpty
-                              ? 'Buy: $buyProduct | Get: $getProduct'
-                              : (buyProduct.isNotEmpty ? 'Buy: $buyProduct' : 'Get: $getProduct'),
+                          'Expiry on: $expiry',
                           style: const TextStyle(
-                            color: Color(0xFF007AFF),
+                            color: Color(0xFFE53935),
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
                           ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
                         ),
                       ],
-                      const SizedBox(height: 4),
-                      Text(
-                        'Expiry on: $expiry',
-                        style: const TextStyle(
-                          color: Color(0xFFE53935),
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF2F5F2),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Row(
+                          children: const [
+                            Icon(
+                              Icons.confirmation_number_outlined,
+                              color: Color(0xFF556655),
+                              size: 18,
+                            ),
+                            SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Tap "Claim deal" and add eligible items to your basket',
+                                style: TextStyle(
+                                  color: Color(0xFF556655),
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -178,7 +261,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
               ],
             ),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 20),
 
           // Swipe to Claim Action Button
           _buildSwipeWidget(context),
@@ -193,7 +276,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
         width: double.infinity,
         height: _containerHeight,
         decoration: BoxDecoration(
-          color: const Color(0xFF4CAF50),
+          color: const Color(0xFF0B6638), // Dark Green for success
           borderRadius: BorderRadius.circular(12),
         ),
         child: Row(
@@ -218,7 +301,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
           width: double.infinity,
           height: _containerHeight,
           decoration: BoxDecoration(
-            color: const Color(0xFFF05123),
+            color: const Color(0xFFF05123), // Orange accent
             borderRadius: BorderRadius.circular(12),
           ),
           child: Stack(
