@@ -28,6 +28,7 @@ import 'notification_service.dart';
 import 'deal_claim_bottom_sheet.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
+import 'package:google_fonts/google_fonts.dart';
 class ReelsCacheManager {
   static const key = 'reelsCacheKey';
   static final CacheManager instance = CacheManager(
@@ -1833,27 +1834,35 @@ class _HomeScreenState extends State<HomeScreen> {
           physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
           padding: EdgeInsets.zero,
           children: [
-          // 1. Header Row (Location & Notifications)
+          // 1. Header Row (Instagram Style Logo Header & Location Selector)
           Padding(
             padding: const EdgeInsets.fromLTRB(16.0, 4.0, 16.0, 8.0),
             child: Row(
               children: [
+                Text(
+                  'Instagram',
+                  style: GoogleFonts.grandHotel(
+                    color: Colors.black,
+                    fontSize: 32,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(width: 10),
                 GestureDetector(
                   onTap: _showLocationSelectorBottomSheet,
                   child: Row(
                     children: [
-                      const Icon(Icons.location_on, color: Color(0xFFE9610B), size: 28),
-                      const SizedBox(width: 6),
+                      const Icon(Icons.location_on, color: Color(0xFFE9610B), size: 18),
+                      const SizedBox(width: 2),
                       Text(
                         _currentCity,
-                        style: const TextStyle(
-                          color: Colors.black,
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
+                        style: GoogleFonts.inter(
+                          color: Colors.black87,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
-                      const SizedBox(width: 4),
-                      const Icon(Icons.keyboard_arrow_down, color: Colors.black, size: 24),
+                      const Icon(Icons.keyboard_arrow_down, color: Colors.black54, size: 18),
                     ],
                   ),
                 ),
