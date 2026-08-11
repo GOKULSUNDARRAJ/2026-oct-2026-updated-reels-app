@@ -757,8 +757,8 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                           children: [
                             // Top Dark Warm Gradient Header Card
                             Container(
-                              height: 180,
-                              padding: const EdgeInsets.all(18),
+                              height: 190,
+                              padding: const EdgeInsets.only(top: 26, left: 18, right: 18, bottom: 20),
                               decoration: const BoxDecoration(
                                 gradient: LinearGradient(
                                   begin: Alignment.topLeft,
@@ -774,7 +774,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                                   // Sun Graphic Background Accent
                                   Positioned(
                                     right: -20,
-                                    top: -10,
+                                    top: -15,
                                     child: Container(
                                       width: 140,
                                       height: 140,
@@ -790,6 +790,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     mainAxisAlignment: MainAxisAlignment.end,
                                     children: [
+                                      const SizedBox(height: 6),
                                       // Gold LIMITED TIME Badge
                                       Container(
                                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),

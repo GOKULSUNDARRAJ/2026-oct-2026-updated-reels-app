@@ -131,7 +131,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
               children: [
                 // Top Gradient Header
                 Container(
-                  padding: const EdgeInsets.all(18),
+                  padding: const EdgeInsets.only(top: 26, left: 18, right: 18, bottom: 20),
                   decoration: const BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topLeft,
@@ -147,10 +147,10 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                       // Sun Graphic Background Accent
                       Positioned(
                         right: -20,
-                        top: -10,
+                        top: -15,
                         child: Container(
-                          width: 130,
-                          height: 130,
+                          width: 140,
+                          height: 140,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
                             color: const Color(0xFFF1AE3E).withOpacity(0.35),
@@ -161,6 +161,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          const SizedBox(height: 6),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                             decoration: BoxDecoration(
@@ -472,7 +473,7 @@ class _FullPartyConfettiOverlayState extends State<FullPartyConfettiOverlay>
   void initState() {
     super.initState();
     _controller = AnimationController(
-      duration: const Duration(milliseconds: 3200),
+      duration: const Duration(milliseconds: 7000),
       vsync: this,
     );
 
@@ -500,20 +501,21 @@ class _FullPartyConfettiOverlayState extends State<FullPartyConfettiOverlay>
       const Color(0xFFFF1744), // Bright Red
     ];
 
-    // Spawn 100 festive confetti particles bursting upwards across the screen
-    for (int i = 0; i < 100; i++) {
-      final angle = _random.nextDouble() * pi * 0.9 + (pi * 0.05); // 0.05pi to 0.95pi
-      final speed = _random.nextDouble() * 14 + 6;
+    // Spawn 150 festive confetti particles bursting in staggered waves across the screen
+    for (int i = 0; i < 150; i++) {
+      final angle = _random.nextDouble() * pi * 0.9 + (pi * 0.05);
+      final speed = _random.nextDouble() * 10 + 4;
+      final startY = i % 2 == 0 ? 0.55 : 0.35;
       _particles.add(
         ConfettiParticle(
-          x: 0.5 + (_random.nextDouble() * 0.4 - 0.2),
-          y: 0.55,
-          vx: cos(angle) * (speed * 0.015),
-          vy: -sin(angle) * (speed * 0.024),
-          size: _random.nextDouble() * 9 + 6,
+          x: 0.5 + (_random.nextDouble() * 0.6 - 0.3),
+          y: startY,
+          vx: cos(angle) * (speed * 0.008),
+          vy: -sin(angle) * (speed * 0.015),
+          size: _random.nextDouble() * 10 + 6,
           color: colors[_random.nextInt(colors.length)],
           rotation: _random.nextDouble() * pi * 2,
-          rotationSpeed: (_random.nextDouble() - 0.5) * 0.25,
+          rotationSpeed: (_random.nextDouble() - 0.5) * 0.15,
           shape: _random.nextInt(4),
         ),
       );
@@ -522,14 +524,14 @@ class _FullPartyConfettiOverlayState extends State<FullPartyConfettiOverlay>
 
   void _updateParticles() {
     const dt = 0.016;
-    const gravity = 0.010;
+    const gravity = 0.0028; // Slow gentle floating gravity
 
     setState(() {
       for (var p in _particles) {
-        p.x += p.vx;
+        p.x += p.vx + sin(p.y * 12 + p.rotation) * 0.0012; // Realistic fluttering wind sway
         p.y += p.vy;
         p.vy += gravity * dt;
-        p.vx *= 0.98;
+        p.vx *= 0.985;
         p.rotation += p.rotationSpeed;
       }
     });
