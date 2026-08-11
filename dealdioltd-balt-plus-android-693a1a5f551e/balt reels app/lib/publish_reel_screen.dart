@@ -75,6 +75,10 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     'Kodambakkam',
   ];
 
+  Map<String, List<Map<String, String>>> _dynamicTemplatesByCategory = {};
+  List<String> _dynamicMenuItems = [];
+  bool _isLoadingAdminData = false;
+
   @override
   void initState() {
     super.initState();
@@ -89,6 +93,93 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       _initVideoThumbnail();
     }
     _initPreviewAudio();
+    _fetchAdminTemplatesAndMenuData();
+  }
+
+  Future<void> _fetchAdminTemplatesAndMenuData() async {
+    setState(() {
+      _isLoadingAdminData = true;
+    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
+      final headers = <String, String>{
+        'Content-Type': 'application/json',
+        if (token != null) 'Authorization': 'Bearer $token',
+      };
+
+      // 1. Fetch Admin Deal Templates from Backend
+      final tplResponse = await http.get(
+        Uri.parse('${ApiConfig.baseUrl}/deals/templates'),
+        headers: headers,
+      ).timeout(const Duration(seconds: 4));
+
+      if (tplResponse.statusCode == 200) {
+        final decoded = jsonDecode(tplResponse.body);
+        if (decoded is Map<String, dynamic>) {
+          final Map<String, List<Map<String, String>>> parsedMap = {};
+          decoded.forEach((catKey, listVal) {
+            if (listVal is List) {
+              parsedMap[catKey] = listVal.map<Map<String, String>>((item) {
+                return {
+                  'id': item['id']?.toString() ?? 'admin_tpl_${item['title']}',
+                  'title': item['title']?.toString() ?? 'Deal Template',
+                  'description': item['description']?.toString() ?? 'Special Deal',
+                  'product': item['product']?.toString() ?? item['buyProduct']?.toString() ?? 'Main Meal',
+                  'price': item['price']?.toString() ?? '£10.00',
+                  'channel': item['channel']?.toString() ?? 'Delivery & Takeaway',
+                  'buy': item['buy']?.toString() ?? item['buyProduct']?.toString() ?? 'Item',
+                  'get': item['get']?.toString() ?? item['getProduct']?.toString() ?? 'Offer',
+                };
+              }).toList();
+            }
+          });
+          if (parsedMap.isNotEmpty) {
+            _dynamicTemplatesByCategory = parsedMap;
+          }
+        } else if (decoded is List) {
+          final List<Map<String, String>> tpls = decoded.map<Map<String, String>>((item) {
+            return {
+              'id': item['id']?.toString() ?? 'admin_tpl_${item['title']}',
+              'title': item['title']?.toString() ?? 'Deal Template',
+              'description': item['description']?.toString() ?? 'Special Deal',
+              'product': item['product']?.toString() ?? item['buyProduct']?.toString() ?? 'Main Meal',
+              'price': item['price']?.toString() ?? '£10.00',
+              'channel': item['channel']?.toString() ?? 'Delivery & Takeaway',
+              'buy': item['buy']?.toString() ?? item['buyProduct']?.toString() ?? 'Item',
+              'get': item['get']?.toString() ?? item['getProduct']?.toString() ?? 'Offer',
+            };
+          }).toList();
+          if (tpls.isNotEmpty) {
+            _dynamicTemplatesByCategory['Admin Templates'] = tpls;
+          }
+        }
+      }
+
+      // 2. Fetch Shop Menu Items / Admin Menu Items from Backend
+      final menuResponse = await http.get(
+        Uri.parse('${ApiConfig.baseUrl}/menu/items'),
+        headers: headers,
+      ).timeout(const Duration(seconds: 4));
+
+      if (menuResponse.statusCode == 200) {
+        final decodedMenu = jsonDecode(menuResponse.body);
+        if (decodedMenu is List) {
+          final fetched = decodedMenu.map((m) => m['name']?.toString() ?? m['title']?.toString() ?? '').where((s) => s.isNotEmpty).toList();
+          if (fetched.isNotEmpty) {
+            _dynamicMenuItems = fetched;
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG: [_fetchAdminTemplatesAndMenuData] Error: $e");
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoadingAdminData = false;
+        });
+      }
+    }
   }
 
   void _initPreviewAudio() async {
@@ -408,17 +499,9 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
         ? (DateTime.tryParse(_selectedDeal!['dealExpiry'].toString()) ?? DateTime.now().add(const Duration(days: 7)))
         : DateTime.now().add(const Duration(days: 7));
 
-    // Preset categories & templates matching reference design
-    String selectedCategory = 'Recommended';
-    final categories = [
-      'Recommended',
-      'Meal deals',
-      'Buy more, save more',
-      'Free extras',
-      'Quiet-time offers',
-    ];
-
+    // Dynamic categories & templates from Admin Panel API (or default fallbacks)
     final Map<String, List<Map<String, String>>> templatesByCategory = {
+      ..._dynamicTemplatesByCategory,
       'Recommended': [
         {
           'id': 'curry-meal',
@@ -551,7 +634,9 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       ],
     };
 
-    Map<String, String> selectedTemplate = templatesByCategory['Recommended']!.first;
+    final categories = templatesByCategory.keys.toList();
+    String selectedCategory = categories.first;
+    Map<String, String> selectedTemplate = templatesByCategory[selectedCategory]!.first;
 
     showModalBottomSheet(
       context: context,
@@ -988,6 +1073,37 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                           ),
                         ),
                       ),
+                      // Admin Panel Dynamic Menu Item Suggestions
+                      if (_dynamicMenuItems.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          physics: const BouncingScrollPhysics(),
+                          child: Row(
+                            children: _dynamicMenuItems.map((menuName) {
+                              return Padding(
+                                padding: const EdgeInsets.only(right: 6.0),
+                                child: ActionChip(
+                                  label: Text(
+                                    menuName,
+                                    style: const TextStyle(fontSize: 12, color: Color(0xFF0B6638), fontWeight: FontWeight.w600),
+                                  ),
+                                  backgroundColor: const Color(0xFFF2F9F4),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(16),
+                                    side: const BorderSide(color: Color(0xFFC5D0C5)),
+                                  ),
+                                  onPressed: () {
+                                    setModalState(() {
+                                      buyProductController.text = menuName;
+                                    });
+                                  },
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 16),
 
                       // 2. Side-by-side Deal Price & Available Through
