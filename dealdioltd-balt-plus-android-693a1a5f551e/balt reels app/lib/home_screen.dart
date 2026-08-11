@@ -3090,10 +3090,23 @@ class _HomeScreenState extends State<HomeScreen> {
         if (didPop) return;
         _handleBackPress();
       },
-      child: Scaffold(
-        backgroundColor: isWhiteTheme ? Colors.white : Colors.black,
-        body: _buildBody(),
-        bottomNavigationBar: _buildBottomNavigationBar(),
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: isWhiteTheme
+            ? SystemUiOverlayStyle.dark.copyWith(
+                statusBarColor: Colors.transparent,
+                statusBarIconBrightness: Brightness.dark,
+                statusBarBrightness: Brightness.light,
+              )
+            : SystemUiOverlayStyle.light.copyWith(
+                statusBarColor: Colors.transparent,
+                statusBarIconBrightness: Brightness.light,
+                statusBarBrightness: Brightness.dark,
+              ),
+        child: Scaffold(
+          backgroundColor: isWhiteTheme ? Colors.white : Colors.black,
+          body: _buildBody(),
+          bottomNavigationBar: _buildBottomNavigationBar(),
+        ),
       ),
     );
   }
@@ -5715,46 +5728,33 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
         ),
 
         if (dealData['dealTitle'] != null && dealData['dealTitle'].toString().isNotEmpty)
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (!_hidePostArrowFor5Sec) ...[
-                const Padding(
-                  padding: EdgeInsets.only(left: 24.0, bottom: 4.0),
-                  child: CurvedHandDrawnArrowWidget(),
-                ),
-              ],
-              GestureDetector(
-                onTap: () {
-                  _trigger5SecPostArrowHide();
-                  showDealClaimBottomSheet(context, dealData);
-                },
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  decoration: const BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [Color(0xFFF05123), Color(0xFFFF6B00)],
-                    ),
-                  ),
-                  child: Row(
-                    children: const [
-                      Icon(Icons.local_offer_rounded, color: Colors.white, size: 18),
-                      SizedBox(width: 8),
-                      Text(
-                        'Claim Offer',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ],
-                  ),
+          GestureDetector(
+            onTap: () {
+              showDealClaimBottomSheet(context, dealData);
+            },
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [Color(0xFFF05123), Color(0xFFFF6B00)],
                 ),
               ),
-            ],
+              child: Row(
+                children: const [
+                  Icon(Icons.local_offer_rounded, color: Colors.white, size: 18),
+                  SizedBox(width: 8),
+                  Text(
+                    'Claim Offer',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
 
         // Action Buttons Row
