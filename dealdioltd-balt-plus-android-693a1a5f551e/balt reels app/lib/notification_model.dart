@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:http/http.dart' as http;
 import 'notification_service.dart';
+import 'api_config.dart';
 
 class NotificationItem {
   final String id;
@@ -239,6 +241,29 @@ class NotificationStorage {
       debugPrint("LOGCAT_DEBUG: [NotificationStorage] Android Push Notification Banner popped up!");
     } catch (e) {
       debugPrint("LOGCAT_DEBUG: [NotificationStorage] ERROR showing system notification: $e");
+    }
+
+    // 3. Send remote FCM push notification to backend server for cross-device notification
+    try {
+      final tokenStr = await SharedPreferences.getInstance();
+      final token = tokenStr.getString('jwtToken') ?? tokenStr.getString('auth_token');
+      await http.post(
+        Uri.parse('${ApiConfig.baseUrl}/user/send-push-notification'),
+        headers: {
+          if (token != null) 'Authorization': 'Bearer $token',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({
+          'toUsername': toUsername,
+          'title': fromUsername.isNotEmpty ? fromUsername : 'Balt App',
+          'body': message,
+          'type': type,
+          'reelId': reelId,
+        }),
+      ).timeout(const Duration(seconds: 5));
+      debugPrint("LOGCAT_DEBUG: [NotificationStorage] Remote backend FCM push request sent for '$toUsername'");
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG: [NotificationStorage] Remote push API (optional): $e");
     }
 
     debugPrint("LOGCAT_DEBUG: [NotificationStorage] createNotification DONE for '$toUsername'");
