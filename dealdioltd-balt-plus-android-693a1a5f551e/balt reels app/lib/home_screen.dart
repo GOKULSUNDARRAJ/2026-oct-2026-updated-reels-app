@@ -5863,6 +5863,22 @@ class _ReelPlayerState extends State<ReelPlayer> {
   bool _userPaused = false;
   List<Map<String, dynamic>> _videoClipsData = [];
   int _currentClipIndex = 0;
+  bool _hideDealOverlayFor5Sec = false;
+  Timer? _dealHideTimer;
+
+  void _trigger5SecDealHide() {
+    setState(() {
+      _hideDealOverlayFor5Sec = true;
+    });
+    _dealHideTimer?.cancel();
+    _dealHideTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted) {
+        setState(() {
+          _hideDealOverlayFor5Sec = false;
+        });
+      }
+    });
+  }
 
   @override
   void initState() {
@@ -6433,6 +6449,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
   @override
   void dispose() {
+    _dealHideTimer?.cancel();
     _controller?.removeListener(_videoListener);
     _controller?.dispose();
     _bgAudioPlayer?.stop();
@@ -6965,86 +6982,44 @@ class _ReelPlayerState extends State<ReelPlayer> {
                         targetUsername: widget.reelData['username'] ?? 'balt.user',
                         isDarkTheme: true,
                       ),
-                      if (dealData['dealTitle'] != null && dealData['dealTitle'].toString().isNotEmpty) ...[
+                      if (dealData['dealTitle'] != null &&
+                          dealData['dealTitle'].toString().isNotEmpty &&
+                          !_hideDealOverlayFor5Sec) ...[
                         const SizedBox(width: 8),
                         GestureDetector(
                           onTap: () {
-                            showModalBottomSheet(
-                              context: context,
-                              backgroundColor: Colors.transparent,
-                              isScrollControlled: true,
-                              builder: (context) => Container(
-                                padding: const EdgeInsets.all(20),
-                                decoration: const BoxDecoration(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                            _trigger5SecDealHide();
+                            showDealClaimBottomSheet(context, dealData);
+                          },
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const AnimatedClaimArrowIndicator(),
+                              const SizedBox(height: 3),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                decoration: BoxDecoration(
+                                  gradient: const LinearGradient(
+                                    colors: [Color(0xFFE9610B), Color(0xFFFF8C00)],
+                                  ),
+                                  borderRadius: BorderRadius.circular(16),
+                                  boxShadow: const [
+                                    BoxShadow(color: Colors.black26, blurRadius: 4, offset: Offset(0, 2)),
+                                  ],
                                 ),
-                                child: Column(
+                                child: Row(
                                   mainAxisSize: MainAxisSize.min,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    // Drag handle
-                                    Center(
-                                      child: Container(
-                                        width: 44,
-                                        height: 5,
-                                        margin: const EdgeInsets.only(bottom: 16),
-                                        decoration: BoxDecoration(
-                                          color: Colors.grey[300],
-                                          borderRadius: BorderRadius.circular(2.5),
-                                        ),
-                                      ),
+                                  children: const [
+                                    Icon(Icons.local_offer, color: Colors.white, size: 13),
+                                    SizedBox(width: 4),
+                                    Text(
+                                      'Claim',
+                                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
                                     ),
-
-                                    // Full Deal Card Item Design
-                                    DealCardOverlay(post: dealData),
-                                    const SizedBox(height: 20),
-
-                                    // Interactive Swipe to Claim Slider
-                                    SwipeToClaimButton(
-                                      onClaim: () {
-                                        Future.delayed(const Duration(milliseconds: 500), () {
-                                          if (Navigator.canPop(context)) {
-                                            Navigator.pop(context);
-                                            ScaffoldMessenger.of(context).showSnackBar(
-                                              const SnackBar(
-                                                content: Text('🎉 Deal Claimed Successfully!'),
-                                                backgroundColor: Color(0xFFE9610B),
-                                                behavior: SnackBarBehavior.floating,
-                                              ),
-                                            );
-                                          }
-                                        });
-                                      },
-                                    ),
-                                    const SizedBox(height: 12),
                                   ],
                                 ),
                               ),
-                            );
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                            decoration: BoxDecoration(
-                              gradient: const LinearGradient(
-                                colors: [Color(0xFFE9610B), Color(0xFFFF8C00)],
-                              ),
-                              borderRadius: BorderRadius.circular(16),
-                              boxShadow: const [
-                                BoxShadow(color: Colors.black26, blurRadius: 4, offset: Offset(0, 2)),
-                              ],
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: const [
-                                Icon(Icons.local_offer, color: Colors.white, size: 14),
-                                SizedBox(width: 4),
-                                Text(
-                                  'Claim',
-                                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
-                                ),
-                              ],
-                            ),
+                            ],
                           ),
                         ),
                       ],
@@ -9589,6 +9564,83 @@ class _VideoThumbnailTileState extends State<VideoThumbnailTile> {
           ),
         ),
       ),
+    );
+  }
+}
+
+// Bouncing Arrow Indicator pointing to deal claim button
+class AnimatedClaimArrowIndicator extends StatefulWidget {
+  const AnimatedClaimArrowIndicator({Key? key}) : super(key: key);
+
+  @override
+  State<AnimatedClaimArrowIndicator> createState() => _AnimatedClaimArrowIndicatorState();
+}
+
+class _AnimatedClaimArrowIndicatorState extends State<AnimatedClaimArrowIndicator>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+  late Animation<double> _offsetAnimation;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      duration: const Duration(milliseconds: 700),
+      vsync: this,
+    )..repeat(reverse: true);
+    _offsetAnimation = Tween<double>(begin: -4, end: 4).animate(
+      CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _offsetAnimation,
+      builder: (context, child) {
+        return Transform.translate(
+          offset: Offset(0, _offsetAnimation.value),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF05123),
+              borderRadius: BorderRadius.circular(12),
+              boxShadow: const [
+                BoxShadow(
+                  color: Colors.black38,
+                  blurRadius: 4,
+                  offset: Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: const [
+                Icon(
+                  Icons.arrow_downward_rounded,
+                  color: Colors.white,
+                  size: 11,
+                ),
+                SizedBox(width: 2),
+                Text(
+                  'Claim',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }
