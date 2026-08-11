@@ -9129,25 +9129,71 @@ class VideoThumbnailTile extends StatefulWidget {
 class _VideoThumbnailTileState extends State<VideoThumbnailTile> {
   VideoPlayerController? _controller;
   bool _isInitialized = false;
+  File? _cachedImageFile;
+  File? _cachedVideoFile;
 
   @override
   void initState() {
     super.initState();
-    _initThumbnail();
+    _checkLocalCacheAndInit();
   }
 
-  Future<void> _initThumbnail() async {
+  Future<void> _checkLocalCacheAndInit() async {
     final vUrl = widget.videoUrl.trim();
-    if (vUrl.isEmpty) return;
+    final fallback = (widget.fallbackImageUrl ?? '').trim();
+
+    // 1. Check local persistent thumbnail cache in SharedPreferences / Disk
     try {
-      if (vUrl.startsWith('http')) {
-        _controller = VideoPlayerController.networkUrl(Uri.parse(vUrl));
-      } else {
-        final file = File(vUrl);
+      final prefs = await SharedPreferences.getInstance();
+      final localThumbPath = prefs.getString('local_thumb_${vUrl.hashCode}');
+      if (localThumbPath != null && localThumbPath.isNotEmpty) {
+        final file = File(localThumbPath);
         if (file.existsSync()) {
-          _controller = VideoPlayerController.file(file);
+          if (mounted) {
+            setState(() {
+              _cachedImageFile = file;
+            });
+          }
+          return;
         }
       }
+    } catch (_) {}
+
+    // 2. Check if fallback image is cached locally via ReelsCacheManager
+    if (fallback.isNotEmpty && fallback.startsWith('http') && !fallback.contains('photo-1568901346375') && !fallback.contains('8e84d22af5a169fc')) {
+      try {
+        final cacheFile = await ReelsCacheManager.instance.getSingleFile(fallback);
+        if (cacheFile.existsSync() && mounted) {
+          setState(() {
+            _cachedImageFile = cacheFile;
+          });
+          return;
+        }
+      } catch (_) {}
+    }
+
+    if (vUrl.isEmpty) return;
+
+    // 3. Check if video file is already cached locally on disk
+    try {
+      if (vUrl.startsWith('http')) {
+        final fileInfo = await ReelsCacheManager.instance.getFileFromCache(vUrl);
+        if (fileInfo != null && fileInfo.file.existsSync()) {
+          _cachedVideoFile = fileInfo.file;
+        } else {
+          _cachedVideoFile = await ReelsCacheManager.instance.getSingleFile(vUrl);
+        }
+      } else {
+        final f = File(vUrl);
+        if (f.existsSync()) _cachedVideoFile = f;
+      }
+
+      if (_cachedVideoFile != null && _cachedVideoFile!.existsSync()) {
+        _controller = VideoPlayerController.file(_cachedVideoFile!);
+      } else if (vUrl.startsWith('http')) {
+        _controller = VideoPlayerController.networkUrl(Uri.parse(vUrl));
+      }
+
       if (_controller != null) {
         await _controller!.initialize();
         await _controller!.seekTo(const Duration(milliseconds: 500));
@@ -9171,6 +9217,10 @@ class _VideoThumbnailTileState extends State<VideoThumbnailTile> {
 
   @override
   Widget build(BuildContext context) {
+    if (_cachedImageFile != null && _cachedImageFile!.existsSync()) {
+      return Image.file(_cachedImageFile!, fit: BoxFit.cover);
+    }
+
     if (_isInitialized && _controller != null && _controller!.value.isInitialized) {
       return SizedBox.expand(
         child: FittedBox(
@@ -9198,7 +9248,14 @@ class _VideoThumbnailTileState extends State<VideoThumbnailTile> {
     return Container(
       color: Colors.grey[900],
       child: const Center(
-        child: Icon(Icons.play_circle_fill, color: Colors.white54, size: 36),
+        child: SizedBox(
+          width: 20,
+          height: 20,
+          child: CircularProgressIndicator(
+            strokeWidth: 2,
+            color: Color(0xFFFFB800),
+          ),
+        ),
       ),
     );
   }
