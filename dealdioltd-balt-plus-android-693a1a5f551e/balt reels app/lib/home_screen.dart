@@ -6928,69 +6928,8 @@ class _ReelPlayerState extends State<ReelPlayer> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // Deal Claim Section
-                  if (dealData['dealTitle'] != null &&
-                      dealData['dealTitle'].toString().isNotEmpty) ...[
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        // Curved Hand-Drawn Arrow (Hides for 5 seconds when Claim button is clicked)
-                        if (!_hideDealOverlayFor5Sec) ...[
-                          const Padding(
-                            padding: EdgeInsets.only(left: 36.0, bottom: 2.0),
-                            child: CurvedHandDrawnArrowWidget(),
-                          ),
-                        ],
-
-                        // Claim Button (ALWAYS VISIBLE!)
-                        GestureDetector(
-                          onTap: () {
-                            _trigger5SecDealHide();
-                            showDealClaimBottomSheet(context, dealData);
-                          },
-                          child: Container(
-                            margin: const EdgeInsets.only(bottom: 12),
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                            decoration: BoxDecoration(
-                              gradient: const LinearGradient(
-                                colors: [Color(0xFFF05123), Color(0xFFFF6B00)],
-                              ),
-                              borderRadius: BorderRadius.circular(24),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withOpacity(0.35),
-                                  blurRadius: 10,
-                                  offset: const Offset(0, 4),
-                                ),
-                              ],
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.local_offer_rounded, color: Colors.white, size: 16),
-                                const SizedBox(width: 8),
-                                Flexible(
-                                  child: Text(
-                                    'Claim: ${dealData['dealTitle']}',
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 13,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       // Creator Round Profile Avatar
                       Container(
@@ -7011,39 +6950,94 @@ class _ReelPlayerState extends State<ReelPlayer> {
                       const SizedBox(width: 10),
 
                       // Username & Location Column
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            widget.reelData['username'] ?? 'balt.user',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 15,
-                              fontWeight: FontWeight.bold,
-                              shadows: [Shadow(color: Colors.black87, blurRadius: 4)],
-                            ),
-                          ),
-                          if ((widget.reelData['location'] ?? '').toString().isNotEmpty) ...[
-                            const SizedBox(height: 2),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
                             Text(
-                              widget.reelData['location'].toString(),
+                              widget.reelData['username'] ?? 'balt.user',
                               style: const TextStyle(
-                                color: Colors.white70,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w500,
+                                color: Colors.white,
+                                fontSize: 15,
+                                fontWeight: FontWeight.bold,
                                 shadows: [Shadow(color: Colors.black87, blurRadius: 4)],
                               ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
+                            if ((widget.reelData['location'] ?? '').toString().isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                widget.reelData['location'].toString(),
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                  shadows: [Shadow(color: Colors.black87, blurRadius: 4)],
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: 8),
 
                       // Follow Button
                       FeedPostFollowButton(
                         targetUsername: widget.reelData['username'] ?? 'balt.user',
                         isDarkTheme: true,
                       ),
+
+                      // Claim Button + Curved Arrow in the author row (Yellow Circle Location)
+                      if (dealData['dealTitle'] != null &&
+                          dealData['dealTitle'].toString().isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            // Curved Hand-Drawn Arrow (Hides for 5 seconds when Claim button is clicked)
+                            if (!_hideDealOverlayFor5Sec) ...[
+                              const CurvedHandDrawnArrowWidget(),
+                              const SizedBox(height: 2),
+                            ],
+                            GestureDetector(
+                              onTap: () {
+                                _trigger5SecDealHide(); // Hides ONLY the arrow for 5 seconds
+                                showDealClaimBottomSheet(context, dealData);
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                decoration: BoxDecoration(
+                                  gradient: const LinearGradient(
+                                    colors: [Color(0xFFF05123), Color(0xFFFF6B00)],
+                                  ),
+                                  borderRadius: BorderRadius.circular(18),
+                                  boxShadow: const [
+                                    BoxShadow(color: Colors.black38, blurRadius: 4, offset: Offset(0, 2)),
+                                  ],
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: const [
+                                    Icon(Icons.local_offer_rounded, color: Colors.white, size: 14),
+                                    SizedBox(width: 4),
+                                    Text(
+                                      'Claim',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ],
                   ),
                   const SizedBox(height: 12),
