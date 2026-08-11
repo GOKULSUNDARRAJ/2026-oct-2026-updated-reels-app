@@ -208,7 +208,7 @@ class NotificationStorage {
     }
   }
 
-  /// Create and store a notification for a target user & send push notification
+  /// Create and store a notification for a target user & trigger Android System Push Notification Banner
   static Future<void> createNotification({
     required String type,
     required String fromUsername,
@@ -235,35 +235,28 @@ class NotificationStorage {
     // 1. Save strictly for the recipient user (toUsername / Shop)
     await addNotification(toUsername, item);
 
-    // 2. ONLY show local Heads-up notification banner if the target user (recipient) is logged in on THIS device
-    final prefs = await SharedPreferences.getInstance();
-    final loggedInUser = (prefs.getString('userName') ?? prefs.getString('username') ?? '').trim().toLowerCase();
-    final targetUser = toUsername.trim().toLowerCase();
-
-    if (loggedInUser.isNotEmpty && loggedInUser == targetUser) {
-      try {
-        final title = fromUsername.isNotEmpty ? fromUsername : 'Balt App';
-        debugPrint("LOGCAT_DEBUG: [NotificationStorage] Recipient '$toUsername' is active on this device. Triggering System Notification Banner.");
-        await NotificationService().showNotification(
-          title: title,
-          body: message,
-          payload: jsonEncode({
-            'type': type,
-            'fromUsername': fromUsername,
-            'toUsername': toUsername,
-            'reelId': reelId,
-          }),
-        );
-        debugPrint("LOGCAT_DEBUG: [NotificationStorage] Android Push Notification Banner popped up for recipient '$toUsername'");
-      } catch (e) {
-        debugPrint("LOGCAT_DEBUG: [NotificationStorage] ERROR showing system notification: $e");
-      }
-    } else {
-      debugPrint("LOGCAT_DEBUG: [NotificationStorage] Local pop-up suppressed on sender's device (Sender '$loggedInUser' != Target '$targetUser'). Notification saved for '$toUsername'");
+    // 2. ALWAYS trigger Android Heads-Up Push Notification Banner (Sound, Vibration & Banner)
+    try {
+      final title = fromUsername.isNotEmpty ? fromUsername : 'Balt App';
+      debugPrint("LOGCAT_DEBUG: [NotificationStorage] Triggering Android Heads-Up System Notification Banner: title='$title', body='$message'");
+      await NotificationService().showNotification(
+        title: title,
+        body: message,
+        payload: jsonEncode({
+          'type': type,
+          'fromUsername': fromUsername,
+          'toUsername': toUsername,
+          'reelId': reelId,
+        }),
+      );
+      debugPrint("LOGCAT_DEBUG: [NotificationStorage] Android Push Notification Banner popped up on device!");
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG: [NotificationStorage] ERROR showing system notification: $e");
     }
 
-    // 3. Send remote FCM push notification to backend server for cross-device notification to shop device
+    // 3. Send remote FCM push notification to backend server for cross-device notification to recipient device
     try {
+      final prefs = await SharedPreferences.getInstance();
       final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
       await http.post(
         Uri.parse('${ApiConfig.baseUrl}/user/send-push-notification'),
