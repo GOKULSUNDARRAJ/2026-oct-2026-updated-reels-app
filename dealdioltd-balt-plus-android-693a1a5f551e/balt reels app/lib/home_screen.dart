@@ -50,6 +50,39 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _isLoadingApi = false;
   int _focusedReelIndex = 0;
   int _activeNavIndex = 0;
+  final List<int> _tabHistory = [0];
+
+  void _switchTab(int index) {
+    if (_activeNavIndex == index) return;
+    setState(() {
+      _activeNavIndex = index;
+      if (_tabHistory.isEmpty || _tabHistory.last != index) {
+        _tabHistory.add(index);
+      }
+    });
+    if (index == 4) {
+      _fetchProfileStats();
+      _fetchUserReelsAndPosts();
+    }
+  }
+
+  void _handleBackPress() {
+    if (_tabHistory.length > 1) {
+      setState(() {
+        _tabHistory.removeLast();
+        _activeNavIndex = _tabHistory.last;
+      });
+    } else if (_activeNavIndex > 0) {
+      setState(() {
+        _activeNavIndex--;
+        _tabHistory.clear();
+        _tabHistory.add(0);
+        if (_activeNavIndex != 0) {
+          _tabHistory.add(_activeNavIndex);
+        }
+      });
+    }
+  }
   late PageController _feedPageController;
   String _userRole = 'user';
   List<dynamic> _registeredRestaurants = [];
@@ -2141,11 +2174,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 children: [
                   IconButton(
                     icon: const Icon(Icons.arrow_back, color: Colors.white, size: 28),
-                    onPressed: () {
-                      setState(() {
-                        _activeNavIndex = 0; // Navigate back to Home feed tab
-                      });
-                    },
+                    onPressed: () => _handleBackPress(),
                   ),
                   const Text(
                     'Reels',
@@ -2819,11 +2848,7 @@ class _HomeScreenState extends State<HomeScreen> {
               elevation: 0,
               leading: IconButton(
                 icon: const Icon(Icons.arrow_back, color: Colors.black),
-                onPressed: () {
-                  setState(() {
-                    _activeNavIndex = 0; // Go back to home feed tab
-                  });
-                },
+                onPressed: () => _handleBackPress(),
               ),
               title: const Text(
                 'Profile',
@@ -3013,10 +3038,17 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final bool isWhiteTheme = _activeNavIndex == 0 || _activeNavIndex == 2 || (_activeNavIndex == 3 && _userRole != 'shopowner');
-    return Scaffold(
-      backgroundColor: isWhiteTheme ? Colors.white : Colors.black,
-      body: _buildBody(),
-      bottomNavigationBar: _buildBottomNavigationBar(),
+    return PopScope(
+      canPop: _activeNavIndex == 0 && _tabHistory.length <= 1,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        _handleBackPress();
+      },
+      child: Scaffold(
+        backgroundColor: isWhiteTheme ? Colors.white : Colors.black,
+        body: _buildBody(),
+        bottomNavigationBar: _buildBottomNavigationBar(),
+      ),
     );
   }
 
@@ -3590,15 +3622,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildNavItem(int index, IconData selectedIcon, IconData outlineIcon, Color activeCol, Color inactiveCol, {String? svgAsset}) {
     final bool isActive = _activeNavIndex == index;
     return GestureDetector(
-      onTap: () {
-        setState(() {
-          _activeNavIndex = index;
-        });
-        if (index == 4) {
-          _fetchProfileStats();
-          _fetchUserReelsAndPosts();
-        }
-      },
+      onTap: () => _switchTab(index),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 6.0),
         child: svgAsset != null
