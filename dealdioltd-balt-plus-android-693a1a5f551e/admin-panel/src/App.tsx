@@ -297,20 +297,14 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
         {/* User Type Filter Tabs */}
         <div style={{ display: 'flex', gap: '10px', marginBottom: '16px' }}>
           <button 
-            onClick={() => { setRoleFilter('all'); setActiveTab('dashboard'); }}
-            style={{ padding: '8px 16px', borderRadius: '20px', border: '1px solid #cbd5e1', backgroundColor: roleFilter === 'all' ? '#0F172A' : 'white', color: roleFilter === 'all' ? 'white' : '#475569', fontWeight: 'bold', cursor: 'pointer' }}
-          >
-            All Accounts ({users.length})
-          </button>
-          <button 
             onClick={() => { setRoleFilter('customer'); setActiveTab('customers'); }}
-            style={{ padding: '8px 16px', borderRadius: '20px', border: '1px solid #93c5fd', backgroundColor: roleFilter === 'customer' ? '#2563EB' : 'white', color: roleFilter === 'customer' ? 'white' : '#1e40af', fontWeight: 'bold', cursor: 'pointer' }}
+            style={{ padding: '8px 18px', borderRadius: '20px', border: '1px solid #93c5fd', backgroundColor: roleFilter === 'customer' ? '#2563EB' : 'white', color: roleFilter === 'customer' ? 'white' : '#1e40af', fontWeight: 'bold', cursor: 'pointer', fontSize: '14px' }}
           >
             👤 Customer Login Details ({customersList.length})
           </button>
           <button 
             onClick={() => { setRoleFilter('shopowner'); setActiveTab('shops'); }}
-            style={{ padding: '8px 16px', borderRadius: '20px', border: '1px solid #fdba74', backgroundColor: roleFilter === 'shopowner' ? '#E9610B' : 'white', color: roleFilter === 'shopowner' ? 'white' : '#c2410c', fontWeight: 'bold', cursor: 'pointer' }}
+            style={{ padding: '8px 18px', borderRadius: '20px', border: '1px solid #fdba74', backgroundColor: roleFilter === 'shopowner' ? '#E9610B' : 'white', color: roleFilter === 'shopowner' ? 'white' : '#c2410c', fontWeight: 'bold', cursor: 'pointer', fontSize: '14px' }}
           >
             🏪 Shop Owner Login Details ({shopOwnersList.length})
           </button>
@@ -319,9 +313,7 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
         {/* User Table */}
         <div className="table-container" style={{ backgroundColor: 'white', borderRadius: '12px', padding: '20px', boxShadow: '0 1px 4px rgba(0,0,0,0.06)' }}>
           <h2 style={{ fontSize: '18px', fontWeight: 'bold', marginBottom: '16px', color: '#0F172A' }}>
-            {roleFilter === 'all' && 'All Registered Accounts'}
-            {roleFilter === 'customer' && '👤 Customer User Login Details'}
-            {roleFilter === 'shopowner' && '🏪 Shop Owner Merchant Details & Map Locations'}
+            {roleFilter === 'customer' ? '👤 Customer User Login Details' : '🏪 Shop Owner Merchant Details & Map Locations'}
           </h2>
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead>
@@ -357,19 +349,25 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
                     </span>
                   </td>
                   <td style={{ padding: '12px', fontSize: '13px' }}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: user.role === 'shopowner' ? '#16A34A' : '#2563EB', fontWeight: 'bold' }}>
-                      📍 {user.location || (user.role === 'shopowner' ? 'Salem' : 'Chennai')}
-                    </span>
+                    {user.role === 'shopowner' ? (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#16A34A', fontWeight: 'bold' }}>
+                        📍 {user.location || 'Salem'}
+                      </span>
+                    ) : (
+                      <span style={{ color: '#94A3B8', fontSize: '12px' }}>-</span>
+                    )}
                   </td>
                   <td style={{ padding: '12px', color: '#64748B', fontSize: '13px' }}>{user.created_at ? new Date(user.created_at).toLocaleDateString() : 'N/A'}</td>
                   <td style={{ padding: '12px' }}>
                     <div style={{ display: 'flex', gap: '6px' }}>
-                      <button 
-                        onClick={() => handleOpenEditLocation(user)}
-                        style={{ padding: '6px 10px', backgroundColor: '#FFF7ED', color: '#E9610B', border: '1px solid #FDBA74', borderRadius: '6px', cursor: 'pointer', fontSize: '12px', fontWeight: 'bold', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-                      >
-                        Edit Location 📍
-                      </button>
+                      {user.role === 'shopowner' && (
+                        <button 
+                          onClick={() => handleOpenEditLocation(user)}
+                          style={{ padding: '6px 10px', backgroundColor: '#FFF7ED', color: '#E9610B', border: '1px solid #FDBA74', borderRadius: '6px', cursor: 'pointer', fontSize: '12px', fontWeight: 'bold', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                        >
+                          Edit Location 📍
+                        </button>
+                      )}
                       <button 
                         onClick={() => handleDelete(user.id)}
                         className="delete-btn"
