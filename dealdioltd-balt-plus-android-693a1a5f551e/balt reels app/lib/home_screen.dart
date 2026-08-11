@@ -2042,7 +2042,7 @@ class _HomeScreenState extends State<HomeScreen> {
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: const Color(0xFFF5F5F5),
-                border: Border.all(color: const Color(0xFFE9610B), width: 2),
+                border: hasValidImage ? null : Border.all(color: const Color(0xFFE9610B), width: 2),
                 image: hasValidImage
                     ? DecorationImage(
                         image: NetworkImage(resolvedPhoto),
