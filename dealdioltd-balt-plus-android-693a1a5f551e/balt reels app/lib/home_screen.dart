@@ -3621,46 +3621,57 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildNavItem(int index, IconData selectedIcon, IconData outlineIcon, Color activeCol, Color inactiveCol, {String? svgAsset}) {
     final bool isActive = _activeNavIndex == index;
-    return GestureDetector(
-      onTap: () => _switchTab(index),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6.0),
-        child: svgAsset != null
-            ? SvgPicture.asset(
-                svgAsset,
-                width: 26,
-                height: 26,
-                colorFilter: ColorFilter.mode(isActive ? activeCol : inactiveCol, BlendMode.srcIn),
-              )
-            : Icon(
-                isActive ? selectedIcon : outlineIcon,
-                color: isActive ? activeCol : inactiveCol,
-                size: 28,
-              ),
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _switchTab(index),
+        child: Container(
+          height: 48,
+          alignment: Alignment.center,
+          child: svgAsset != null
+              ? SvgPicture.asset(
+                  svgAsset,
+                  width: 26,
+                  height: 26,
+                  colorFilter: ColorFilter.mode(isActive ? activeCol : inactiveCol, BlendMode.srcIn),
+                )
+              : Icon(
+                  isActive ? selectedIcon : outlineIcon,
+                  color: isActive ? activeCol : inactiveCol,
+                  size: 28,
+                ),
+        ),
       ),
     );
   }
 
   Widget _buildCreateButton() {
-    return GestureDetector(
-      onTap: () {
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (context) => const NewMediaScreen()),
-        );
-      },
-      child: Container(
-        width: 48,
-        height: 32,
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: const Center(
-          child: Icon(
-            Icons.add,
-            color: Colors.black,
-            size: 22,
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (context) => const NewMediaScreen()),
+          );
+        },
+        child: Container(
+          height: 48,
+          alignment: Alignment.center,
+          child: Container(
+            width: 48,
+            height: 32,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Center(
+              child: Icon(
+                Icons.add,
+                color: Colors.black,
+                size: 22,
+              ),
+            ),
           ),
         ),
       ),
