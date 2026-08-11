@@ -357,17 +357,9 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
                     </span>
                   </td>
                   <td style={{ padding: '12px', fontSize: '13px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: user.role === 'shopowner' ? '#16A34A' : '#2563EB', fontWeight: 'bold' }}>
-                        📍 {user.location || (user.role === 'shopowner' ? 'Salem' : 'Chennai')}
-                      </span>
-                      <button
-                        onClick={() => handleOpenEditLocation(user)}
-                        style={{ padding: '2px 8px', backgroundColor: '#FFF7ED', color: '#E9610B', border: '1px solid #FDBA74', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold' }}
-                      >
-                        Edit 📍
-                      </button>
-                    </div>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: user.role === 'shopowner' ? '#16A34A' : '#2563EB', fontWeight: 'bold' }}>
+                      📍 {user.location || (user.role === 'shopowner' ? 'Salem' : 'Chennai')}
+                    </span>
                   </td>
                   <td style={{ padding: '12px', color: '#64748B', fontSize: '13px' }}>{user.created_at ? new Date(user.created_at).toLocaleDateString() : 'N/A'}</td>
                   <td style={{ padding: '12px' }}>
