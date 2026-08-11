@@ -974,8 +974,14 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
       itemCount: mediaList.length,
       itemBuilder: (context, index) {
         final item = mediaList[index];
-        final String imgUrl = (item['imageUrl'] ?? item['videoUrl'] ?? item['productImage'] ?? item['dealImage'] ?? '').toString();
-        final bool isVideo = item['type'] == 'REEL' || (item['videoUrl'] != null && item['videoUrl'].toString().isNotEmpty) || (item['isReel'] == true);
+        final String rawImageUrl = (item['imageUrl'] ?? item['thumbnailUrl'] ?? item['productImage'] ?? item['dealImage'] ?? '').toString();
+        final String rawVideoUrl = (item['videoUrl'] ?? item['dealVideo'] ?? item['mediaUrl'] ?? item['localVideoPath'] ?? '').toString();
+        final bool isVideo = item['type'] == 'REEL' || rawVideoUrl.isNotEmpty || (item['isReel'] == true);
+
+        final bool isValidImage = rawImageUrl.isNotEmpty &&
+            rawImageUrl.startsWith('http') &&
+            !rawImageUrl.contains('photo-1568901346375') &&
+            !rawImageUrl.contains('8e84d22af5a169fc');
 
         return GestureDetector(
           onTap: () async {
@@ -1001,27 +1007,28 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
           child: Stack(
             fit: StackFit.expand,
             children: [
-              imgUrl.isNotEmpty
+              isValidImage
                   ? Image.network(
-                      imgUrl,
+                      rawImageUrl,
                       fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => Container(
-                        color: Colors.grey[300],
-                        child: const Icon(Icons.movie_creation_outlined, color: Colors.grey, size: 30),
+                      errorBuilder: (_, __, ___) => VideoThumbnailTile(
+                        videoUrl: rawVideoUrl,
+                        fallbackImageUrl: rawImageUrl,
                       ),
                     )
-                  : Container(
-                      color: Colors.grey[300],
-                      child: const Icon(Icons.movie_creation_outlined, color: Colors.grey, size: 30),
+                  : VideoThumbnailTile(
+                      videoUrl: rawVideoUrl,
+                      fallbackImageUrl: rawImageUrl,
                     ),
               if (isVideo)
                 const Positioned(
                   top: 8,
                   right: 8,
                   child: Icon(
-                    Icons.play_circle_outline,
+                    Icons.play_arrow_rounded,
                     color: Colors.white,
-                    size: 24,
+                    size: 22,
+                    shadows: [Shadow(color: Colors.black87, blurRadius: 4)],
                   ),
                 ),
             ],

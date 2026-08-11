@@ -2751,27 +2751,15 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                         itemCount: activeList.length,
                         itemBuilder: (context, index) {
-                          final List<String> foodPlaceholders = [
-                            'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=300', // Burger
-                            'https://images.unsplash.com/photo-1513104890138-7c749659a591?w=300', // Pizza
-                            'https://images.unsplash.com/photo-1473093295043-cdd812d0e601?w=300', // Pasta
-                            'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?w=300', // Salad
-                            'https://images.unsplash.com/photo-1551024601-bec78aea704b?w=300', // Dessert
-                          ];
-
                           final item = activeList[index];
-                          final rawImageUrl = item['imageUrl']?.toString() ?? '';
-                          final rawVideoUrl = item['videoUrl']?.toString() ?? '';
+                          final rawImageUrl = (item['imageUrl'] ?? item['thumbnailUrl'] ?? item['productImage'] ?? item['dealImage'] ?? '').toString();
+                          final rawVideoUrl = (item['videoUrl'] ?? item['dealVideo'] ?? item['mediaUrl'] ?? item['localVideoPath'] ?? '').toString();
                           final hasVideo = item['type'] == 'REEL' || rawVideoUrl.isNotEmpty;
 
-                          String displayUrl = rawImageUrl;
-                          final isVideoFile = displayUrl.toLowerCase().endsWith('.mp4') || displayUrl.toLowerCase().endsWith('.mov');
-                          if (displayUrl.isEmpty || isVideoFile) {
-                            displayUrl = rawVideoUrl;
-                          }
-                          if (displayUrl.isEmpty || displayUrl.toLowerCase().endsWith('.mp4') || displayUrl.toLowerCase().endsWith('.mov')) {
-                            displayUrl = foodPlaceholders[index % foodPlaceholders.length];
-                          }
+                          final bool isValidImage = rawImageUrl.isNotEmpty &&
+                              rawImageUrl.startsWith('http') &&
+                              !rawImageUrl.contains('photo-1568901346375') &&
+                              !rawImageUrl.contains('8e84d22af5a169fc');
 
                           return GestureDetector(
                             onTap: () async {
@@ -2797,23 +2785,29 @@ class _HomeScreenState extends State<HomeScreen> {
                             child: Stack(
                               fit: StackFit.expand,
                               children: [
-                                Image.network(
-                                  displayUrl,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (context, error, stackTrace) {
-                                    return Container(
-                                      color: Colors.grey[900],
-                                      child: const Center(
-                                        child: Icon(Icons.movie_creation_outlined, color: Colors.white38, size: 28),
+                                isValidImage
+                                    ? Image.network(
+                                        rawImageUrl,
+                                        fit: BoxFit.cover,
+                                        errorBuilder: (_, __, ___) => VideoThumbnailTile(
+                                          videoUrl: rawVideoUrl,
+                                          fallbackImageUrl: rawImageUrl,
+                                        ),
+                                      )
+                                    : VideoThumbnailTile(
+                                        videoUrl: rawVideoUrl,
+                                        fallbackImageUrl: rawImageUrl,
                                       ),
-                                    );
-                                  },
-                                ),
                                 if (hasVideo)
                                   const Positioned(
                                     top: 8,
                                     right: 8,
-                                    child: Icon(Icons.play_arrow, color: Colors.white, size: 20),
+                                    child: Icon(
+                                      Icons.play_arrow_rounded,
+                                      color: Colors.white,
+                                      size: 22,
+                                      shadows: [Shadow(color: Colors.black87, blurRadius: 4)],
+                                    ),
                                   ),
                               ],
                             ),
@@ -9099,6 +9093,98 @@ class _SearchLocationScreenState extends State<SearchLocationScreen> {
               )
             : null,
         trailing: const Icon(Icons.arrow_forward_ios, size: 14, color: Color(0xFF94A3B8)),
+      ),
+    );
+  }
+}
+
+class VideoThumbnailTile extends StatefulWidget {
+  final String videoUrl;
+  final String? fallbackImageUrl;
+
+  const VideoThumbnailTile({
+    Key? key,
+    required this.videoUrl,
+    this.fallbackImageUrl,
+  }) : super(key: key);
+
+  @override
+  State<VideoThumbnailTile> createState() => _VideoThumbnailTileState();
+}
+
+class _VideoThumbnailTileState extends State<VideoThumbnailTile> {
+  VideoPlayerController? _controller;
+  bool _isInitialized = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _initThumbnail();
+  }
+
+  Future<void> _initThumbnail() async {
+    final vUrl = widget.videoUrl.trim();
+    if (vUrl.isEmpty) return;
+    try {
+      if (vUrl.startsWith('http')) {
+        _controller = VideoPlayerController.networkUrl(Uri.parse(vUrl));
+      } else {
+        final file = File(vUrl);
+        if (file.existsSync()) {
+          _controller = VideoPlayerController.file(file);
+        }
+      }
+      if (_controller != null) {
+        await _controller!.initialize();
+        await _controller!.seekTo(const Duration(milliseconds: 500));
+        await _controller!.pause();
+        if (mounted) {
+          setState(() {
+            _isInitialized = true;
+          });
+        }
+      }
+    } catch (e) {
+      debugPrint("VideoThumbnailTile error for $vUrl: $e");
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_isInitialized && _controller != null && _controller!.value.isInitialized) {
+      return SizedBox.expand(
+        child: FittedBox(
+          fit: BoxFit.cover,
+          clipBehavior: Clip.hardEdge,
+          child: SizedBox(
+            width: _controller!.value.size.width,
+            height: _controller!.value.size.height,
+            child: VideoPlayer(_controller!),
+          ),
+        ),
+      );
+    }
+
+    final fallback = (widget.fallbackImageUrl ?? '').trim();
+    final bool hasValidFallback = fallback.isNotEmpty &&
+        fallback.startsWith('http') &&
+        !fallback.contains('photo-1568901346375') &&
+        !fallback.contains('8e84d22af5a169fc');
+
+    if (hasValidFallback) {
+      return Image.network(fallback, fit: BoxFit.cover);
+    }
+
+    return Container(
+      color: Colors.grey[900],
+      child: const Center(
+        child: Icon(Icons.play_circle_fill, color: Colors.white54, size: 36),
       ),
     );
   }
