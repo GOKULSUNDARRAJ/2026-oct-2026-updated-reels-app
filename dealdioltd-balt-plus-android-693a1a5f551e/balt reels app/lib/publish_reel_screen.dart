@@ -388,22 +388,170 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
   }
 
   void _showAddDealModal() {
-    final titleController = TextEditingController(text: _selectedDeal?['title'] ?? '');
-    final priceController = TextEditingController(text: _selectedDeal?['originalPrice'] ?? _selectedDeal?['price'] ?? '');
-    final buyProductController = TextEditingController(text: _selectedDeal?['buyProduct'] ?? 'Chicken Biryani');
-    final getProductController = TextEditingController(text: _selectedDeal?['getProduct'] ?? 'Pepsi 25ml');
-    String offerType = _selectedDeal?['offerType'] ?? 'Buy 1 Get 1 Free';
-    DateTime selectedExpiryDate = _selectedDeal?['dealExpiry'] != null
-        ? (DateTime.tryParse(_selectedDeal!['dealExpiry'].toString()) ?? DateTime.now().add(const Duration(days: 30)))
-        : DateTime.now().add(const Duration(days: 30));
+    // Initial controllers & state setup
+    final titleController = TextEditingController(
+      text: _selectedDeal?['title'] ?? 'Curry, Rice & Naan Deal',
+    );
+    final buyProductController = TextEditingController(
+      text: _selectedDeal?['buyProduct'] ?? _selectedDeal?['title'] ?? 'Chicken Tikka Masala',
+    );
+    final priceController = TextEditingController(
+      text: _selectedDeal?['originalPrice'] ?? _selectedDeal?['price'] ?? '£13.99',
+    );
+    final getProductController = TextEditingController(
+      text: _selectedDeal?['getProduct'] ?? 'Rice & Naan',
+    );
 
-    final offerOptions = [
-      'Buy 1 Get 1 Free',
-      'Buy 2 Get 1 Free',
-      '50% Off Second Item',
-      'Flat 20% Off',
-      'Special Bundle Deal',
+    String availableChannel = _selectedDeal?['availableThrough'] ?? 'In restaurant only';
+    DateTime selectedStartDate = DateTime.now();
+    DateTime selectedExpiryDate = _selectedDeal?['dealExpiry'] != null
+        ? (DateTime.tryParse(_selectedDeal!['dealExpiry'].toString()) ?? DateTime.now().add(const Duration(days: 7)))
+        : DateTime.now().add(const Duration(days: 7));
+
+    // Preset categories & templates matching reference design
+    String selectedCategory = 'Recommended';
+    final categories = [
+      'Recommended',
+      'Meal deals',
+      'Buy more, save more',
+      'Free extras',
+      'Quiet-time offers',
     ];
+
+    final Map<String, List<Map<String, String>>> templatesByCategory = {
+      'Recommended': [
+        {
+          'id': 'curry-meal',
+          'title': 'Curry, Rice & Naan Deal',
+          'description': 'Complete single meal',
+          'product': 'Chicken Tikka Masala',
+          'price': '£13.99',
+          'channel': 'In restaurant only',
+          'buy': 'Chicken Tikka Masala',
+          'get': 'Rice & Naan',
+        },
+        {
+          'id': 'biryani-combo',
+          'title': 'Biryani & Starter Combo',
+          'description': 'Selected biryani and starter',
+          'product': 'Chicken Biryani & Samosa',
+          'price': '£14.99',
+          'channel': 'In restaurant & Takeaway',
+          'buy': 'Chicken Biryani',
+          'get': 'Samosa Starter',
+        },
+        {
+          'id': 'free-naan',
+          'title': 'Free Naan with Any Curry',
+          'description': 'Selected breads',
+          'product': 'Chicken Tikka Masala',
+          'price': '£11.99',
+          'channel': 'App, delivery & collection',
+          'buy': 'Chicken Tikka Masala',
+          'get': 'Garlic Naan',
+        },
+        {
+          'id': 'family-feast',
+          'title': 'Family Curry Feast',
+          'description': 'Serves four',
+          'product': 'Family Feast Bundle',
+          'price': '£29.99',
+          'channel': 'In restaurant only',
+          'buy': '4 Curries & Rice',
+          'get': 'Naans & Drinks',
+        },
+      ],
+      'Meal deals': [
+        {
+          'id': 'burger-meal',
+          'title': 'Burger, Fries & Drink Deal',
+          'description': 'Burger + fries + drink',
+          'product': 'Classic Smash Burger',
+          'price': '£11.99',
+          'channel': 'App, delivery & collection',
+          'buy': 'Smash Burger',
+          'get': 'Fries & Drink',
+        },
+        {
+          'id': 'pizza-wings',
+          'title': 'Pizza & Wings Combo',
+          'description': 'Medium Pizza + 6 Wings',
+          'product': 'Pepperoni Pizza & Wings',
+          'price': '£16.99',
+          'channel': 'Delivery & Takeaway',
+          'buy': 'Medium Pizza',
+          'get': '6 Wings',
+        },
+      ],
+      'Buy more, save more': [
+        {
+          'id': 'bogo-biryani',
+          'title': 'Buy 1 Get 1 Free Biryani',
+          'description': 'Buy 1 Get 1 Free',
+          'product': 'Chicken Biryani',
+          'price': '£10.99',
+          'channel': 'In restaurant & Takeaway',
+          'buy': 'Chicken Biryani',
+          'get': 'Pepsi 25ml',
+        },
+        {
+          'id': 'two-curries',
+          'title': 'Any 2 Curries for £20',
+          'description': 'Selected main curries',
+          'product': '2 Main Curries',
+          'price': '£20.00',
+          'channel': 'In restaurant only',
+          'buy': '1st Curry',
+          'get': '2nd Curry',
+        },
+      ],
+      'Free extras': [
+        {
+          'id': 'free-drink',
+          'title': 'Free Soft Drink with Meal',
+          'description': 'Refreshing drink add-on',
+          'product': 'Main Meal Package',
+          'price': '£8.99',
+          'channel': 'App, delivery & collection',
+          'buy': 'Main Meal',
+          'get': 'Soft Drink',
+        },
+        {
+          'id': 'free-starter',
+          'title': 'Free Starter over £20',
+          'description': 'Automatic basket reward',
+          'product': 'Main Orders',
+          'price': '£20.00',
+          'channel': 'Delivery & Takeaway',
+          'buy': 'Main Dishes',
+          'get': 'Free Starter',
+        },
+      ],
+      'Quiet-time offers': [
+        {
+          'id': 'curry-night',
+          'title': 'Wednesday Curry Night',
+          'description': 'Repeats every Wednesday',
+          'product': 'Special Curry Set',
+          'price': '£10.50',
+          'channel': 'In restaurant only',
+          'buy': 'Curry Set',
+          'get': '20% Discount',
+        },
+        {
+          'id': 'lunch-box',
+          'title': 'Lunch Box Special',
+          'description': 'Mon-Fri 12 PM - 3 PM',
+          'product': 'Express Lunch Box',
+          'price': '£8.50',
+          'channel': 'Collection only',
+          'buy': 'Lunch Box',
+          'get': 'Discounted Price',
+        },
+      ],
+    };
+
+    Map<String, String> selectedTemplate = templatesByCategory['Recommended']!.first;
 
     showModalBottomSheet(
       context: context,
@@ -415,475 +563,789 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       builder: (ctx) {
         return StatefulBuilder(
           builder: (context, setModalState) {
+            final activeTemplates = templatesByCategory[selectedCategory] ?? templatesByCategory['Recommended']!;
+
+            final currentProduct = buyProductController.text.trim().isNotEmpty
+                ? buyProductController.text.trim()
+                : 'Chicken Tikka Masala';
+            final currentPrice = priceController.text.trim().isNotEmpty
+                ? priceController.text.trim()
+                : '£13.99';
+            final currentTitle = titleController.text.trim().isNotEmpty
+                ? titleController.text.trim()
+                : selectedTemplate['title']!;
+
+            String formattedPrice = currentPrice;
+            if (!formattedPrice.startsWith('£') && !formattedPrice.startsWith(r'$') && RegExp(r'^\d').hasMatch(formattedPrice)) {
+              formattedPrice = '£$formattedPrice';
+            }
+
+            String shopName = 'Saffron Kitchen';
+
             return Padding(
               padding: EdgeInsets.only(
-                bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
-                left: 20,
-                right: 20,
-                top: 20,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
+                left: 18,
+                right: 18,
+                top: 16,
               ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Centered Header Title
-                    const Center(
-                      child: Text(
-                        'Create a Deal (Optional)',
-                        style: TextStyle(
-                          color: Colors.black87,
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
+              child: SizedBox(
+                height: MediaQuery.of(ctx).size.height * 0.88,
+                child: SingleChildScrollView(
+                  physics: const BouncingScrollPhysics(),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Top Drag Handle Indicator
+                      Center(
+                        child: Container(
+                          width: 44,
+                          height: 5,
+                          margin: const EdgeInsets.only(bottom: 14),
+                          decoration: BoxDecoration(
+                            color: Colors.grey[300],
+                            borderRadius: BorderRadius.circular(3),
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 16),
 
-                    // Live Deal Design Preview Card
-                    Builder(
-                      builder: (context) {
-                        final pTitle = titleController.text.trim().isNotEmpty ? titleController.text.trim() : 'CHICKEN BIRYANI';
-                        final pPrice = priceController.text.trim().isNotEmpty ? priceController.text.trim() : '£10.99';
-                        final pOffer = offerType.isNotEmpty ? offerType : 'Buy 1 Get 1 Free';
+                      // Section Title: Choose a deal template
+                      const Text(
+                        'Choose a deal template',
+                        style: TextStyle(
+                          color: Color(0xFF1F291F),
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.3,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Start with a proven structure, then customise the details.',
+                        style: TextStyle(
+                          color: Colors.grey[600],
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
 
-                        String formattedPrice = pPrice;
-                        if (!formattedPrice.startsWith('£') && !formattedPrice.startsWith(r'$') && RegExp(r'^\d').hasMatch(formattedPrice)) {
-                          formattedPrice = '£$formattedPrice';
-                        }
-
-                        return Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: Colors.grey[200]!),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withOpacity(0.08),
-                                blurRadius: 10,
-                                offset: const Offset(0, 4),
-                              ),
-                            ],
-                          ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              Container(
-                                width: 70,
-                                height: 70,
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFF9F9F9),
-                                  borderRadius: BorderRadius.circular(14),
+                      // Category Filter Pills Row
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        physics: const BouncingScrollPhysics(),
+                        child: Row(
+                          children: categories.map((cat) {
+                            final isSelected = cat == selectedCategory;
+                            return Padding(
+                              padding: const EdgeInsets.only(right: 8.0),
+                              child: ChoiceChip(
+                                label: Text(cat),
+                                selected: isSelected,
+                                selectedColor: const Color(0xFF0B6638), // Dark Green
+                                backgroundColor: const Color(0xFFF0F4F0),
+                                labelStyle: TextStyle(
+                                  color: isSelected ? Colors.white : const Color(0xFF4A554A),
+                                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                                  fontSize: 13,
                                 ),
-                                child: const Center(
-                                  child: Icon(
-                                    Icons.shopping_bag_outlined,
-                                    color: Color(0xFFFF6B00),
-                                    size: 38,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(20),
+                                  side: BorderSide(
+                                    color: isSelected ? const Color(0xFF0B6638) : Colors.transparent,
                                   ),
                                 ),
-                              ),
-                              const SizedBox(width: 14),
-                              // Right Details Column
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      pTitle.toUpperCase(),
-                                      style: const TextStyle(
-                                        color: Color(0xFF0D1B2A),
-                                        fontWeight: FontWeight.w900,
-                                        fontSize: 14,
-                                        height: 1.2,
-                                      ),
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                    const SizedBox(height: 6),
-                                    Row(
-                                      children: [
-                                        Text(
-                                          pOffer,
-                                          style: const TextStyle(
-                                            color: Colors.black,
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 13,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 6),
-                                        Text(
-                                          formattedPrice,
-                                          style: TextStyle(
-                                            color: Colors.grey[400],
-                                            fontSize: 12,
-                                            decoration: TextDecoration.lineThrough,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    if (buyProductController.text.trim().isNotEmpty || getProductController.text.trim().isNotEmpty) ...[
-                                      const SizedBox(height: 3),
-                                      Text(
-                                        buyProductController.text.trim().isNotEmpty && getProductController.text.trim().isNotEmpty
-                                            ? 'Buy: ${buyProductController.text.trim()} | Get: ${getProductController.text.trim()}'
-                                            : (buyProductController.text.trim().isNotEmpty
-                                                ? 'Buy: ${buyProductController.text.trim()}'
-                                                : 'Get: ${getProductController.text.trim()}'),
-                                        style: const TextStyle(
-                                          color: Color(0xFF007AFF),
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ],
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      'Expiry on: ${selectedExpiryDate.year}-${selectedExpiryDate.month.toString().padLeft(2, '0')}-${selectedExpiryDate.day.toString().padLeft(2, '0')}',
-                                      style: const TextStyle(
-                                        color: Color(0xFFE53935),
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w500,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 16),
-
-                    // 1. Product name
-                    const Text(
-                      'Product name',
-                      style: TextStyle(
-                        color: Colors.black87,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    TextField(
-                      controller: titleController,
-                      onChanged: (val) => setModalState(() {}),
-                      style: const TextStyle(color: Colors.black87, fontSize: 15),
-                      decoration: InputDecoration(
-                        hintText: 'e.g. Chicken Biryani',
-                        hintStyle: TextStyle(color: Colors.grey[400], fontSize: 14),
-                        filled: true,
-                        fillColor: Colors.white,
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide: BorderSide(color: Colors.grey[300]!),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide: const BorderSide(color: Color(0xFF007AFF), width: 1.5),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-
-                    // 2. Original price
-                    const Text(
-                      'Original price',
-                      style: TextStyle(
-                        color: Colors.black87,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    TextField(
-                      controller: priceController,
-                      onChanged: (val) => setModalState(() {}),
-                      style: const TextStyle(color: Colors.black87, fontSize: 15),
-                      keyboardType: TextInputType.text,
-                      decoration: InputDecoration(
-                        hintText: 'e.g. £10.99',
-                        hintStyle: TextStyle(color: Colors.grey[400], fontSize: 14),
-                        filled: true,
-                        fillColor: Colors.white,
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide: BorderSide(color: Colors.grey[300]!),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide: const BorderSide(color: Color(0xFF007AFF), width: 1.5),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-
-                    // 3. Buy X Get Y Offers (Dropdown)
-                    const Text(
-                      'Buy X Get Y Offers',
-                      style: TextStyle(
-                        color: Colors.black87,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: Colors.grey[300]!),
-                      ),
-                      child: DropdownButtonHideUnderline(
-                        child: DropdownButton<String>(
-                          dropdownColor: Colors.white,
-                          value: offerOptions.contains(offerType) ? offerType : offerOptions.first,
-                          isExpanded: true,
-                          icon: const Icon(Icons.keyboard_arrow_down, color: Colors.black87),
-                          style: const TextStyle(color: Colors.black87, fontSize: 15, fontWeight: FontWeight.w500),
-                          onChanged: (String? newValue) {
-                            if (newValue != null) {
-                              setModalState(() {
-                                offerType = newValue;
-                              });
-                            }
-                          },
-                          items: offerOptions.map<DropdownMenuItem<String>>((String value) {
-                            return DropdownMenuItem<String>(
-                              value: value,
-                              child: Text(
-                                value,
-                                style: const TextStyle(color: Colors.black87),
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                onSelected: (val) {
+                                  if (val) {
+                                    setModalState(() {
+                                      selectedCategory = cat;
+                                      final firstTpl = templatesByCategory[cat]!.first;
+                                      selectedTemplate = firstTpl;
+                                      titleController.text = firstTpl['title']!;
+                                      buyProductController.text = firstTpl['product']!;
+                                      priceController.text = firstTpl['price']!;
+                                      availableChannel = firstTpl['channel']!;
+                                      getProductController.text = firstTpl['get']!;
+                                    });
+                                  }
+                                },
                               ),
                             );
                           }).toList(),
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 16),
+                      const SizedBox(height: 16),
 
-                    // 4. Side-by-side Buy product & Get product
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'Buy product',
-                                style: TextStyle(
-                                  color: Colors.black87,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              TextField(
-                                controller: buyProductController,
-                                onChanged: (val) => setModalState(() {}),
-                                style: const TextStyle(color: Colors.black87, fontSize: 14),
-                                decoration: InputDecoration(
-                                  filled: true,
-                                  fillColor: Colors.white,
-                                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                                  enabledBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(10),
-                                    borderSide: BorderSide(color: Colors.grey[300]!),
-                                  ),
-                                  focusedBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(10),
-                                    borderSide: const BorderSide(color: Color(0xFF007AFF), width: 1.5),
+                      // Template Cards Grid (2-Column Layout)
+                      Column(
+                        children: [
+                          for (int i = 0; i < activeTemplates.length; i += 2) ...[
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _buildTemplateCard(
+                                    template: activeTemplates[i],
+                                    isSelected: selectedTemplate['id'] == activeTemplates[i]['id'],
+                                    onTap: () {
+                                      setModalState(() {
+                                        selectedTemplate = activeTemplates[i];
+                                        titleController.text = activeTemplates[i]['title']!;
+                                        buyProductController.text = activeTemplates[i]['product']!;
+                                        priceController.text = activeTemplates[i]['price']!;
+                                        availableChannel = activeTemplates[i]['channel']!;
+                                        getProductController.text = activeTemplates[i]['get']!;
+                                      });
+                                    },
                                   ),
                                 ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'Get product',
-                                style: TextStyle(
-                                  color: Colors.black87,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              TextField(
-                                controller: getProductController,
-                                onChanged: (val) => setModalState(() {}),
-                                style: const TextStyle(color: Colors.black87, fontSize: 14),
-                                decoration: InputDecoration(
-                                  filled: true,
-                                  fillColor: Colors.white,
-                                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                                  enabledBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(10),
-                                    borderSide: BorderSide(color: Colors.grey[300]!),
-                                  ),
-                                  focusedBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(10),
-                                    borderSide: const BorderSide(color: Color(0xFF007AFF), width: 1.5),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-
-                    // 5. Deal Expiry Date Field
-                    const Text(
-                      'Deal Expiry Date',
-                      style: TextStyle(
-                        color: Colors.black87,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
+                                const SizedBox(width: 10),
+                                if (i + 1 < activeTemplates.length)
+                                  Expanded(
+                                    child: _buildTemplateCard(
+                                      template: activeTemplates[i + 1],
+                                      isSelected: selectedTemplate['id'] == activeTemplates[i + 1]['id'],
+                                      onTap: () {
+                                        setModalState(() {
+                                          selectedTemplate = activeTemplates[i + 1];
+                                          titleController.text = activeTemplates[i + 1]['title']!;
+                                          buyProductController.text = activeTemplates[i + 1]['product']!;
+                                          priceController.text = activeTemplates[i + 1]['price']!;
+                                          availableChannel = activeTemplates[i + 1]['channel']!;
+                                          getProductController.text = activeTemplates[i + 1]['get']!;
+                                        });
+                                      },
+                                    ),
+                                  )
+                                else
+                                  const Expanded(child: SizedBox()),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                          ],
+                        ],
                       ),
-                    ),
-                    const SizedBox(height: 6),
-                    GestureDetector(
-                      onTap: () async {
-                        final picked = await showDatePicker(
-                          context: ctx,
-                          initialDate: selectedExpiryDate,
-                          firstDate: DateTime.now(),
-                          lastDate: DateTime.now().add(const Duration(days: 3650)),
-                        );
-                        if (picked != null) {
-                          setModalState(() {
-                            selectedExpiryDate = picked;
-                          });
-                        }
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      const SizedBox(height: 20),
+
+                      // Live Customer Preview Section
+                      const Text(
+                        'Live customer preview',
+                        style: TextStyle(
+                          color: Color(0xFF667766),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+
+                      // Customer Preview Card (Matches customer_deal_preview.dart)
+                      Container(
                         decoration: BoxDecoration(
                           color: Colors.white,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: Colors.grey[300]!),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              '${selectedExpiryDate.year}-${selectedExpiryDate.month.toString().padLeft(2, '0')}-${selectedExpiryDate.day.toString().padLeft(2, '0')}',
-                              style: const TextStyle(color: Colors.black87, fontSize: 15, fontWeight: FontWeight.w500),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: Colors.grey[200]!),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withOpacity(0.06),
+                              blurRadius: 12,
+                              offset: const Offset(0, 4),
                             ),
-                            const Icon(Icons.calendar_today_rounded, color: Color(0xFF007AFF), size: 20),
+                          ],
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            // Top Dark Warm Gradient Header Card
+                            Container(
+                              height: 180,
+                              padding: const EdgeInsets.all(18),
+                              decoration: const BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: [
+                                    Color(0xFF5A200B),
+                                    Color(0xFF2C0F06),
+                                  ],
+                                ),
+                              ),
+                              child: Stack(
+                                children: [
+                                  // Sun Graphic Background Accent
+                                  Positioned(
+                                    right: -20,
+                                    top: -10,
+                                    child: Container(
+                                      width: 140,
+                                      height: 140,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: const Color(0xFFF1AE3E).withOpacity(0.35),
+                                        border: Border.all(color: const Color(0xFFBC4C23).withOpacity(0.4), width: 14),
+                                      ),
+                                    ),
+                                  ),
+                                  // Card Text Content
+                                  Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    mainAxisAlignment: MainAxisAlignment.end,
+                                    children: [
+                                      // Gold LIMITED TIME Badge
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFFAD055),
+                                          borderRadius: BorderRadius.circular(20),
+                                        ),
+                                        child: const Text(
+                                          'LIMITED TIME',
+                                          style: TextStyle(
+                                            color: Color(0xFF301807),
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.bold,
+                                            letterSpacing: 0.4,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 10),
+                                      Text(
+                                        currentTitle,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 22,
+                                          fontWeight: FontWeight.bold,
+                                          height: 1.1,
+                                        ),
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        '$currentProduct · $formattedPrice',
+                                        style: const TextStyle(
+                                          color: Color(0xFFF0D8C8),
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+
+                            // Preview Card Body
+                            Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  // Shop Avatar & Info Row
+                                  Row(
+                                    children: [
+                                      Container(
+                                        width: 38,
+                                        height: 38,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: const Color(0xFFFAF5EF),
+                                          border: Border.all(color: Colors.grey[200]!),
+                                        ),
+                                        child: const Center(
+                                          child: Icon(
+                                            Icons.soup_kitchen_outlined,
+                                            color: Color(0xFFB34B22),
+                                            size: 22,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              shopName,
+                                              style: const TextStyle(
+                                                color: Color(0xFF1F291F),
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                            const Text(
+                                              '1.2 miles away · Sponsored deal',
+                                              style: TextStyle(
+                                                color: Color(0xFF7A8A7A),
+                                                fontSize: 12,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 12),
+
+                                  // Caption Text
+                                  Text(
+                                    'A feast of favourites, made for sharing. $currentTitle on $currentProduct. Terms apply.',
+                                    style: const TextStyle(
+                                      color: Color(0xFF3A4A3A),
+                                      fontSize: 13,
+                                      height: 1.4,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+
+                                  // Bottom Claim Deal Bar
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFF2F5F2),
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Row(
+                                      children: const [
+                                        Icon(
+                                          Icons.confirmation_number_outlined,
+                                          color: Color(0xFF556655),
+                                          size: 20,
+                                        ),
+                                        SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            'Tap "Claim deal" and add eligible items to your basket',
+                                            style: TextStyle(
+                                              color: Color(0xFF556655),
+                                              fontSize: 12,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ],
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 24),
+                      const SizedBox(height: 24),
 
-                    // 5. Action Buttons (Cancel & Publish)
-                    Row(
-                      children: [
-                        Expanded(
-                          child: SizedBox(
-                            height: 48,
-                            child: ElevatedButton(
-                              onPressed: () {
-                                if (_selectedDeal == null) {
-                                  setState(() {
-                                    _isDealEnabled = false;
-                                  });
-                                }
-                                Navigator.pop(ctx);
-                              },
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFFF04D23), // Orange
-                                elevation: 0,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
+                      // Section Divider
+                      const Divider(color: Color(0xFFE2E8E2), thickness: 1),
+                      const SizedBox(height: 16),
+
+                      // Section: Make it yours
+                      const Text(
+                        'Make it yours',
+                        style: TextStyle(
+                          color: Color(0xFF1F291F),
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Only the fields required by this template are shown.',
+                        style: TextStyle(
+                          color: Colors.grey[600],
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+
+                      // 1. Product or menu item Field
+                      const Text(
+                        'Product or menu item',
+                        style: TextStyle(
+                          color: Color(0xFF2F3F2F),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      TextField(
+                        controller: buyProductController,
+                        onChanged: (val) => setModalState(() {}),
+                        style: const TextStyle(color: Color(0xFF1F291F), fontSize: 15),
+                        decoration: InputDecoration(
+                          hintText: 'e.g. Chicken Tikka Masala',
+                          hintStyle: TextStyle(color: Colors.grey[400], fontSize: 14),
+                          filled: true,
+                          fillColor: const Color(0xFFF5F7F5),
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: const BorderSide(color: Color(0xFFE0E6E0)),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: const BorderSide(color: Color(0xFF0B6638), width: 1.5),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+
+                      // 2. Side-by-side Deal Price & Available Through
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Deal price',
+                                  style: TextStyle(
+                                    color: Color(0xFF2F3F2F),
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
-                              ),
-                              child: const Text(
-                                'Cancel',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.bold,
+                                const SizedBox(height: 6),
+                                TextField(
+                                  controller: priceController,
+                                  onChanged: (val) => setModalState(() {}),
+                                  style: const TextStyle(color: Color(0xFF1F291F), fontSize: 15),
+                                  keyboardType: TextInputType.text,
+                                  decoration: InputDecoration(
+                                    hintText: 'e.g. £13.99',
+                                    hintStyle: TextStyle(color: Colors.grey[400], fontSize: 14),
+                                    filled: true,
+                                    fillColor: const Color(0xFFF5F7F5),
+                                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                                    enabledBorder: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                      borderSide: const BorderSide(color: Color(0xFFE0E6E0)),
+                                    ),
+                                    focusedBorder: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                      borderSide: const BorderSide(color: Color(0xFF0B6638), width: 1.5),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Available through',
+                                  style: TextStyle(
+                                    color: Color(0xFF2F3F2F),
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Container(
+                                  height: 48,
+                                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFF5F7F5),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: const Color(0xFFE0E6E0)),
+                                  ),
+                                  child: DropdownButtonHideUnderline(
+                                    child: DropdownButton<String>(
+                                      value: availableChannel,
+                                      isExpanded: true,
+                                      icon: const Icon(Icons.keyboard_arrow_down, color: Color(0xFF2F3F2F)),
+                                      style: const TextStyle(color: Color(0xFF1F291F), fontSize: 13, fontWeight: FontWeight.w500),
+                                      onChanged: (val) {
+                                        if (val != null) {
+                                          setModalState(() {
+                                            availableChannel = val;
+                                          });
+                                        }
+                                      },
+                                      items: const [
+                                        DropdownMenuItem(value: 'In restaurant only', child: Text('In restaurant only', overflow: TextOverflow.ellipsis)),
+                                        DropdownMenuItem(value: 'Delivery & Takeaway', child: Text('Delivery & Takeaway', overflow: TextOverflow.ellipsis)),
+                                        DropdownMenuItem(value: 'App, delivery & collection', child: Text('App, delivery & collection', overflow: TextOverflow.ellipsis)),
+                                        DropdownMenuItem(value: 'In restaurant & Takeaway', child: Text('In restaurant & Takeaway', overflow: TextOverflow.ellipsis)),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+
+                      // 3. Side-by-side Starts & Ends Date Pickers
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Starts',
+                                  style: TextStyle(
+                                    color: Color(0xFF2F3F2F),
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                GestureDetector(
+                                  onTap: () async {
+                                    final picked = await showDatePicker(
+                                      context: ctx,
+                                      initialDate: selectedStartDate,
+                                      firstDate: DateTime.now().subtract(const Duration(days: 30)),
+                                      lastDate: DateTime.now().add(const Duration(days: 365)),
+                                    );
+                                    if (picked != null) {
+                                      setModalState(() {
+                                        selectedStartDate = picked;
+                                      });
+                                    }
+                                  },
+                                  child: Container(
+                                    height: 48,
+                                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFF5F7F5),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(color: const Color(0xFFE0E6E0)),
+                                    ),
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text(
+                                          '${selectedStartDate.day.toString().padLeft(2, '0')}/${selectedStartDate.month.toString().padLeft(2, '0')}/${selectedStartDate.year}',
+                                          style: const TextStyle(color: Color(0xFF1F291F), fontSize: 13, fontWeight: FontWeight.w500),
+                                        ),
+                                        const Icon(Icons.calendar_today_outlined, color: Color(0xFF556655), size: 18),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Ends',
+                                  style: TextStyle(
+                                    color: Color(0xFF2F3F2F),
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                GestureDetector(
+                                  onTap: () async {
+                                    final picked = await showDatePicker(
+                                      context: ctx,
+                                      initialDate: selectedExpiryDate,
+                                      firstDate: DateTime.now(),
+                                      lastDate: DateTime.now().add(const Duration(days: 365)),
+                                    );
+                                    if (picked != null) {
+                                      setModalState(() {
+                                        selectedExpiryDate = picked;
+                                      });
+                                    }
+                                  },
+                                  child: Container(
+                                    height: 48,
+                                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFF5F7F5),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(color: const Color(0xFFE0E6E0)),
+                                    ),
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text(
+                                          '${selectedExpiryDate.day.toString().padLeft(2, '0')}/${selectedExpiryDate.month.toString().padLeft(2, '0')}/${selectedExpiryDate.year}',
+                                          style: const TextStyle(color: Color(0xFF1F291F), fontSize: 13, fontWeight: FontWeight.w500),
+                                        ),
+                                        const Icon(Icons.calendar_today_outlined, color: Color(0xFF556655), size: 18),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 24),
+
+                      // Action Buttons Row (Save Draft & Continue to Rules / Publish)
+                      Row(
+                        children: [
+                          Expanded(
+                            child: SizedBox(
+                              height: 48,
+                              child: OutlinedButton(
+                                onPressed: () {
+                                  if (_selectedDeal == null) {
+                                    setState(() {
+                                      _isDealEnabled = false;
+                                    });
+                                  }
+                                  Navigator.pop(ctx);
+                                },
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: const Color(0xFF1F291F),
+                                  side: const BorderSide(color: Color(0xFFC5D0C5)),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                ),
+                                child: const Text(
+                                  'Save draft',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.bold,
+                                  ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: SizedBox(
-                            height: 48,
-                            child: ElevatedButton(
-                              onPressed: () {
-                                final title = titleController.text.trim();
-                                final price = priceController.text.trim();
-                                final buyProd = buyProductController.text.trim();
-                                final getProd = getProductController.text.trim();
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: SizedBox(
+                              height: 48,
+                              child: ElevatedButton(
+                                onPressed: () {
+                                  final title = currentTitle;
+                                  final price = currentPrice;
+                                  final buyProd = currentProduct;
+                                  final getProd = getProductController.text.trim().isNotEmpty
+                                      ? getProductController.text.trim()
+                                      : 'Naan';
 
-                                if (title.isNotEmpty || buyProd.isNotEmpty) {
                                   setState(() {
                                     _selectedDeal = {
-                                      'title': title.isNotEmpty ? title : buyProd,
+                                      'title': title,
                                       'originalPrice': price,
-                                      'offerType': offerType,
+                                      'offerType': selectedTemplate['description'] ?? 'Meal Deal',
                                       'buyProduct': buyProd,
                                       'getProduct': getProd,
-                                      'description': '$offerType: Buy $buyProd get $getProd free',
-                                      'price': price.isNotEmpty ? price : offerType,
+                                      'description': 'A feast of favourites, made for sharing. $title on $buyProd. Terms apply.',
+                                      'price': price,
+                                      'availableThrough': availableChannel,
                                       'dealExpiry': '${selectedExpiryDate.year}-${selectedExpiryDate.month.toString().padLeft(2, '0')}-${selectedExpiryDate.day.toString().padLeft(2, '0')}',
                                     };
                                     _isDealEnabled = true;
                                   });
-                                } else {
-                                  setState(() {
-                                    _selectedDeal = null;
-                                  });
-                                }
-                                Navigator.pop(ctx);
-                              },
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF007AFF), // Bright Blue
-                                elevation: 0,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
+                                  Navigator.pop(ctx);
+                                },
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF0B6638), // Dark Green
+                                  elevation: 0,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
                                 ),
-                              ),
-                              child: const Text(
-                                'Publish',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.bold,
+                                child: const Text(
+                                  'Continue to rules',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.bold,
+                                  ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                  ],
+                        ],
+                      ),
+                      const SizedBox(height: 20),
+                    ],
+                  ),
                 ),
               ),
             );
           },
         );
       },
+    );
+  }
+
+  // Helper builder for Template Cards (2x2 Grid Tiles)
+  Widget _buildTemplateCard({
+    required Map<String, String> template,
+    required bool isSelected,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: isSelected ? const Color(0xFFF2F9F4) : Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: isSelected ? const Color(0xFF0B6638) : const Color(0xFFE2E8E2),
+            width: isSelected ? 2 : 1,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Text(
+                    template['title']!,
+                    style: TextStyle(
+                      color: const Color(0xFF1F291F),
+                      fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                      fontSize: 14,
+                      height: 1.2,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (isSelected)
+                  const Padding(
+                    padding: EdgeInsets.only(left: 4),
+                    child: Icon(
+                      Icons.check_circle_rounded,
+                      color: Color(0xFF0B6638),
+                      size: 18,
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              template['description']!,
+              style: TextStyle(
+                color: isSelected ? const Color(0xFF0B6638) : const Color(0xFF667766),
+                fontSize: 12,
+                fontWeight: isSelected ? FontWeight.w500 : FontWeight.normal,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
+      ),
     );
   }
 
