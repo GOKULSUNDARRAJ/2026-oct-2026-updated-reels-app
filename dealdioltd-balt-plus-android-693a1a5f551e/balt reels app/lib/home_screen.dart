@@ -26,6 +26,8 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'direct_chat_screen.dart';
 import 'notification_service.dart';
 import 'deal_claim_bottom_sheet.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 class ReelsCacheManager {
   static const key = 'reelsCacheKey';
   static final CacheManager instance = CacheManager(
@@ -9215,7 +9217,6 @@ class _VideoThumbnailTileState extends State<VideoThumbnailTile> {
         if (fileInfo != null && fileInfo.file.existsSync()) {
           debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Video is pre-cached on disk: ${fileInfo.file.path}");
           _cachedVideoFile = fileInfo.file;
-          _controller = VideoPlayerController.file(_cachedVideoFile!);
         } else {
           debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Streaming frame over network: $vUrl");
           _controller = VideoPlayerController.networkUrl(Uri.parse(vUrl));
@@ -9226,7 +9227,33 @@ class _VideoThumbnailTileState extends State<VideoThumbnailTile> {
         if (f.existsSync()) {
           debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Local video file found: ${f.path}");
           _cachedVideoFile = f;
-          _controller = VideoPlayerController.file(f);
+        }
+      }
+
+      // If local video file is available on disk, extract JPEG thumbnail using FFmpeg (0 ExoPlayer decoders!)
+      final diskVideoFile = _cachedVideoFile ?? (!vUrl.startsWith('http') ? File(vUrl) : null);
+      if (diskVideoFile != null && diskVideoFile.existsSync()) {
+        try {
+          final tempDir = await getTemporaryDirectory();
+          final extractedThumbPath = '${tempDir.path}/ffmpeg_thumb_${vUrl.hashCode}.jpg';
+          final extractedFile = File(extractedThumbPath);
+          if (!extractedFile.existsSync()) {
+            final ffmpegCmd = "-y -ss 00:00:00.500 -i \"${diskVideoFile.path}\" -vframes 1 -q:v 2 \"$extractedThumbPath\"";
+            await FFmpegKit.execute(ffmpegCmd);
+          }
+          if (extractedFile.existsSync()) {
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setString('local_thumb_${vUrl.hashCode}', extractedThumbPath);
+            debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Extracted FFmpeg JPEG thumbnail: $extractedThumbPath");
+            if (mounted) {
+              setState(() {
+                _cachedImageFile = extractedFile;
+              });
+            }
+            return;
+          }
+        } catch (ffmpegErr) {
+          debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] FFmpeg extraction error: $ffmpegErr");
         }
       }
 

@@ -1058,15 +1058,34 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
           } catch (_) {}
         }
 
-        // Upload custom cover thumbnail if present
-        if (customCoverPath != null && File(customCoverPath).existsSync()) {
+        // Upload custom cover thumbnail or auto-extract video thumbnail via FFmpeg
+        String? coverToUpload = customCoverPath;
+        if ((coverToUpload == null || !File(coverToUpload).existsSync()) && isVideo) {
           try {
-            final customFile = File(customCoverPath);
+            final tempDir = await getTemporaryDirectory();
+            final autoThumbPath = '${tempDir.path}/auto_thumb_${cleanShopName}_$timestamp.jpg';
+            final ffmpegCmd = "-y -ss 00:00:00.500 -i \"$mediaPath\" -vframes 1 -q:v 2 \"$autoThumbPath\"";
+            await FFmpegKit.execute(ffmpegCmd);
+            if (File(autoThumbPath).existsSync()) {
+              coverToUpload = autoThumbPath;
+              debugPrint("LOGCAT_DEBUG: [PublishScreen] Auto-extracted reel cover thumbnail: $autoThumbPath");
+            }
+          } catch (e) {
+            debugPrint("LOGCAT_DEBUG: [PublishScreen] Auto thumbnail extraction error: $e");
+          }
+        }
+
+        if (coverToUpload != null && File(coverToUpload).existsSync()) {
+          try {
+            final customFile = File(coverToUpload);
             final thumbFileName = "thumb_${cleanShopName}_$timestamp.jpg";
             final thumbRef = FirebaseStorage.instanceFor(bucket: 'thirai-tv.firebasestorage.app').ref().child('reels_covers/$thumbFileName');
             final thumbTask = await thumbRef.putFile(customFile, SettableMetadata(contentType: 'image/jpeg'));
             thumbUrl = await thumbTask.ref.getDownloadURL();
-          } catch (_) {}
+            debugPrint("LOGCAT_DEBUG: [PublishScreen] Uploaded cover thumbnail URL: $thumbUrl");
+          } catch (e) {
+            debugPrint("LOGCAT_DEBUG: [PublishScreen] Cover upload exception: $e");
+          }
         }
       } catch (e) {
         debugPrint("Background upload exception: $e");
