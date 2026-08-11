@@ -540,8 +540,28 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
       {showAddModal && (
         <div className="modal-overlay" style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0,0,0,0.6)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000 }}>
           <div className="modal-content" style={{ backgroundColor: 'white', padding: '28px', borderRadius: '16px', width: '480px', maxHeight: '90vh', overflowY: 'auto', position: 'relative', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.2)' }}>
-            <button onClick={() => setShowAddModal(false)} style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}>
-              <X size={20} />
+            <button 
+              onClick={() => setShowAddModal(false)} 
+              style={{ 
+                position: 'absolute', 
+                top: '20px', 
+                right: '20px', 
+                width: '32px', 
+                height: '32px', 
+                minWidth: '32px',
+                padding: 0, 
+                backgroundColor: '#F1F5F9', 
+                border: 'none', 
+                borderRadius: '50%', 
+                cursor: 'pointer', 
+                color: '#64748B', 
+                display: 'flex', 
+                alignItems: 'center', 
+                justifyContent: 'center',
+                zIndex: 10
+              }}
+            >
+              <X size={18} />
             </button>
             <h3 style={{ margin: '0 0 4px 0', fontSize: '22px', color: '#0F172A', fontWeight: 'bold' }}>Create Shop / Restaurant</h3>
             <p style={{ margin: '0 0 18px 0', fontSize: '13px', color: '#64748b' }}>Choose shop location using interactive map picker</p>
@@ -626,8 +646,28 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
       {showMapModal && (
         <div className="modal-overlay" style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0,0,0,0.7)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1100 }}>
           <div className="modal-content" style={{ backgroundColor: 'white', padding: '24px', borderRadius: '16px', width: '580px', maxHeight: '92vh', overflowY: 'auto', position: 'relative' }}>
-            <button onClick={() => setShowMapModal(false)} style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}>
-              <X size={22} />
+            <button 
+              onClick={() => setShowMapModal(false)} 
+              style={{ 
+                position: 'absolute', 
+                top: '20px', 
+                right: '20px', 
+                width: '32px', 
+                height: '32px', 
+                minWidth: '32px',
+                padding: 0, 
+                backgroundColor: '#F1F5F9', 
+                border: 'none', 
+                borderRadius: '50%', 
+                cursor: 'pointer', 
+                color: '#64748B', 
+                display: 'flex', 
+                alignItems: 'center', 
+                justifyContent: 'center',
+                zIndex: 10
+              }}
+            >
+              <X size={18} />
             </button>
             
             <h3 style={{ margin: '0 0 6px 0', fontSize: '20px', fontWeight: 'bold', color: '#0F172A' }}>
