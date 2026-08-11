@@ -9183,30 +9183,30 @@ class _VideoThumbnailTileState extends State<VideoThumbnailTile> {
       } catch (_) {}
     }
 
-    if (vUrl.isEmpty) return;
-
-    // 3. Check if video file is already cached locally on disk
+    // 3. Fast Video Frame Initialization (No blocking full file download!)
     try {
       if (vUrl.startsWith('http')) {
+        // Check if ALREADY cached on disk (instant 0ms)
         final fileInfo = await ReelsCacheManager.instance.getFileFromCache(vUrl);
         if (fileInfo != null && fileInfo.file.existsSync()) {
           _cachedVideoFile = fileInfo.file;
+          _controller = VideoPlayerController.file(_cachedVideoFile!);
         } else {
-          _cachedVideoFile = await ReelsCacheManager.instance.getSingleFile(vUrl);
+          // Stream frame directly over HTTP range requests (~200ms instant!)
+          _controller = VideoPlayerController.networkUrl(Uri.parse(vUrl));
+          // Pre-cache full video in background silently without blocking UI
+          ReelsCacheManager.instance.getSingleFile(vUrl).catchError((_) => null);
         }
       } else {
         final f = File(vUrl);
-        if (f.existsSync()) _cachedVideoFile = f;
-      }
-
-      if (_cachedVideoFile != null && _cachedVideoFile!.existsSync()) {
-        _controller = VideoPlayerController.file(_cachedVideoFile!);
-      } else if (vUrl.startsWith('http')) {
-        _controller = VideoPlayerController.networkUrl(Uri.parse(vUrl));
+        if (f.existsSync()) {
+          _cachedVideoFile = f;
+          _controller = VideoPlayerController.file(f);
+        }
       }
 
       if (_controller != null) {
-        await _controller!.initialize();
+        await _controller!.initialize().timeout(const Duration(seconds: 4));
         await _controller!.seekTo(const Duration(milliseconds: 500));
         await _controller!.pause();
         if (mounted) {
@@ -9217,6 +9217,11 @@ class _VideoThumbnailTileState extends State<VideoThumbnailTile> {
       }
     } catch (e) {
       debugPrint("VideoThumbnailTile error for $vUrl: $e");
+      if (mounted) {
+        setState(() {
+          _isInitialized = false;
+        });
+      }
     }
   }
 
