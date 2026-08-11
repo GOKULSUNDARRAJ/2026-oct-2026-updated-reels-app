@@ -6987,7 +6987,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
                       // Claim Button + Curved Arrow in the Yellow Box location next to Chennai, Tamilnadu
                       if (dealData['dealTitle'] != null &&
                           dealData['dealTitle'].toString().isNotEmpty) ...[
-                        const SizedBox(width: 16),
+                        const SizedBox(width: 30),
                         Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
