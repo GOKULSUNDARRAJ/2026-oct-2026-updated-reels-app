@@ -81,14 +81,45 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
   const [shopLng, setShopLng] = useState(80.2233);
   const [modalError, setModalError] = useState('');
 
-  // Interactive Web Map Modal state
+  // Interactive Web Map & Autocomplete state
   const [showMapModal, setShowMapModal] = useState(false);
   const [mapSearchQuery, setMapSearchQuery] = useState('');
   const [isGeocoding, setIsGeocoding] = useState(false);
   const [searchResults, setSearchResults] = useState<any[]>([]);
-
-  // Post-registration location editing state
+  const [suggestions, setSuggestions] = useState<any[]>([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
   const [editingUser, setEditingUser] = useState<any | null>(null);
+
+  const handleSearchInputChange = async (val: string) => {
+    setMapSearchQuery(val);
+    if (val.trim().length >= 2) {
+      setShowSuggestions(true);
+      try {
+        const res = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(val)}&format=json&addressdetails=1&limit=5`);
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data)) {
+            const parsed = data.map((item: any) => {
+              const displayStr = item.display_name || '';
+              const parts = displayStr.split(',');
+              return {
+                name: parts[0]?.trim() || val,
+                address: parts.slice(1, 4).join(',').trim() || displayStr,
+                lat: parseFloat(item.lat),
+                lng: parseFloat(item.lon),
+                tag: item.type ? item.type.toUpperCase() : 'LOCATION',
+              };
+            });
+            setSuggestions(parsed);
+            return;
+          }
+        }
+      } catch (_) {}
+    } else {
+      setSuggestions([]);
+      setShowSuggestions(false);
+    }
+  };
 
   const presetLocations = [
     { name: 'Lakshmi Towers', address: "Director's Colony, Kodambakkam, Chennai", lat: 13.0527, lng: 80.2233, tag: 'Near You' },
@@ -482,15 +513,76 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
             </h3>
             <p style={{ margin: '0 0 16px 0', fontSize: '13px', color: '#64748b' }}>Pick location pin or search store city address (e.g. Salem, Chennai, London)</p>
 
-            {/* Search Bar with Live Geocoding — CSS Grid Layout: 1fr Wide Input + 140px Fixed Search Button */}
-            <form onSubmit={(e) => { e.preventDefault(); handleMapSearch(mapSearchQuery); }} style={{ display: 'grid', gridTemplateColumns: '1fr 140px', gap: '10px', marginBottom: '16px', width: '100%' }}>
-              <input 
-                type="text" 
-                value={mapSearchQuery} 
-                onChange={(e) => setMapSearchQuery(e.target.value)}
-                placeholder="Type location (e.g. Salem, Chennai, London)..." 
-                style={{ width: '100%', height: '42px', padding: '0 14px', borderRadius: '8px', border: '1.5px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box', outline: 'none' }}
-              />
+            {/* Search Bar with Live Instant Autocomplete Dropdown */}
+            <form onSubmit={(e) => { e.preventDefault(); handleMapSearch(mapSearchQuery); setShowSuggestions(false); }} style={{ display: 'grid', gridTemplateColumns: '1fr 140px', gap: '10px', marginBottom: '16px', width: '100%', position: 'relative' }}>
+              <div style={{ position: 'relative', width: '100%' }}>
+                <input 
+                  type="text" 
+                  value={mapSearchQuery} 
+                  onChange={(e) => handleSearchInputChange(e.target.value)}
+                  onFocus={() => { if (suggestions.length > 0) setShowSuggestions(true); }}
+                  placeholder="Type location (e.g. Salem, Chennai, London)..." 
+                  style={{ width: '100%', height: '42px', padding: '0 14px', borderRadius: '8px', border: '1.5px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box', outline: 'none' }}
+                />
+
+                {/* Instant Floating Autocomplete Dropdown Menu */}
+                {showSuggestions && suggestions.length > 0 && (
+                  <div 
+                    style={{
+                      position: 'absolute',
+                      top: '46px',
+                      left: 0,
+                      right: 0,
+                      backgroundColor: 'white',
+                      borderRadius: '10px',
+                      boxShadow: '0 10px 25px rgba(0,0,0,0.2)',
+                      border: '1px solid #CBD5E1',
+                      maxHeight: '230px',
+                      overflowY: 'auto',
+                      zIndex: 2000,
+                      padding: '4px 0'
+                    }}
+                  >
+                    {suggestions.map((item, idx) => (
+                      <div
+                        key={idx}
+                        onClick={() => {
+                          setShopLocation(item.name);
+                          setShopAddress(item.address);
+                          setShopLat(item.lat);
+                          setShopLng(item.lng);
+                          setMapSearchQuery(item.name);
+                          setShowSuggestions(false);
+                        }}
+                        style={{
+                          padding: '10px 14px',
+                          borderBottom: idx < suggestions.length - 1 ? '1px solid #F1F5F9' : 'none',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          backgroundColor: 'white'
+                        }}
+                        onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#FFF7ED')}
+                        onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'white')}
+                      >
+                        <div style={{ flex: 1, overflow: 'hidden' }}>
+                          <div style={{ fontWeight: 'bold', fontSize: '14px', color: '#0F172A' }}>
+                            📍 {item.name}
+                          </div>
+                          <div style={{ fontSize: '12px', color: '#64748B', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {item.address}
+                          </div>
+                        </div>
+                        <span style={{ fontSize: '10px', padding: '2px 6px', borderRadius: '4px', backgroundColor: '#FFEDD5', color: '#C2410C', fontWeight: 'bold', marginLeft: '8px' }}>
+                          {item.tag}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               <button 
                 type="submit"
                 disabled={isGeocoding}
