@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'dart:math';
+import 'brand_profile_screen.dart';
 
 void showDealClaimBottomSheet(BuildContext context, Map<String, dynamic> dealData) {
   showModalBottomSheet(
@@ -214,62 +215,81 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       // Shop Details Row (Avatar + Shop Name + Location Subtitle)
-                      Row(
-                        children: [
-                          userPhoto.isNotEmpty
-                              ? Container(
-                                  width: 38,
-                                  height: 38,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: const Color(0xFFFAF5EF),
-                                    border: Border.all(color: Colors.grey[200]!),
-                                    image: DecorationImage(
-                                      image: NetworkImage(userPhoto),
-                                      fit: BoxFit.cover,
-                                    ),
-                                  ),
-                                )
-                              : Container(
-                                  width: 38,
-                                  height: 38,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: const Color(0xFFFAF5EF),
-                                    border: Border.all(color: Colors.grey[200]!),
-                                  ),
-                                  child: const Center(
-                                    child: Icon(
-                                      Icons.soup_kitchen_outlined,
-                                      color: Color(0xFFB34B22),
-                                      size: 20,
-                                    ),
-                                  ),
-                                ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  shopName,
-                                  style: const TextStyle(
-                                    color: Color(0xFF1F291F),
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                                Text(
-                                  locationSub,
-                                  style: const TextStyle(
-                                    color: Color(0xFF7A8A7A),
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ],
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => BrandProfileScreen(
+                                brandName: shopName,
+                                brandLogo: userPhoto,
+                                bio: 'Fresh deals & unique offers from $shopName.',
+                                category: 'American- Fried Chicken',
+                                phone: '',
+                                website: 'www.${shopName.toLowerCase().replaceAll(' ', '')}.com',
+                                email: '',
+                              ),
                             ),
-                          ),
-                        ],
+                          );
+                        },
+                        child: Row(
+                          children: [
+                            userPhoto.isNotEmpty
+                                ? Container(
+                                    width: 38,
+                                    height: 38,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: const Color(0xFFFAF5EF),
+                                      border: Border.all(color: Colors.grey[200]!),
+                                      image: DecorationImage(
+                                        image: NetworkImage(userPhoto),
+                                        fit: BoxFit.cover,
+                                      ),
+                                    ),
+                                  )
+                                : Container(
+                                    width: 38,
+                                    height: 38,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: const Color(0xFFFAF5EF),
+                                      border: Border.all(color: Colors.grey[200]!),
+                                    ),
+                                    child: const Center(
+                                      child: Icon(
+                                        Icons.soup_kitchen_outlined,
+                                        color: Color(0xFFB34B22),
+                                        size: 20,
+                                      ),
+                                    ),
+                                  ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    shopName,
+                                    style: const TextStyle(
+                                      color: Color(0xFF1F291F),
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  Text(
+                                    locationSub,
+                                    style: const TextStyle(
+                                      color: Color(0xFF7A8A7A),
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                       const SizedBox(height: 12),
 

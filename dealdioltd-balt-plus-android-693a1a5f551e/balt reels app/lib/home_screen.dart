@@ -5655,43 +5655,66 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
           padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
           child: Row(
             children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Colors.grey[200],
-                  image: DecorationImage(
-                    image: NetworkImage(userPhoto),
-                    fit: BoxFit.cover,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(
-                    username,
-                    style: const TextStyle(
-                      color: Colors.black,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 16,
-                    ),
-                  ),
-                  if (location.isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      location,
-                      style: const TextStyle(
-                        color: Colors.black54,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => BrandProfileScreen(
+                        brandName: username,
+                        brandLogo: displayUserPhoto,
+                        bio: 'Fresh deals & unique offers from $username.',
+                        category: 'American- Fried Chicken',
+                        phone: '',
+                        website: 'www.${username.toLowerCase().replaceAll(' ', '')}.com',
+                        email: '',
                       ),
                     ),
+                  );
+                },
+                child: Row(
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Colors.grey[200],
+                        image: DecorationImage(
+                          image: NetworkImage(userPhoto),
+                          fit: BoxFit.cover,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          username,
+                          style: const TextStyle(
+                            color: Colors.black,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 16,
+                          ),
+                        ),
+                        if (location.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            location,
+                            style: const TextStyle(
+                              color: Colors.black54,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                   ],
-                ],
+                ),
               ),
               const Spacer(),
               FeedPostFollowButton(targetUsername: username, userPhoto: userPhoto),
@@ -6922,56 +6945,84 @@ class _ReelPlayerState extends State<ReelPlayer> {
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      // Creator Round Profile Avatar
-                      Container(
-                        width: 38,
-                        height: 38,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 1.5),
-                          image: DecorationImage(
-                            image: NetworkImage(
-                              widget.reelData['userPhoto'] ??
-                                  'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png',
-                            ),
-                            fit: BoxFit.cover,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-
-                      // Username & Location Column
+                      // Creator Round Profile Avatar + Username & Location Column (Tapping opens BrandProfileScreen)
                       Flexible(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              widget.reelData['username'] ?? 'balt.user',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 15,
-                                fontWeight: FontWeight.bold,
-                                shadows: [Shadow(color: Colors.black87, blurRadius: 4)],
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            if ((widget.reelData['location'] ?? '').toString().isNotEmpty) ...[
-                              const SizedBox(height: 2),
-                              Text(
-                                widget.reelData['location'].toString(),
-                                style: const TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w500,
-                                  shadows: [Shadow(color: Colors.black87, blurRadius: 4)],
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () {
+                            final u = widget.reelData['username'] ?? 'balt.user';
+                            final p = widget.reelData['userPhoto'] ?? '';
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (context) => BrandProfileScreen(
+                                  brandName: u,
+                                  brandLogo: p,
+                                  bio: 'Fresh deals & unique offers from $u.',
+                                  category: 'American- Fried Chicken',
+                                  phone: '',
+                                  website: 'www.${u.toLowerCase().replaceAll(' ', '')}.com',
+                                  email: '',
                                 ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                              ),
+                            );
+                          },
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 38,
+                                height: 38,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: Colors.white, width: 1.5),
+                                  image: DecorationImage(
+                                    image: NetworkImage(
+                                      widget.reelData['userPhoto'] ??
+                                          'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png',
+                                    ),
+                                    fit: BoxFit.cover,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+
+                              // Username & Location Column
+                              Flexible(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      widget.reelData['username'] ?? 'balt.user',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.bold,
+                                        shadows: [Shadow(color: Colors.black87, blurRadius: 4)],
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    if ((widget.reelData['location'] ?? '').toString().isNotEmpty) ...[
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        widget.reelData['location'].toString(),
+                                        style: const TextStyle(
+                                          color: Colors.white70,
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w500,
+                                          shadows: [Shadow(color: Colors.black87, blurRadius: 4)],
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ],
+                                  ],
+                                ),
                               ),
                             ],
-                          ],
+                          ),
                         ),
                       ),
 
