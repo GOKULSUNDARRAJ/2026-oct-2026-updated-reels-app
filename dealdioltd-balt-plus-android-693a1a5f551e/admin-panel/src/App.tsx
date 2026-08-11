@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import axios from 'axios';
-import { Users, LayoutDashboard, LogOut, Plus, X } from 'lucide-react';
+import { LayoutDashboard, LogOut, Plus, X } from 'lucide-react';
 import './App.css';
 
 const API_BASE = window.location.hostname === 'localhost' ? 'http://localhost:3000/api' : '/api';
@@ -241,14 +241,8 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
       <aside className="sidebar">
         <h2>B/alt. Admin</h2>
         <nav>
-          <a href="#" className={activeTab === 'dashboard' ? 'active' : ''} onClick={() => { setActiveTab('dashboard'); setRoleFilter('all'); }}>
+          <a href="#" className="active">
             <LayoutDashboard size={18} /> Dashboard
-          </a>
-          <a href="#" className={activeTab === 'customers' ? 'active' : ''} onClick={() => { setActiveTab('customers'); setRoleFilter('customer'); }}>
-            <Users size={18} /> Customer Login Details ({customersList.length})
-          </a>
-          <a href="#" className={activeTab === 'shops' ? 'active' : ''} onClick={() => { setActiveTab('shops'); setRoleFilter('shopowner'); }}>
-            <Users size={18} /> Shop Login Details ({shopOwnersList.length})
           </a>
         </nav>
         <button className="logout-btn" onClick={onLogout}><LogOut size={18} /> Logout</button>
