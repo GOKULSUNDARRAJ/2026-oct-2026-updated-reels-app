@@ -84,6 +84,8 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
   // Interactive Web Map Modal state
   const [showMapModal, setShowMapModal] = useState(false);
   const [mapSearchQuery, setMapSearchQuery] = useState('');
+  const [isGeocoding, setIsGeocoding] = useState(false);
+  const [searchResults, setSearchResults] = useState<any[]>([]);
 
   const presetLocations = [
     { name: 'Lakshmi Towers', address: "Director's Colony, Kodambakkam, Chennai", lat: 13.0527, lng: 80.2233, tag: 'Near You' },
@@ -91,6 +93,47 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
     { name: 'Balt Express (High St)', address: '42 High Street, London, N8 7NX', lat: 51.5890, lng: -0.1120, tag: 'Express' },
     { name: 'Balt Superstore (Broadway)', address: '105 Broadway, Crouch End, London', lat: 51.5780, lng: -0.1240, tag: 'Superstore' },
   ];
+
+  const handleMapSearch = async (query: string) => {
+    if (!query.trim()) return;
+    setIsGeocoding(true);
+    try {
+      // Fetch geocoded location from OpenStreetMap Nominatim API
+      const response = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(query)}&format=json&addressdetails=1&limit=5`);
+      if (response.ok) {
+        const data = await response.json();
+        if (Array.isArray(data) && data.length > 0) {
+          const parsed = data.map((item: any) => {
+            const displayStr = item.display_name || '';
+            const parts = displayStr.split(',');
+            return {
+              name: parts[0]?.trim() || query,
+              address: parts.slice(1, 4).join(',').trim() || displayStr,
+              lat: parseFloat(item.lat),
+              lng: parseFloat(item.lon),
+              tag: item.type ? item.type.toUpperCase() : 'SEARCH RESULT',
+            };
+          });
+
+          setSearchResults(parsed);
+          const top = parsed[0];
+          setShopLocation(top.name);
+          setShopAddress(top.address);
+          setShopLat(top.lat);
+          setShopLng(top.lng);
+          setIsGeocoding(false);
+          return;
+        }
+      }
+    } catch (err) {
+      console.error("Geocoding failed:", err);
+    }
+
+    // Fallback if search network has no results
+    setShopLocation(query.trim());
+    setShopAddress(`${query.trim()}, Verified Location`);
+    setIsGeocoding(false);
+  };
 
   const fetchData = async () => {
     try {
@@ -399,58 +442,91 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
       {/* --- INTERACTIVE MAP LOCATION PICKER MODAL --- */}
       {showMapModal && (
         <div className="modal-overlay" style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0,0,0,0.7)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1100 }}>
-          <div className="modal-content" style={{ backgroundColor: 'white', padding: '24px', borderRadius: '16px', width: '560px', maxHeight: '90vh', overflowY: 'auto', position: 'relative' }}>
+          <div className="modal-content" style={{ backgroundColor: 'white', padding: '24px', borderRadius: '16px', width: '580px', maxHeight: '92vh', overflowY: 'auto', position: 'relative' }}>
             <button onClick={() => setShowMapModal(false)} style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}>
               <X size={22} />
             </button>
             
-            <h3 style={{ margin: '0 0 6px 0', fontSize: '20px', fontWeight: 'bold' }}>Select Shop Location on Map</h3>
-            <p style={{ margin: '0 0 16px 0', fontSize: '13px', color: '#64748b' }}>Pick location pin or search store address</p>
+            <h3 style={{ margin: '0 0 6px 0', fontSize: '20px', fontWeight: 'bold', color: '#0F172A' }}>Select Shop Location on Map</h3>
+            <p style={{ margin: '0 0 16px 0', fontSize: '13px', color: '#64748b' }}>Pick location pin or search store city address (e.g. Salem, Chennai, London)</p>
 
-            {/* Search Input */}
-            <div style={{ display: 'flex', gap: '8px', marginBottom: '16px' }}>
-              <input 
-                type="text" 
-                value={mapSearchQuery} 
-                onChange={(e) => setMapSearchQuery(e.target.value)}
-                placeholder="Search Location / Store..." 
-                style={{ flex: 1, padding: '10px 14px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }}
-              />
+            {/* Search Bar with Live Geocoding */}
+            <form onSubmit={(e) => { e.preventDefault(); handleMapSearch(mapSearchQuery); }} style={{ display: 'flex', gap: '8px', marginBottom: '14px' }}>
+              <div style={{ flex: 1, position: 'relative' }}>
+                <input 
+                  type="text" 
+                  value={mapSearchQuery} 
+                  onChange={(e) => setMapSearchQuery(e.target.value)}
+                  placeholder="Type location (e.g. Salem, Chennai, London)..." 
+                  style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: '1.5px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box' }}
+                />
+              </div>
               <button 
-                type="button"
-                onClick={() => {
-                  if (mapSearchQuery.trim()) {
-                    setShopLocation(mapSearchQuery.trim());
-                    setShopAddress(`${mapSearchQuery.trim()}, Verified Location`);
-                  }
-                }}
-                style={{ padding: '10px 16px', backgroundColor: '#E9610B', color: 'white', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer' }}
+                type="submit"
+                disabled={isGeocoding}
+                style={{ padding: '10px 20px', backgroundColor: '#E9610B', color: 'white', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px' }}
               >
-                Search
+                {isGeocoding ? 'Searching...' : 'Search Location'}
               </button>
-            </div>
+            </form>
 
-            {/* Interactive Map Tile View Canvas with Center Pin & Green Radius Circle */}
-            <div style={{ position: 'relative', width: '100%', height: '260px', borderRadius: '12px', overflow: 'hidden', marginBottom: '16px', border: '2px solid #CBD5E1', backgroundColor: '#E2E8F0' }}>
-              <img 
-                src={`https://staticmap.openstreetmap.de/staticmap.php?center=${shopLat},${shopLng}&zoom=14&size=600x300&maptype=mapnik`}
-                alt="Map Location" 
-                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                onError={(e) => {
-                  (e.target as HTMLElement).style.display = 'none';
-                }}
+            {/* Search Results List (if query searched) */}
+            {searchResults.length > 0 && (
+              <div style={{ marginBottom: '14px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#E9610B' }}>SEARCH RESULTS</div>
+                {searchResults.map((res, idx) => (
+                  <div 
+                    key={idx}
+                    onClick={() => {
+                      setShopLocation(res.name);
+                      setShopAddress(res.address);
+                      setShopLat(res.lat);
+                      setShopLng(res.lng);
+                    }}
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: '8px',
+                      border: shopLocation === res.name ? '2px solid #E9610B' : '1px solid #E2E8F0',
+                      backgroundColor: shopLocation === res.name ? '#FFF7ED' : '#F8FAFC',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center'
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontWeight: 'bold', fontSize: '14px', color: '#0F172A' }}>📍 {res.name}</div>
+                      <div style={{ fontSize: '12px', color: '#64748B' }}>{res.address}</div>
+                    </div>
+                    <span style={{ fontSize: '11px', padding: '2px 6px', borderRadius: '4px', backgroundColor: '#FFEDD5', color: '#C2410C', fontWeight: 'bold' }}>
+                      {res.tag}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Interactive OpenStreetMap Embed Canvas with Marker Pin & Green Circle */}
+            <div style={{ position: 'relative', width: '100%', height: '260px', borderRadius: '12px', overflow: 'hidden', marginBottom: '16px', border: '2px solid #CBD5E1', backgroundColor: '#F1F5F9' }}>
+              <iframe
+                title="Interactive Shop Map"
+                width="100%"
+                height="100%"
+                style={{ border: 0 }}
+                src={`https://www.openstreetmap.org/export/embed.html?bbox=${shopLng - 0.03}%2C${shopLat - 0.03}%2C${shopLng + 0.03}%2C${shopLat + 0.03}&layer=mapnik&marker=${shopLat}%2C${shopLng}`}
               />
-              {/* Green Radius Circle Overlay */}
-              <div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', width: '160px', height: '160px', borderRadius: '50%', backgroundColor: 'rgba(76, 175, 80, 0.25)', border: '2px solid #4CAF50', pointerEvents: 'none' }} />
-              
-              {/* Center Orange Location Marker Pin */}
-              <div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', width: '38px', height: '38px', borderRadius: '50%', backgroundColor: '#E9610B', border: '3px solid white', display: 'flex', justifyContent: 'center', alignItems: 'center', color: 'white', boxShadow: '0 4px 10px rgba(233,97,11,0.4)', pointerEvents: 'none' }}>
-                📍
+
+              {/* Green Radius Coverage Zone Overlay */}
+              <div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', width: '140px', height: '140px', borderRadius: '50%', backgroundColor: 'rgba(76, 175, 80, 0.22)', border: '2px solid #4CAF50', pointerEvents: 'none' }} />
+
+              {/* Selected Location Pill Badge */}
+              <div style={{ position: 'absolute', bottom: '10px', left: '10px', padding: '6px 12px', borderRadius: '20px', backgroundColor: 'rgba(15, 23, 42, 0.88)', color: 'white', fontSize: '12px', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                📍 {shopLocation} ({shopLat.toFixed(4)}, {shopLng.toFixed(4)})
               </div>
             </div>
 
-            {/* Preset Location Cards */}
-            <h4 style={{ margin: '0 0 10px 0', fontSize: '14px', color: '#475569' }}>Popular Preset Store Locations</h4>
+            {/* Popular Preset Store Locations */}
+            <h4 style={{ margin: '0 0 10px 0', fontSize: '13px', color: '#475569', fontWeight: 'bold' }}>POPULAR PRESET STORE LOCATIONS</h4>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '20px' }}>
               {presetLocations.map((item, idx) => (
                 <div 
