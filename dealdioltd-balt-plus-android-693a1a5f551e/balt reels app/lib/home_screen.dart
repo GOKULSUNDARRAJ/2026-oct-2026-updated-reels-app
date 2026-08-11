@@ -25,6 +25,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'direct_chat_screen.dart';
 import 'notification_service.dart';
+import 'notification_model.dart';
+import 'notification_screen.dart';
 import 'deal_claim_bottom_sheet.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
@@ -121,6 +123,7 @@ class _HomeScreenState extends State<HomeScreen> {
   String _searchQuery = '';
   int _searchCategoryIndex = 0;
   final TextEditingController _searchController = TextEditingController();
+  int _unreadNotificationCount = 0;
 
   Future<void> _loadSavedReels() async {
     try {
@@ -233,6 +236,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _startChatNotificationPolling();
     NotificationService().init();
     NotificationService.notificationTapNotifier.addListener(_handleNotificationTap);
+    _refreshNotificationCount();
   }
 
   void _handleGlobalFollowStateChange() {
@@ -1850,53 +1854,30 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _showNotificationsModal() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => NotificationScreen(
+          currentUsername: _profileName.isNotEmpty
+              ? _profileName
+              : 'balt.user',
+          currentUserPhoto: _profilePhotoUrl,
+          homeFeedData: _homeFeedData,
+        ),
       ),
-      builder: (context) {
-        return Container(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    'Notifications',
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.black),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close, color: Colors.black),
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                ],
-              ),
-              const Divider(),
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 24.0),
-                child: Center(
-                  child: Column(
-                    children: [
-                      Icon(Icons.notifications_none, size: 48, color: Colors.black38),
-                      SizedBox(height: 12),
-                      Text(
-                        'No new notifications',
-                        style: TextStyle(color: Colors.black54, fontSize: 16),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
+    ).then((_) {
+      _refreshNotificationCount();
+    });
+  }
+
+  Future<void> _refreshNotificationCount() async {
+    final username = _profileName.isNotEmpty ? _profileName : 'balt.user';
+    final count = await NotificationStorage.getUnreadCount(username);
+    if (mounted) {
+      setState(() {
+        _unreadNotificationCount = count;
+      });
+    }
   }
 
   Widget _buildHomeFeedTab() {
@@ -1934,13 +1915,35 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
                 const Spacer(),
-                IconButton(
-                  onPressed: _showNotificationsModal,
-                  icon: const Icon(
-                    Icons.notifications_none_outlined,
-                    color: Colors.black,
-                    size: 28,
-                  ),
+                Stack(
+                  children: [
+                    IconButton(
+                      onPressed: _showNotificationsModal,
+                      icon: const Icon(
+                        Icons.notifications_none_outlined,
+                        color: Colors.black,
+                        size: 28,
+                      ),
+                    ),
+                    if (_unreadNotificationCount > 0)
+                      Positioned(
+                        right: 6,
+                        top: 6,
+                        child: Container(
+                          padding: const EdgeInsets.all(4),
+                          decoration: const BoxDecoration(
+                            color: Color(0xFFE9610B),
+                            shape: BoxShape.circle,
+                          ),
+                          constraints: const BoxConstraints(minWidth: 18, minHeight: 18),
+                          child: Text(
+                            _unreadNotificationCount > 99 ? '99+' : _unreadNotificationCount.toString(),
+                            style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ],
             ),
@@ -4801,6 +4804,10 @@ class _ReelCommentsBottomSheetState extends State<ReelCommentsBottomSheet> {
     final commentText = text.trim();
     _commentController.clear();
 
+    // Capture reply context before clearing
+    final isReply = _replyToParentId != null;
+    final replyTargetUsername = _replyToUsername;
+
     // Optimistic UI insert
     final newTempComment = {
       'id': DateTime.now().millisecondsSinceEpoch,
@@ -4848,6 +4855,34 @@ class _ReelCommentsBottomSheetState extends State<ReelCommentsBottomSheet> {
           widget.reelData['comments'] = totalCount.toString();
         }
         _fetchComments();
+
+        // Create notification for comment or reply
+        final reelOwner = widget.reelData['username']?.toString() ?? '';
+        final reelThumb = widget.reelData['imageUrl']?.toString() ?? widget.reelData['thumbnailUrl']?.toString() ?? '';
+
+        if (isReply && replyTargetUsername != null && replyTargetUsername != _currentUsername) {
+          // Reply to another user's comment
+          await NotificationStorage.createNotification(
+            type: 'reply',
+            fromUsername: _currentUsername,
+            fromUserPhoto: _currentUserPhoto,
+            toUsername: replyTargetUsername,
+            message: 'replied to your comment.',
+            reelId: reelId.toString(),
+            reelThumbnail: reelThumb,
+          );
+        } else if (!isReply && reelOwner.isNotEmpty && reelOwner != _currentUsername) {
+          // Top-level comment on a reel
+          await NotificationStorage.createNotification(
+            type: 'comment',
+            fromUsername: _currentUsername,
+            fromUserPhoto: _currentUserPhoto,
+            toUsername: reelOwner,
+            message: 'commented on your reel.',
+            reelId: reelId.toString(),
+            reelThumbnail: reelThumb,
+          );
+        }
       }
     } catch (e) {
       debugPrint('Post comment error: $e');
@@ -5455,6 +5490,19 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
           },
           body: jsonEncode({'followingId': _targetUserId}),
         );
+
+        // Create follow notification for the target shop/user
+        if (newStatus) {
+          final myUsername = prefs.getString('userName') ?? prefs.getString('username') ?? 'balt.user';
+          final myPhoto = prefs.getString('userPhoto') ?? prefs.getString('profilePhoto') ?? '';
+          await NotificationStorage.createNotification(
+            type: 'follow',
+            fromUsername: myUsername,
+            fromUserPhoto: myPhoto,
+            toUsername: widget.targetUsername,
+            message: 'started following your shop.',
+          );
+        }
       }
     } catch (e) {
       debugPrint("Follow toggle error: $e");
@@ -5974,6 +6022,23 @@ class _ReelPlayerState extends State<ReelPlayer> {
                 widget.reelData['likes'] = parsedServerLikes.toString();
                 widget.reelData['isLiked'] = _isLiked;
               });
+            }
+          }
+
+          // Create like notification for the reel owner
+          if (_isLiked) {
+            final reelOwner = widget.reelData['username']?.toString() ?? '';
+            if (reelOwner.isNotEmpty && reelOwner != currentUsername) {
+              final reelThumb = widget.reelData['imageUrl']?.toString() ?? widget.reelData['thumbnailUrl']?.toString() ?? '';
+              await NotificationStorage.createNotification(
+                type: 'like',
+                fromUsername: currentUsername,
+                fromUserPhoto: currentPhoto,
+                toUsername: reelOwner,
+                message: 'liked your reel.',
+                reelId: reelId.toString(),
+                reelThumbnail: reelThumb,
+              );
             }
           }
         }
