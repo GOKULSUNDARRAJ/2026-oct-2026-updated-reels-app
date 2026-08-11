@@ -6923,7 +6923,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
             Positioned(
               left: 16,
               bottom: 20,
-              right: 16,
+              right: 70,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
@@ -6950,9 +6950,10 @@ class _ReelPlayerState extends State<ReelPlayer> {
                       const SizedBox(width: 10),
 
                       // Username & Location Column
-                      Expanded(
+                      Flexible(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
                               widget.reelData['username'] ?? 'balt.user',
@@ -6982,15 +6983,8 @@ class _ReelPlayerState extends State<ReelPlayer> {
                           ],
                         ),
                       ),
-                      const SizedBox(width: 8),
 
-                      // Follow Button
-                      FeedPostFollowButton(
-                        targetUsername: widget.reelData['username'] ?? 'balt.user',
-                        isDarkTheme: true,
-                      ),
-
-                      // Claim Button + Curved Arrow in the author row (Yellow Circle Location)
+                      // Claim Button + Curved Arrow in the Yellow Box location next to Chennai, Tamilnadu
                       if (dealData['dealTitle'] != null &&
                           dealData['dealTitle'].toString().isNotEmpty) ...[
                         const SizedBox(width: 8),
@@ -7038,6 +7032,13 @@ class _ReelPlayerState extends State<ReelPlayer> {
                           ],
                         ),
                       ],
+                      const SizedBox(width: 8),
+
+                      // Follow Button
+                      FeedPostFollowButton(
+                        targetUsername: widget.reelData['username'] ?? 'balt.user',
+                        isDarkTheme: true,
+                      ),
                     ],
                   ),
                   const SizedBox(height: 12),
