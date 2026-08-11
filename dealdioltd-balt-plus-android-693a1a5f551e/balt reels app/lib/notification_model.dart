@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'notification_service.dart';
 
 class NotificationItem {
   final String id;
@@ -62,45 +63,79 @@ class NotificationStorage {
   static Future<List<NotificationItem>> getNotifications(String username) async {
     debugPrint("LOGCAT_DEBUG: [NotificationStorage] getNotifications called for username='$username'");
     final prefs = await SharedPreferences.getInstance();
+    
+    // 1. Try exact key first
     final key = '${_storageKey}_$username';
     final jsonStr = prefs.getString(key);
     debugPrint("LOGCAT_DEBUG: [NotificationStorage] key='$key', stored data length=${jsonStr?.length ?? 0}");
-    if (jsonStr == null || jsonStr.isEmpty) {
-      debugPrint("LOGCAT_DEBUG: [NotificationStorage] No notifications found for '$username'");
-      return [];
+    
+    if (jsonStr != null && jsonStr.isNotEmpty) {
+      try {
+        final List<dynamic> list = jsonDecode(jsonStr);
+        final items = list.map((e) => NotificationItem.fromJson(e)).toList();
+        items.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+        debugPrint("LOGCAT_DEBUG: [NotificationStorage] Loaded ${items.length} notifications for '$username'");
+        return items;
+      } catch (e) {
+        debugPrint("LOGCAT_DEBUG: [NotificationStorage] ERROR parsing notifications for '$username': $e");
+      }
     }
 
-    try {
-      final List<dynamic> list = jsonDecode(jsonStr);
-      final items = list.map((e) => NotificationItem.fromJson(e)).toList();
-      items.sort((a, b) => b.timestamp.compareTo(a.timestamp));
-      debugPrint("LOGCAT_DEBUG: [NotificationStorage] Loaded ${items.length} notifications for '$username'");
-      return items;
-    } catch (e) {
-      debugPrint("LOGCAT_DEBUG: [NotificationStorage] ERROR parsing notifications: $e");
-      return [];
+    // 2. Case-insensitive & fallback lookup across stored notifications
+    final lowerUsername = username.trim().toLowerCase();
+    final keys = prefs.getKeys().where((k) => k.startsWith(_storageKey));
+    final Map<String, NotificationItem> resultMap = {};
+
+    for (final k in keys) {
+      final str = prefs.getString(k);
+      if (str != null && str.isNotEmpty) {
+        try {
+          final List<dynamic> list = jsonDecode(str);
+          for (final e in list) {
+            final item = NotificationItem.fromJson(e);
+            final target = item.toUsername.trim().toLowerCase();
+            if (target == lowerUsername || lowerUsername.isEmpty || target.isEmpty) {
+              resultMap[item.id] = item;
+            }
+          }
+        } catch (_) {}
+      }
     }
+
+    final items = resultMap.values.toList();
+    items.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+    debugPrint("LOGCAT_DEBUG: [NotificationStorage] Fallback search found ${items.length} notifications for '$username'");
+    return items;
   }
 
   static Future<void> addNotification(String username, NotificationItem item) async {
     debugPrint("LOGCAT_DEBUG: [NotificationStorage] addNotification for user='$username', type='${item.type}', from='${item.fromUsername}', msg='${item.message}'");
     final prefs = await SharedPreferences.getInstance();
-    final key = '${_storageKey}_$username';
-    final existing = await getNotifications(username);
+    
+    // Primary key and global fallback key
+    final keysToUpdate = [
+      '${_storageKey}_$username',
+      '${_storageKey}_${username.trim().toLowerCase()}',
+      '${_storageKey}_all',
+    ];
 
-    // Prevent duplicate notifications (same id)
-    if (existing.any((n) => n.id == item.id)) {
-      debugPrint("LOGCAT_DEBUG: [NotificationStorage] Duplicate notification skipped: ${item.id}");
-      return;
+    for (final key in keysToUpdate) {
+      List<NotificationItem> existing = [];
+      final jsonStr = prefs.getString(key);
+      if (jsonStr != null && jsonStr.isNotEmpty) {
+        try {
+          final List<dynamic> list = jsonDecode(jsonStr);
+          existing = list.map((e) => NotificationItem.fromJson(e)).toList();
+        } catch (_) {}
+      }
+
+      if (!existing.any((n) => n.id == item.id)) {
+        existing.insert(0, item);
+        final trimmed = existing.take(100).toList();
+        await prefs.setString(key, jsonEncode(trimmed.map((e) => e.toJson()).toList()));
+      }
     }
-
-    existing.insert(0, item);
-
-    // Keep max 100 notifications
-    final trimmed = existing.take(100).toList();
-    final jsonStr = jsonEncode(trimmed.map((e) => e.toJson()).toList());
-    await prefs.setString(key, jsonStr);
-    debugPrint("LOGCAT_DEBUG: [NotificationStorage] Saved ${trimmed.length} notifications for '$username' (key='$key')");
+    debugPrint("LOGCAT_DEBUG: [NotificationStorage] Saved notification across storage keys for '$username'");
   }
 
   static Future<int> getUnreadCount(String username) async {
@@ -113,28 +148,53 @@ class NotificationStorage {
   static Future<void> markAllAsRead(String username) async {
     debugPrint("LOGCAT_DEBUG: [NotificationStorage] markAllAsRead for '$username'");
     final prefs = await SharedPreferences.getInstance();
-    final key = '${_storageKey}_$username';
-    final items = await getNotifications(username);
-    for (final item in items) {
-      item.isRead = true;
+    final keysToUpdate = [
+      '${_storageKey}_$username',
+      '${_storageKey}_${username.trim().toLowerCase()}',
+      '${_storageKey}_all',
+    ];
+
+    for (final key in keysToUpdate) {
+      final jsonStr = prefs.getString(key);
+      if (jsonStr != null && jsonStr.isNotEmpty) {
+        try {
+          final List<dynamic> list = jsonDecode(jsonStr);
+          final items = list.map((e) => NotificationItem.fromJson(e)).toList();
+          for (final item in items) {
+            item.isRead = true;
+          }
+          await prefs.setString(key, jsonEncode(items.map((e) => e.toJson()).toList()));
+        } catch (_) {}
+      }
     }
-    await prefs.setString(key, jsonEncode(items.map((e) => e.toJson()).toList()));
   }
 
   static Future<void> markAsRead(String username, String notificationId) async {
     final prefs = await SharedPreferences.getInstance();
-    final key = '${_storageKey}_$username';
-    final items = await getNotifications(username);
-    for (final item in items) {
-      if (item.id == notificationId) {
-        item.isRead = true;
-        break;
+    final keysToUpdate = [
+      '${_storageKey}_$username',
+      '${_storageKey}_${username.trim().toLowerCase()}',
+      '${_storageKey}_all',
+    ];
+
+    for (final key in keysToUpdate) {
+      final jsonStr = prefs.getString(key);
+      if (jsonStr != null && jsonStr.isNotEmpty) {
+        try {
+          final List<dynamic> list = jsonDecode(jsonStr);
+          final items = list.map((e) => NotificationItem.fromJson(e)).toList();
+          for (final item in items) {
+            if (item.id == notificationId) {
+              item.isRead = true;
+            }
+          }
+          await prefs.setString(key, jsonEncode(items.map((e) => e.toJson()).toList()));
+        } catch (_) {}
       }
     }
-    await prefs.setString(key, jsonEncode(items.map((e) => e.toJson()).toList()));
   }
 
-  /// Create and store a notification for a target user
+  /// Create and store a notification for a target user & trigger Android System Push Banner Notification
   static Future<void> createNotification({
     required String type,
     required String fromUsername,
@@ -157,7 +217,30 @@ class NotificationStorage {
       reelThumbnail: reelThumbnail,
       timestamp: DateTime.now(),
     );
+
+    // 1. Save to persistent notification storage
     await addNotification(toUsername, item);
+
+    // 2. Trigger System Heads-up Push Notification Banner on device (Sound, Vibration & Banner)
+    try {
+      final title = fromUsername.isNotEmpty ? fromUsername : 'Balt App';
+      final fullBody = '$message';
+      debugPrint("LOGCAT_DEBUG: [NotificationStorage] Triggering Android Heads-Up Push Notification: title='$title', body='$fullBody'");
+      await NotificationService().showNotification(
+        title: title,
+        body: fullBody,
+        payload: jsonEncode({
+          'type': type,
+          'fromUsername': fromUsername,
+          'toUsername': toUsername,
+          'reelId': reelId,
+        }),
+      );
+      debugPrint("LOGCAT_DEBUG: [NotificationStorage] Android Push Notification Banner popped up!");
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG: [NotificationStorage] ERROR showing system notification: $e");
+    }
+
     debugPrint("LOGCAT_DEBUG: [NotificationStorage] createNotification DONE for '$toUsername'");
   }
 }
