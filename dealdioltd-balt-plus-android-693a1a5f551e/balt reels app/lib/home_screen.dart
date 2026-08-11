@@ -1616,7 +1616,7 @@ class _HomeScreenState extends State<HomeScreen> {
       // Fetch shared reels from the Node server endpoint
       List<dynamic> backendReels = [];
       try {
-        final url = '${ApiConfig.baseUrl}/user/reels?limit=5&offset=$_reelsOffset';
+        final url = '${ApiConfig.baseUrl}/user/reels?limit=50&offset=$_reelsOffset';
         debugPrint("LOGCAT_DEBUG: [HomeScreen] GET request to: $url");
         final response = await http.get(Uri.parse(url));
         debugPrint("LOGCAT_DEBUG: [HomeScreen] API response code: ${response.statusCode}");
@@ -1631,7 +1631,7 @@ class _HomeScreenState extends State<HomeScreen> {
         debugPrint("LOGCAT_DEBUG: [HomeScreen] Connection/Parsing error: $err");
       }
 
-      if (backendReels.length < 5) {
+      if (backendReels.length < 50) {
         _hasMoreReels = false;
       }
 
