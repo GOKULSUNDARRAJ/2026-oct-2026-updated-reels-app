@@ -2729,33 +2729,41 @@ class _HomeScreenState extends State<HomeScreen> {
                   
                   // Tab selection row
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      IconButton(
-                        icon: Icon(
-                          Icons.video_library_outlined,
-                          color: _selectedProfileTab == 0 ? const Color(0xFFFFB800) : Colors.white54,
-                          size: 26,
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.center,
+                          child: IconButton(
+                            icon: Icon(
+                              Icons.video_library_outlined,
+                              color: _selectedProfileTab == 0 ? const Color(0xFFFFB800) : Colors.white54,
+                              size: 26,
+                            ),
+                            onPressed: () {
+                              setState(() {
+                                _selectedProfileTab = 0;
+                              });
+                            },
+                          ),
                         ),
-                        onPressed: () {
-                          setState(() {
-                            _selectedProfileTab = 0;
-                          });
-                        },
                       ),
-                      const SizedBox(width: 24),
-                      IconButton(
-                        icon: Icon(
-                          _selectedProfileTab == 2 ? Icons.bookmark : Icons.bookmark_border,
-                          color: _selectedProfileTab == 2 ? const Color(0xFFFFB800) : Colors.white54,
-                          size: 26,
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.center,
+                          child: IconButton(
+                            icon: Icon(
+                              _selectedProfileTab == 2 ? Icons.bookmark : Icons.bookmark_border,
+                              color: _selectedProfileTab == 2 ? const Color(0xFFFFB800) : Colors.white54,
+                              size: 26,
+                            ),
+                            onPressed: () {
+                              _loadSavedReels();
+                              setState(() {
+                                _selectedProfileTab = 2;
+                              });
+                            },
+                          ),
                         ),
-                        onPressed: () {
-                          _loadSavedReels();
-                          setState(() {
-                            _selectedProfileTab = 2;
-                          });
-                        },
                       ),
                     ],
                   ),
