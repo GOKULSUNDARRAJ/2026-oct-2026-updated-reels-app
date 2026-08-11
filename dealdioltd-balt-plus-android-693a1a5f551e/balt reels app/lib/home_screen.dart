@@ -124,6 +124,22 @@ class _HomeScreenState extends State<HomeScreen> {
   int _searchCategoryIndex = 0;
   final TextEditingController _searchController = TextEditingController();
   int _unreadNotificationCount = 0;
+  bool _hidePostArrowFor5Sec = false;
+  Timer? _postArrowHideTimer;
+
+  void _trigger5SecPostArrowHide() {
+    setState(() {
+      _hidePostArrowFor5Sec = true;
+    });
+    _postArrowHideTimer?.cancel();
+    _postArrowHideTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted) {
+        setState(() {
+          _hidePostArrowFor5Sec = false;
+        });
+      }
+    });
+  }
 
   Future<void> _loadSavedReels() async {
     try {
@@ -5699,71 +5715,46 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
         ),
 
         if (dealData['dealTitle'] != null && dealData['dealTitle'].toString().isNotEmpty)
-          GestureDetector(
-            onTap: () {
-              showModalBottomSheet(
-                context: context,
-                backgroundColor: Colors.transparent,
-                isScrollControlled: true,
-                builder: (context) => Container(
-                  padding: const EdgeInsets.all(20),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (!_hidePostArrowFor5Sec) ...[
+                const Padding(
+                  padding: EdgeInsets.only(left: 24.0, bottom: 4.0),
+                  child: CurvedHandDrawnArrowWidget(),
+                ),
+              ],
+              GestureDetector(
+                onTap: () {
+                  _trigger5SecPostArrowHide();
+                  showDealClaimBottomSheet(context, dealData);
+                },
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                   decoration: const BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                    gradient: LinearGradient(
+                      colors: [Color(0xFFF05123), Color(0xFFFF6B00)],
+                    ),
                   ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Center(
-                        child: Container(
-                          width: 44,
-                          height: 5,
-                          margin: const EdgeInsets.only(bottom: 16),
-                          decoration: BoxDecoration(
-                            color: Colors.grey[300],
-                            borderRadius: BorderRadius.circular(2.5),
-                          ),
+                  child: Row(
+                    children: const [
+                      Icon(Icons.local_offer_rounded, color: Colors.white, size: 18),
+                      SizedBox(width: 8),
+                      Text(
+                        'Claim Offer',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
                         ),
                       ),
-                      DealCardOverlay(post: dealData),
-                      const SizedBox(height: 20),
-                      SwipeToClaimButton(
-                        onClaim: () {
-                          Future.delayed(const Duration(milliseconds: 500), () {
-                            if (Navigator.canPop(context)) {
-                              Navigator.pop(context);
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('🎉 Deal Claimed Successfully!'),
-                                  backgroundColor: Color(0xFFE9610B),
-                                  behavior: SnackBarBehavior.floating,
-                                ),
-                              );
-                            }
-                          });
-                        },
-                      ),
-                      const SizedBox(height: 12),
                     ],
                   ),
                 ),
-              );
-            },
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              color: const Color(0xFFE9610B),
-              alignment: Alignment.centerLeft,
-              child: const Text(
-                'Claim Offer',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 15,
-                  fontWeight: FontWeight.bold,
-                ),
               ),
-            ),
+            ],
           ),
 
         // Action Buttons Row
