@@ -953,6 +953,8 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
             SliverToBoxAdapter(
               child: TabBar(
                 controller: _tabController,
+                isScrollable: true,
+                tabAlignment: TabAlignment.start,
                 indicatorColor: Colors.black,
                 indicatorWeight: 3.0,
                 labelColor: Colors.black,
