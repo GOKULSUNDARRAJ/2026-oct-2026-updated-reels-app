@@ -935,11 +935,26 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
                       {filteredTpls.map((tpl: any) => (
                         <div key={tpl.id} style={{ backgroundColor: 'white', borderRadius: '14px', padding: '18px', border: '1px solid #E2E8F0', boxShadow: '0 2px 8px rgba(0,0,0,0.04)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
                           <div>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '8px' }}>
-                              <span style={{ fontSize: '16px', fontWeight: 'bold', color: '#0F172A' }}>{tpl.title}</span>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginBottom: '8px' }}>
+                              <span style={{ fontSize: '16px', fontWeight: 'bold', color: '#0F172A', wordBreak: 'break-word' }}>{tpl.title}</span>
                               <button
                                 onClick={() => handleDeleteTemplate(tpl.id)}
-                                style={{ backgroundColor: '#FEE2E2', color: '#DC2626', border: 'none', padding: '6px 10px', borderRadius: '6px', cursor: 'pointer', fontSize: '12px', fontWeight: 'bold' }}
+                                style={{
+                                  backgroundColor: '#FEE2E2',
+                                  color: '#DC2626',
+                                  border: 'none',
+                                  padding: '8px 24px',
+                                  borderRadius: '10px',
+                                  cursor: 'pointer',
+                                  fontSize: '13px',
+                                  fontWeight: 'bold',
+                                  flex: '1',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  minWidth: '140px',
+                                  transition: 'all 0.15s ease',
+                                }}
                               >
                                 Delete
                               </button>
