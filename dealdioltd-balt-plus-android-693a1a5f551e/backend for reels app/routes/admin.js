@@ -116,16 +116,30 @@ const defaultMenuItems = [
 ];
 
 const loadDealTemplates = () => {
+  let stored = {};
   try {
     if (fs.existsSync(templatesFilePath)) {
       const data = fs.readFileSync(templatesFilePath, 'utf8');
-      const parsed = JSON.parse(data);
-      if (parsed && Object.keys(parsed).length > 0) return parsed;
+      stored = JSON.parse(data) || {};
     }
   } catch (e) {
     console.error("Error reading deal_templates_store.json:", e);
   }
-  return defaultDealTemplates;
+
+  const merged = JSON.parse(JSON.stringify(defaultDealTemplates));
+  Object.keys(stored).forEach(cat => {
+    if (!merged[cat]) {
+      merged[cat] = stored[cat];
+    } else {
+      const existingIds = new Set(merged[cat].map(t => t.id));
+      stored[cat].forEach(t => {
+        if (!existingIds.has(t.id)) {
+          merged[cat].unshift(t);
+        }
+      });
+    }
+  });
+  return merged;
 };
 
 const saveDealTemplates = (templates) => {
@@ -137,16 +151,21 @@ const saveDealTemplates = (templates) => {
 };
 
 const loadMenuItems = () => {
+  let stored = [];
   try {
     if (fs.existsSync(menuFilePath)) {
       const data = fs.readFileSync(menuFilePath, 'utf8');
-      const parsed = JSON.parse(data);
-      if (parsed && parsed.length > 0) return parsed;
+      stored = JSON.parse(data) || [];
     }
   } catch (e) {
     console.error("Error reading menu_items_store.json:", e);
   }
-  return defaultMenuItems;
+
+  const existingIds = new Set(defaultMenuItems.map(m => m.id));
+  const existingNames = new Set(defaultMenuItems.map(m => m.name.toLowerCase()));
+  const customItems = stored.filter(m => !existingIds.has(m.id) && !existingNames.has(m.name.toLowerCase()));
+
+  return [...customItems, ...defaultMenuItems];
 };
 
 const saveMenuItems = (items) => {
