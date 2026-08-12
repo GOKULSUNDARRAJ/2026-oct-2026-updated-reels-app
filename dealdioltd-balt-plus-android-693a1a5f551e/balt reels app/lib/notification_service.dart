@@ -102,13 +102,34 @@ class NotificationService {
 
       // Foreground message listener
       FirebaseMessaging.onMessage.listen((RemoteMessage message) async {
-        debugPrint('Foreground FCM message received: ${message.notification?.title}');
+        final rawTitle = (message.notification?.title ?? message.data['title'] ?? message.data['fromUsername'] ?? '').toString();
+        final rawBody = (message.notification?.body ?? message.data['body'] ?? message.data['messageText'] ?? message.data['message'] ?? '').toString();
+        debugPrint('LOGCAT_DEBUG: [FCM] Message received title="$rawTitle", body="$rawBody", data=${message.data}');
+
         try {
           final prefs = await SharedPreferences.getInstance();
           final currentUsername = (prefs.getString('userName') ?? prefs.getString('username') ?? '').trim().toLowerCase();
 
-          final fromUser = (message.data['fromUsername'] ?? message.data['sender'] ?? message.notification?.title ?? '').toString().trim().toLowerCase();
-          final toUser = (message.data['toUsername'] ?? message.data['recipient'] ?? message.data['to'] ?? '').toString().trim().toLowerCase();
+          final fromUser = (message.data['fromUsername'] ??
+                  message.data['from_username'] ??
+                  message.data['sender'] ??
+                  message.data['senderUsername'] ??
+                  message.data['sender_username'] ??
+                  message.data['from'] ??
+                  rawTitle)
+              .toString()
+              .trim()
+              .toLowerCase();
+
+          final toUser = (message.data['toUsername'] ??
+                  message.data['to_username'] ??
+                  message.data['recipient'] ??
+                  message.data['receiver'] ??
+                  message.data['to'] ??
+                  '')
+              .toString()
+              .trim()
+              .toLowerCase();
 
           if (currentUsername.isNotEmpty) {
             // Rule 1: Suppress if WE are the sender of this notification (our own action)
@@ -122,13 +143,20 @@ class NotificationService {
               debugPrint('LOGCAT_DEBUG: [FCM] Suppressed notification intended for recipient "$toUser" on device logged in as "$currentUsername"');
               return;
             }
-          }
-        } catch (_) {}
 
-        final title = message.notification?.title ?? message.data['title'] ?? 'New Notification';
-        final body = message.notification?.body ?? message.data['body'] ?? '';
-        if (title.isNotEmpty && body.isNotEmpty) {
-          showNotification(title: title, body: body, payload: jsonEncode(message.data));
+            // Rule 3: For reel likes/comments, if rawTitle matches currentUsername, we are the sender (e.g. gokulsundar4545 liked KFC's reel)
+            if ((rawBody.contains('Liked') || rawBody.contains('liked') || rawBody.contains('Commented') || rawBody.contains('commented')) &&
+                rawTitle.trim().toLowerCase() == currentUsername) {
+              debugPrint('LOGCAT_DEBUG: [FCM] Suppressed reel notification where title "$rawTitle" matches current user "$currentUsername"');
+              return;
+            }
+          }
+        } catch (e) {
+          debugPrint('LOGCAT_DEBUG: [FCM] Error checking payload: $e');
+        }
+
+        if (rawTitle.isNotEmpty && rawBody.isNotEmpty) {
+          showNotification(title: rawTitle, body: rawBody, payload: jsonEncode(message.data));
         }
       });
     } catch (e) {

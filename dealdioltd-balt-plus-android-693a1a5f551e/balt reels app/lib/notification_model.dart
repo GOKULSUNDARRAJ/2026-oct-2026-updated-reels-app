@@ -386,6 +386,8 @@ class NotificationStorage {
           body: jsonEncode({
             'sender': fromUsername,
             'receiver': toUsername,
+            'fromUsername': fromUsername,
+            'toUsername': toUsername,
             'messageText': notifText,
             'type': type,
             'reelId': reelId,
