@@ -85,12 +85,13 @@ class NotificationStorage {
 
         for (final c in conversations) {
           try {
+            debugPrint("LOGCAT_DEBUG: [NotificationStorage] Conversation item JSON: $c");
             final type = c['type']?.toString() ?? c['messageType']?.toString() ?? 'text';
-            final sender = c['username']?.toString() ?? c['sender']?.toString() ?? '';
-            final msg = c['lastMessage']?.toString() ?? c['message']?.toString() ?? '';
-            final photo = c['userPhoto']?.toString() ?? c['user_photo']?.toString() ?? '';
+            final sender = c['username']?.toString() ?? c['sender']?.toString() ?? c['name']?.toString() ?? '';
+            final msg = c['lastMessage']?.toString() ?? c['message']?.toString() ?? c['text']?.toString() ?? '';
+            final photo = c['userPhoto']?.toString() ?? c['user_photo']?.toString() ?? c['profilePic']?.toString() ?? '';
             final rId = c['reelId']?.toString();
-            final timeStr = c['createdAt']?.toString() ?? DateTime.now().toIso8601String();
+            final timeStr = c['createdAt']?.toString() ?? c['timestamp']?.toString() ?? DateTime.now().toIso8601String();
             final dt = DateTime.tryParse(timeStr) ?? DateTime.now();
 
             final isNotificationType = type == 'like' ||
