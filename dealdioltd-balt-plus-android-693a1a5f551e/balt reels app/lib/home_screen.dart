@@ -2662,23 +2662,33 @@ class _HomeScreenState extends State<HomeScreen> {
                                    const Text('Reels', style: TextStyle(color: Colors.white70, fontSize: 12)),
                                  ],
                                ),
-                              GestureDetector(
-                                onTap: () {
-                                  if (_myUserId != null) {
-                                    _showFollowListBottomSheet('followers', _myUserId!);
-                                  }
-                                },
-                                child: Column(
-                                  children: [
-                                    Text(
-                                      '$_followersCount',
-                                      style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    const Text('Followers', style: TextStyle(color: Colors.white70, fontSize: 12)),
-                                  ],
-                                ),
-                              ),
+                               Column(
+                                 children: [
+                                   Text(
+                                     '${_profilePosts.length}',
+                                     style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                                   ),
+                                   const SizedBox(height: 4),
+                                   const Text('Posts', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                                 ],
+                               ),
+                               GestureDetector(
+                                 onTap: () {
+                                   if (_myUserId != null) {
+                                     _showFollowListBottomSheet('followers', _myUserId!);
+                                   }
+                                 },
+                                 child: Column(
+                                   children: [
+                                     Text(
+                                       '$_followersCount',
+                                       style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                                     ),
+                                     const SizedBox(height: 4),
+                                     const Text('Followers', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                                   ],
+                                 ),
+                               ),
                             ],
                           ),
                         ),

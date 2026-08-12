@@ -778,11 +778,21 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
                               Column(
                                 children: [
                                   Text(
-                                    '${(_userReels.length + _userPosts.length) > 0 ? (_userReels.length + _userPosts.length) : _userReels.length}',
+                                    '${_userReels.length}',
                                     style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black),
                                   ),
                                   const SizedBox(height: 4),
                                   const Text('Reels', style: TextStyle(fontSize: 12, color: Colors.black54)),
+                                ],
+                              ),
+                              Column(
+                                children: [
+                                  Text(
+                                    '${_userPosts.length}',
+                                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  const Text('Posts', style: TextStyle(fontSize: 12, color: Colors.black54)),
                                 ],
                               ),
                               GestureDetector(
