@@ -834,39 +834,43 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
             </div>
 
             {/* Restaurant Type Filter Bar */}
-            <div style={{ backgroundColor: 'white', padding: '14px 20px', borderRadius: '14px', border: '1px solid #E2E8F0', marginBottom: '24px', display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-              <span style={{ fontSize: '13px', fontWeight: 'bold', color: '#475569', display: 'flex', alignItems: 'center', gap: '6px', marginRight: '4px' }}>
+            <div style={{ backgroundColor: 'white', padding: '12px 20px', borderRadius: '14px', border: '1px solid #E2E8F0', marginBottom: '24px', display: 'flex', alignItems: 'center', gap: '12px', overflowX: 'auto' }}>
+              <span style={{ fontSize: '13px', fontWeight: 'bold', color: '#475569', display: 'flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap', flexShrink: 0 }}>
                 <Utensils size={15} color="#0B6638" /> Restaurant Type Filter:
               </span>
-              {[
-                { key: 'all', label: 'All Types' },
-                { key: 'Indian / curry', label: '🍛 Indian / curry' },
-                { key: 'Smash burger / fast food', label: '🍔 Smash burger' },
-                { key: 'Pizza / Italian', label: '🍕 Pizza / Italian' },
-                { key: 'Chinese / Asian', label: '🥢 Chinese / Asian' },
-                { key: 'Coffee / Bakery / Dessert', label: '☕ Coffee / Bakery' }
-              ].map(item => {
-                const isSel = filterRestaurantType === item.key;
-                return (
-                  <button
-                    key={item.key}
-                    onClick={() => setFilterRestaurantType(item.key)}
-                    style={{
-                      padding: '7px 14px',
-                      borderRadius: '20px',
-                      border: isSel ? '1.5px solid #0B6638' : '1px solid #CBD5E1',
-                      backgroundColor: isSel ? '#0B6638' : '#F8FAFC',
-                      color: isSel ? 'white' : '#334155',
-                      fontSize: '13px',
-                      fontWeight: isSel ? 'bold' : '500',
-                      cursor: 'pointer',
-                      transition: 'all 0.15s ease'
-                    }}
-                  >
-                    {item.label}
-                  </button>
-                );
-              })}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', overflowX: 'auto', paddingBottom: '2px' }}>
+                {[
+                  { key: 'all', label: 'All Types' },
+                  { key: 'Indian / curry', label: '🍛 Indian / curry' },
+                  { key: 'Smash burger / fast food', label: '🍔 Smash burger' },
+                  { key: 'Pizza / Italian', label: '🍕 Pizza / Italian' },
+                  { key: 'Chinese / Asian', label: '🥢 Chinese / Asian' },
+                  { key: 'Coffee / Bakery / Dessert', label: '☕ Coffee / Bakery' }
+                ].map(item => {
+                  const isSel = filterRestaurantType === item.key;
+                  return (
+                    <button
+                      key={item.key}
+                      onClick={() => setFilterRestaurantType(item.key)}
+                      style={{
+                        padding: '7px 16px',
+                        borderRadius: '20px',
+                        border: isSel ? '1.5px solid #0B6638' : '1px solid #CBD5E1',
+                        backgroundColor: isSel ? '#0B6638' : '#F8FAFC',
+                        color: isSel ? 'white' : '#334155',
+                        fontSize: '13px',
+                        fontWeight: isSel ? 'bold' : '500',
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap',
+                        flexShrink: 0,
+                        transition: 'all 0.15s ease'
+                      }}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {Object.keys(dealTemplates).length === 0 ? (
