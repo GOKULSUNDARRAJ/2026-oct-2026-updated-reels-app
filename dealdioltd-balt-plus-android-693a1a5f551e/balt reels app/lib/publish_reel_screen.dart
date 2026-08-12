@@ -532,7 +532,6 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
 
     // Dynamic categories & templates from Admin Panel API (or default fallbacks)
     final Map<String, List<Map<String, String>>> templatesByCategory = {
-      ..._dynamicTemplatesByCategory,
       'Recommended': [
         {
           'id': 'curry-meal',
@@ -664,6 +663,17 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
         },
       ],
     };
+
+    // Prepend dynamic templates from Admin Panel into respective categories
+    if (_dynamicTemplatesByCategory.isNotEmpty) {
+      _dynamicTemplatesByCategory.forEach((catKey, dynList) {
+        if (templatesByCategory.containsKey(catKey)) {
+          templatesByCategory[catKey] = [...dynList, ...templatesByCategory[catKey]!];
+        } else {
+          templatesByCategory[catKey] = dynList;
+        }
+      });
+    }
 
     final categories = templatesByCategory.keys.toList();
     String selectedCategory = categories.first;
@@ -1074,34 +1084,74 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                       ),
                       const SizedBox(height: 16),
 
-                      // 1. Product or menu item Field
-                      const Text(
-                        'Product or menu item',
-                        style: TextStyle(
-                          color: Color(0xFF2F3F2F),
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        ),
+                      // 1. Product or menu item Field with Admin Menu Dropdown
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'Product or menu item',
+                            style: TextStyle(
+                              color: Color(0xFF2F3F2F),
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          if (_dynamicMenuItems.isNotEmpty)
+                            Text(
+                              '${_dynamicMenuItems.length} Menu Items Available',
+                              style: const TextStyle(
+                                color: Color(0xFF0B6638),
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                        ],
                       ),
                       const SizedBox(height: 6),
-                      TextField(
-                        controller: buyProductController,
-                        onChanged: (val) => setModalState(() {}),
-                        style: const TextStyle(color: Color(0xFF1F291F), fontSize: 15),
-                        decoration: InputDecoration(
-                          hintText: 'e.g. Chicken Tikka Masala',
-                          hintStyle: TextStyle(color: Colors.grey[400], fontSize: 14),
-                          filled: true,
-                          fillColor: const Color(0xFFF5F7F5),
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
-                            borderSide: const BorderSide(color: Color(0xFFE0E6E0)),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
-                            borderSide: const BorderSide(color: Color(0xFF0B6638), width: 1.5),
-                          ),
+                      Container(
+                        height: 48,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF5F7F5),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFFE0E6E0)),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: buyProductController,
+                                onChanged: (val) => setModalState(() {}),
+                                style: const TextStyle(color: Color(0xFF1F291F), fontSize: 15),
+                                decoration: InputDecoration(
+                                  hintText: 'e.g. Chicken Tikka Masala',
+                                  hintStyle: TextStyle(color: Colors.grey[400], fontSize: 14),
+                                  border: InputBorder.none,
+                                  isDense: true,
+                                  contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                                ),
+                              ),
+                            ),
+                            if (_dynamicMenuItems.isNotEmpty)
+                              DropdownButtonHideUnderline(
+                                child: DropdownButton<String>(
+                                  icon: const Icon(Icons.arrow_drop_down_circle, color: Color(0xFF0B6638), size: 22),
+                                  items: _dynamicMenuItems.map((item) {
+                                    return DropdownMenuItem<String>(
+                                      value: item,
+                                      child: Text(item, style: const TextStyle(fontSize: 14, color: Color(0xFF1F291F), fontWeight: FontWeight.w500)),
+                                    );
+                                  }).toList(),
+                                  onChanged: (val) {
+                                    if (val != null) {
+                                      setModalState(() {
+                                        buyProductController.text = val;
+                                      });
+                                    }
+                                  },
+                                ),
+                              ),
+                          ],
                         ),
                       ),
                       // Admin Panel Dynamic Menu Item Suggestions
