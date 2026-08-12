@@ -560,7 +560,8 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       builder: (ctx) {
         return StatefulBuilder(
           builder: (context, setModalState) {
-            final activeTemplates = templatesByCategory[selectedCategory] ?? templatesByCategory['Recommended']!;
+            final activeTemplates = templatesByCategory[selectedCategory] ??
+                (templatesByCategory.values.isNotEmpty ? templatesByCategory.values.first : []);
 
             final currentProduct = buyProductController.text.trim().isNotEmpty
                 ? buyProductController.text.trim()
@@ -570,7 +571,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                 : '£13.99';
             final currentTitle = titleController.text.trim().isNotEmpty
                 ? titleController.text.trim()
-                : selectedTemplate['title']!;
+                : (selectedTemplate['title'] ?? 'Special Deal');
 
             String formattedPrice = currentPrice;
             if (!formattedPrice.startsWith('£') && !formattedPrice.startsWith(r'$') && RegExp(r'^\d').hasMatch(formattedPrice)) {
@@ -627,50 +628,54 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                       const SizedBox(height: 16),
 
                       // Category Filter Pills Row
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        physics: const BouncingScrollPhysics(),
-                        child: Row(
-                          children: categories.map((cat) {
-                            final isSelected = cat == selectedCategory;
-                            return Padding(
-                              padding: const EdgeInsets.only(right: 8.0),
-                              child: ChoiceChip(
-                                label: Text(cat),
-                                selected: isSelected,
-                                selectedColor: const Color(0xFF0B6638), // Dark Green
-                                backgroundColor: const Color(0xFFF0F4F0),
-                                labelStyle: TextStyle(
-                                  color: isSelected ? Colors.white : const Color(0xFF4A554A),
-                                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                                  fontSize: 13,
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(20),
-                                  side: BorderSide(
-                                    color: isSelected ? const Color(0xFF0B6638) : Colors.transparent,
+                      if (categories.isNotEmpty)
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          physics: const BouncingScrollPhysics(),
+                          child: Row(
+                            children: categories.map((cat) {
+                              final isSelected = cat == selectedCategory;
+                              return Padding(
+                                padding: const EdgeInsets.only(right: 8.0),
+                                child: ChoiceChip(
+                                  label: Text(cat),
+                                  selected: isSelected,
+                                  selectedColor: const Color(0xFF0B6638), // Dark Green
+                                  backgroundColor: const Color(0xFFF0F4F0),
+                                  labelStyle: TextStyle(
+                                    color: isSelected ? Colors.white : const Color(0xFF4A554A),
+                                    fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                                    fontSize: 13,
                                   ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(20),
+                                    side: BorderSide(
+                                      color: isSelected ? const Color(0xFF0B6638) : Colors.transparent,
+                                    ),
+                                  ),
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                  onSelected: (val) {
+                                    if (val) {
+                                      setModalState(() {
+                                        selectedCategory = cat;
+                                        final list = templatesByCategory[cat];
+                                        if (list != null && list.isNotEmpty) {
+                                          final firstTpl = list.first;
+                                          selectedTemplate = firstTpl;
+                                          titleController.text = firstTpl['title'] ?? '';
+                                          buyProductController.text = firstTpl['product'] ?? firstTpl['buy'] ?? '';
+                                          priceController.text = firstTpl['price'] ?? '';
+                                          availableChannel = firstTpl['channel'] ?? 'In restaurant only';
+                                          getProductController.text = firstTpl['get'] ?? '';
+                                        }
+                                      });
+                                    }
+                                  },
                                 ),
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                onSelected: (val) {
-                                  if (val) {
-                                    setModalState(() {
-                                      selectedCategory = cat;
-                                      final firstTpl = templatesByCategory[cat]!.first;
-                                      selectedTemplate = firstTpl;
-                                      titleController.text = firstTpl['title']!;
-                                      buyProductController.text = firstTpl['product']!;
-                                      priceController.text = firstTpl['price']!;
-                                      availableChannel = firstTpl['channel']!;
-                                      getProductController.text = firstTpl['get']!;
-                                    });
-                                  }
-                                },
-                              ),
-                            );
-                          }).toList(),
+                              );
+                            }).toList(),
+                          ),
                         ),
-                      ),
                       const SizedBox(height: 16),
 
                       // Template Cards Grid (2-Column Layout)
@@ -686,11 +691,11 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                                     onTap: () {
                                       setModalState(() {
                                         selectedTemplate = activeTemplates[i];
-                                        titleController.text = activeTemplates[i]['title']!;
-                                        buyProductController.text = activeTemplates[i]['product']!;
-                                        priceController.text = activeTemplates[i]['price']!;
-                                        availableChannel = activeTemplates[i]['channel']!;
-                                        getProductController.text = activeTemplates[i]['get']!;
+                                        titleController.text = activeTemplates[i]['title'] ?? '';
+                                        buyProductController.text = activeTemplates[i]['product'] ?? activeTemplates[i]['buy'] ?? '';
+                                        priceController.text = activeTemplates[i]['price'] ?? '';
+                                        availableChannel = activeTemplates[i]['channel'] ?? 'In restaurant only';
+                                        getProductController.text = activeTemplates[i]['get'] ?? '';
                                       });
                                     },
                                   ),
@@ -704,17 +709,17 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                                       onTap: () {
                                         setModalState(() {
                                           selectedTemplate = activeTemplates[i + 1];
-                                          titleController.text = activeTemplates[i + 1]['title']!;
-                                          buyProductController.text = activeTemplates[i + 1]['product']!;
-                                          priceController.text = activeTemplates[i + 1]['price']!;
-                                          availableChannel = activeTemplates[i + 1]['channel']!;
-                                          getProductController.text = activeTemplates[i + 1]['get']!;
+                                          titleController.text = activeTemplates[i + 1]['title'] ?? '';
+                                          buyProductController.text = activeTemplates[i + 1]['product'] ?? activeTemplates[i + 1]['buy'] ?? '';
+                                          priceController.text = activeTemplates[i + 1]['price'] ?? '';
+                                          availableChannel = activeTemplates[i + 1]['channel'] ?? 'In restaurant only';
+                                          getProductController.text = activeTemplates[i + 1]['get'] ?? '';
                                         });
                                       },
                                     ),
                                   )
                                 else
-                                  const Expanded(child: SizedBox()),
+                                  const Spacer(),
                               ],
                             ),
                             const SizedBox(height: 10),
@@ -1379,7 +1384,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
               children: [
                 Expanded(
                   child: Text(
-                    template['title']!,
+                    template['title'] ?? 'Deal Template',
                     style: TextStyle(
                       color: const Color(0xFF1F291F),
                       fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
@@ -1403,7 +1408,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
             ),
             const SizedBox(height: 8),
             Text(
-              template['description']!,
+              template['description'] ?? 'Special Offer',
               style: TextStyle(
                 color: isSelected ? const Color(0xFF0B6638) : const Color(0xFF667766),
                 fontSize: 12,
