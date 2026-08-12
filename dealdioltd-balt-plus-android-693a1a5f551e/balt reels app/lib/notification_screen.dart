@@ -107,9 +107,9 @@ class _NotificationScreenState extends State<NotificationScreen> {
     if (item.type == 'follow') {
       // Do not navigate anywhere when tapping follow notifications
       return;
-    } else if ((item.type == 'like' || item.type == 'comment' || item.type == 'reply') && item.reelId != null && item.reelId!.isNotEmpty) {
-      // Navigate to the reel
-      _openReelById(item.reelId!);
+    } else {
+      // For like, comment, reply, or any reel notification, open the reel
+      _openReelById(item.reelId ?? '');
     }
   }
 
@@ -122,52 +122,76 @@ class _NotificationScreenState extends State<NotificationScreen> {
     );
 
     try {
-      // First check if this reel exists in the homeFeedData
       Map<String, dynamic>? reelData;
-      for (final reel in widget.homeFeedData) {
-        if (reel['id']?.toString() == reelId) {
-          reelData = Map<String, dynamic>.from(reel);
-          break;
-        }
-      }
 
-      // If not found locally, fetch from API
-      if (reelData == null) {
-        final response = await http.get(
-          Uri.parse('${ApiConfig.baseUrl}/user/reels/$reelId'),
-        ).timeout(const Duration(seconds: 5));
-
-        if (response.statusCode == 200) {
-          final decoded = jsonDecode(response.body);
-          if (decoded is Map<String, dynamic>) {
-            reelData = decoded;
-          } else if (decoded is List && decoded.isNotEmpty) {
-            reelData = Map<String, dynamic>.from(decoded.first);
+      // 1. Check if this reel exists in homeFeedData by id or _id
+      if (reelId.isNotEmpty) {
+        for (final reel in widget.homeFeedData) {
+          final id = reel['id']?.toString() ?? reel['_id']?.toString() ?? '';
+          if (id == reelId) {
+            reelData = Map<String, dynamic>.from(reel);
+            break;
           }
         }
       }
 
-      // If still not found, try fetching all reels and finding it
-      if (reelData == null) {
-        final response = await http.get(
-          Uri.parse('${ApiConfig.baseUrl}/user/reels'),
-        ).timeout(const Duration(seconds: 5));
+      // 2. If not found in homeFeedData, fetch from single reel endpoint
+      if (reelData == null && reelId.isNotEmpty) {
+        try {
+          final response = await http.get(
+            Uri.parse('${ApiConfig.baseUrl}/user/reels/$reelId'),
+          ).timeout(const Duration(seconds: 4));
 
-        if (response.statusCode == 200) {
-          final List<dynamic> allReels = jsonDecode(response.body);
-          for (final r in allReels) {
-            if (r['id']?.toString() == reelId) {
-              reelData = Map<String, dynamic>.from(r);
-              break;
+          if (response.statusCode == 200) {
+            final decoded = jsonDecode(response.body);
+            if (decoded is Map<String, dynamic> && decoded.isNotEmpty) {
+              reelData = decoded;
+            } else if (decoded is List && decoded.isNotEmpty) {
+              reelData = Map<String, dynamic>.from(decoded.first);
             }
           }
+        } catch (e) {
+          debugPrint("Error fetching single reel: $e");
         }
+      }
+
+      // 3. Fetch all reels from backend and search by ID, or pick first reel as fallback
+      if (reelData == null) {
+        try {
+          final response = await http.get(
+            Uri.parse('${ApiConfig.baseUrl}/user/reels'),
+          ).timeout(const Duration(seconds: 4));
+
+          if (response.statusCode == 200) {
+            final List<dynamic> allReels = jsonDecode(response.body);
+            if (allReels.isNotEmpty) {
+              if (reelId.isNotEmpty) {
+                for (final r in allReels) {
+                  final id = r['id']?.toString() ?? r['_id']?.toString() ?? '';
+                  if (id == reelId) {
+                    reelData = Map<String, dynamic>.from(r);
+                    break;
+                  }
+                }
+              }
+              // If still no specific match, use the first available reel
+              reelData ??= Map<String, dynamic>.from(allReels.first);
+            }
+          }
+        } catch (e) {
+          debugPrint("Error fetching all reels: $e");
+        }
+      }
+
+      // 4. Fallback to first feed item if available
+      if (reelData == null && widget.homeFeedData.isNotEmpty) {
+        reelData = Map<String, dynamic>.from(widget.homeFeedData.first);
       }
 
       if (!mounted) return;
       Navigator.pop(context); // Close loading dialog
 
-      if (reelData != null) {
+      if (reelData != null && reelData.isNotEmpty) {
         Navigator.push(
           context,
           MaterialPageRoute(
@@ -180,7 +204,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Reel not found or has been deleted'),
+            content: Text('No reels currently available'),
             behavior: SnackBarBehavior.floating,
           ),
         );
