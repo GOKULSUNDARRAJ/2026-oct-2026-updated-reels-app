@@ -138,6 +138,7 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
     }
   });
   const [showAddTemplateModal, setShowAddTemplateModal] = useState(false);
+  const [filterRestaurantType, setFilterRestaurantType] = useState<string>('all');
   const [tplRestaurantType, setTplRestaurantType] = useState('Indian / curry');
   const [tplCategory, setTplCategory] = useState('Recommended');
   const [customCategory, setCustomCategory] = useState('');
@@ -832,45 +833,100 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
               </button>
             </div>
 
+            {/* Restaurant Type Filter Bar */}
+            <div style={{ backgroundColor: 'white', padding: '14px 20px', borderRadius: '14px', border: '1px solid #E2E8F0', marginBottom: '24px', display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '13px', fontWeight: 'bold', color: '#475569', display: 'flex', alignItems: 'center', gap: '6px', marginRight: '4px' }}>
+                <Utensils size={15} color="#0B6638" /> Restaurant Type Filter:
+              </span>
+              {[
+                { key: 'all', label: 'All Types' },
+                { key: 'Indian / curry', label: '🍛 Indian / curry' },
+                { key: 'Smash burger / fast food', label: '🍔 Smash burger' },
+                { key: 'Pizza / Italian', label: '🍕 Pizza / Italian' },
+                { key: 'Chinese / Asian', label: '🥢 Chinese / Asian' },
+                { key: 'Coffee / Bakery / Dessert', label: '☕ Coffee / Bakery' }
+              ].map(item => {
+                const isSel = filterRestaurantType === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    onClick={() => setFilterRestaurantType(item.key)}
+                    style={{
+                      padding: '7px 14px',
+                      borderRadius: '20px',
+                      border: isSel ? '1.5px solid #0B6638' : '1px solid #CBD5E1',
+                      backgroundColor: isSel ? '#0B6638' : '#F8FAFC',
+                      color: isSel ? 'white' : '#334155',
+                      fontSize: '13px',
+                      fontWeight: isSel ? 'bold' : '500',
+                      cursor: 'pointer',
+                      transition: 'all 0.15s ease'
+                    }}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+
             {Object.keys(dealTemplates).length === 0 ? (
               <div style={{ backgroundColor: 'white', borderRadius: '16px', padding: '40px', textAlign: 'center', border: '1px solid #E2E8F0' }}>
                 <p style={{ color: '#64748B', fontSize: '15px' }}>No custom deal templates yet. Click "+ Add New Deal Template" above!</p>
               </div>
             ) : (
-              Object.entries(dealTemplates).map(([cat, tpls]) => (
-                <div key={cat} style={{ marginBottom: '32px' }}>
-                  <h3 style={{ fontSize: '18px', fontWeight: '800', color: '#0F172A', marginBottom: '14px' }}>
-                    🏷️ Category: {cat} ({tpls.length})
-                  </h3>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '16px' }}>
-                    {tpls.map((tpl: any) => (
-                      <div key={tpl.id} style={{ backgroundColor: 'white', borderRadius: '14px', padding: '18px', border: '1px solid #E2E8F0', boxShadow: '0 2px 8px rgba(0,0,0,0.04)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-                        <div>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '8px' }}>
-                            <span style={{ fontSize: '16px', fontWeight: 'bold', color: '#0F172A' }}>{tpl.title}</span>
-                            <button
-                              onClick={() => handleDeleteTemplate(tpl.id)}
-                              style={{ backgroundColor: '#FEE2E2', color: '#DC2626', border: 'none', padding: '6px 10px', borderRadius: '6px', cursor: 'pointer', fontSize: '12px', fontWeight: 'bold' }}
-                            >
-                              Delete
-                            </button>
+              Object.entries(dealTemplates).map(([cat, tpls]) => {
+                const filteredTpls = tpls.filter((tpl: any) => {
+                  if (filterRestaurantType === 'all') return true;
+                  if (tpl.restaurantType) return tpl.restaurantType === filterRestaurantType;
+                  const searchStr = (tpl.title + ' ' + (tpl.buy || tpl.product || '')).toLowerCase();
+                  if (filterRestaurantType === 'Indian / curry') return /curry|biryani|naan|thali/i.test(searchStr);
+                  if (filterRestaurantType === 'Smash burger / fast food') return /burger|fries/i.test(searchStr);
+                  if (filterRestaurantType === 'Pizza / Italian') return /pizza|wings|garlic bread/i.test(searchStr);
+                  if (filterRestaurantType === 'Chinese / Asian') return /chinese|wok|noodle|spring roll|dim sum|rice box/i.test(searchStr);
+                  if (filterRestaurantType === 'Coffee / Bakery / Dessert') return /coffee|pastry|cake|croissant|latte/i.test(searchStr);
+                  return true;
+                });
+
+                if (filteredTpls.length === 0) return null;
+
+                return (
+                  <div key={cat} style={{ marginBottom: '32px' }}>
+                    <h3 style={{ fontSize: '18px', fontWeight: '800', color: '#0F172A', marginBottom: '14px' }}>
+                      🏷️ Category: {cat} ({filteredTpls.length})
+                    </h3>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '16px' }}>
+                      {filteredTpls.map((tpl: any) => (
+                        <div key={tpl.id} style={{ backgroundColor: 'white', borderRadius: '14px', padding: '18px', border: '1px solid #E2E8F0', boxShadow: '0 2px 8px rgba(0,0,0,0.04)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+                          <div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '8px' }}>
+                              <span style={{ fontSize: '16px', fontWeight: 'bold', color: '#0F172A' }}>{tpl.title}</span>
+                              <button
+                                onClick={() => handleDeleteTemplate(tpl.id)}
+                                style={{ backgroundColor: '#FEE2E2', color: '#DC2626', border: 'none', padding: '6px 10px', borderRadius: '6px', cursor: 'pointer', fontSize: '12px', fontWeight: 'bold' }}
+                              >
+                                Delete
+                              </button>
+                            </div>
+                            <p style={{ fontSize: '13px', color: '#64748B', margin: '0 0 12px 0' }}>{tpl.description}</p>
+                            <div style={{ backgroundColor: '#F8FAFC', padding: '10px 12px', borderRadius: '8px', fontSize: '12px', color: '#334155' }}>
+                              <div><strong>Buy Item:</strong> {tpl.buy || tpl.product}</div>
+                              <div><strong>Get Item:</strong> {tpl.get || 'Special Offer'}</div>
+                              <div><strong>Channel:</strong> {tpl.channel}</div>
+                              {tpl.restaurantType && (
+                                <div style={{ marginTop: '4px', color: '#0B6638', fontWeight: 'bold' }}><strong>Type:</strong> {tpl.restaurantType}</div>
+                              )}
+                            </div>
                           </div>
-                          <p style={{ fontSize: '13px', color: '#64748B', margin: '0 0 12px 0' }}>{tpl.description}</p>
-                          <div style={{ backgroundColor: '#F8FAFC', padding: '10px 12px', borderRadius: '8px', fontSize: '12px', color: '#334155' }}>
-                            <div><strong>Buy Item:</strong> {tpl.buy || tpl.product}</div>
-                            <div><strong>Get Item:</strong> {tpl.get || 'Special Offer'}</div>
-                            <div><strong>Channel:</strong> {tpl.channel}</div>
+                          <div style={{ marginTop: '14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '10px', borderTop: '1px solid #F1F5F9' }}>
+                            <span style={{ fontSize: '16px', fontWeight: '800', color: '#0B6638' }}>{tpl.price}</span>
+                            <span style={{ fontSize: '11px', padding: '3px 9px', borderRadius: '12px', backgroundColor: '#F0FDF4', color: '#166534', fontWeight: 'bold' }}>Active Template</span>
                           </div>
                         </div>
-                        <div style={{ marginTop: '14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '10px', borderTop: '1px solid #F1F5F9' }}>
-                          <span style={{ fontSize: '16px', fontWeight: '800', color: '#0B6638' }}>{tpl.price}</span>
-                          <span style={{ fontSize: '11px', padding: '3px 9px', borderRadius: '12px', backgroundColor: '#F0FDF4', color: '#166534', fontWeight: 'bold' }}>Active Template</span>
-                        </div>
-                      </div>
-                    ))}
+                      ))}
+                    </div>
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         )}
