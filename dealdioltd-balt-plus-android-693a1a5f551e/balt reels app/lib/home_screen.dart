@@ -1414,6 +1414,7 @@ class _HomeScreenState extends State<HomeScreen> {
               }
             }
           }
+          await _refreshNotificationCount();
         }
       } catch (e) {
         debugPrint('Chat polling error: $e');

@@ -68,6 +68,58 @@ class NotificationStorage {
 
     final prefs = await SharedPreferences.getInstance();
     final lowerUsername = username.trim().toLowerCase();
+
+    // 0. Fetch remote notifications from backend API for cross-device synchronization
+    try {
+      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
+      final response = await http.get(
+        Uri.parse('${ApiConfig.baseUrl}/user/notifications?username=${Uri.encodeComponent(username)}'),
+        headers: {
+          if (token != null) 'Authorization': 'Bearer $token',
+          'Content-Type': 'application/json',
+        },
+      ).timeout(const Duration(seconds: 4));
+
+      if (response.statusCode == 200) {
+        final dynamic decoded = jsonDecode(response.body);
+        List<dynamic> remoteList = [];
+        if (decoded is List) {
+          remoteList = decoded;
+        } else if (decoded is Map && decoded['notifications'] is List) {
+          remoteList = decoded['notifications'];
+        }
+
+        final currentUsername = prefs.getString('userName') ?? prefs.getString('username') ?? '';
+
+        for (final itemJson in remoteList) {
+          try {
+            final item = NotificationItem.fromJson(itemJson);
+            final bool isNew = await addNotification(username, item);
+            
+            // If a new notification arrived on recipient's device, trigger heads-up push banner!
+            if (isNew && currentUsername.isNotEmpty && username.trim().toLowerCase() == currentUsername.trim().toLowerCase()) {
+              try {
+                final title = item.fromUsername.isNotEmpty ? item.fromUsername : 'Balt App';
+                await NotificationService().showNotification(
+                  title: title,
+                  body: item.message,
+                  payload: jsonEncode({
+                    'type': item.type,
+                    'fromUsername': item.fromUsername,
+                    'toUsername': username,
+                    'reelId': item.reelId,
+                  }),
+                );
+                debugPrint("LOGCAT_DEBUG: [NotificationStorage] Cross-device push banner triggered for '$username'");
+              } catch (_) {}
+            }
+          } catch (_) {}
+        }
+        debugPrint("LOGCAT_DEBUG: [NotificationStorage] Processed ${remoteList.length} remote notifications from server for '$username'");
+      }
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG: [NotificationStorage] Remote notification fetch info: $e");
+    }
     
     // 1. Try exact key first
     final key = '${_storageKey}_$username';
@@ -125,7 +177,7 @@ class NotificationStorage {
     return items;
   }
 
-  static Future<void> addNotification(String username, NotificationItem item) async {
+  static Future<bool> addNotification(String username, NotificationItem item) async {
     debugPrint("LOGCAT_DEBUG: [NotificationStorage] addNotification for targetUser='$username', type='${item.type}', from='${item.fromUsername}', msg='${item.message}'");
     final prefs = await SharedPreferences.getInstance();
     
@@ -135,6 +187,7 @@ class NotificationStorage {
       '${_storageKey}_${username.trim().toLowerCase()}',
     ];
 
+    bool isNew = false;
     for (final key in keysToUpdate) {
       List<NotificationItem> existing = [];
       final jsonStr = prefs.getString(key);
@@ -146,12 +199,14 @@ class NotificationStorage {
       }
 
       if (!existing.any((n) => n.id == item.id)) {
+        isNew = true;
         existing.insert(0, item);
         final trimmed = existing.take(100).toList();
         await prefs.setString(key, jsonEncode(trimmed.map((e) => e.toJson()).toList()));
       }
     }
-    debugPrint("LOGCAT_DEBUG: [NotificationStorage] Saved notification strictly for recipient '$username'");
+    debugPrint("LOGCAT_DEBUG: [NotificationStorage] Saved notification strictly for recipient '$username', isNew=$isNew");
+    return isNew;
   }
 
   static Future<int> getUnreadCount(String username) async {
