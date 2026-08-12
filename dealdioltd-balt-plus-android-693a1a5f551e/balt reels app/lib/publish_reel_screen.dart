@@ -78,6 +78,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
   Map<String, List<Map<String, String>>> _dynamicTemplatesByCategory = {};
   List<String> _dynamicMenuItems = [];
   bool _isLoadingAdminData = false;
+  bool _hasFetchedAdminTemplates = false;
 
   @override
   void initState() {
@@ -97,6 +98,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
   }
 
   Future<void> _fetchAdminTemplatesAndMenuData() async {
+    if (!mounted) return;
     setState(() {
       _isLoadingAdminData = true;
     });
@@ -115,7 +117,8 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                 parsedMap[k] = v.map<Map<String, String>>((i) => Map<String, String>.from(i)).toList();
               }
             });
-            if (parsedMap.isNotEmpty) _dynamicTemplatesByCategory = parsedMap;
+            _dynamicTemplatesByCategory = parsedMap;
+            _hasFetchedAdminTemplates = true;
           }
         } catch (_) {}
       }
@@ -157,6 +160,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
               parsedMap[catKey] = listVal.map<Map<String, String>>((item) {
                 return {
                   'id': item['id']?.toString() ?? 'admin_tpl_${item['title']}',
+                  'restaurantType': item['restaurantType']?.toString() ?? 'Indian / curry',
                   'title': item['title']?.toString() ?? 'Deal Template',
                   'description': item['description']?.toString() ?? 'Special Deal',
                   'product': item['product']?.toString() ?? item['buyProduct']?.toString() ?? 'Main Meal',
@@ -168,10 +172,9 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
               }).toList();
             }
           });
-          if (parsedMap.isNotEmpty) {
-            _dynamicTemplatesByCategory = parsedMap;
-            await prefs.setString('cached_admin_deal_templates', jsonEncode(parsedMap));
-          }
+          _dynamicTemplatesByCategory = parsedMap;
+          _hasFetchedAdminTemplates = true;
+          await prefs.setString('cached_admin_deal_templates', jsonEncode(parsedMap));
         }
       }
 
@@ -659,11 +662,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       final Map<String, List<Map<String, String>>> catMap = {};
       final baseCat = prof['catalog'] as Map<String, dynamic>;
 
-      baseCat.forEach((k, v) {
-        catMap[k] = List<Map<String, String>>.from((v as List).map((i) => Map<String, String>.from(i as Map)));
-      });
-
-      if (_dynamicTemplatesByCategory.isNotEmpty) {
+      if (_hasFetchedAdminTemplates) {
         _dynamicTemplatesByCategory.forEach((catKey, dynList) {
           final matchingDynItems = dynList.where((t) {
             final tType = t['restaurantType'];
@@ -680,15 +679,15 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
           }).toList();
 
           if (matchingDynItems.isNotEmpty) {
-            if (!catMap.containsKey(catKey)) {
-              catMap[catKey] = [];
-            }
-            final existingIds = Set<String>.from(catMap[catKey]!.map((t) => t['id'] ?? t['title'] ?? ''));
-            final newItems = matchingDynItems.where((t) => !existingIds.contains(t['id'] ?? t['title'] ?? '')).toList();
-            catMap[catKey] = [...newItems, ...catMap[catKey]!];
+            catMap[catKey] = matchingDynItems;
           }
         });
+        return catMap;
       }
+
+      baseCat.forEach((k, v) {
+        catMap[k] = List<Map<String, String>>.from((v as List).map((i) => Map<String, String>.from(i as Map)));
+      });
 
       return catMap;
     }
