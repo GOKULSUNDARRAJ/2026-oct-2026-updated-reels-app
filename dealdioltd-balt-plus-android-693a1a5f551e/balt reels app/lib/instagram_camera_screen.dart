@@ -458,7 +458,12 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
       try {
         final file = await _cameraController!.stopVideoRecording();
         final tempDir = await getTemporaryDirectory();
-        final privatePath = '${tempDir.path}/rec_${DateTime.now().millisecondsSinceEpoch}.tmp';
+        final privateDir = Directory('${tempDir.path}/.balt_private_reels');
+        if (!privateDir.existsSync()) {
+          await privateDir.create(recursive: true);
+          await File('${privateDir.path}/.nomedia').create();
+        }
+        final privatePath = '${privateDir.path}/rec_${DateTime.now().millisecondsSinceEpoch}.mp4';
         final privateFile = await File(file.path).copy(privatePath);
         try {
           await File(file.path).delete();
