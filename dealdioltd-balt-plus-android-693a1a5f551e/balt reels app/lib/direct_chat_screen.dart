@@ -157,6 +157,21 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
         if (mounted) {
           List<Map<String, dynamic>> newMessages = List<Map<String, dynamic>>.from(decoded);
           
+          // Filter out notification events (likes, comments, follows) from the chat screen view
+          newMessages = newMessages.where((msg) {
+            final type = msg['type']?.toString() ?? msg['message_type']?.toString() ?? '';
+            final txt = msg['message_text']?.toString() ?? msg['messageText']?.toString() ?? '';
+            final isNotif = type == 'like' ||
+                type == 'comment' ||
+                type == 'reply' ||
+                type == 'follow' ||
+                txt.contains('Liked your') ||
+                txt.contains('liked your') ||
+                txt.contains('Commented:') ||
+                txt.contains('Started following');
+            return !isNotif;
+          }).toList();
+
           if (clearTimestamp > 0) {
             newMessages = newMessages.where((msg) {
               final createdAtStr = msg['created_at'] ?? msg['createdAt'];
