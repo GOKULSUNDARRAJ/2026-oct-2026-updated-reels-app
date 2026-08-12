@@ -89,8 +89,7 @@ class NotificationStorage {
 
       if (response.statusCode == 200) {
         final List<dynamic> conversations = jsonDecode(response.body);
-        debugPrint("LOGCAT_DEBUG: [NotificationStorage] Fetched ${conversations.length} conversations for '$username'");
-
+        for (final c in conversations) {
           try {
             final partner = c['username']?.toString() ?? '';
             final msg = c['lastMessage']?.toString() ?? '';
