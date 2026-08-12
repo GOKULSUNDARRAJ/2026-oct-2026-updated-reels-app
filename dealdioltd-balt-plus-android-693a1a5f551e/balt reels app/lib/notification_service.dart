@@ -101,10 +101,24 @@ class NotificationService {
       });
 
       // Foreground message listener
-      FirebaseMessaging.onMessage.listen((RemoteMessage message) {
+      FirebaseMessaging.onMessage.listen((RemoteMessage message) async {
         debugPrint('Foreground FCM message received: ${message.notification?.title}');
-        final title = message.notification?.title ?? message.data['title'] ?? 'New Message';
-        final body = message.notification?.body ?? message.data['body'] ?? 'You received a message';
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          final currentUsername = prefs.getString('userName') ?? prefs.getString('username') ?? '';
+          final toUsername = message.data['toUsername']?.toString() ?? message.data['recipient']?.toString() ?? message.data['to']?.toString() ?? '';
+
+          // Suppress banner if this device's logged-in user is NOT the intended recipient
+          if (toUsername.isNotEmpty &&
+              currentUsername.isNotEmpty &&
+              toUsername.trim().toLowerCase() != currentUsername.trim().toLowerCase()) {
+            debugPrint('LOGCAT_DEBUG: [FCM] Suppressed notification intended for recipient "$toUsername" on device logged in as "$currentUsername"');
+            return;
+          }
+        } catch (_) {}
+
+        final title = message.notification?.title ?? message.data['title'] ?? 'New Notification';
+        final body = message.notification?.body ?? message.data['body'] ?? '';
         showNotification(title: title, body: body, payload: jsonEncode(message.data));
       });
     } catch (e) {
