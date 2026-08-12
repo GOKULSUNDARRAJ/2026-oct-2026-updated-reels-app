@@ -1381,7 +1381,43 @@ class _HomeScreenState extends State<HomeScreen> {
           Map<String, dynamic>? newestUnreadConv;
 
           for (final c in conversations) {
-            if (c['unread'] == true) {
+            final type = c['type']?.toString() ?? 'text';
+            if (type == 'like' || type == 'comment' || type == 'reply' || type == 'follow') {
+              final sender = c['username']?.toString() ?? c['sender']?.toString() ?? '';
+              final msg = c['lastMessage']?.toString() ?? c['message']?.toString() ?? '';
+              final photo = c['userPhoto']?.toString() ?? '';
+              final rId = c['reelId']?.toString();
+              final timeStr = c['createdAt']?.toString() ?? DateTime.now().toIso8601String();
+              final dt = DateTime.tryParse(timeStr) ?? DateTime.now();
+
+              if (sender.isNotEmpty && sender.toLowerCase() != myUsername.toLowerCase()) {
+                final notifItem = NotificationItem(
+                  id: '${type}_${sender}_${myUsername}_${dt.millisecondsSinceEpoch}',
+                  type: type,
+                  fromUsername: sender,
+                  fromUserPhoto: photo,
+                  toUsername: myUsername,
+                  message: msg.isNotEmpty ? msg : (type == 'like' ? 'liked your reel.' : 'commented on your reel.'),
+                  reelId: rId,
+                  timestamp: dt,
+                );
+
+                NotificationStorage.addNotification(myUsername, notifItem).then((isNew) {
+                  if (isNew) {
+                    NotificationService().showNotification(
+                      title: sender,
+                      body: notifItem.message,
+                      payload: jsonEncode({
+                        'type': type,
+                        'fromUsername': sender,
+                        'toUsername': myUsername,
+                        'reelId': rId,
+                      }),
+                    );
+                  }
+                });
+              }
+            } else if (c['unread'] == true) {
               unreadTotal++;
               if (newestUnreadConv == null) {
                 newestUnreadConv = c;

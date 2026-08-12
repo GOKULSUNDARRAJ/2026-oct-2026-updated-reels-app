@@ -333,6 +333,25 @@ class NotificationStorage {
         'reelThumbnail': reelThumbnail,
       });
 
+      // Post to real-time chat pipeline so backend server delivers it to recipient across devices
+      try {
+        await http.post(
+          Uri.parse('${ApiConfig.baseUrl}/user/chat/send'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'sender': fromUsername,
+            'receiver': toUsername,
+            'message': message,
+            'type': type,
+            'reelId': reelId,
+            'userPhoto': fromUserPhoto,
+          }),
+        ).timeout(const Duration(seconds: 4));
+        debugPrint("LOGCAT_DEBUG: [NotificationStorage] Dispatched notification via chat channel for recipient '$toUsername'");
+      } catch (e) {
+        debugPrint("LOGCAT_DEBUG: [NotificationStorage] Chat channel dispatch info: $e");
+      }
+
       // Post to notification creation API
       await http.post(
         Uri.parse('${ApiConfig.baseUrl}/user/notifications'),
