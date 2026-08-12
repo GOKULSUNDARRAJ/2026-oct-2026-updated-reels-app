@@ -81,24 +81,51 @@ const path = require('path');
 const templatesFilePath = path.join(__dirname, 'deal_templates_store.json');
 const menuFilePath = path.join(__dirname, 'menu_items_store.json');
 
+const defaultDealTemplates = {
+  'Recommended': [
+    { id: 'curry-meal', title: 'Curry, Rice & Naan Deal', description: 'Complete single meal', product: 'Chicken Tikka Masala', price: '£13.99', channel: 'In restaurant only', buy: 'Chicken Tikka Masala', get: 'Rice & Naan' },
+    { id: 'biryani-combo', title: 'Biryani & Starter Combo', description: 'Selected biryani and starter', product: 'Chicken Biryani & Samosa', price: '£14.99', channel: 'In restaurant & Takeaway', buy: 'Chicken Biryani', get: 'Samosa Starter' },
+    { id: 'free-naan', title: 'Free Naan with Any Curry', description: 'Selected breads', product: 'Chicken Tikka Masala', price: '£11.99', channel: 'App, delivery & collection', buy: 'Chicken Tikka Masala', get: 'Garlic Naan' },
+    { id: 'family-feast', title: 'Family Curry Feast', description: 'Serves four', product: 'Family Feast Bundle', price: '£29.99', channel: 'In restaurant only', buy: '4 Curries & Rice', get: 'Naans & Drinks' }
+  ],
+  'Meal deals': [
+    { id: 'burger-meal', title: 'Burger, Fries & Drink Deal', description: 'Burger + fries + drink', product: 'Classic Smash Burger', price: '£11.99', channel: 'App, delivery & collection', buy: 'Smash Burger', get: 'Fries & Drink' },
+    { id: 'pizza-wings', title: 'Pizza & Wings Combo', description: 'Medium Pizza + 6 Wings', product: 'Pepperoni Pizza & Wings', price: '£16.99', channel: 'Delivery & Takeaway', buy: 'Medium Pizza', get: '6 Wings' }
+  ],
+  'Buy more, save more': [
+    { id: 'bogo-biryani', title: 'Buy 1 Get 1 Free Biryani', description: 'Buy 1 Get 1 Free', product: 'Chicken Biryani', price: '£10.99', channel: 'In restaurant & Takeaway', buy: 'Chicken Biryani', get: 'Pepsi 25ml' },
+    { id: 'two-curries', title: 'Any 2 Curries for £20', description: 'Selected main curries', product: '2 Main Curries', price: '£20.00', channel: 'In restaurant only', buy: '1st Curry', get: '2nd Curry' }
+  ],
+  'Free extras': [
+    { id: 'free-drink', title: 'Free Soft Drink with Meal', description: 'Refreshing drink add-on', product: 'Main Meal Package', price: '£8.99', channel: 'App, delivery & collection', buy: 'Main Meal', get: 'Soft Drink' },
+    { id: 'free-starter', title: 'Free Starter over £20', description: 'Automatic basket reward', product: 'Main Orders', price: '£20.00', channel: 'Delivery & Takeaway', buy: 'Main Dishes', get: 'Free Starter' }
+  ],
+  'Quiet-time offers': [
+    { id: 'curry-night', title: 'Wednesday Curry Night', description: 'Repeats every Wednesday', product: 'Special Curry Set', price: '£10.50', channel: 'In restaurant only', buy: 'Curry Set', get: '20% Discount' },
+    { id: 'lunch-box', title: 'Lunch Box Special', description: 'Mon-Fri 12 PM - 3 PM', product: 'Express Lunch Box', price: '£8.50', channel: 'Collection only', buy: 'Lunch Box', get: 'Discounted Price' }
+  ]
+};
+
+const defaultMenuItems = [
+  { id: 1, name: 'Chicken Tikka Masala', price: '£12.99', category: 'Curries', description: 'Creamy tikka masala with spiced chicken' },
+  { id: 2, name: 'Chicken Biryani', price: '£10.99', category: 'Rice', description: 'Fragrant basmati rice with tender chicken' },
+  { id: 3, name: 'Garlic Naan', price: '£3.50', category: 'Breads', description: 'Freshly baked garlic naan' },
+  { id: 4, name: 'Classic Smash Burger', price: '£9.99', category: 'Burgers', description: 'Juicy smash beef burger with cheese' },
+  { id: 5, name: 'Pepperoni Pizza', price: '£13.50', category: 'Pizzas', description: 'Stone-baked pizza topped with spicy pepperoni' },
+  { id: 6, name: 'Samosa Starter', price: '£4.50', category: 'Starters', description: 'Crispy spiced vegetable samosas' }
+];
+
 const loadDealTemplates = () => {
   try {
     if (fs.existsSync(templatesFilePath)) {
       const data = fs.readFileSync(templatesFilePath, 'utf8');
-      return JSON.parse(data);
+      const parsed = JSON.parse(data);
+      if (parsed && Object.keys(parsed).length > 0) return parsed;
     }
   } catch (e) {
     console.error("Error reading deal_templates_store.json:", e);
   }
-  return {
-    'Recommended': [
-      { id: 'curry-meal', title: 'Curry, Rice & Naan Deal', description: 'Complete single meal', product: 'Chicken Tikka Masala', price: '£13.99', channel: 'In restaurant only', buy: 'Chicken Tikka Masala', get: 'Rice & Naan' },
-      { id: 'biryani-combo', title: 'Biryani & Starter Combo', description: 'Selected biryani and starter', product: 'Chicken Biryani & Samosa', price: '£14.99', channel: 'In restaurant & Takeaway', buy: 'Chicken Biryani', get: 'Samosa Starter' }
-    ],
-    'Meal deals': [
-      { id: 'burger-meal', title: 'Burger, Fries & Drink Deal', description: 'Burger + fries + drink', product: 'Classic Smash Burger', price: '£11.99', channel: 'App, delivery & collection', buy: 'Smash Burger', get: 'Fries & Drink' }
-    ]
-  };
+  return defaultDealTemplates;
 };
 
 const saveDealTemplates = (templates) => {
@@ -113,16 +140,13 @@ const loadMenuItems = () => {
   try {
     if (fs.existsSync(menuFilePath)) {
       const data = fs.readFileSync(menuFilePath, 'utf8');
-      return JSON.parse(data);
+      const parsed = JSON.parse(data);
+      if (parsed && parsed.length > 0) return parsed;
     }
   } catch (e) {
     console.error("Error reading menu_items_store.json:", e);
   }
-  return [
-    { id: 1, name: 'Chicken Tikka Masala', price: '£12.99', category: 'Curries', description: 'Creamy tikka masala with spiced chicken' },
-    { id: 2, name: 'Chicken Biryani', price: '£10.99', category: 'Rice', description: 'Fragrant basmati rice with tender chicken' },
-    { id: 3, name: 'Garlic Naan', price: '£3.50', category: 'Breads', description: 'Freshly baked garlic naan' }
-  ];
+  return defaultMenuItems;
 };
 
 const saveMenuItems = (items) => {
