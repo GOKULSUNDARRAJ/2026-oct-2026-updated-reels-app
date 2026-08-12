@@ -1,7 +1,11 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart' hide Config;
+import 'package:http/http.dart' as http;
 import 'notification_model.dart';
 import 'brand_profile_screen.dart';
+import 'api_config.dart';
+import 'home_screen.dart';
 
 class NotificationScreen extends StatefulWidget {
   final String currentUsername;
@@ -115,8 +119,95 @@ class _NotificationScreenState extends State<NotificationScreen> {
           ),
         ),
       );
+    } else if ((item.type == 'like' || item.type == 'comment' || item.type == 'reply') && item.reelId != null && item.reelId!.isNotEmpty) {
+      // Navigate to the reel
+      _openReelById(item.reelId!);
     }
-    // For like/comment/reply, you could navigate to the reel
+  }
+
+  Future<void> _openReelById(String reelId) async {
+    // Show loading indicator
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const Center(child: CircularProgressIndicator(color: Color(0xFFE9610B))),
+    );
+
+    try {
+      // First check if this reel exists in the homeFeedData
+      Map<String, dynamic>? reelData;
+      for (final reel in widget.homeFeedData) {
+        if (reel['id']?.toString() == reelId) {
+          reelData = Map<String, dynamic>.from(reel);
+          break;
+        }
+      }
+
+      // If not found locally, fetch from API
+      if (reelData == null) {
+        final response = await http.get(
+          Uri.parse('${ApiConfig.baseUrl}/user/reels/$reelId'),
+        ).timeout(const Duration(seconds: 5));
+
+        if (response.statusCode == 200) {
+          final decoded = jsonDecode(response.body);
+          if (decoded is Map<String, dynamic>) {
+            reelData = decoded;
+          } else if (decoded is List && decoded.isNotEmpty) {
+            reelData = Map<String, dynamic>.from(decoded.first);
+          }
+        }
+      }
+
+      // If still not found, try fetching all reels and finding it
+      if (reelData == null) {
+        final response = await http.get(
+          Uri.parse('${ApiConfig.baseUrl}/user/reels'),
+        ).timeout(const Duration(seconds: 5));
+
+        if (response.statusCode == 200) {
+          final List<dynamic> allReels = jsonDecode(response.body);
+          for (final r in allReels) {
+            if (r['id']?.toString() == reelId) {
+              reelData = Map<String, dynamic>.from(r);
+              break;
+            }
+          }
+        }
+      }
+
+      if (!mounted) return;
+      Navigator.pop(context); // Close loading dialog
+
+      if (reelData != null) {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => ProfileReelsPlayerScreen(
+              reels: [reelData!],
+              initialIndex: 0,
+            ),
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Reel not found or has been deleted'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        Navigator.pop(context); // Close loading dialog
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error loading reel: $e'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    }
   }
 
   @override
