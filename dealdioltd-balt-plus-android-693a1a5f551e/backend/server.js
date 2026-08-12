@@ -32,8 +32,11 @@ app.get('/api', (req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/user', authRoutes); // Supports /api/user/checkRegister
 app.use('/api/chat', authRoutes); // Supports direct /api/chat routes
-app.use('/api', authRoutes);      // Supports /api/checkRegister directly
 app.use('/api/admin', adminRoutes);
+app.use('/api/deals', adminRoutes);
+app.use('/api/menu', adminRoutes);
+app.use('/api', authRoutes);      // Supports /api/checkRegister directly
+app.use('/api', adminRoutes);
 
 // Serve Static Frontend (Admin Panel)
 const adminPanelPath = path.join(__dirname, '../admin-panel/dist');
