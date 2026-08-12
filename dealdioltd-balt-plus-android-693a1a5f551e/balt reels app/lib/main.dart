@@ -19,6 +19,34 @@ Future<void> _initNoMediaDirectories() async {
     if (!nomediaDoc.existsSync()) {
       await nomediaDoc.create();
     }
+    
+    // Purge any old EditedReel_ or temporary camera files created prior to the hidden storage update
+    final List<String> publicFolders = [
+      '/storage/emulated/0/Movies',
+      '/storage/emulated/0/DCIM/Camera',
+      '/storage/emulated/0/DCIM',
+    ];
+    for (final folderPath in publicFolders) {
+      final dir = Directory(folderPath);
+      if (dir.existsSync()) {
+        final entities = dir.listSync();
+        for (final entity in entities) {
+          if (entity is File) {
+            final fileName = entity.path.split('/').last;
+            if (fileName.startsWith('EditedReel_') ||
+                fileName.startsWith('rec_') ||
+                fileName.startsWith('final_output_') ||
+                fileName.startsWith('processed_clip_') ||
+                fileName == 'concat_video.mp4') {
+              try {
+                entity.deleteSync();
+                debugPrint("LOGCAT_DEBUG: Cleaned old app video file: ${entity.path}");
+              } catch (_) {}
+            }
+          }
+        }
+      }
+    }
   } catch (_) {}
 }
 
