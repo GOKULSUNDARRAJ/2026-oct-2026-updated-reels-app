@@ -2881,10 +2881,45 @@ class _HomeScreenState extends State<HomeScreen> {
                           final rawVideoUrl = (item['videoUrl'] ?? item['dealVideo'] ?? item['mediaUrl'] ?? item['localVideoPath'] ?? '').toString();
                           final hasVideo = item['type'] == 'REEL' || rawVideoUrl.isNotEmpty;
 
-                          final bool isValidImage = rawImageUrl.isNotEmpty &&
-                              rawImageUrl.startsWith('http') &&
-                              !rawImageUrl.contains('photo-1568901346375') &&
-                              !rawImageUrl.contains('8e84d22af5a169fc');
+                          final bool hasHttpImage = rawImageUrl.isNotEmpty && (rawImageUrl.startsWith('http') || rawImageUrl.startsWith('/'));
+
+                          Widget thumbnailWidget;
+                          if (hasHttpImage) {
+                            thumbnailWidget = Image.network(
+                              rawImageUrl,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) {
+                                if (rawVideoUrl.isNotEmpty) {
+                                  return VideoThumbnailTile(
+                                    videoUrl: rawVideoUrl,
+                                    fallbackImageUrl: rawImageUrl,
+                                  );
+                                }
+                                return Image.network(
+                                  'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=500',
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) => Container(color: Colors.grey[900], child: const Icon(Icons.image, color: Colors.white38)),
+                                );
+                              },
+                            );
+                          } else if (rawImageUrl.isNotEmpty && File(rawImageUrl).existsSync()) {
+                            thumbnailWidget = Image.file(
+                              File(rawImageUrl),
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => Container(color: Colors.grey[900], child: const Icon(Icons.image, color: Colors.white38)),
+                            );
+                          } else if (rawVideoUrl.isNotEmpty) {
+                            thumbnailWidget = VideoThumbnailTile(
+                              videoUrl: rawVideoUrl,
+                              fallbackImageUrl: rawImageUrl,
+                            );
+                          } else {
+                            thumbnailWidget = Image.network(
+                              'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=500',
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => Container(color: Colors.grey[900], child: const Icon(Icons.image, color: Colors.white38)),
+                            );
+                          }
 
                           return GestureDetector(
                             onTap: () async {
@@ -2910,19 +2945,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             child: Stack(
                               fit: StackFit.expand,
                               children: [
-                                isValidImage
-                                    ? Image.network(
-                                        rawImageUrl,
-                                        fit: BoxFit.cover,
-                                        errorBuilder: (_, __, ___) => VideoThumbnailTile(
-                                          videoUrl: rawVideoUrl,
-                                          fallbackImageUrl: rawImageUrl,
-                                        ),
-                                      )
-                                    : VideoThumbnailTile(
-                                        videoUrl: rawVideoUrl,
-                                        fallbackImageUrl: rawImageUrl,
-                                      ),
+                                thumbnailWidget,
                                 if (hasVideo)
                                   const Positioned(
                                     top: 8,
