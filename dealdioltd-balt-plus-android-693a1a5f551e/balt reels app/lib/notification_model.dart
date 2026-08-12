@@ -96,7 +96,14 @@ class NotificationStorage {
                 msg.contains('following') || msg.contains('Replied') ||
                 msg.contains('❤️') || msg.contains('💬') || msg.contains('↩️') || msg.contains('👤');
 
-            if (!isNotificationType || partner.isEmpty) continue;
+            // ONLY store and show notifications on the RECIPIENT's device (unread=true)
+            // On the sender's device, unread=false so we skip entirely
+            if (!isUnread || !isNotificationType || partner.isEmpty) {
+              if (!isUnread && isNotificationType) {
+                debugPrint("LOGCAT_DEBUG: [NotificationStorage] Skipped sender-side conversation: unread=false, partner='$partner'");
+              }
+              continue;
+            }
 
             // Determine the notification type from the message text
             final notifType = (msg.contains('Liked') || msg.contains('liked') || msg.contains('❤️'))
@@ -120,18 +127,13 @@ class NotificationStorage {
 
             final bool isNew = await addNotification(username, notifItem);
 
-            // KEY GUARD: Only trigger push banner if:
-            // 1. This is a NEW notification (not already seen)
-            // 2. The conversation is marked unread (recipient's device only!)
-            // 3. The current logged-in user IS the notification recipient
-            // 4. The partner (sender of like) is NOT the current user
+            // Trigger push banner for new notifications on recipient's device
             if (isNew &&
-                isUnread &&
                 currentUsername.isNotEmpty &&
                 username.trim().toLowerCase() == currentUsername &&
                 partner.trim().toLowerCase() != currentUsername) {
               try {
-                debugPrint("LOGCAT_DEBUG: [NotificationStorage] Push banner on '$username': '$notifType' from '$partner' (unread=$isUnread)");
+                debugPrint("LOGCAT_DEBUG: [NotificationStorage] Push banner on '$username': '$notifType' from '$partner'");
                 await NotificationService().showNotification(
                   title: partner,
                   body: msg,
@@ -144,8 +146,6 @@ class NotificationStorage {
               } catch (e) {
                 debugPrint("LOGCAT_DEBUG: [NotificationStorage] Error showing push banner: $e");
               }
-            } else if (isNew) {
-              debugPrint("LOGCAT_DEBUG: [NotificationStorage] Saved notification but suppressed banner: unread=$isUnread, partner='$partner', currentUser='$currentUsername'");
             }
           } catch (e) {
             debugPrint("LOGCAT_DEBUG: [NotificationStorage] Error parsing conversation: $e");
