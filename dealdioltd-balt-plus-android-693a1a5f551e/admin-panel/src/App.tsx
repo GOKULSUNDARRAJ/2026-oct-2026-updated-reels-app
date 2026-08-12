@@ -138,6 +138,7 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
     }
   });
   const [showAddTemplateModal, setShowAddTemplateModal] = useState(false);
+  const [tplRestaurantType, setTplRestaurantType] = useState('Indian / curry');
   const [tplCategory, setTplCategory] = useState('Recommended');
   const [customCategory, setCustomCategory] = useState('');
   const [isCustomCat, setIsCustomCat] = useState(false);
@@ -357,6 +358,7 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
     const catKey = (isCustomCat && customCategory.trim()) ? customCategory.trim() : (tplCategory || 'Recommended');
     const newTpl = {
       id: `tpl_${Date.now()}`,
+      restaurantType: tplRestaurantType,
       title: tplTitle || 'New Deal',
       description: tplDescription || 'Special Offer',
       product: tplBuy || 'Main Item',
@@ -387,6 +389,7 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
       const config = { headers: { Authorization: `Bearer ${token || 'admin-token'}` } };
       const payload = {
         category: catKey,
+        restaurantType: tplRestaurantType,
         title: newTpl.title,
         description: newTpl.description,
         product: newTpl.product,
@@ -1269,6 +1272,20 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
             </button>
             <h3 style={{ margin: '0 0 16px 0', fontSize: '20px', fontWeight: 'bold', color: '#0F172A' }}>🏷️ Add New Deal Template</h3>
             <form onSubmit={handleAddTemplate}>
+              <div style={{ marginBottom: '14px' }}>
+                <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', color: '#475569', marginBottom: '6px' }}>Restaurant Type</label>
+                <select 
+                  value={tplRestaurantType} 
+                  onChange={(e) => setTplRestaurantType(e.target.value)} 
+                  style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }}
+                >
+                  <option value="Indian / curry">Indian / curry</option>
+                  <option value="Smash burger / fast food">Smash burger / fast food</option>
+                  <option value="Pizza / Italian">Pizza / Italian</option>
+                  <option value="Chinese / Asian">Chinese / Asian</option>
+                  <option value="Coffee / Bakery / Dessert">Coffee / Bakery / Dessert</option>
+                </select>
+              </div>
               <div style={{ marginBottom: '14px' }}>
                 <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', color: '#475569', marginBottom: '6px' }}>Category</label>
                 <select 

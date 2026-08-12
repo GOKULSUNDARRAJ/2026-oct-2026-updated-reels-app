@@ -223,10 +223,11 @@ const handleGetTemplates = async (req, res) => {
 };
 
 const handleAddTemplateRoute = async (req, res) => {
-  const { category, title, description, product, price, channel, buy, get } = req.body;
+  const { category, restaurantType, title, description, product, price, channel, buy, get } = req.body;
   const catKey = category || 'Recommended';
   const newTpl = {
     id: `tpl_${Date.now()}`,
+    restaurantType: restaurantType || 'Indian / curry',
     title: title || 'New Deal Template',
     description: description || 'Special Deal',
     product: product || buy || 'Main Dish',
