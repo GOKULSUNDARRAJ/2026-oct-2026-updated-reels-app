@@ -159,32 +159,40 @@ const saveDealTemplates = (templates) => {
   }
 };
 
+const initializeDealTemplates = () => {
+  try {
+    if (!fs.existsSync(templatesFilePath)) {
+      fs.writeFileSync(templatesFilePath, JSON.stringify(defaultDealTemplates, null, 2), 'utf8');
+      return JSON.parse(JSON.stringify(defaultDealTemplates));
+    }
+    const data = fs.readFileSync(templatesFilePath, 'utf8');
+    const parsed = JSON.parse(data);
+    if (parsed && Object.keys(parsed).length > 0) {
+      return parsed;
+    }
+    return JSON.parse(JSON.stringify(defaultDealTemplates));
+  } catch (e) {
+    console.error("Error initializing deal templates:", e);
+    return JSON.parse(JSON.stringify(defaultDealTemplates));
+  }
+};
+
+let mockDealTemplates = initializeDealTemplates();
+
 const loadDealTemplates = () => {
-  let stored = {};
   try {
     if (fs.existsSync(templatesFilePath)) {
       const data = fs.readFileSync(templatesFilePath, 'utf8');
-      stored = JSON.parse(data) || {};
+      const parsed = JSON.parse(data);
+      if (parsed && typeof parsed === 'object') {
+        mockDealTemplates = parsed;
+        return mockDealTemplates;
+      }
     }
   } catch (e) {
     console.error("Error reading deal_templates_store.json:", e);
   }
-
-  const merged = JSON.parse(JSON.stringify(defaultDealTemplates));
-  Object.keys(stored).forEach(cat => {
-    if (!merged[cat]) {
-      merged[cat] = stored[cat];
-    } else {
-      const existingTitles = new Set(merged[cat].map(t => (t.title || '').toLowerCase()));
-      stored[cat].forEach(t => {
-        if (t.title && !existingTitles.has(t.title.toLowerCase())) {
-          merged[cat].unshift(t);
-        }
-      });
-    }
-  });
-  saveDealTemplates(merged);
-  return merged;
+  return mockDealTemplates;
 };
 
 const saveMenuItems = (items) => {
@@ -195,27 +203,41 @@ const saveMenuItems = (items) => {
   }
 };
 
+const initializeMenuItems = () => {
+  try {
+    if (!fs.existsSync(menuFilePath)) {
+      fs.writeFileSync(menuFilePath, JSON.stringify(defaultMenuItems, null, 2), 'utf8');
+      return [...defaultMenuItems];
+    }
+    const data = fs.readFileSync(menuFilePath, 'utf8');
+    const parsed = JSON.parse(data);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return parsed;
+    }
+    return [...defaultMenuItems];
+  } catch (e) {
+    console.error("Error initializing menu items:", e);
+    return [...defaultMenuItems];
+  }
+};
+
+let mockMenuItems = initializeMenuItems();
+
 const loadMenuItems = () => {
-  let stored = [];
   try {
     if (fs.existsSync(menuFilePath)) {
       const data = fs.readFileSync(menuFilePath, 'utf8');
-      stored = JSON.parse(data) || [];
+      const parsed = JSON.parse(data);
+      if (Array.isArray(parsed)) {
+        mockMenuItems = parsed;
+        return mockMenuItems;
+      }
     }
   } catch (e) {
     console.error("Error reading menu_items_store.json:", e);
   }
-
-  const existingNames = new Set(defaultMenuItems.map(m => m.name.toLowerCase()));
-  const customItems = stored.filter(m => m.name && !existingNames.has(m.name.toLowerCase()));
-
-  const merged = [...customItems, ...defaultMenuItems];
-  saveMenuItems(merged);
-  return merged;
+  return mockMenuItems;
 };
-
-let mockDealTemplates = loadDealTemplates();
-let mockMenuItems = loadMenuItems();
 
 const handleGetTemplates = async (req, res) => {
   mockDealTemplates = loadDealTemplates();
@@ -248,6 +270,9 @@ const handleDeleteTemplateRoute = async (req, res) => {
   const { id } = req.params;
   Object.keys(mockDealTemplates).forEach(cat => {
     mockDealTemplates[cat] = mockDealTemplates[cat].filter(t => t.id !== id);
+    if (mockDealTemplates[cat].length === 0) {
+      delete mockDealTemplates[cat];
+    }
   });
   saveDealTemplates(mockDealTemplates);
   res.json({ message: 'Deal template deleted successfully', templates: mockDealTemplates });
