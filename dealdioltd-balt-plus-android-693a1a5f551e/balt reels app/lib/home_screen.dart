@@ -61,8 +61,14 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_activeNavIndex == index) return;
     setState(() {
       _activeNavIndex = index;
-      if (_tabHistory.isEmpty || _tabHistory.last != index) {
-        _tabHistory.add(index);
+      if (index == 0) {
+        _tabHistory.clear();
+        _tabHistory.add(0);
+      } else {
+        if (_tabHistory.isEmpty) _tabHistory.add(0);
+        if (_tabHistory.last != index) {
+          _tabHistory.add(index);
+        }
       }
     });
     if (index == 4) {
@@ -72,21 +78,19 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _handleBackPress() {
-    if (_tabHistory.length > 1) {
-      setState(() {
+    if (_activeNavIndex == 0) {
+      return;
+    }
+    setState(() {
+      if (_tabHistory.length > 1) {
         _tabHistory.removeLast();
         _activeNavIndex = _tabHistory.last;
-      });
-    } else if (_activeNavIndex > 0) {
-      setState(() {
-        _activeNavIndex--;
+      } else {
+        _activeNavIndex = 0;
         _tabHistory.clear();
         _tabHistory.add(0);
-        if (_activeNavIndex != 0) {
-          _tabHistory.add(_activeNavIndex);
-        }
-      });
-    }
+      }
+    });
   }
   late PageController _feedPageController;
   String _userRole = 'user';
@@ -3144,7 +3148,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final bool isWhiteTheme = _activeNavIndex == 0 || _activeNavIndex == 2 || (_activeNavIndex == 3 && _userRole != 'shopowner');
     return PopScope(
-      canPop: _activeNavIndex == 0 && _tabHistory.length <= 1,
+      canPop: _activeNavIndex == 0,
       onPopInvokedWithResult: (didPop, result) {
         if (didPop) return;
         _handleBackPress();
