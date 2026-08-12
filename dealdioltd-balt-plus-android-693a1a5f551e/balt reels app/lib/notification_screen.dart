@@ -105,20 +105,8 @@ class _NotificationScreenState extends State<NotificationScreen> {
 
   void _onNotificationTap(NotificationItem item) {
     if (item.type == 'follow') {
-      // Navigate to the follower's profile
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => BrandProfileScreen(
-            brandName: item.fromUsername,
-            brandLogo: item.fromUserPhoto,
-            bio: '',
-            category: '',
-            phone: '',
-            website: '',
-          ),
-        ),
-      );
+      // Do not navigate anywhere when tapping follow notifications
+      return;
     } else if ((item.type == 'like' || item.type == 'comment' || item.type == 'reply') && item.reelId != null && item.reelId!.isNotEmpty) {
       // Navigate to the reel
       _openReelById(item.reelId!);
