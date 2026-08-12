@@ -384,36 +384,70 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
         });
       }
 
-      // 2. Fetch follow status if token and targetUserId are available
+      // 2. Fetch followers count and follow status
       final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
-      if (token != null && _targetUserId != null && userName.trim().toLowerCase() != widget.brandName.trim().toLowerCase()) {
-        final statusResponse = await http.get(
-          Uri.parse('${ApiConfig.baseUrl}/auth/follow-status/$_targetUserId'),
-          headers: {'Authorization': 'Bearer $token'},
-        );
-
-        if (statusResponse.statusCode == 200) {
-          final statusData = jsonDecode(statusResponse.body);
-          final isF = (statusData['following'] == true) || isFollowedLocally;
-          await prefs.setBool('following_${widget.brandName}', isF);
-          FeedPostFollowButton.globalFollowNotifier.value = {
-            'username': widget.brandName,
-            'isFollowing': isF,
-          };
-          int countVal = 0;
-          if (statusData['followersCount'] != null) {
-            countVal = int.tryParse(statusData['followersCount'].toString()) ?? 0;
-          } else if (statusData['followers'] != null) {
-            countVal = int.tryParse(statusData['followers'].toString()) ?? 0;
-          } else if (isF) {
-            countVal = 1;
+      if (_targetUserId != null) {
+        // Fetch actual followers count from API
+        try {
+          final followersRes = await http.get(
+            Uri.parse('${ApiConfig.baseUrl}/user/followers/$_targetUserId'),
+            headers: {if (token != null) 'Authorization': 'Bearer $token'},
+          );
+          if (followersRes.statusCode == 200) {
+            final List<dynamic> fList = jsonDecode(followersRes.body);
+            if (mounted) {
+              setState(() {
+                _followersCount = fList.length;
+              });
+            }
           }
+        } catch (e) {
+          debugPrint("Error fetching followers list: $e");
+        }
 
-          if (mounted) {
-            setState(() {
-              _isFollowing = isF;
-              _followersCount = countVal;
-            });
+        // Apply local follow fallback if count is 0 and locally followed
+        final savedFollowerCount = prefs.getInt('follower_count_${widget.brandName}') ?? 0;
+        if (_followersCount < savedFollowerCount) {
+          _followersCount = savedFollowerCount;
+        }
+        if (_followersCount == 0 && isFollowedLocally) {
+          _followersCount = 1;
+        }
+
+        // Fetch follow status if logged-in user is different from this brand
+        if (token != null && userName.trim().toLowerCase() != widget.brandName.trim().toLowerCase()) {
+          try {
+            final statusResponse = await http.get(
+              Uri.parse('${ApiConfig.baseUrl}/auth/follow-status/$_targetUserId'),
+              headers: {'Authorization': 'Bearer $token'},
+            );
+
+            if (statusResponse.statusCode == 200) {
+              final statusData = jsonDecode(statusResponse.body);
+              final isF = (statusData['following'] == true) || isFollowedLocally;
+              await prefs.setBool('following_${widget.brandName}', isF);
+              FeedPostFollowButton.globalFollowNotifier.value = {
+                'username': widget.brandName,
+                'isFollowing': isF,
+              };
+              int countVal = _followersCount;
+              if (statusData['followersCount'] != null) {
+                countVal = int.tryParse(statusData['followersCount'].toString()) ?? countVal;
+              } else if (statusData['followers'] != null) {
+                countVal = int.tryParse(statusData['followers'].toString()) ?? countVal;
+              } else if (isF && countVal == 0) {
+                countVal = 1;
+              }
+
+              if (mounted) {
+                setState(() {
+                  _isFollowing = isF;
+                  _followersCount = countVal;
+                });
+              }
+            }
+          } catch (e) {
+            debugPrint("Error fetching follow status: $e");
           }
         }
       }
