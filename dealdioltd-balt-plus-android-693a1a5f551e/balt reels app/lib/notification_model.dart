@@ -219,6 +219,9 @@ class NotificationStorage {
     String? reelThumbnail,
   }) async {
     debugPrint("LOGCAT_DEBUG: [NotificationStorage] createNotification type='$type', from='$fromUsername', toUsername='$toUsername', msg='$message', reelId='$reelId'");
+    
+    if (toUsername.trim().isEmpty) return;
+
     final id = '${type}_${fromUsername}_${toUsername}_${DateTime.now().millisecondsSinceEpoch}';
     final item = NotificationItem(
       id: id,
@@ -235,46 +238,69 @@ class NotificationStorage {
     // 1. Save strictly for the recipient user (toUsername / Shop)
     await addNotification(toUsername, item);
 
-    // 2. ALWAYS trigger Android Heads-Up Push Notification Banner (Sound, Vibration & Banner)
-    try {
-      final title = fromUsername.isNotEmpty ? fromUsername : 'Balt App';
-      debugPrint("LOGCAT_DEBUG: [NotificationStorage] Triggering Android Heads-Up System Notification Banner: title='$title', body='$message'");
-      await NotificationService().showNotification(
-        title: title,
-        body: message,
-        payload: jsonEncode({
-          'type': type,
-          'fromUsername': fromUsername,
-          'toUsername': toUsername,
-          'reelId': reelId,
-        }),
-      );
-      debugPrint("LOGCAT_DEBUG: [NotificationStorage] Android Push Notification Banner popped up on device!");
-    } catch (e) {
-      debugPrint("LOGCAT_DEBUG: [NotificationStorage] ERROR showing system notification: $e");
+    final prefs = await SharedPreferences.getInstance();
+    final currentUsername = prefs.getString('userName') ?? prefs.getString('username') ?? '';
+
+    // 2. Trigger local Android Heads-Up System Notification Banner ONLY if the current logged-in user IS the recipient
+    if (currentUsername.isNotEmpty && toUsername.trim().toLowerCase() == currentUsername.trim().toLowerCase()) {
+      try {
+        final title = fromUsername.isNotEmpty ? fromUsername : 'Balt App';
+        debugPrint("LOGCAT_DEBUG: [NotificationStorage] Triggering Local Android Push Banner for recipient '$toUsername'");
+        await NotificationService().showNotification(
+          title: title,
+          body: message,
+          payload: jsonEncode({
+            'type': type,
+            'fromUsername': fromUsername,
+            'toUsername': toUsername,
+            'reelId': reelId,
+          }),
+        );
+      } catch (e) {
+        debugPrint("LOGCAT_DEBUG: [NotificationStorage] ERROR showing system notification: $e");
+      }
+    } else {
+      debugPrint("LOGCAT_DEBUG: [NotificationStorage] Suppressed local push banner: sender='$currentUsername', recipient='$toUsername'");
     }
 
-    // 3. Send remote FCM push notification to backend server for cross-device notification to recipient device
+    // 3. Send notification to backend server so recipient (Shop) gets it across devices
     try {
-      final prefs = await SharedPreferences.getInstance();
       final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
+      final bodyData = jsonEncode({
+        'toUsername': toUsername,
+        'fromUsername': fromUsername,
+        'fromUserPhoto': fromUserPhoto,
+        'type': type,
+        'title': fromUsername.isNotEmpty ? fromUsername : 'Balt App',
+        'body': message,
+        'message': message,
+        'reelId': reelId,
+        'reelThumbnail': reelThumbnail,
+      });
+
+      // Post to notification creation API
+      await http.post(
+        Uri.parse('${ApiConfig.baseUrl}/user/notifications'),
+        headers: {
+          if (token != null) 'Authorization': 'Bearer $token',
+          'Content-Type': 'application/json',
+        },
+        body: bodyData,
+      ).timeout(const Duration(seconds: 4));
+
+      // Post to FCM push notification API
       await http.post(
         Uri.parse('${ApiConfig.baseUrl}/user/send-push-notification'),
         headers: {
           if (token != null) 'Authorization': 'Bearer $token',
           'Content-Type': 'application/json',
         },
-        body: jsonEncode({
-          'toUsername': toUsername,
-          'title': fromUsername.isNotEmpty ? fromUsername : 'Balt App',
-          'body': message,
-          'type': type,
-          'reelId': reelId,
-        }),
-      ).timeout(const Duration(seconds: 5));
-      debugPrint("LOGCAT_DEBUG: [NotificationStorage] Remote backend FCM push request sent for recipient '$toUsername'");
+        body: bodyData,
+      ).timeout(const Duration(seconds: 4));
+
+      debugPrint("LOGCAT_DEBUG: [NotificationStorage] Remote backend push notification sent for recipient '$toUsername'");
     } catch (e) {
-      debugPrint("LOGCAT_DEBUG: [NotificationStorage] Remote push API (optional): $e");
+      debugPrint("LOGCAT_DEBUG: [NotificationStorage] Remote push API response: $e");
     }
 
     debugPrint("LOGCAT_DEBUG: [NotificationStorage] createNotification COMPLETE for target user '$toUsername'");
