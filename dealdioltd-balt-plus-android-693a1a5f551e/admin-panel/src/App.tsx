@@ -128,6 +128,7 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
   });
   const [showAddTemplateModal, setShowAddTemplateModal] = useState(false);
   const [filterRestaurantType, setFilterRestaurantType] = useState<string>('all');
+  const [filterCategory, setFilterCategory] = useState<string>('all');
   const [tplRestaurantType, setTplRestaurantType] = useState('Indian / curry');
   const [tplCategory, setTplCategory] = useState('Recommended');
   const [customCategory, setCustomCategory] = useState('');
@@ -857,12 +858,58 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
               </div>
             </div>
 
+            {/* Category Choice Pills Bar */}
+            {Object.keys(dealTemplates).length > 0 && (
+              <div style={{ backgroundColor: 'white', padding: '12px 20px', borderRadius: '14px', border: '1px solid #E2E8F0', marginBottom: '24px', display: 'flex', alignItems: 'center', gap: '10px', overflowX: 'auto', width: '100%', boxSizing: 'border-box' }}>
+                <span style={{ fontSize: '12px', fontWeight: 'bold', color: '#475569', display: 'inline-flex', alignItems: 'center', gap: '5px', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                  <Tag size={14} color="#0B6638" /> Category:
+                </span>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', overflowX: 'auto', flexWrap: 'nowrap', flexShrink: 0 }}>
+                  {['all', ...Object.keys(dealTemplates)].map(catKey => {
+                    const isSel = filterCategory === catKey;
+                    const label = catKey === 'all' ? 'All Categories' : catKey;
+                    return (
+                      <button
+                        key={catKey}
+                        onClick={() => setFilterCategory(catKey)}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '6px',
+                          width: 'auto',
+                          minWidth: 'auto',
+                          padding: '7px 16px',
+                          borderRadius: '24px',
+                          border: 'none',
+                          backgroundColor: isSel ? '#0B6638' : '#F0F4F0',
+                          color: isSel ? 'white' : '#1F291F',
+                          fontSize: '13px',
+                          fontWeight: isSel ? 'bold' : '600',
+                          cursor: 'pointer',
+                          whiteSpace: 'nowrap',
+                          flexShrink: 0,
+                          transition: 'all 0.15s ease',
+                          boxShadow: isSel ? '0 2px 6px rgba(11, 102, 56, 0.25)' : 'none'
+                        }}
+                      >
+                        {isSel && <Check size={14} color="white" />}
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {Object.keys(dealTemplates).length === 0 ? (
               <div style={{ backgroundColor: 'white', borderRadius: '16px', padding: '40px', textAlign: 'center', border: '1px solid #E2E8F0' }}>
                 <p style={{ color: '#64748B', fontSize: '15px' }}>No custom deal templates yet. Click "+ Add New Deal Template" above!</p>
               </div>
             ) : (
               Object.entries(dealTemplates).map(([cat, tpls]) => {
+                if (filterCategory !== 'all' && filterCategory !== cat) return null;
+
                 const filteredTpls = tpls.filter((tpl: any) => {
                   if (filterRestaurantType === 'all') return true;
                   if (tpl.restaurantType) return tpl.restaurantType === filterRestaurantType;
@@ -880,23 +927,9 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
                 return (
                   <div key={cat} style={{ marginBottom: '32px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '16px' }}>
-                      <div style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '8px',
-                        backgroundColor: '#0B6638',
-                        color: 'white',
-                        padding: '8px 18px',
-                        borderRadius: '24px',
-                        fontSize: '14px',
-                        fontWeight: 'bold',
-                        boxShadow: '0 2px 6px rgba(11, 102, 56, 0.2)'
-                      }}>
-                        <Check size={16} color="white" /> {cat}
-                      </div>
-                      <span style={{ fontSize: '13px', fontWeight: 'bold', color: '#64748B', backgroundColor: '#F1F5F9', padding: '4px 10px', borderRadius: '12px' }}>
-                        {filteredTpls.length} {filteredTpls.length === 1 ? 'template' : 'templates'}
-                      </span>
+                      <h3 style={{ fontSize: '18px', fontWeight: '800', color: '#0F172A', margin: 0 }}>
+                        🏷️ Category: {cat} ({filteredTpls.length})
+                      </h3>
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '16px' }}>
                       {filteredTpls.map((tpl: any) => (
