@@ -105,21 +105,31 @@ class NotificationService {
         debugPrint('Foreground FCM message received: ${message.notification?.title}');
         try {
           final prefs = await SharedPreferences.getInstance();
-          final currentUsername = prefs.getString('userName') ?? prefs.getString('username') ?? '';
-          final toUsername = message.data['toUsername']?.toString() ?? message.data['recipient']?.toString() ?? message.data['to']?.toString() ?? '';
+          final currentUsername = (prefs.getString('userName') ?? prefs.getString('username') ?? '').trim().toLowerCase();
 
-          // Suppress banner if this device's logged-in user is NOT the intended recipient
-          if (toUsername.isNotEmpty &&
-              currentUsername.isNotEmpty &&
-              toUsername.trim().toLowerCase() != currentUsername.trim().toLowerCase()) {
-            debugPrint('LOGCAT_DEBUG: [FCM] Suppressed notification intended for recipient "$toUsername" on device logged in as "$currentUsername"');
-            return;
+          final fromUser = (message.data['fromUsername'] ?? message.data['sender'] ?? message.notification?.title ?? '').toString().trim().toLowerCase();
+          final toUser = (message.data['toUsername'] ?? message.data['recipient'] ?? message.data['to'] ?? '').toString().trim().toLowerCase();
+
+          if (currentUsername.isNotEmpty) {
+            // Rule 1: Suppress if WE are the sender of this notification (our own action)
+            if (fromUser.isNotEmpty && fromUser == currentUsername) {
+              debugPrint('LOGCAT_DEBUG: [FCM] Suppressed self-action notification from "$fromUser" on device logged in as "$currentUsername"');
+              return;
+            }
+
+            // Rule 2: Suppress if this notification is addressed to someone else
+            if (toUser.isNotEmpty && toUser != currentUsername) {
+              debugPrint('LOGCAT_DEBUG: [FCM] Suppressed notification intended for recipient "$toUser" on device logged in as "$currentUsername"');
+              return;
+            }
           }
         } catch (_) {}
 
         final title = message.notification?.title ?? message.data['title'] ?? 'New Notification';
         final body = message.notification?.body ?? message.data['body'] ?? '';
-        showNotification(title: title, body: body, payload: jsonEncode(message.data));
+        if (title.isNotEmpty && body.isNotEmpty) {
+          showNotification(title: title, body: body, payload: jsonEncode(message.data));
+        }
       });
     } catch (e) {
       debugPrint('FCM init error: $e');
