@@ -2097,6 +2097,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ? DecorationImage(
                         image: NetworkImage(resolvedPhoto),
                         fit: BoxFit.cover,
+                        onError: (exception, stackTrace) {},
                       )
                     : null,
               ),
@@ -6638,7 +6639,12 @@ class _ReelPlayerState extends State<ReelPlayer> {
               ? Image.network(
                   imageUrl,
                   fit: BoxFit.contain,
-                  errorBuilder: (_, __, ___) => Container(color: Colors.black),
+                  errorBuilder: (context, error, stackTrace) => Container(
+                    color: Colors.black,
+                    child: const Center(
+                      child: Icon(Icons.broken_image_outlined, color: Colors.white38, size: 48),
+                    ),
+                  ),
                 )
               : (imageUrl != null && File(imageUrl).existsSync()
                   ? Image.file(
@@ -7017,6 +7023,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
                                           'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png',
                                     ),
                                     fit: BoxFit.cover,
+                                    onError: (exception, stackTrace) {},
                                   ),
                                 ),
                               ),
@@ -9642,7 +9649,16 @@ class _VideoThumbnailTileState extends State<VideoThumbnailTile> {
         !fallback.contains('8e84d22af5a169fc');
 
     if (hasValidFallback) {
-      return Image.network(fallback, fit: BoxFit.cover);
+      return Image.network(
+        fallback,
+        fit: BoxFit.cover,
+        errorBuilder: (context, error, stackTrace) => Container(
+          color: Colors.grey[900],
+          child: const Center(
+            child: Icon(Icons.movie_creation_outlined, color: Colors.white38, size: 24),
+          ),
+        ),
+      );
     }
 
     return Container(
