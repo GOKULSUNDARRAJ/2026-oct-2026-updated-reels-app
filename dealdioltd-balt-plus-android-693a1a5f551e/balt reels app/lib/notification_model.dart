@@ -69,60 +69,88 @@ class NotificationStorage {
     final prefs = await SharedPreferences.getInstance();
     final lowerUsername = username.trim().toLowerCase();
 
-    // 0. Fetch remote notifications from /user/notifications API for cross-device synchronization
-    // This endpoint returns notifications addressed TO this username only (not chat messages)
+    // 0. Fetch remote notifications from /user/chat/conversations for cross-device sync
+    // Backend returns unread=true ONLY on the recipient's device, unread=false on sender's device
     try {
       final currentUsername = (prefs.getString('userName') ?? prefs.getString('username') ?? '').trim().toLowerCase();
-      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
       final response = await http.get(
-        Uri.parse('${ApiConfig.baseUrl}/user/notifications?username=${Uri.encodeComponent(username)}'),
-        headers: {
-          if (token != null) 'Authorization': 'Bearer $token',
-          'Content-Type': 'application/json',
-        },
+        Uri.parse('${ApiConfig.baseUrl}/user/chat/conversations?username=${Uri.encodeComponent(username)}'),
       ).timeout(const Duration(seconds: 4));
 
       if (response.statusCode == 200) {
-        final dynamic decoded = jsonDecode(response.body);
-        List<dynamic> remoteList = [];
-        if (decoded is List) {
-          remoteList = decoded;
-        } else if (decoded is Map && decoded['notifications'] is List) {
-          remoteList = decoded['notifications'];
-        } else if (decoded is Map && decoded['data'] is List) {
-          remoteList = decoded['data'];
-        }
+        final List<dynamic> conversations = jsonDecode(response.body);
+        debugPrint("LOGCAT_DEBUG: [NotificationStorage] Fetched ${conversations.length} conversations for '$username'");
 
-        for (final itemJson in remoteList) {
+        for (final c in conversations) {
           try {
-            final item = NotificationItem.fromJson(itemJson);
-            final bool isNew = await addNotification(username, item);
+            final partner = c['username']?.toString() ?? '';
+            final msg = c['lastMessage']?.toString() ?? '';
+            final isUnread = c['unread'] == true;
+            final timeStr = c['createdAt']?.toString() ?? DateTime.now().toIso8601String();
+            final dt = DateTime.tryParse(timeStr) ?? DateTime.now();
 
-            // Only trigger push banner on the RECIPIENT's device (not the sender's)
+            // Only process notification-type messages (likes, comments, follows)
+            final isNotificationType =
+                msg.contains('Liked') || msg.contains('liked') ||
+                msg.contains('Commented') || msg.contains('commented') ||
+                msg.contains('following') || msg.contains('Replied') ||
+                msg.contains('❤️') || msg.contains('💬') || msg.contains('↩️') || msg.contains('👤');
+
+            if (!isNotificationType || partner.isEmpty) continue;
+
+            // Determine the notification type from the message text
+            final notifType = (msg.contains('Liked') || msg.contains('liked') || msg.contains('❤️'))
+                ? 'like'
+                : (msg.contains('Commented') || msg.contains('commented') || msg.contains('💬'))
+                    ? 'comment'
+                    : (msg.contains('following') || msg.contains('👤'))
+                        ? 'follow'
+                        : 'like';
+
+            final notifItem = NotificationItem(
+              id: '${notifType}_${partner}_${username}_${dt.millisecondsSinceEpoch}',
+              type: notifType,
+              fromUsername: partner,
+              fromUserPhoto: c['userPhoto']?.toString() ?? '',
+              toUsername: username,
+              message: msg,
+              reelId: c['reelId']?.toString(),
+              timestamp: dt,
+            );
+
+            final bool isNew = await addNotification(username, notifItem);
+
+            // KEY GUARD: Only trigger push banner if:
+            // 1. This is a NEW notification (not already seen)
+            // 2. The conversation is marked unread (recipient's device only!)
+            // 3. The current logged-in user IS the notification recipient
+            // 4. The partner (sender of like) is NOT the current user
             if (isNew &&
+                isUnread &&
                 currentUsername.isNotEmpty &&
                 username.trim().toLowerCase() == currentUsername &&
-                item.fromUsername.trim().toLowerCase() != currentUsername) {
+                partner.trim().toLowerCase() != currentUsername) {
               try {
-                final title = item.fromUsername.isNotEmpty ? item.fromUsername : 'Balt App';
-                debugPrint("LOGCAT_DEBUG: [NotificationStorage] Push banner on recipient '$username' for '${item.message}' from '${item.fromUsername}'");
+                debugPrint("LOGCAT_DEBUG: [NotificationStorage] Push banner on '$username': '$notifType' from '$partner' (unread=$isUnread)");
                 await NotificationService().showNotification(
-                  title: title,
-                  body: item.message,
+                  title: partner,
+                  body: msg,
                   payload: jsonEncode({
-                    'type': item.type,
-                    'fromUsername': item.fromUsername,
+                    'type': notifType,
+                    'fromUsername': partner,
                     'toUsername': username,
-                    'reelId': item.reelId,
                   }),
                 );
               } catch (e) {
                 debugPrint("LOGCAT_DEBUG: [NotificationStorage] Error showing push banner: $e");
               }
+            } else if (isNew) {
+              debugPrint("LOGCAT_DEBUG: [NotificationStorage] Saved notification but suppressed banner: unread=$isUnread, partner='$partner', currentUser='$currentUsername'");
             }
-          } catch (_) {}
+          } catch (e) {
+            debugPrint("LOGCAT_DEBUG: [NotificationStorage] Error parsing conversation: $e");
+          }
         }
-        debugPrint("LOGCAT_DEBUG: [NotificationStorage] Synced ${remoteList.length} remote notifications for '$username'");
       }
     } catch (e) {
       debugPrint("LOGCAT_DEBUG: [NotificationStorage] Remote notification sync info: $e");
@@ -339,6 +367,34 @@ class NotificationStorage {
         'reelId': reelId,
         'reelThumbnail': reelThumbnail,
       });
+
+      // Post to chat pipeline - this is the ONLY working delivery path to the backend
+      // The backend sets unread=false for sender, unread=true for recipient
+      try {
+        final notifText = type == 'like'
+            ? '❤️ Liked your reel'
+            : (type == 'comment'
+                ? '💬 Commented: $message'
+                : (type == 'reply' ? '↩️ Replied: $message' : '👤 Started following you'));
+
+        await http.post(
+          Uri.parse('${ApiConfig.baseUrl}/user/chat/send'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'sender': fromUsername,
+            'receiver': toUsername,
+            'fromUsername': fromUsername,
+            'toUsername': toUsername,
+            'messageText': notifText,
+            'type': type,
+            'reelId': reelId,
+            'userPhoto': fromUserPhoto,
+          }),
+        ).timeout(const Duration(seconds: 4));
+        debugPrint("LOGCAT_DEBUG: [NotificationStorage] Chat send dispatched for recipient '$toUsername'");
+      } catch (e) {
+        debugPrint("LOGCAT_DEBUG: [NotificationStorage] Chat send info: $e");
+      }
 
       // Post to notification creation API
       await http.post(
