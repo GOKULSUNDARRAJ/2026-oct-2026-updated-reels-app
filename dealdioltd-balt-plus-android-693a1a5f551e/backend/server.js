@@ -32,10 +32,18 @@ app.get('/api', (req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/user', authRoutes); // Supports /api/user/checkRegister
 app.use('/api/chat', authRoutes); // Supports direct /api/chat routes
+app.use('/api/deals/templates', (req, res, next) => {
+  req.url = '/deals/templates' + (req.url === '/' ? '' : req.url);
+  adminRoutes(req, res, next);
+});
+app.use('/api/menu/items', (req, res, next) => {
+  req.url = '/menu/items' + (req.url === '/' ? '' : req.url);
+  adminRoutes(req, res, next);
+});
 app.use('/api/admin', adminRoutes);
 app.use('/api/deals', adminRoutes);
 app.use('/api/menu', adminRoutes);
-app.use('/api', authRoutes);      // Supports /api/checkRegister directly
+app.use('/api', authRoutes);
 app.use('/api', adminRoutes);
 
 // Serve Static Frontend (Admin Panel)
