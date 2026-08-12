@@ -6641,12 +6641,8 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                             children: [
                               GestureDetector(
                                 onTap: () {
-                                  if (widget.isVideo) {
-                                    _slideController.forward();
-                                    setState(() => _isTimelineMode = true);
-                                  } else {
-                                    _openFiltersDialog();
-                                  }
+                                  _slideController.forward();
+                                  setState(() => _isTimelineMode = true);
                                 },
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
@@ -6654,9 +6650,9 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                     color: const Color(0xFF1C1C1E),
                                     borderRadius: BorderRadius.circular(24),
                                   ),
-                                  child: Text(
-                                    widget.isVideo ? 'Edit video' : 'Edit photo',
-                                    style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
+                                  child: const Text(
+                                    'Edit video',
+                                    style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
                                   ),
                                 ),
                               ),

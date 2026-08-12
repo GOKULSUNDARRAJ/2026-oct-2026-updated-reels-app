@@ -219,14 +219,19 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
   Future<void> _pickFromStorage() async {
     try {
       if (_activeMode == 'REEL') {
-        final XFile? video = await _picker.pickVideo(source: ImageSource.gallery);
-        if (video != null && mounted) {
+        final XFile? media = await _picker.pickMedia();
+        if (media != null && mounted) {
+          final isVideo = media.path.toLowerCase().endsWith('.mp4') ||
+              media.path.toLowerCase().endsWith('.mov') ||
+              media.path.toLowerCase().endsWith('.mkv') ||
+              media.path.toLowerCase().endsWith('.avi') ||
+              media.path.toLowerCase().endsWith('.webm');
           Navigator.push(
             context,
             MaterialPageRoute(
               builder: (context) => EditReelScreen(
-                isVideo: true,
-                mediaPath: video.path,
+                isVideo: isVideo,
+                mediaPath: media.path,
               ),
             ),
           );
