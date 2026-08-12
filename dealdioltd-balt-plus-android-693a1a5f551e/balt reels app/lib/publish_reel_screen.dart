@@ -654,20 +654,47 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       }
     };
 
-    final profile = restaurantProfiles[selectedRestaurantType] ?? restaurantProfiles['Indian / curry']!;
-    Map<String, List<Map<String, String>>> templatesByCategory = Map.from(profile['catalog']);
+    Map<String, List<Map<String, String>>> buildCatalogForType(String targetType) {
+      final prof = restaurantProfiles[targetType] ?? restaurantProfiles['Indian / curry']!;
+      final Map<String, List<Map<String, String>>> catMap = {};
+      final baseCat = prof['catalog'] as Map<String, dynamic>;
 
-    if (_dynamicTemplatesByCategory.isNotEmpty) {
-      _dynamicTemplatesByCategory.forEach((catKey, dynList) {
-        if (templatesByCategory.containsKey(catKey)) {
-          final existingIds = Set<String>.from(templatesByCategory[catKey]!.map((t) => t['id'] ?? t['title'] ?? ''));
-          final newItems = dynList.where((t) => !existingIds.contains(t['id'] ?? t['title'] ?? '')).toList();
-          templatesByCategory[catKey] = [...newItems, ...templatesByCategory[catKey]!];
-        } else {
-          templatesByCategory[catKey] = dynList;
-        }
+      baseCat.forEach((k, v) {
+        catMap[k] = List<Map<String, String>>.from((v as List).map((i) => Map<String, String>.from(i as Map)));
       });
+
+      if (_dynamicTemplatesByCategory.isNotEmpty) {
+        _dynamicTemplatesByCategory.forEach((catKey, dynList) {
+          final matchingDynItems = dynList.where((t) {
+            final tType = t['restaurantType'];
+            if (tType != null && tType.toString().trim().isNotEmpty) {
+              return tType.toString().trim() == targetType.trim();
+            }
+            final s = ((t['title'] ?? '') + ' ' + (t['buy'] ?? t['product'] ?? '')).toLowerCase();
+            if (targetType == 'Indian / curry') return RegExp(r'curry|biryani|naan|thali', caseSensitive: false).hasMatch(s);
+            if (targetType == 'Smash burger / fast food') return RegExp(r'burger|fries', caseSensitive: false).hasMatch(s);
+            if (targetType == 'Pizza / Italian') return RegExp(r'pizza|wings|garlic bread', caseSensitive: false).hasMatch(s);
+            if (targetType == 'Chinese / Asian') return RegExp(r'chinese|wok|noodle|spring roll|dim sum|rice box', caseSensitive: false).hasMatch(s);
+            if (targetType == 'Coffee / Bakery / Dessert') return RegExp(r'coffee|pastry|cake|croissant|latte', caseSensitive: false).hasMatch(s);
+            return true;
+          }).toList();
+
+          if (matchingDynItems.isNotEmpty) {
+            if (!catMap.containsKey(catKey)) {
+              catMap[catKey] = [];
+            }
+            final existingIds = Set<String>.from(catMap[catKey]!.map((t) => t['id'] ?? t['title'] ?? ''));
+            final newItems = matchingDynItems.where((t) => !existingIds.contains(t['id'] ?? t['title'] ?? '')).toList();
+            catMap[catKey] = [...newItems, ...catMap[catKey]!];
+          }
+        });
+      }
+
+      return catMap;
     }
+
+    final profile = restaurantProfiles[selectedRestaurantType] ?? restaurantProfiles['Indian / curry']!;
+    Map<String, List<Map<String, String>>> templatesByCategory = buildCatalogForType(selectedRestaurantType);
 
     List<String> categories = templatesByCategory.keys.toList();
     String selectedCategory = categories.isNotEmpty ? categories.first : 'Recommended';
@@ -790,21 +817,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                                       selectedRestaurantType = newType;
                                       final newProf = restaurantProfiles[newType] ?? restaurantProfiles['Indian / curry']!;
                                       shopName = newProf['restaurantName'] as String;
-                                      final Map<String, List<Map<String, String>>> newCatalog = Map.from(newProf['catalog']);
-
-                                      if (_dynamicTemplatesByCategory.isNotEmpty) {
-                                        _dynamicTemplatesByCategory.forEach((catKey, dynList) {
-                                          if (newCatalog.containsKey(catKey)) {
-                                            final existingIds = Set<String>.from(newCatalog[catKey]!.map((t) => t['id'] ?? t['title'] ?? ''));
-                                            final newItems = dynList.where((t) => !existingIds.contains(t['id'] ?? t['title'] ?? '')).toList();
-                                            newCatalog[catKey] = [...newItems, ...newCatalog[catKey]!];
-                                          } else {
-                                            newCatalog[catKey] = dynList;
-                                          }
-                                        });
-                                      }
-
-                                      templatesByCategory = newCatalog;
+                                      templatesByCategory = buildCatalogForType(newType);
                                       categories = templatesByCategory.keys.toList();
                                       selectedCategory = categories.isNotEmpty ? categories.first : 'Recommended';
                                       final list = templatesByCategory[selectedCategory];
