@@ -2751,6 +2751,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   // Tab selection row
                   Row(
                     children: [
+                      // Tab 0: Reels
                       Expanded(
                         child: Align(
                           alignment: Alignment.center,
@@ -2768,6 +2769,25 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         ),
                       ),
+                      // Tab 1: All Posts & Media (Middle Grid Tab)
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.center,
+                          child: IconButton(
+                            icon: Icon(
+                              Icons.grid_on_rounded,
+                              color: _selectedProfileTab == 1 ? const Color(0xFFFFB800) : Colors.white54,
+                              size: 26,
+                            ),
+                            onPressed: () {
+                              setState(() {
+                                _selectedProfileTab = 1;
+                              });
+                            },
+                          ),
+                        ),
+                      ),
+                      // Tab 2: Saved / Bookmarks
                       Expanded(
                         child: Align(
                           alignment: Alignment.center,
@@ -2805,7 +2825,13 @@ class _HomeScreenState extends State<HomeScreen> {
                         return _buildSavedReelsGrid();
                       }
 
-                      final activeList = _selectedProfileTab == 0 ? _profileReels : _profilePosts;
+                      final List<Map<String, dynamic>> allProfileMedia = [..._profileReels, ..._profilePosts];
+                      List<Map<String, dynamic>> activeList = _profileReels;
+                      if (_selectedProfileTab == 0) {
+                        activeList = _profileReels.isNotEmpty ? _profileReels : allProfileMedia;
+                      } else if (_selectedProfileTab == 1) {
+                        activeList = allProfileMedia.isNotEmpty ? allProfileMedia : (_profilePosts.isNotEmpty ? _profilePosts : _profileReels);
+                      }
                       if (activeList.isEmpty) {
                         return Center(
                           child: Padding(
