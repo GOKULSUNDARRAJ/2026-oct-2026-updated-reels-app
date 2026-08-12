@@ -131,14 +131,15 @@ const loadDealTemplates = () => {
     if (!merged[cat]) {
       merged[cat] = stored[cat];
     } else {
-      const existingIds = new Set(merged[cat].map(t => t.id));
+      const existingTitles = new Set(merged[cat].map(t => (t.title || '').toLowerCase()));
       stored[cat].forEach(t => {
-        if (!existingIds.has(t.id)) {
+        if (t.title && !existingTitles.has(t.title.toLowerCase())) {
           merged[cat].unshift(t);
         }
       });
     }
   });
+  saveDealTemplates(merged);
   return merged;
 };
 
@@ -161,11 +162,12 @@ const loadMenuItems = () => {
     console.error("Error reading menu_items_store.json:", e);
   }
 
-  const existingIds = new Set(defaultMenuItems.map(m => m.id));
   const existingNames = new Set(defaultMenuItems.map(m => m.name.toLowerCase()));
-  const customItems = stored.filter(m => !existingIds.has(m.id) && !existingNames.has(m.name.toLowerCase()));
+  const customItems = stored.filter(m => m.name && !existingNames.has(m.name.toLowerCase()));
 
-  return [...customItems, ...defaultMenuItems];
+  const merged = [...customItems, ...defaultMenuItems];
+  saveMenuItems(merged);
+  return merged;
 };
 
 const saveMenuItems = (items) => {
