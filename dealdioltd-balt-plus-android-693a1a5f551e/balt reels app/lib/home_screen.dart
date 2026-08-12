@@ -1382,12 +1382,21 @@ class _HomeScreenState extends State<HomeScreen> {
 
           for (final c in conversations) {
             final msgText = c['lastMessage']?.toString() ?? c['message']?.toString() ?? '';
-            final isNotif = msgText.contains('Liked') ||
+            final msgType = c['type']?.toString() ?? c['messageType']?.toString() ?? '';
+            final isNotif = msgType == 'like' ||
+                msgType == 'comment' ||
+                msgType == 'reply' ||
+                msgType == 'follow' ||
+                msgText.contains('Liked') ||
                 msgText.contains('liked') ||
                 msgText.contains('Commented') ||
                 msgText.contains('commented') ||
                 msgText.contains('following') ||
-                msgText.contains('Replied');
+                msgText.contains('Replied') ||
+                msgText.contains('❤️') ||
+                msgText.contains('💬') ||
+                msgText.contains('↩️') ||
+                msgText.contains('👤');
 
             if (!isNotif && c['unread'] == true) {
               unreadTotal++;
