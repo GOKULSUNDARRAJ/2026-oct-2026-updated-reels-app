@@ -69,8 +69,64 @@ class NotificationStorage {
     final prefs = await SharedPreferences.getInstance();
     final lowerUsername = username.trim().toLowerCase();
 
-    // 0. Remote notification sync is handled via FCM push and /user/notifications API
-    // No conversation scanning needed here - it was causing duplicate push banners on sender devices
+    // 0. Fetch remote notifications from /user/notifications API for cross-device synchronization
+    // This endpoint returns notifications addressed TO this username only (not chat messages)
+    try {
+      final currentUsername = (prefs.getString('userName') ?? prefs.getString('username') ?? '').trim().toLowerCase();
+      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
+      final response = await http.get(
+        Uri.parse('${ApiConfig.baseUrl}/user/notifications?username=${Uri.encodeComponent(username)}'),
+        headers: {
+          if (token != null) 'Authorization': 'Bearer $token',
+          'Content-Type': 'application/json',
+        },
+      ).timeout(const Duration(seconds: 4));
+
+      if (response.statusCode == 200) {
+        final dynamic decoded = jsonDecode(response.body);
+        List<dynamic> remoteList = [];
+        if (decoded is List) {
+          remoteList = decoded;
+        } else if (decoded is Map && decoded['notifications'] is List) {
+          remoteList = decoded['notifications'];
+        } else if (decoded is Map && decoded['data'] is List) {
+          remoteList = decoded['data'];
+        }
+
+        for (final itemJson in remoteList) {
+          try {
+            final item = NotificationItem.fromJson(itemJson);
+            final bool isNew = await addNotification(username, item);
+
+            // Only trigger push banner on the RECIPIENT's device (not the sender's)
+            if (isNew &&
+                currentUsername.isNotEmpty &&
+                username.trim().toLowerCase() == currentUsername &&
+                item.fromUsername.trim().toLowerCase() != currentUsername) {
+              try {
+                final title = item.fromUsername.isNotEmpty ? item.fromUsername : 'Balt App';
+                debugPrint("LOGCAT_DEBUG: [NotificationStorage] Push banner on recipient '$username' for '${item.message}' from '${item.fromUsername}'");
+                await NotificationService().showNotification(
+                  title: title,
+                  body: item.message,
+                  payload: jsonEncode({
+                    'type': item.type,
+                    'fromUsername': item.fromUsername,
+                    'toUsername': username,
+                    'reelId': item.reelId,
+                  }),
+                );
+              } catch (e) {
+                debugPrint("LOGCAT_DEBUG: [NotificationStorage] Error showing push banner: $e");
+              }
+            }
+          } catch (_) {}
+        }
+        debugPrint("LOGCAT_DEBUG: [NotificationStorage] Synced ${remoteList.length} remote notifications for '$username'");
+      }
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG: [NotificationStorage] Remote notification sync info: $e");
+    }
     
     // 1. Try exact key first
     final key = '${_storageKey}_$username';
