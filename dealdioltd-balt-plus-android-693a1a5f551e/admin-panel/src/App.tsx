@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import axios from 'axios';
-import { LayoutDashboard, LogOut, X, Users, Store, Search, MapPin, Pencil, Trash2, Plus, Tag, Utensils } from 'lucide-react';
+import { LayoutDashboard, LogOut, X, Users, Store, Search, MapPin, Pencil, Trash2, Plus, Tag, Utensils, Check } from 'lucide-react';
 import './App.css';
 
 const API_BASE = window.location.hostname === 'localhost' ? 'http://localhost:3000/api' : '/api';
@@ -879,9 +879,25 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
 
                 return (
                   <div key={cat} style={{ marginBottom: '32px' }}>
-                    <h3 style={{ fontSize: '18px', fontWeight: '800', color: '#0F172A', marginBottom: '14px' }}>
-                      🏷️ Category: {cat} ({filteredTpls.length})
-                    </h3>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '16px' }}>
+                      <div style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                        backgroundColor: '#0B6638',
+                        color: 'white',
+                        padding: '8px 18px',
+                        borderRadius: '24px',
+                        fontSize: '14px',
+                        fontWeight: 'bold',
+                        boxShadow: '0 2px 6px rgba(11, 102, 56, 0.2)'
+                      }}>
+                        <Check size={16} color="white" /> {cat}
+                      </div>
+                      <span style={{ fontSize: '13px', fontWeight: 'bold', color: '#64748B', backgroundColor: '#F1F5F9', padding: '4px 10px', borderRadius: '12px' }}>
+                        {filteredTpls.length} {filteredTpls.length === 1 ? 'template' : 'templates'}
+                      </span>
+                    </div>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '16px' }}>
                       {filteredTpls.map((tpl: any) => (
                         <div key={tpl.id} style={{ backgroundColor: 'white', borderRadius: '14px', padding: '18px', border: '1px solid #E2E8F0', boxShadow: '0 2px 8px rgba(0,0,0,0.04)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>

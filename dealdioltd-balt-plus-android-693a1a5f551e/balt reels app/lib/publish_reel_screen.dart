@@ -856,13 +856,15 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                               return Padding(
                                 padding: const EdgeInsets.only(right: 8.0),
                                 child: ChoiceChip(
+                                  avatar: isSelected ? const Icon(Icons.check, size: 15, color: Colors.white) : null,
                                   label: Text(cat),
                                   selected: isSelected,
-                                  selectedColor: const Color(0xFF0B6638), // Dark Green
+                                  showCheckmark: false,
+                                  selectedColor: const Color(0xFF0B6638), // Dark Green pill
                                   backgroundColor: const Color(0xFFF0F4F0),
                                   labelStyle: TextStyle(
                                     color: isSelected ? Colors.white : const Color(0xFF4A554A),
-                                    fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                                    fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
                                     fontSize: 13,
                                   ),
                                   shape: RoundedRectangleBorder(
@@ -871,7 +873,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                                       color: isSelected ? const Color(0xFF0B6638) : Colors.transparent,
                                     ),
                                   ),
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                                   onSelected: (val) {
                                     if (val) {
                                       setModalState(() {
