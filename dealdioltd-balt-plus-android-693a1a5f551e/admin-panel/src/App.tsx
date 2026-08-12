@@ -834,11 +834,11 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
             </div>
 
             {/* Restaurant Type Filter Bar */}
-            <div style={{ backgroundColor: 'white', padding: '12px 20px', borderRadius: '14px', border: '1px solid #E2E8F0', marginBottom: '24px', display: 'flex', alignItems: 'center', gap: '12px', overflowX: 'auto' }}>
-              <span style={{ fontSize: '13px', fontWeight: 'bold', color: '#475569', display: 'flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap', flexShrink: 0 }}>
-                <Utensils size={15} color="#0B6638" /> Restaurant Type Filter:
+            <div style={{ backgroundColor: 'white', padding: '10px 16px', borderRadius: '12px', border: '1px solid #E2E8F0', marginBottom: '24px', display: 'flex', alignItems: 'center', gap: '10px', overflowX: 'auto', width: '100%', boxSizing: 'border-box' }}>
+              <span style={{ fontSize: '12px', fontWeight: 'bold', color: '#475569', display: 'inline-flex', alignItems: 'center', gap: '5px', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                <Utensils size={14} color="#0B6638" /> Filter:
               </span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', overflowX: 'auto', paddingBottom: '2px' }}>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', overflowX: 'auto', flexWrap: 'nowrap', flexShrink: 0 }}>
                 {[
                   { key: 'all', label: 'All Types' },
                   { key: 'Indian / curry', label: '🍛 Indian / curry' },
@@ -853,12 +853,17 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
                       key={item.key}
                       onClick={() => setFilterRestaurantType(item.key)}
                       style={{
-                        padding: '7px 16px',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        width: 'auto',
+                        minWidth: 'auto',
+                        padding: '6px 12px',
                         borderRadius: '20px',
                         border: isSel ? '1.5px solid #0B6638' : '1px solid #CBD5E1',
                         backgroundColor: isSel ? '#0B6638' : '#F8FAFC',
                         color: isSel ? 'white' : '#334155',
-                        fontSize: '13px',
+                        fontSize: '12px',
                         fontWeight: isSel ? 'bold' : '500',
                         cursor: 'pointer',
                         whiteSpace: 'nowrap',
