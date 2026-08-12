@@ -5792,22 +5792,8 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         });
       }
 
-      // 4. Save composited output video file
-      String displayMsg = 'Video saved successfully!';
-      final srcFile = File(finalOutputPath);
-      if (srcFile.existsSync()) {
-        try {
-          final importPm = await PhotoManager.editor.saveVideo(
-            srcFile,
-            title: 'EditedReel_${DateTime.now().millisecondsSinceEpoch}',
-          );
-          if (importPm != null) {
-            displayMsg = 'Video saved successfully to Gallery!';
-          }
-        } catch (pmErr) {
-          debugPrint("PhotoManager save video warning: $pmErr");
-        }
-      }
+      // 4. Video is kept only in private temp storage (invisible to Gallery)
+      debugPrint("LOGCAT_DEBUG: Video compiled to private path: $finalOutputPath");
 
       // Write diagnostic logs to application documents directory
       try {
