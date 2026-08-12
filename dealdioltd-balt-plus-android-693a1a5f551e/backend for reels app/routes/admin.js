@@ -75,8 +75,22 @@ module.exports = (db) => {
     }
   });
 
-  // --- DEAL TEMPLATES API ---
-  let mockDealTemplates = {
+const fs = require('fs');
+const path = require('path');
+
+const templatesFilePath = path.join(__dirname, 'deal_templates_store.json');
+const menuFilePath = path.join(__dirname, 'menu_items_store.json');
+
+const loadDealTemplates = () => {
+  try {
+    if (fs.existsSync(templatesFilePath)) {
+      const data = fs.readFileSync(templatesFilePath, 'utf8');
+      return JSON.parse(data);
+    }
+  } catch (e) {
+    console.error("Error reading deal_templates_store.json:", e);
+  }
+  return {
     'Recommended': [
       { id: 'curry-meal', title: 'Curry, Rice & Naan Deal', description: 'Complete single meal', product: 'Chicken Tikka Masala', price: '£13.99', channel: 'In restaurant only', buy: 'Chicken Tikka Masala', get: 'Rice & Naan' },
       { id: 'biryani-combo', title: 'Biryani & Starter Combo', description: 'Selected biryani and starter', product: 'Chicken Biryani & Samosa', price: '£14.99', channel: 'In restaurant & Takeaway', buy: 'Chicken Biryani', get: 'Samosa Starter' }
@@ -85,80 +99,126 @@ module.exports = (db) => {
       { id: 'burger-meal', title: 'Burger, Fries & Drink Deal', description: 'Burger + fries + drink', product: 'Classic Smash Burger', price: '£11.99', channel: 'App, delivery & collection', buy: 'Smash Burger', get: 'Fries & Drink' }
     ]
   };
+};
 
-  let mockMenuItems = [
+const saveDealTemplates = (templates) => {
+  try {
+    fs.writeFileSync(templatesFilePath, JSON.stringify(templates, null, 2), 'utf8');
+  } catch (e) {
+    console.error("Error saving deal_templates_store.json:", e);
+  }
+};
+
+const loadMenuItems = () => {
+  try {
+    if (fs.existsSync(menuFilePath)) {
+      const data = fs.readFileSync(menuFilePath, 'utf8');
+      return JSON.parse(data);
+    }
+  } catch (e) {
+    console.error("Error reading menu_items_store.json:", e);
+  }
+  return [
     { id: 1, name: 'Chicken Tikka Masala', price: '£12.99', category: 'Curries', description: 'Creamy tikka masala with spiced chicken' },
     { id: 2, name: 'Chicken Biryani', price: '£10.99', category: 'Rice', description: 'Fragrant basmati rice with tender chicken' },
     { id: 3, name: 'Garlic Naan', price: '£3.50', category: 'Breads', description: 'Freshly baked garlic naan' }
   ];
+};
 
-  router.get('/deals/templates', async (req, res) => {
-    res.json(mockDealTemplates);
+const saveMenuItems = (items) => {
+  try {
+    fs.writeFileSync(menuFilePath, JSON.stringify(items, null, 2), 'utf8');
+  } catch (e) {
+    console.error("Error saving menu_items_store.json:", e);
+  }
+};
+
+let mockDealTemplates = loadDealTemplates();
+let mockMenuItems = loadMenuItems();
+
+const handleGetTemplates = async (req, res) => {
+  res.json(mockDealTemplates);
+};
+
+const handleAddTemplateRoute = async (req, res) => {
+  const { category, title, description, product, price, channel, buy, get } = req.body;
+  const catKey = category || 'Recommended';
+  const newTpl = {
+    id: `tpl_${Date.now()}`,
+    title: title || 'New Deal Template',
+    description: description || 'Special Deal',
+    product: product || buy || 'Main Dish',
+    price: price || '£10.00',
+    channel: channel || 'Delivery & Takeaway',
+    buy: buy || product || 'Main Item',
+    get: get || 'Special Offer'
+  };
+  if (!mockDealTemplates[catKey]) {
+    mockDealTemplates[catKey] = [];
+  }
+  mockDealTemplates[catKey].unshift(newTpl);
+  saveDealTemplates(mockDealTemplates);
+  res.json({ message: 'Deal template created successfully', template: newTpl, templates: mockDealTemplates });
+};
+
+const handleDeleteTemplateRoute = async (req, res) => {
+  const { id } = req.params;
+  Object.keys(mockDealTemplates).forEach(cat => {
+    mockDealTemplates[cat] = mockDealTemplates[cat].filter(t => t.id !== id);
   });
+  saveDealTemplates(mockDealTemplates);
+  res.json({ message: 'Deal template deleted successfully', templates: mockDealTemplates });
+};
 
-  const handleAddTemplateRoute = async (req, res) => {
-    const { category, title, description, product, price, channel, buy, get } = req.body;
-    const catKey = category || 'Recommended';
-    const newTpl = {
-      id: `tpl_${Date.now()}`,
-      title: title || 'New Deal Template',
-      description: description || 'Special Deal',
-      product: product || buy || 'Main Dish',
-      price: price || '£10.00',
-      channel: channel || 'Delivery & Takeaway',
-      buy: buy || product || 'Main Item',
-      get: get || 'Special Offer'
-    };
-    if (!mockDealTemplates[catKey]) {
-      mockDealTemplates[catKey] = [];
-    }
-    mockDealTemplates[catKey].unshift(newTpl);
-    res.json({ message: 'Deal template created successfully', template: newTpl, templates: mockDealTemplates });
+router.get('/deals/templates', handleGetTemplates);
+router.get('/admin/deals/templates', handleGetTemplates);
+router.get('/templates', handleGetTemplates);
+
+router.post('/deals/templates', handleAddTemplateRoute);
+router.post('/admin/deals/templates', handleAddTemplateRoute);
+router.post('/templates', handleAddTemplateRoute);
+
+router.delete('/deals/templates/:id', handleDeleteTemplateRoute);
+router.delete('/admin/deals/templates/:id', handleDeleteTemplateRoute);
+router.delete('/templates/:id', handleDeleteTemplateRoute);
+
+// --- MENU ITEMS API ---
+const handleGetMenuItems = async (req, res) => {
+  res.json(mockMenuItems);
+};
+
+const handleAddMenuItemRoute = async (req, res) => {
+  const { name, price, category, description } = req.body;
+  const newItem = {
+    id: Date.now(),
+    name: name || 'New Menu Item',
+    price: price || '£9.99',
+    category: category || 'General',
+    description: description || ''
   };
+  mockMenuItems.unshift(newItem);
+  saveMenuItems(mockMenuItems);
+  res.json({ message: 'Menu item created successfully', item: newItem, items: mockMenuItems });
+};
 
-  router.post('/deals/templates', handleAddTemplateRoute);
-  router.post('/admin/deals/templates', handleAddTemplateRoute);
+const handleDeleteMenuItemRoute = async (req, res) => {
+  const { id } = req.params;
+  mockMenuItems = mockMenuItems.filter(m => m.id.toString() !== id.toString());
+  saveMenuItems(mockMenuItems);
+  res.json({ message: 'Menu item deleted successfully', items: mockMenuItems });
+};
 
-  const handleDeleteTemplateRoute = async (req, res) => {
-    const { id } = req.params;
-    Object.keys(mockDealTemplates).forEach(cat => {
-      mockDealTemplates[cat] = mockDealTemplates[cat].filter(t => t.id !== id);
-    });
-    res.json({ message: 'Deal template deleted successfully', templates: mockDealTemplates });
-  };
+router.get('/menu/items', handleGetMenuItems);
+router.get('/admin/menu/items', handleGetMenuItems);
+router.get('/items', handleGetMenuItems);
 
-  router.delete('/deals/templates/:id', handleDeleteTemplateRoute);
-  router.delete('/admin/deals/templates/:id', handleDeleteTemplateRoute);
+router.post('/menu/items', handleAddMenuItemRoute);
+router.post('/admin/menu/items', handleAddMenuItemRoute);
+router.post('/items', handleAddMenuItemRoute);
 
-  // --- MENU ITEMS API ---
-  router.get('/menu/items', async (req, res) => {
-    res.json(mockMenuItems);
-  });
+router.delete('/menu/items/:id', handleDeleteMenuItemRoute);
+router.delete('/admin/menu/items/:id', handleDeleteMenuItemRoute);
+router.delete('/items/:id', handleDeleteMenuItemRoute);
 
-  const handleAddMenuItemRoute = async (req, res) => {
-    const { name, price, category, description } = req.body;
-    const newItem = {
-      id: Date.now(),
-      name: name || 'New Menu Item',
-      price: price || '£9.99',
-      category: category || 'General',
-      description: description || ''
-    };
-    mockMenuItems.unshift(newItem);
-    res.json({ message: 'Menu item created successfully', item: newItem, items: mockMenuItems });
-  };
-
-  router.post('/menu/items', handleAddMenuItemRoute);
-  router.post('/admin/menu/items', handleAddMenuItemRoute);
-
-  const handleDeleteMenuItemRoute = async (req, res) => {
-    const { id } = req.params;
-    mockMenuItems = mockMenuItems.filter(m => m.id.toString() !== id.toString());
-    res.json({ message: 'Menu item deleted successfully', items: mockMenuItems });
-  };
-
-  router.delete('/menu/items/:id', handleDeleteMenuItemRoute);
-  router.delete('/admin/menu/items/:id', handleDeleteMenuItemRoute);
-
-  return router;
+return router;
 };

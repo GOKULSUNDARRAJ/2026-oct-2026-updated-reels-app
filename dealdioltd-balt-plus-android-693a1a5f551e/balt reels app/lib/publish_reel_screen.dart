@@ -102,19 +102,53 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     });
     try {
       final prefs = await SharedPreferences.getInstance();
+
+      // Load cached dynamic templates if available
+      final cachedTplsRaw = prefs.getString('cached_admin_deal_templates');
+      if (cachedTplsRaw != null) {
+        try {
+          final decodedCache = jsonDecode(cachedTplsRaw);
+          if (decodedCache is Map<String, dynamic>) {
+            final Map<String, List<Map<String, String>>> parsedMap = {};
+            decodedCache.forEach((k, v) {
+              if (v is List) {
+                parsedMap[k] = v.map<Map<String, String>>((i) => Map<String, String>.from(i)).toList();
+              }
+            });
+            if (parsedMap.isNotEmpty) _dynamicTemplatesByCategory = parsedMap;
+          }
+        } catch (_) {}
+      }
+
+      final cachedMenuRaw = prefs.getStringList('cached_admin_menu_items');
+      if (cachedMenuRaw != null && cachedMenuRaw.isNotEmpty) {
+        _dynamicMenuItems = cachedMenuRaw;
+      }
+
       final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
       final headers = <String, String>{
         'Content-Type': 'application/json',
         if (token != null) 'Authorization': 'Bearer $token',
       };
 
-      // 1. Fetch Admin Deal Templates from Backend
-      final tplResponse = await http.get(
-        Uri.parse('${ApiConfig.baseUrl}/deals/templates'),
-        headers: headers,
-      ).timeout(const Duration(seconds: 4));
+      // 1. Fetch Admin Deal Templates with route fallback
+      http.Response? tplResponse;
+      final tplUrls = [
+        '${ApiConfig.baseUrl}/deals/templates',
+        '${ApiConfig.baseUrl}/admin/deals/templates',
+        '${ApiConfig.baseUrl}/templates',
+      ];
+      for (final urlStr in tplUrls) {
+        try {
+          final res = await http.get(Uri.parse(urlStr), headers: headers).timeout(const Duration(seconds: 4));
+          if (res.statusCode == 200 && res.body.trim().startsWith('{')) {
+            tplResponse = res;
+            break;
+          }
+        } catch (_) {}
+      }
 
-      if (tplResponse.statusCode == 200) {
+      if (tplResponse != null && tplResponse.statusCode == 200) {
         final decoded = jsonDecode(tplResponse.body);
         if (decoded is Map<String, dynamic>) {
           final Map<String, List<Map<String, String>>> parsedMap = {};
@@ -136,38 +170,35 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
           });
           if (parsedMap.isNotEmpty) {
             _dynamicTemplatesByCategory = parsedMap;
-          }
-        } else if (decoded is List) {
-          final List<Map<String, String>> tpls = decoded.map<Map<String, String>>((item) {
-            return {
-              'id': item['id']?.toString() ?? 'admin_tpl_${item['title']}',
-              'title': item['title']?.toString() ?? 'Deal Template',
-              'description': item['description']?.toString() ?? 'Special Deal',
-              'product': item['product']?.toString() ?? item['buyProduct']?.toString() ?? 'Main Meal',
-              'price': item['price']?.toString() ?? '£10.00',
-              'channel': item['channel']?.toString() ?? 'Delivery & Takeaway',
-              'buy': item['buy']?.toString() ?? item['buyProduct']?.toString() ?? 'Item',
-              'get': item['get']?.toString() ?? item['getProduct']?.toString() ?? 'Offer',
-            };
-          }).toList();
-          if (tpls.isNotEmpty) {
-            _dynamicTemplatesByCategory['Admin Templates'] = tpls;
+            await prefs.setString('cached_admin_deal_templates', jsonEncode(parsedMap));
           }
         }
       }
 
-      // 2. Fetch Shop Menu Items / Admin Menu Items from Backend
-      final menuResponse = await http.get(
-        Uri.parse('${ApiConfig.baseUrl}/menu/items'),
-        headers: headers,
-      ).timeout(const Duration(seconds: 4));
+      // 2. Fetch Shop Menu Items / Admin Menu Items with route fallback
+      http.Response? menuResponse;
+      final menuUrls = [
+        '${ApiConfig.baseUrl}/menu/items',
+        '${ApiConfig.baseUrl}/admin/menu/items',
+        '${ApiConfig.baseUrl}/items',
+      ];
+      for (final urlStr in menuUrls) {
+        try {
+          final res = await http.get(Uri.parse(urlStr), headers: headers).timeout(const Duration(seconds: 4));
+          if (res.statusCode == 200 && res.body.trim().startsWith('[')) {
+            menuResponse = res;
+            break;
+          }
+        } catch (_) {}
+      }
 
-      if (menuResponse.statusCode == 200) {
+      if (menuResponse != null && menuResponse.statusCode == 200) {
         final decodedMenu = jsonDecode(menuResponse.body);
         if (decodedMenu is List) {
           final fetched = decodedMenu.map((m) => m['name']?.toString() ?? m['title']?.toString() ?? '').where((s) => s.isNotEmpty).toList();
           if (fetched.isNotEmpty) {
             _dynamicMenuItems = fetched;
+            await prefs.setStringList('cached_admin_menu_items', fetched);
           }
         }
       }

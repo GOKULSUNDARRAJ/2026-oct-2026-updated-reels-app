@@ -69,8 +69,15 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
   const [roleFilter, setRoleFilter] = useState<'all' | 'customer' | 'shopowner'>('all');
   const [activeTab, setActiveTab] = useState<'merchants' | 'deal-templates' | 'menu-items'>('merchants');
 
-  // Deal Templates state
-  const [dealTemplates, setDealTemplates] = useState<Record<string, any[]>>({});
+  // Deal Templates state with LocalStorage persistence fallback
+  const [dealTemplates, setDealTemplates] = useState<Record<string, any[]>>(() => {
+    try {
+      const saved = localStorage.getItem('admin_deal_templates');
+      return saved ? JSON.parse(saved) : {};
+    } catch (_) {
+      return {};
+    }
+  });
   const [showAddTemplateModal, setShowAddTemplateModal] = useState(false);
   const [tplCategory, setTplCategory] = useState('Recommended');
   const [tplTitle, setTplTitle] = useState('');
@@ -80,13 +87,36 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
   const [tplPrice, setTplPrice] = useState('£12.99');
   const [tplChannel, setTplChannel] = useState('In restaurant only');
 
-  // Menu Items state
-  const [menuItems, setMenuItems] = useState<any[]>([]);
+  // Menu Items state with LocalStorage persistence fallback
+  const [menuItems, setMenuItems] = useState<any[]>(() => {
+    try {
+      const saved = localStorage.getItem('admin_menu_items');
+      return saved ? JSON.parse(saved) : [];
+    } catch (_) {
+      return [];
+    }
+  });
   const [showAddMenuModal, setShowAddMenuModal] = useState(false);
   const [menuName, setMenuName] = useState('');
   const [menuPrice, setMenuPrice] = useState('£9.99');
   const [menuCategory, setMenuCategory] = useState('Curries');
   const [menuDesc, setMenuDesc] = useState('');
+
+  useEffect(() => {
+    try {
+      if (Object.keys(dealTemplates).length > 0) {
+        localStorage.setItem('admin_deal_templates', JSON.stringify(dealTemplates));
+      }
+    } catch (_) {}
+  }, [dealTemplates]);
+
+  useEffect(() => {
+    try {
+      if (menuItems.length > 0) {
+        localStorage.setItem('admin_menu_items', JSON.stringify(menuItems));
+      }
+    } catch (_) {}
+  }, [menuItems]);
 
   // Modal states for creating shop owner / restaurant
   const [showAddModal, setShowAddModal] = useState(false);
@@ -232,8 +262,30 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
       setStats({
         totalUsers: statsRes.data?.totalUsers ?? usersRes.data.length
       });
-      if (tplRes.data) setDealTemplates(tplRes.data);
-      if (menuRes.data) setMenuItems(menuRes.data);
+      if (tplRes.data && typeof tplRes.data === 'object' && Object.keys(tplRes.data).length > 0) {
+        setDealTemplates(prev => {
+          const merged = { ...tplRes.data };
+          Object.keys(prev).forEach(cat => {
+            if (!merged[cat]) {
+              merged[cat] = prev[cat];
+            } else {
+              const existingIds = new Set(merged[cat].map((t: any) => t.id));
+              prev[cat].forEach(t => {
+                if (!existingIds.has(t.id)) merged[cat].unshift(t);
+              });
+            }
+          });
+          return merged;
+        });
+      }
+
+      if (menuRes.data && Array.isArray(menuRes.data) && menuRes.data.length > 0) {
+        setMenuItems(prev => {
+          const existingIds = new Set(menuRes.data.map((m: any) => m.id));
+          const localOnly = prev.filter(m => !existingIds.has(m.id));
+          return [...menuRes.data, ...localOnly];
+        });
+      }
     } catch (err) {
       console.error("Failed to fetch data. Is the backend running?", err);
     }
