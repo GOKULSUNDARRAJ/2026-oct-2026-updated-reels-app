@@ -97,21 +97,10 @@ const DEFAULT_MENU_ITEMS: any[] = [
 ];
 
 const mergeDealTemplatesHelper = (stored: Record<string, any[]>) => {
-  const merged = JSON.parse(JSON.stringify(DEFAULT_DEAL_TEMPLATES));
-  if (!stored || typeof stored !== 'object') return merged;
-  Object.keys(stored).forEach(cat => {
-    if (!merged[cat]) {
-      merged[cat] = stored[cat];
-    } else {
-      const existingTitles = new Set(merged[cat].map((t: any) => (t.title || '').toLowerCase()));
-      stored[cat].forEach(t => {
-        if (t.title && !existingTitles.has(t.title.toLowerCase())) {
-          merged[cat].unshift(t);
-        }
-      });
-    }
-  });
-  return merged;
+  if (stored && typeof stored === 'object' && Object.keys(stored).length > 0) {
+    return stored;
+  }
+  return JSON.parse(JSON.stringify(DEFAULT_DEAL_TEMPLATES));
 };
 
 const mergeMenuItemsHelper = (stored: any[]) => {
@@ -325,21 +314,11 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
       setStats({
         totalUsers: statsRes.data?.totalUsers ?? usersRes.data.length
       });
-      if (tplRes.data && typeof tplRes.data === 'object' && Object.keys(tplRes.data).length > 0) {
-        setDealTemplates(prev => {
-          const merged = { ...tplRes.data };
-          Object.keys(prev).forEach(cat => {
-            if (!merged[cat]) {
-              merged[cat] = prev[cat];
-            } else {
-              const existingIds = new Set(merged[cat].map((t: any) => t.id));
-              prev[cat].forEach(t => {
-                if (!existingIds.has(t.id)) merged[cat].unshift(t);
-              });
-            }
-          });
-          return merged;
-        });
+      if (tplRes.data && typeof tplRes.data === 'object') {
+        setDealTemplates(tplRes.data);
+        try {
+          localStorage.setItem('admin_deal_templates', JSON.stringify(tplRes.data));
+        } catch (_) {}
       }
 
       if (menuRes.data && Array.isArray(menuRes.data) && menuRes.data.length > 0) {
