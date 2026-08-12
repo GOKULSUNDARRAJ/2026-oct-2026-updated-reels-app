@@ -464,11 +464,45 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
           await File('${privateDir.path}/.nomedia').create();
         }
         final privatePath = '${privateDir.path}/rec_${DateTime.now().millisecondsSinceEpoch}.mp4';
+        // Copy to private hidden directory
         final privateFile = await File(file.path).copy(privatePath);
-        try {
-          await File(file.path).delete();
-        } catch (_) {}
         recordedFilePath = privateFile.path;
+
+        // Force delete original raw camera recording (with retries and parent dir sweep)
+        final rawPath = file.path;
+        Future.microtask(() async {
+          for (int i = 0; i < 5; i++) {
+            try {
+              final f = File(rawPath);
+              if (f.existsSync()) {
+                await f.delete();
+                debugPrint("LOGCAT_DEBUG: Successfully deleted raw camera file: $rawPath");
+                break;
+              }
+            } catch (e) {
+              await Future.delayed(const Duration(milliseconds: 300));
+            }
+          }
+
+          // Sweep public Movies / DCIM parent directory if camera plugin wrote to public storage
+          try {
+            final parent = File(rawPath).parent;
+            if (parent.existsSync() && (parent.path.contains('Movies') || parent.path.contains('DCIM') || parent.path.contains('Camera'))) {
+              final entities = parent.listSync();
+              for (final entity in entities) {
+                if (entity is File && (entity.path.endsWith('.mp4') || entity.path.endsWith('.temp') || entity.path.endsWith('.tmp'))) {
+                  final stat = entity.statSync();
+                  if (DateTime.now().difference(stat.modified).inMinutes < 10) {
+                    try {
+                      entity.deleteSync();
+                      debugPrint("LOGCAT_DEBUG: Cleaned leftover public file: ${entity.path}");
+                    } catch (_) {}
+                  }
+                }
+              }
+            }
+          } catch (_) {}
+        });
       } catch (e) {
         print('Error stopping video recording: $e');
       }

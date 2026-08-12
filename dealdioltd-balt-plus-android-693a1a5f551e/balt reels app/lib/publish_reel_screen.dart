@@ -1936,7 +1936,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
         final f = File(trimmed);
         if (f.existsSync()) {
           f.deleteSync();
-          debugPrint("LOGCAT_DEBUG: [Cleanup] Successfully deleted local video/clip file after publish: $trimmed");
+          debugPrint("LOGCAT_DEBUG: [Cleanup] Successfully deleted file: $trimmed");
         }
       } catch (e) {
         debugPrint("LOGCAT_DEBUG: [Cleanup] Error deleting file $trimmed: $e");
@@ -1963,6 +1963,48 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
         }
       }
       safeDeleteFile(audioPath);
+
+      // Clean entire private reels cache directory
+      try {
+        final tempDir = await getTemporaryDirectory();
+        final privateDir = Directory('${tempDir.path}/.balt_private_reels');
+        if (privateDir.existsSync()) {
+          final list = privateDir.listSync();
+          for (final entity in list) {
+            if (entity is File && !entity.path.endsWith('.nomedia')) {
+              try {
+                entity.deleteSync();
+              } catch (_) {}
+            }
+          }
+        }
+      } catch (_) {}
+
+      // Sweep public Movies & DCIM directories for any leftover raw camera clips
+      try {
+        final List<String> publicFolders = [
+          '/storage/emulated/0/Movies',
+          '/storage/emulated/0/DCIM/Camera',
+          '/storage/emulated/0/DCIM',
+        ];
+        for (final folderPath in publicFolders) {
+          final dir = Directory(folderPath);
+          if (dir.existsSync()) {
+            final entities = dir.listSync();
+            for (final entity in entities) {
+              if (entity is File && (entity.path.endsWith('.mp4') || entity.path.endsWith('.tmp') || entity.path.endsWith('.temp'))) {
+                final stat = entity.statSync();
+                if (DateTime.now().difference(stat.modified).inMinutes < 15) {
+                  try {
+                    entity.deleteSync();
+                    debugPrint("LOGCAT_DEBUG: [Cleanup] Swept leftover public video file: ${entity.path}");
+                  } catch (_) {}
+                }
+              }
+            }
+          }
+        }
+      } catch (_) {}
     } catch (e) {
       debugPrint("LOGCAT_DEBUG: [Cleanup] Error in post-publish deletion: $e");
     }
