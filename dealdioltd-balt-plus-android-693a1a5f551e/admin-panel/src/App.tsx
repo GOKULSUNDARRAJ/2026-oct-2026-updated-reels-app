@@ -139,6 +139,8 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
   });
   const [showAddTemplateModal, setShowAddTemplateModal] = useState(false);
   const [tplCategory, setTplCategory] = useState('Recommended');
+  const [customCategory, setCustomCategory] = useState('');
+  const [isCustomCat, setIsCustomCat] = useState(false);
   const [tplTitle, setTplTitle] = useState('');
   const [tplDescription, setTplDescription] = useState('');
   const [tplBuy, setTplBuy] = useState('');
@@ -352,7 +354,7 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
 
   const handleAddTemplate = async (e: React.FormEvent) => {
     e.preventDefault();
-    const catKey = tplCategory || 'Recommended';
+    const catKey = (isCustomCat && customCategory.trim()) ? customCategory.trim() : (tplCategory || 'Recommended');
     const newTpl = {
       id: `tpl_${Date.now()}`,
       title: tplTitle || 'New Deal',
@@ -377,6 +379,8 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
     setTplDescription('');
     setTplBuy('');
     setTplGet('');
+    setCustomCategory('');
+    setIsCustomCat(false);
 
     // Sync to Backend API
     try {
@@ -1267,13 +1271,42 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
             <form onSubmit={handleAddTemplate}>
               <div style={{ marginBottom: '14px' }}>
                 <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', color: '#475569', marginBottom: '6px' }}>Category</label>
-                <select value={tplCategory} onChange={(e) => setTplCategory(e.target.value)} style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }}>
-                  <option value="Recommended">Recommended</option>
-                  <option value="Meal deals">Meal deals</option>
-                  <option value="Buy more, save more">Buy more, save more</option>
-                  <option value="Free extras">Free extras</option>
-                  <option value="Quiet-time offers">Quiet-time offers</option>
+                <select 
+                  value={isCustomCat ? '__custom__' : tplCategory} 
+                  onChange={(e) => {
+                    if (e.target.value === '__custom__') {
+                      setIsCustomCat(true);
+                      setCustomCategory('');
+                    } else {
+                      setIsCustomCat(false);
+                      setTplCategory(e.target.value);
+                    }
+                  }} 
+                  style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }}
+                >
+                  {Array.from(new Set([
+                    'Recommended',
+                    'Meal deals',
+                    'Buy more, save more',
+                    'Free extras',
+                    'Quiet-time offers',
+                    ...Object.keys(dealTemplates)
+                  ])).map(cat => (
+                    <option key={cat} value={cat}>{cat}</option>
+                  ))}
+                  <option value="__custom__">➕ + Add New Custom Category...</option>
                 </select>
+
+                {isCustomCat && (
+                  <input
+                    type="text"
+                    value={customCategory}
+                    onChange={(e) => setCustomCategory(e.target.value)}
+                    placeholder="Enter new category name (e.g. Weekend Deals)"
+                    required
+                    style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1.5px solid #0B6638', fontSize: '14px', marginTop: '8px', boxSizing: 'border-box' }}
+                  />
+                )}
               </div>
               <div style={{ marginBottom: '14px' }}>
                 <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', color: '#475569', marginBottom: '6px' }}>Template Title</label>
