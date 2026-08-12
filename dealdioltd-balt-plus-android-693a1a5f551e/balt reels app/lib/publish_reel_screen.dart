@@ -530,141 +530,132 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
         ? (DateTime.tryParse(_selectedDeal!['dealExpiry'].toString()) ?? DateTime.now().add(const Duration(days: 7)))
         : DateTime.now().add(const Duration(days: 7));
 
-    // Standard template catalog merged with dynamic Admin Panel API templates
-    final Map<String, List<Map<String, String>>> defaultTemplatesCatalog = {
-      'Recommended': [
-        {
-          'id': 'curry-meal',
-          'title': 'Curry, Rice & Naan Deal',
-          'description': 'Complete single meal',
-          'product': 'Chicken Tikka Masala',
-          'price': '£13.99',
-          'channel': 'In restaurant only',
-          'buy': 'Chicken Tikka Masala',
-          'get': 'Rice & Naan',
-        },
-        {
-          'id': 'biryani-combo',
-          'title': 'Biryani & Starter Combo',
-          'description': 'Selected biryani and starter',
-          'product': 'Chicken Biryani & Samosa',
-          'price': '£14.99',
-          'channel': 'In restaurant & Takeaway',
-          'buy': 'Chicken Biryani',
-          'get': 'Samosa Starter',
-        },
-        {
-          'id': 'free-naan',
-          'title': 'Free Naan with Any Curry',
-          'description': 'Selected breads',
-          'product': 'Chicken Tikka Masala',
-          'price': '£11.99',
-          'channel': 'App, delivery & collection',
-          'buy': 'Chicken Tikka Masala',
-          'get': 'Garlic Naan',
-        },
-        {
-          'id': 'family-feast',
-          'title': 'Family Curry Feast',
-          'description': 'Serves four',
-          'product': 'Family Feast Bundle',
-          'price': '£29.99',
-          'channel': 'In restaurant only',
-          'buy': '4 Curries & Rice',
-          'get': 'Naans & Drinks',
-        },
-      ],
-      'Meal deals': [
-        {
-          'id': 'burger-meal',
-          'title': 'Burger, Fries & Drink Deal',
-          'description': 'Burger + fries + drink',
-          'product': 'Classic Smash Burger',
-          'price': '£11.99',
-          'channel': 'App, delivery & collection',
-          'buy': 'Smash Burger',
-          'get': 'Fries & Drink',
-        },
-        {
-          'id': 'pizza-wings',
-          'title': 'Pizza & Wings Combo',
-          'description': 'Medium Pizza + 6 Wings',
-          'product': 'Pepperoni Pizza & Wings',
-          'price': '£16.99',
-          'channel': 'Delivery & Takeaway',
-          'buy': 'Medium Pizza',
-          'get': '6 Wings',
-        },
-      ],
-      'Buy more, save more': [
-        {
-          'id': 'bogo-biryani',
-          'title': 'Buy 1 Get 1 Free Biryani',
-          'description': 'Buy 1 Get 1 Free',
-          'product': 'Chicken Biryani',
-          'price': '£10.99',
-          'channel': 'In restaurant & Takeaway',
-          'buy': 'Chicken Biryani',
-          'get': 'Pepsi 25ml',
-        },
-        {
-          'id': 'two-curries',
-          'title': 'Any 2 Curries for £20',
-          'description': 'Selected main curries',
-          'product': '2 Main Curries',
-          'price': '£20.00',
-          'channel': 'In restaurant only',
-          'buy': '1st Curry',
-          'get': '2nd Curry',
-        },
-      ],
-      'Free extras': [
-        {
-          'id': 'free-drink',
-          'title': 'Free Soft Drink with Meal',
-          'description': 'Refreshing drink add-on',
-          'product': 'Main Meal Package',
-          'price': '£8.99',
-          'channel': 'App, delivery & collection',
-          'buy': 'Main Meal',
-          'get': 'Soft Drink',
-        },
-        {
-          'id': 'free-starter',
-          'title': 'Free Starter over £20',
-          'description': 'Automatic basket reward',
-          'product': 'Main Orders',
-          'price': '£20.00',
-          'channel': 'Delivery & Takeaway',
-          'buy': 'Main Dishes',
-          'get': 'Free Starter',
-        },
-      ],
-      'Quiet-time offers': [
-        {
-          'id': 'curry-night',
-          'title': 'Wednesday Curry Night',
-          'description': 'Repeats every Wednesday',
-          'product': 'Special Curry Set',
-          'price': '£10.50',
-          'channel': 'In restaurant only',
-          'buy': 'Curry Set',
-          'get': '20% Discount',
-        },
-        {
-          'id': 'lunch-box',
-          'title': 'Lunch Box Special',
-          'description': 'Mon-Fri 12 PM - 3 PM',
-          'product': 'Express Lunch Box',
-          'price': '£8.50',
-          'channel': 'Collection only',
-          'buy': 'Lunch Box',
-          'get': 'Discounted Price',
-        },
-      ],
+    String selectedRestaurantType = 'Indian / curry';
+
+    final Map<String, Map<String, dynamic>> restaurantProfiles = {
+      'Indian / curry': {
+        'restaurantName': 'Saffron Kitchen',
+        'sampleProduct': 'Chicken Tikka Masala',
+        'samplePrice': '£13.99',
+        'catalog': {
+          'Recommended': [
+            {'id': 'curry-meal', 'title': 'Curry, Rice & Naan Deal', 'description': 'Complete single meal', 'product': 'Chicken Tikka Masala', 'price': '£13.99', 'channel': 'In restaurant only', 'buy': 'Chicken Tikka Masala', 'get': 'Rice & Naan'},
+            {'id': 'biryani-combo', 'title': 'Biryani & Starter Combo', 'description': 'Selected biryani and starter', 'product': 'Chicken Biryani & Samosa', 'price': '£14.99', 'channel': 'In restaurant & Takeaway', 'buy': 'Chicken Biryani', 'get': 'Samosa Starter'},
+          ],
+          'Meal deals': [
+            {'id': 'indian-feast', 'title': 'Family Curry Feast', 'description': 'Serves four', 'product': 'Family Feast Bundle', 'price': '£29.99', 'channel': 'In restaurant only', 'buy': '4 Curries & Rice', 'get': 'Naans & Drinks'},
+            {'id': 'indian-thali', 'title': 'Thali Lunch Deal', 'description': 'Main, sides, rice and bread', 'product': 'Special Thali Set', 'price': '£12.99', 'channel': 'In restaurant only', 'buy': 'Thali Set', 'get': 'Sides & Drink'},
+          ],
+          'Buy more, save more': [
+            {'id': 'two-curries', 'title': 'Any 2 Curries for £20', 'description': 'Selected main curries', 'product': '2 Main Curries', 'price': '£20.00', 'channel': 'In restaurant only', 'buy': '1st Curry', 'get': '2nd Curry'},
+          ],
+          'Free extras': [
+            {'id': 'free-naan', 'title': 'Free Naan with Any Curry', 'description': 'Selected breads', 'product': 'Chicken Tikka Masala', 'price': '£11.99', 'channel': 'App, delivery & collection', 'buy': 'Chicken Tikka Masala', 'get': 'Garlic Naan'},
+          ],
+          'Quiet-time offers': [
+            {'id': 'curry-night', 'title': 'Wednesday Curry Night', 'description': 'Repeats every Wednesday', 'product': 'Special Curry Set', 'price': '£10.50', 'channel': 'In restaurant only', 'buy': 'Curry Set', 'get': '20% Discount'},
+          ]
+        }
+      },
+      'Smash burger / fast food': {
+        'restaurantName': 'Ember & Bun',
+        'sampleProduct': 'Classic Smash Burger',
+        'samplePrice': '£11.99',
+        'catalog': {
+          'Recommended': [
+            {'id': 'burger-bogo', 'title': 'Buy 1 Burger, Get 1 Free', 'description': 'Selected burgers', 'product': 'Classic Smash Burger', 'price': '£11.99', 'channel': 'In restaurant & Takeaway', 'buy': 'Smash Burger', 'get': 'Free Burger'},
+            {'id': 'burger-meal', 'title': 'Burger Meal Deal', 'description': 'Burger + fries + drink', 'product': 'Classic Smash Burger', 'price': '£11.99', 'channel': 'App, delivery & collection', 'buy': 'Smash Burger', 'get': 'Fries & Drink'},
+          ],
+          'Meal deals': [
+            {'id': 'burger-family', 'title': 'Family Burger Box', 'description': '4 burgers + 4 fries + drinks', 'product': 'Family Burger Bundle', 'price': '£27.99', 'channel': 'App, delivery & collection', 'buy': '4 Burgers', 'get': 'Fries & Drinks'},
+            {'id': 'burger-kids', 'title': 'Kids Burger Meal', 'description': 'Burger + side + drink', 'product': 'Junior Burger Deal', 'price': '£5.99', 'channel': 'In restaurant only', 'buy': 'Kids Burger', 'get': 'Fries & Juice'},
+          ],
+          'Buy more, save more': [
+            {'id': 'burger-two', 'title': 'Any 2 Burgers for £12.99', 'description': 'Selected burger range', 'product': '2 Smash Burgers', 'price': '£12.99', 'channel': 'Delivery & Takeaway', 'buy': '1st Burger', 'get': '2nd Burger'},
+          ],
+          'Free extras': [
+            {'id': 'burger-fries', 'title': 'Free Fries with Any Burger', 'description': 'Automatic add-on reward', 'product': 'Smash Burger', 'price': '£9.99', 'channel': 'App, delivery & collection', 'buy': 'Smash Burger', 'get': 'Large Fries'},
+          ],
+          'Quiet-time offers': [
+            {'id': 'burger-monday', 'title': 'Monday Burger Deal', 'description': 'Repeats every Monday', 'product': 'Burger Special', 'price': '£8.99', 'channel': 'In restaurant only', 'buy': 'Burger Set', 'get': '25% Off'},
+          ]
+        }
+      },
+      'Pizza / Italian': {
+        'restaurantName': 'Stone & Slice',
+        'sampleProduct': '12-inch Margherita Pizza',
+        'samplePrice': '£9.99',
+        'catalog': {
+          'Recommended': [
+            {'id': 'pizza-bogo', 'title': 'Buy 1 Pizza, Get 1 Free', 'description': 'Same size or selected range', 'product': '12-inch Margherita Pizza', 'price': '£12.99', 'channel': 'Delivery & Takeaway', 'buy': '12-inch Pizza', 'get': 'Free Pizza'},
+            {'id': 'pizza-any', 'title': 'Any Pizza for £9.99', 'description': 'Selected size', 'product': '12-inch Pepperoni Pizza', 'price': '£9.99', 'channel': 'In restaurant & Takeaway', 'buy': 'Any 12-inch Pizza', 'get': '£9.99 Fixed Price'},
+          ],
+          'Meal deals': [
+            {'id': 'pizza-wings', 'title': 'Pizza & Wings Combo', 'description': 'Pizza, wings and drink', 'product': 'Pepperoni Pizza & Wings', 'price': '£16.99', 'channel': 'Delivery & Takeaway', 'buy': 'Medium Pizza', 'get': '6 Wings & Drink'},
+            {'id': 'pizza-family', 'title': 'Family Pizza Night', 'description': '2 pizzas + sides + drinks', 'product': 'Family Pizza Feast', 'price': '£24.99', 'channel': 'Delivery & Takeaway', 'buy': '2 Large Pizzas', 'get': 'Garlic Bread & Drinks'},
+          ],
+          'Buy more, save more': [
+            {'id': 'pizza-half', 'title': 'Second Pizza Half Price', 'description': 'Lowest-priced pizza', 'product': '2 Medium Pizzas', 'price': '£14.99', 'channel': 'App, delivery & collection', 'buy': '1st Pizza', 'get': '50% Off 2nd Pizza'},
+          ],
+          'Free extras': [
+            {'id': 'pizza-garlic', 'title': 'Free Garlic Bread with Pizza', 'description': 'Selected pizzas', 'product': 'Large Pizza', 'price': '£13.99', 'channel': 'App, delivery & collection', 'buy': 'Large Pizza', 'get': 'Cheesy Garlic Bread'},
+          ],
+          'Quiet-time offers': [
+            {'id': 'pizza-thursday', 'title': 'Thursday Pizza Night', 'description': 'Repeats every Thursday', 'product': 'Thursday Pizza Special', 'price': '£8.99', 'channel': 'In restaurant only', 'buy': 'Pizza Meal', 'get': '20% Off'},
+          ]
+        }
+      },
+      'Chinese / Asian': {
+        'restaurantName': 'Golden Wok',
+        'sampleProduct': 'Crispy Chilli Beef',
+        'samplePrice': '£12.50',
+        'catalog': {
+          'Recommended': [
+            {'id': 'chinese-lunch', 'title': 'Main + Rice Lunch Box', 'description': 'Weekday lunch favourite', 'product': 'Crispy Chilli Beef & Rice', 'price': '£9.99', 'channel': 'Collection only', 'buy': 'Crispy Chilli Beef', 'get': 'Egg Fried Rice'},
+            {'id': 'chinese-banquet', 'title': 'Banquet for Two', 'description': 'Starters, mains and sides', 'product': 'Banquet for 2 Box', 'price': '£22.99', 'channel': 'Delivery & Takeaway', 'buy': '2 Main Dishes', 'get': 'Spring Rolls & Rice'},
+          ],
+          'Meal deals': [
+            {'id': 'chinese-family', 'title': 'Chinese Family Feast', 'description': 'Serves four', 'product': '4 Person Wok Feast', 'price': '£32.99', 'channel': 'Delivery & Takeaway', 'buy': '4 Main Dishes', 'get': 'Rice, Noodles & Prawn Crackers'},
+            {'id': 'chinese-dim-sum', 'title': 'Dim Sum Sharing Box', 'description': 'Mix and match favourites', 'product': 'Dim Sum Selection', 'price': '£14.99', 'channel': 'In restaurant only', 'buy': 'Dim Sum Platter', 'get': 'Dipping Sauces'},
+          ],
+          'Buy more, save more': [
+            {'id': 'chinese-noodles', 'title': 'Any 2 Noodle Dishes for £18', 'description': 'Selected noodles', 'product': '2 Chow Mein Dishes', 'price': '£18.00', 'channel': 'App, delivery & collection', 'buy': '1st Noodle Dish', 'get': '2nd Noodle Dish'},
+          ],
+          'Free extras': [
+            {'id': 'chinese-rolls', 'title': 'Free Spring Rolls over £25', 'description': 'Basket reward', 'product': 'Chinese Banquet Order', 'price': '£25.00', 'channel': 'Delivery & Takeaway', 'buy': 'Order over £25', 'get': 'Spring Rolls'},
+          ],
+          'Quiet-time offers': [
+            {'id': 'chinese-late', 'title': 'Late Night Noodle Deal', 'description': 'Available after 9 PM', 'product': 'Late Night Chow Mein', 'price': '£7.99', 'channel': 'Takeaway only', 'buy': 'Chow Mein', 'get': 'Soft Drink'},
+          ]
+        }
+      },
+      'Coffee / Bakery / Dessert': {
+        'restaurantName': 'Common Ground Coffee',
+        'sampleProduct': 'Flat White & Croissant',
+        'samplePrice': '£5.50',
+        'catalog': {
+          'Recommended': [
+            {'id': 'coffee-breakfast', 'title': 'Coffee & Pastry Deal', 'description': 'Morning bundle', 'product': 'Flat White & Croissant', 'price': '£5.50', 'channel': 'In restaurant & Takeaway', 'buy': 'Handcrafted Coffee', 'get': 'Fresh Croissant'},
+            {'id': 'coffee-bogo', 'title': 'Buy 1 Drink, Get 1 Free', 'description': 'Selected handcrafted drinks', 'product': 'Large Iced Latte', 'price': '£4.50', 'channel': 'App, delivery & collection', 'buy': 'Large Latte', 'get': 'Free Coffee'},
+          ],
+          'Meal deals': [
+            {'id': 'coffee-cake', 'title': 'Coffee & Cake for £6.50', 'description': 'Afternoon bundle', 'product': 'Cappuccino & Cake Slice', 'price': '£6.50', 'channel': 'In restaurant only', 'buy': 'Any Coffee', 'get': 'Slice of Cake'},
+          ],
+          'Buy more, save more': [
+            {'id': 'coffee-pastries', 'title': 'Any 3 Pastries for £8', 'description': 'Mix and match', 'product': '3 Fresh Bakery Pastries', 'price': '£8.00', 'channel': 'Collection only', 'buy': '3 Pastries', 'get': 'Fixed £8 Price'},
+          ],
+          'Free extras': [
+            {'id': 'coffee-upgrade', 'title': 'Free Size Upgrade', 'description': 'Selected drinks', 'product': 'Handcrafted Brew', 'price': '£3.80', 'channel': 'App, delivery & collection', 'buy': 'Medium Coffee', 'get': 'Large Upgrade'},
+          ],
+          'Quiet-time offers': [
+            {'id': 'coffee-early', 'title': 'Early Bird Coffee Deal', 'description': 'Available before 9 AM', 'product': 'Morning Espresso / Latte', 'price': '£2.50', 'channel': 'Takeaway only', 'buy': 'Any Coffee', 'get': '£2.50 Fixed Price'},
+          ]
+        }
+      }
     };
 
-    final Map<String, List<Map<String, String>>> templatesByCategory = Map.from(defaultTemplatesCatalog);
+    final profile = restaurantProfiles[selectedRestaurantType] ?? restaurantProfiles['Indian / curry']!;
+    Map<String, List<Map<String, String>>> templatesByCategory = Map.from(profile['catalog']);
 
     if (_dynamicTemplatesByCategory.isNotEmpty) {
       _dynamicTemplatesByCategory.forEach((catKey, dynList) {
@@ -678,7 +669,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       });
     }
 
-    final categories = templatesByCategory.keys.toList();
+    List<String> categories = templatesByCategory.keys.toList();
     String selectedCategory = categories.isNotEmpty ? categories.first : 'Recommended';
     Map<String, String> selectedTemplate = (categories.isNotEmpty && templatesByCategory[selectedCategory] != null && templatesByCategory[selectedCategory]!.isNotEmpty)
         ? templatesByCategory[selectedCategory]!.first
@@ -686,10 +677,10 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
             'id': 'custom-deal',
             'title': 'Custom Deal Template',
             'description': 'Custom Deal',
-            'product': 'Main Item',
-            'price': '£10.00',
+            'product': profile['sampleProduct'],
+            'price': profile['samplePrice'],
             'channel': 'In restaurant only',
-            'buy': 'Main Item',
+            'buy': profile['sampleProduct'],
             'get': 'Offer Item',
           };
 
@@ -708,10 +699,10 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
 
             final currentProduct = buyProductController.text.trim().isNotEmpty
                 ? buyProductController.text.trim()
-                : 'Chicken Tikka Masala';
+                : (profile['sampleProduct'] as String);
             final currentPrice = priceController.text.trim().isNotEmpty
                 ? priceController.text.trim()
-                : '£13.99';
+                : (profile['samplePrice'] as String);
             final currentTitle = titleController.text.trim().isNotEmpty
                 ? titleController.text.trim()
                 : (selectedTemplate['title'] ?? 'Special Deal');
@@ -721,7 +712,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
               formattedPrice = '£$formattedPrice';
             }
 
-            String shopName = 'Saffron Kitchen';
+            String shopName = (profile['restaurantName'] as String);
 
             return Padding(
               padding: EdgeInsets.only(
@@ -750,23 +741,95 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                         ),
                       ),
 
-                      // Section Title: Choose a deal template
-                      const Text(
-                        'Choose a deal template',
-                        style: TextStyle(
-                          color: Color(0xFF1F291F),
-                          fontSize: 20,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.3,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Start with a proven structure, then customise the details.',
-                        style: TextStyle(
-                          color: Colors.grey[600],
-                          fontSize: 13,
-                        ),
+                      // Section Title & Restaurant Type Dropdown Header Row
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Choose a deal template',
+                                  style: TextStyle(
+                                    color: Color(0xFF1F291F),
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: -0.3,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  'Start with a proven structure, then customise.',
+                                  style: TextStyle(
+                                    color: Colors.grey[600],
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF0F4F0),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: const Color(0xFFD0DDD0)),
+                            ),
+                            child: DropdownButtonHideUnderline(
+                              child: DropdownButton<String>(
+                                value: selectedRestaurantType,
+                                isDense: true,
+                                icon: const Icon(Icons.keyboard_arrow_down_rounded, color: Color(0xFF0B6638), size: 18),
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0B6638)),
+                                onChanged: (newType) {
+                                  if (newType != null) {
+                                    setModalState(() {
+                                      selectedRestaurantType = newType;
+                                      final newProf = restaurantProfiles[newType] ?? restaurantProfiles['Indian / curry']!;
+                                      shopName = newProf['restaurantName'] as String;
+                                      final Map<String, List<Map<String, String>>> newCatalog = Map.from(newProf['catalog']);
+
+                                      if (_dynamicTemplatesByCategory.isNotEmpty) {
+                                        _dynamicTemplatesByCategory.forEach((catKey, dynList) {
+                                          if (newCatalog.containsKey(catKey)) {
+                                            final existingIds = Set<String>.from(newCatalog[catKey]!.map((t) => t['id'] ?? t['title'] ?? ''));
+                                            final newItems = dynList.where((t) => !existingIds.contains(t['id'] ?? t['title'] ?? '')).toList();
+                                            newCatalog[catKey] = [...newItems, ...newCatalog[catKey]!];
+                                          } else {
+                                            newCatalog[catKey] = dynList;
+                                          }
+                                        });
+                                      }
+
+                                      templatesByCategory = newCatalog;
+                                      categories = templatesByCategory.keys.toList();
+                                      selectedCategory = categories.isNotEmpty ? categories.first : 'Recommended';
+                                      final list = templatesByCategory[selectedCategory];
+                                      if (list != null && list.isNotEmpty) {
+                                        final firstTpl = list.first;
+                                        selectedTemplate = firstTpl;
+                                        titleController.text = firstTpl['title'] ?? '';
+                                        buyProductController.text = firstTpl['product'] ?? firstTpl['buy'] ?? newProf['sampleProduct'];
+                                        priceController.text = firstTpl['price'] ?? newProf['samplePrice'];
+                                        availableChannel = firstTpl['channel'] ?? 'In restaurant only';
+                                        getProductController.text = firstTpl['get'] ?? '';
+                                      }
+                                    });
+                                  }
+                                },
+                                items: restaurantProfiles.keys.map((rType) {
+                                  return DropdownMenuItem<String>(
+                                    value: rType,
+                                    child: Text(rType),
+                                  );
+                                }).toList(),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 16),
 
