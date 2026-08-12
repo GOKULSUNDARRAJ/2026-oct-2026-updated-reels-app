@@ -117,7 +117,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 3, vsync: this);
 
     // Parse encoded bio to extract category, website, and email
     final parsed = _parseEncodedBio(widget.bio);
@@ -777,7 +777,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
                               Column(
                                 children: [
                                   Text(
-                                    '${_userReels.length}',
+                                    '${(_userReels.length + _userPosts.length) > 0 ? (_userReels.length + _userPosts.length) : _userReels.length}',
                                     style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black),
                                   ),
                                   const SizedBox(height: 4),
@@ -954,35 +954,49 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
               child: TabBar(
                 controller: _tabController,
                 isScrollable: false,
-                indicatorColor: Colors.black,
+                indicatorColor: const Color(0xFFFFB800),
                 indicatorWeight: 3.0,
                 labelColor: Colors.black,
-                unselectedLabelColor: Colors.black26,
+                unselectedLabelColor: Colors.black38,
                 tabs: const [
-                  Tab(icon: Icon(Icons.video_library_outlined, size: 28)),
+                  Tab(icon: Icon(Icons.video_library_outlined, size: 26)),
+                  Tab(icon: Icon(Icons.grid_on_rounded, size: 26)),
+                  Tab(icon: Icon(Icons.bookmark_border_rounded, size: 26)),
                 ],
               ),
             ),
           ];
         },
-        body: TabBarView(
-          controller: _tabController,
-          children: [
-            // Tab 0: Reels
-            _buildMediaGrid(
-              _userReels.isNotEmpty 
-                  ? _userReels 
-                  : _deals.where((d) => d['isReel'] == true).toList(), 
-              isReelTab: true,
-            ),
-            // Tab 1: Posts
-            _buildMediaGrid(
-              _userPosts.isNotEmpty 
-                  ? _userPosts 
-                  : _deals.where((d) => d['isReel'] != true).toList(), 
-              isReelTab: false,
-            ),
-          ],
+        body: Builder(
+          builder: (context) {
+            final List<Map<String, dynamic>> allMedia = [..._userReels, ..._userPosts];
+            return TabBarView(
+              controller: _tabController,
+              children: [
+                // Tab 0: Reels
+                _buildMediaGrid(
+                  _userReels.isNotEmpty 
+                      ? _userReels 
+                      : (allMedia.isNotEmpty ? allMedia : _deals.where((d) => d['isReel'] == true).toList()), 
+                  isReelTab: true,
+                ),
+                // Tab 1: Posts / All Media (Middle tab highlighted in screenshot)
+                _buildMediaGrid(
+                  allMedia.isNotEmpty 
+                      ? allMedia 
+                      : (_userPosts.isNotEmpty ? _userPosts : _deals), 
+                  isReelTab: false,
+                ),
+                // Tab 2: Saved / Offers
+                _buildMediaGrid(
+                  allMedia.isNotEmpty 
+                      ? allMedia 
+                      : _deals, 
+                  isReelTab: false,
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
