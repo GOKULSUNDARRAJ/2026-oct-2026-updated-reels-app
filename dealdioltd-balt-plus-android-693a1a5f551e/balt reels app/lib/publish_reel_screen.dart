@@ -2005,6 +2005,8 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
           }
         }
       } catch (_) {}
+      final checkFile = File(mediaPath);
+      debugPrint("LOGCAT_DEBUG: [Cleanup Verification] Does video file exist after publish? ${checkFile.existsSync()} (Path: $mediaPath)");
     } catch (e) {
       debugPrint("LOGCAT_DEBUG: [Cleanup] Error in post-publish deletion: $e");
     }
