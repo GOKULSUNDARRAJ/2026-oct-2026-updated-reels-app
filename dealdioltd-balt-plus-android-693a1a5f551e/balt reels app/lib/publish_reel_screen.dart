@@ -1927,25 +1927,44 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       await prefs.setStringList('local_shared_reels', savedReels);
     } catch (_) {}
 
-    // CLEANUP LOCAL VIDEO FILE, THUMBNAILS & CLIPS AFTER PUBLISHING
+    // CLEANUP ALL LOCAL VIDEO FILES, CAMERA RECORDINGS & CLIPS AFTER PUBLISHING
+    void safeDeleteFile(String? pathStr) {
+      if (pathStr == null || pathStr.trim().isEmpty) return;
+      final trimmed = pathStr.trim();
+      if (trimmed.startsWith('http')) return;
+      try {
+        final f = File(trimmed);
+        if (f.existsSync()) {
+          f.deleteSync();
+          debugPrint("LOGCAT_DEBUG: [Cleanup] Successfully deleted local video/clip file after publish: $trimmed");
+        }
+      } catch (e) {
+        debugPrint("LOGCAT_DEBUG: [Cleanup] Error deleting file $trimmed: $e");
+      }
+    }
+
     try {
-      if (mediaPath.isNotEmpty && File(mediaPath).existsSync()) {
-        File(mediaPath).deleteSync();
-        debugPrint("LOGCAT_DEBUG: [Cleanup] Deleted local video file after publishing: $mediaPath");
-      }
-      if (customCoverPath != null && File(customCoverPath).existsSync()) {
-        File(customCoverPath).deleteSync();
-      }
+      safeDeleteFile(mediaPath);
+      safeDeleteFile(customCoverPath);
+
       if (videoClips != null) {
         for (final clip in videoClips) {
-          final clipPath = clip['mediaPath']?.toString() ?? clip['localPath']?.toString() ?? '';
-          if (clipPath.isNotEmpty && (clipPath.contains('cache') || clipPath.contains('tmp') || clipPath.contains('temp')) && File(clipPath).existsSync()) {
-            try { File(clipPath).deleteSync(); } catch (_) {}
-          }
+          safeDeleteFile(clip['mediaPath']?.toString());
+          safeDeleteFile(clip['localPath']?.toString());
+          safeDeleteFile(clip['rawPath']?.toString());
+          safeDeleteFile(clip['mockUrl']?.toString());
         }
       }
+
+      if (audioClips != null) {
+        for (final ac in audioClips) {
+          safeDeleteFile(ac['localPath']?.toString());
+          safeDeleteFile(ac['audioPath']?.toString());
+        }
+      }
+      safeDeleteFile(audioPath);
     } catch (e) {
-      debugPrint("LOGCAT_DEBUG: [Cleanup] Error deleting temporary video file after publishing: $e");
+      debugPrint("LOGCAT_DEBUG: [Cleanup] Error in post-publish deletion: $e");
     }
 
     // Show Instagram-style complete push notification

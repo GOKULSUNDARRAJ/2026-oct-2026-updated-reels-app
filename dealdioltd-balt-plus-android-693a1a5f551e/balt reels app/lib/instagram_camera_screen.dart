@@ -6,6 +6,7 @@ import 'package:camera/camera.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 import 'edit_reel_screen.dart';
 
 class InstagramCameraScreen extends StatefulWidget {
@@ -456,7 +457,13 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
     if (_isCameraInitialized && _cameraController != null && _cameraController!.value.isRecordingVideo) {
       try {
         final file = await _cameraController!.stopVideoRecording();
-        recordedFilePath = file.path;
+        final tempDir = await getTemporaryDirectory();
+        final privatePath = '${tempDir.path}/rec_${DateTime.now().millisecondsSinceEpoch}.mp4';
+        final privateFile = await File(file.path).copy(privatePath);
+        try {
+          await File(file.path).delete();
+        } catch (_) {}
+        recordedFilePath = privateFile.path;
       } catch (e) {
         print('Error stopping video recording: $e');
       }
