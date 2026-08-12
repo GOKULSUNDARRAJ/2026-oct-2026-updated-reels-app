@@ -218,6 +218,7 @@ let mockDealTemplates = loadDealTemplates();
 let mockMenuItems = loadMenuItems();
 
 const handleGetTemplates = async (req, res) => {
+  mockDealTemplates = loadDealTemplates();
   res.json(mockDealTemplates);
 };
 
@@ -265,6 +266,7 @@ router.delete('/templates/:id', handleDeleteTemplateRoute);
 
 // --- MENU ITEMS API ---
 const handleGetMenuItems = async (req, res) => {
+  mockMenuItems = loadMenuItems();
   res.json(mockMenuItems);
 };
 
