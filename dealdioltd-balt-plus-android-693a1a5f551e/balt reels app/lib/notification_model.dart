@@ -82,12 +82,23 @@ class NotificationStorage {
         for (final c in conversations) {
           try {
             final type = c['type']?.toString() ?? c['messageType']?.toString() ?? 'text';
-            final sender = c['username']?.toString() ?? c['sender']?.toString() ?? c['name']?.toString() ?? '';
+            final partner = c['username']?.toString() ?? c['name']?.toString() ?? '';
+            final actualSender = c['lastSender']?.toString() ?? c['sender']?.toString() ?? c['last_sender']?.toString() ?? c['sender_username']?.toString() ?? '';
             final msg = c['lastMessage']?.toString() ?? c['messageText']?.toString() ?? c['message']?.toString() ?? c['text']?.toString() ?? '';
             final photo = c['userPhoto']?.toString() ?? c['user_photo']?.toString() ?? c['profilePic']?.toString() ?? '';
             final rId = c['reelId']?.toString();
             final timeStr = c['createdAt']?.toString() ?? c['timestamp']?.toString() ?? DateTime.now().toIso8601String();
             final dt = DateTime.tryParse(timeStr) ?? DateTime.now();
+
+            // Skip items where WE are the actual sender of the message/like
+            if (actualSender.isNotEmpty && actualSender.trim().toLowerCase() == username.trim().toLowerCase()) {
+              debugPrint("LOGCAT_DEBUG: [NotificationStorage] Skipped self-sent notification item in conversations for '$username'");
+              continue;
+            }
+
+            final sender = (actualSender.isNotEmpty && actualSender.trim().toLowerCase() != username.trim().toLowerCase())
+                ? actualSender
+                : partner;
 
             final isNotificationType = type == 'like' ||
                 type == 'comment' ||
