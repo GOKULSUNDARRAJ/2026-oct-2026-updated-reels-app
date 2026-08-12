@@ -165,10 +165,17 @@ class _NotificationScreenState extends State<NotificationScreen> {
         bool found = false;
         if (reelId.isNotEmpty) {
           for (int i = 0; i < reelsList.length; i++) {
-            final rId = reelsList[i]['id']?.toString() ?? reelsList[i]['_id']?.toString() ?? '';
-            if (rId == reelId) {
+            final r = reelsList[i];
+            final id1 = r['id']?.toString() ?? '';
+            final id2 = r['_id']?.toString() ?? '';
+            final id3 = r['reelId']?.toString() ?? '';
+            final id4 = r['postId']?.toString() ?? '';
+            if (id1 == reelId || id2 == reelId || id3 == reelId || id4 == reelId ||
+                (id1.isNotEmpty && reelId.contains(id1)) ||
+                (id2.isNotEmpty && reelId.contains(id2))) {
               targetIndex = i;
               found = true;
+              debugPrint("LOGCAT_DEBUG: [_openReelForNotification] Matched reel at index $i (targetId=$reelId)");
               break;
             }
           }
@@ -179,6 +186,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
             if (url.isNotEmpty && (url == thumb || url.contains(thumb) || thumb.contains(url))) {
               targetIndex = i;
               found = true;
+              debugPrint("LOGCAT_DEBUG: [_openReelForNotification] Matched reel thumbnail at index $i");
               break;
             }
           }

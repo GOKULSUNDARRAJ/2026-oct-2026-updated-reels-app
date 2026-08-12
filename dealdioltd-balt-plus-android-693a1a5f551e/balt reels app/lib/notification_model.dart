@@ -44,14 +44,24 @@ class NotificationItem {
   };
 
   factory NotificationItem.fromJson(Map<String, dynamic> json) {
+    final rawMsg = json['message'] ?? '';
+    String? rId = json['reelId'];
+    if (rId == null || rId.toString().isEmpty) {
+      final match = RegExp(r'\[reelId:([^\]]+)\]').firstMatch(rawMsg);
+      if (match != null) {
+        rId = match.group(1);
+      }
+    }
+    final cleanMsg = rawMsg.replaceAll(RegExp(r'\s*\[reelId:[^\]]+\]'), '');
+
     return NotificationItem(
       id: json['id'] ?? '',
       type: json['type'] ?? '',
       fromUsername: json['fromUsername'] ?? '',
       fromUserPhoto: json['fromUserPhoto'] ?? '',
       toUsername: json['toUsername'] ?? '',
-      message: json['message'] ?? '',
-      reelId: json['reelId'],
+      message: cleanMsg,
+      reelId: rId,
       reelThumbnail: json['reelThumbnail'],
       timestamp: DateTime.tryParse(json['timestamp'] ?? '') ?? DateTime.now(),
       isRead: json['isRead'] == true,
@@ -81,13 +91,24 @@ class NotificationStorage {
         final List<dynamic> conversations = jsonDecode(response.body);
         debugPrint("LOGCAT_DEBUG: [NotificationStorage] Fetched ${conversations.length} conversations for '$username'");
 
-        for (final c in conversations) {
           try {
             final partner = c['username']?.toString() ?? '';
             final msg = c['lastMessage']?.toString() ?? '';
             final isUnread = c['unread'] == true;
             final timeStr = c['createdAt']?.toString() ?? DateTime.now().toIso8601String();
             final dt = DateTime.tryParse(timeStr) ?? DateTime.now();
+
+            // Extract embedded reelId tag from message or conversation object
+            String? extractedReelId = c['reelId']?.toString() ?? c['postId']?.toString() ?? c['reel_id']?.toString();
+            if (extractedReelId == null || extractedReelId.isEmpty) {
+              final match = RegExp(r'\[reelId:([^\]]+)\]').firstMatch(msg);
+              if (match != null) {
+                extractedReelId = match.group(1);
+              }
+            }
+
+            // Clean visible display message
+            final cleanMsg = msg.replaceAll(RegExp(r'\s*\[reelId:[^\]]+\]'), '');
 
             // Only process notification-type messages (likes, comments, follows)
             final isNotificationType =
@@ -120,8 +141,8 @@ class NotificationStorage {
               fromUsername: partner,
               fromUserPhoto: c['userPhoto']?.toString() ?? '',
               toUsername: username,
-              message: msg,
-              reelId: c['reelId']?.toString(),
+              message: cleanMsg,
+              reelId: extractedReelId,
               timestamp: dt,
             );
 
@@ -371,11 +392,12 @@ class NotificationStorage {
       // Post to chat pipeline - this is the ONLY working delivery path to the backend
       // The backend sets unread=false for sender, unread=true for recipient
       try {
+        final reelTag = (reelId != null && reelId.isNotEmpty) ? ' [reelId:$reelId]' : '';
         final notifText = type == 'like'
-            ? '❤️ Liked your reel'
+            ? '❤️ Liked your reel$reelTag'
             : (type == 'comment'
-                ? '💬 Commented: $message'
-                : (type == 'reply' ? '↩️ Replied: $message' : '👤 Started following you'));
+                ? '💬 Commented: $message$reelTag'
+                : (type == 'reply' ? '↩️ Replied: $message$reelTag' : '👤 Started following you'));
 
         await http.post(
           Uri.parse('${ApiConfig.baseUrl}/user/chat/send'),
