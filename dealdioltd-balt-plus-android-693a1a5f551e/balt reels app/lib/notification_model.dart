@@ -98,16 +98,19 @@ class NotificationStorage {
                 type == 'comment' ||
                 type == 'reply' ||
                 type == 'follow' ||
-                msg.contains('liked your') ||
-                msg.contains('commented on') ||
-                msg.contains('started following');
+                msg.contains('Liked') ||
+                msg.contains('liked') ||
+                msg.contains('Commented') ||
+                msg.contains('commented') ||
+                msg.contains('Replied') ||
+                msg.contains('following');
 
             if (isNotificationType && sender.isNotEmpty && sender.toLowerCase() != username.toLowerCase()) {
               final notifType = type != 'text'
                   ? type
-                  : (msg.contains('liked')
+                  : (msg.contains('Liked') || msg.contains('liked')
                       ? 'like'
-                      : (msg.contains('commented') ? 'comment' : (msg.contains('following') ? 'follow' : 'like')));
+                      : (msg.contains('Commented') || msg.contains('commented') ? 'comment' : (msg.contains('following') ? 'follow' : 'like')));
 
               final notifItem = NotificationItem(
                 id: '${notifType}_${sender}_${username}_${dt.millisecondsSinceEpoch}',
@@ -365,19 +368,25 @@ class NotificationStorage {
 
       // Post to real-time chat pipeline so backend server delivers it to recipient across devices
       try {
-        await http.post(
+        final notifText = type == 'like'
+            ? '❤️ Liked your reel'
+            : (type == 'comment'
+                ? '💬 Commented: $message'
+                : (type == 'reply' ? '↩️ Replied: $message' : '👤 Started following you'));
+
+        final res = await http.post(
           Uri.parse('${ApiConfig.baseUrl}/user/chat/send'),
           headers: {'Content-Type': 'application/json'},
           body: jsonEncode({
             'sender': fromUsername,
             'receiver': toUsername,
-            'message': message,
+            'messageText': notifText,
             'type': type,
             'reelId': reelId,
             'userPhoto': fromUserPhoto,
           }),
         ).timeout(const Duration(seconds: 4));
-        debugPrint("LOGCAT_DEBUG: [NotificationStorage] Dispatched notification via chat channel for recipient '$toUsername'");
+        debugPrint("LOGCAT_DEBUG: [NotificationStorage] Dispatched notification via chat channel status=${res.statusCode} for recipient '$toUsername'");
       } catch (e) {
         debugPrint("LOGCAT_DEBUG: [NotificationStorage] Chat channel dispatch info: $e");
       }
