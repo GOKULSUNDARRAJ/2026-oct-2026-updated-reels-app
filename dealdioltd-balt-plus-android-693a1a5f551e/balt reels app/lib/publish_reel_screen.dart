@@ -1927,19 +1927,25 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       await prefs.setStringList('local_shared_reels', savedReels);
     } catch (_) {}
 
-    // CLEANUP LOCAL VIDEO FILE AND CACHE ON COMPLETION
-    if (mediaPath.isNotEmpty && File(mediaPath).existsSync()) {
-      try {
+    // CLEANUP LOCAL VIDEO FILE, THUMBNAILS & CLIPS AFTER PUBLISHING
+    try {
+      if (mediaPath.isNotEmpty && File(mediaPath).existsSync()) {
         File(mediaPath).deleteSync();
-        debugPrint("LOGCAT_DEBUG: [Cleanup] Deleted local raw video file after successful upload: $mediaPath");
-      } catch (e) {
-        debugPrint("LOGCAT_DEBUG: [Cleanup] Error deleting local file: $e");
+        debugPrint("LOGCAT_DEBUG: [Cleanup] Deleted local video file after publishing: $mediaPath");
       }
-    }
-    if (customCoverPath != null && File(customCoverPath).existsSync()) {
-      try {
+      if (customCoverPath != null && File(customCoverPath).existsSync()) {
         File(customCoverPath).deleteSync();
-      } catch (_) {}
+      }
+      if (videoClips != null) {
+        for (final clip in videoClips) {
+          final clipPath = clip['mediaPath']?.toString() ?? clip['localPath']?.toString() ?? '';
+          if (clipPath.isNotEmpty && (clipPath.contains('cache') || clipPath.contains('tmp') || clipPath.contains('temp')) && File(clipPath).existsSync()) {
+            try { File(clipPath).deleteSync(); } catch (_) {}
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG: [Cleanup] Error deleting temporary video file after publishing: $e");
     }
 
     // Show Instagram-style complete push notification
