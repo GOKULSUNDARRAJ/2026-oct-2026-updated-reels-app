@@ -118,7 +118,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: 2, vsync: this);
 
     // Parse encoded bio to extract category, website, and email
     final parsed = _parseEncodedBio(widget.bio);
@@ -962,7 +962,6 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
                 tabs: const [
                   Tab(icon: Icon(Icons.video_library_outlined, size: 26)),
                   Tab(icon: Icon(Icons.grid_on_rounded, size: 26)),
-                  Tab(icon: Icon(Icons.bookmark_border_rounded, size: 26)),
                 ],
               ),
             ),
@@ -993,16 +992,11 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
                       : _deals.where((d) => d['isReel'] == true).toList(), 
                   isReelTab: true,
                 ),
-                // Tab 1: Posts Only (Middle Grid Tab circled in yellow!)
+                // Tab 1: Photo Posts Only
                 _buildMediaGrid(
                   displayPosts.isNotEmpty 
                       ? displayPosts 
                       : _deals.where((d) => d['isReel'] != true).toList(), 
-                  isReelTab: false,
-                ),
-                // Tab 2: Saved / Bookmarks
-                _buildMediaGrid(
-                  _deals, 
                   isReelTab: false,
                 ),
               ],
