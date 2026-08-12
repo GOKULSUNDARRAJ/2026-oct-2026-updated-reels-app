@@ -1,12 +1,30 @@
+import 'dart:io';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:path_provider/path_provider.dart';
 import 'splash_screen.dart';
 
 const String apiBaseUrl = 'https://reels-app-service.onrender.com';
 
+Future<void> _initNoMediaDirectories() async {
+  try {
+    final tempDir = await getTemporaryDirectory();
+    final nomediaTemp = File('${tempDir.path}/.nomedia');
+    if (!nomediaTemp.existsSync()) {
+      await nomediaTemp.create();
+    }
+    final docDir = await getApplicationDocumentsDirectory();
+    final nomediaDoc = File('${docDir.path}/.nomedia');
+    if (!nomediaDoc.existsSync()) {
+      await nomediaDoc.create();
+    }
+  } catch (_) {}
+}
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await _initNoMediaDirectories();
   
   try {
     await Firebase.initializeApp();

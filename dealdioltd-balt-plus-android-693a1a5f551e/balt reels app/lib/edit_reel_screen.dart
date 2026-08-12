@@ -5140,7 +5140,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
     if (hasVideoClips) {
       final tempDir = Directory.systemTemp.path;
-      final sessionOutputPath = '$tempDir/final_output_${DateTime.now().millisecondsSinceEpoch}.mp4';
+      final sessionOutputPath = '$tempDir/final_output_${DateTime.now().millisecondsSinceEpoch}.tmp';
       
       // Trigger render thread in background for video reels
       _renderVideoWithFFmpeg(targetOutputPath: sessionOutputPath);
@@ -5285,7 +5285,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         final inputPath = clip.mediaPath ?? widget.mediaPath ?? '';
         if (inputPath.isEmpty) continue;
 
-        final outputPath = '${tempDir.path}/processed_clip_$i.mp4';
+        final outputPath = '${tempDir.path}/processed_clip_$i.tmp';
         final outputFile = File(outputPath);
         if (outputFile.existsSync()) {
           outputFile.deleteSync();
@@ -5445,7 +5445,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
       // 2. Concatenate video clips
       print('Concatenating processed clips...');
-      final concatVideoPath = '${tempDir.path}/concat_video.mp4';
+      final concatVideoPath = '${tempDir.path}/concat_video.tmp';
       final concatFile = File(concatVideoPath);
       if (concatFile.existsSync()) {
         concatFile.deleteSync();
@@ -5666,7 +5666,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           final mapOut = currentStream;
           
           print('Applying emoji PNG overlays: $filterGraph');
-          final emojiOutPath = '${tempDir.path}/emoji_video.mp4';
+          final emojiOutPath = '${tempDir.path}/emoji_video.tmp';
           final emojiOutFile = File(emojiOutPath);
           if (emojiOutFile.existsSync()) {
             emojiOutFile.deleteSync();
@@ -5696,7 +5696,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
       // 3. Mix background music tracks onto the concat video
       print('Mixing background music...');
-      final finalOutputPath = targetOutputPath ?? '${tempDir.path}/final_output_${DateTime.now().millisecondsSinceEpoch}.mp4';
+      final finalOutputPath = targetOutputPath ?? '${tempDir.path}/final_output_${DateTime.now().millisecondsSinceEpoch}.tmp';
       final finalOutputFile = File(finalOutputPath);
       if (finalOutputFile.existsSync()) {
         finalOutputFile.deleteSync();
