@@ -87,12 +87,36 @@ class NotificationStorage {
           remoteList = decoded;
         } else if (decoded is Map && decoded['notifications'] is List) {
           remoteList = decoded['notifications'];
+        } else if (decoded is Map && decoded['data'] is List) {
+          remoteList = decoded['data'];
         }
+
+        final currentUsername = prefs.getString('userName') ?? prefs.getString('username') ?? '';
 
         for (final itemJson in remoteList) {
           try {
             final item = NotificationItem.fromJson(itemJson);
-            await addNotification(username, item);
+            final bool isNew = await addNotification(username, item);
+
+            // If a new notification arrived on recipient's device, trigger heads-up push banner!
+            if (isNew && currentUsername.isNotEmpty && username.trim().toLowerCase() == currentUsername.trim().toLowerCase()) {
+              try {
+                final title = item.fromUsername.isNotEmpty ? item.fromUsername : 'Balt App';
+                debugPrint("LOGCAT_DEBUG: [NotificationStorage] Triggering cross-device push banner on '$username' for '${item.message}'");
+                await NotificationService().showNotification(
+                  title: title,
+                  body: item.message,
+                  payload: jsonEncode({
+                    'type': item.type,
+                    'fromUsername': item.fromUsername,
+                    'toUsername': username,
+                    'reelId': item.reelId,
+                  }),
+                );
+              } catch (e) {
+                debugPrint("LOGCAT_DEBUG: [NotificationStorage] Error showing push banner: $e");
+              }
+            }
           } catch (_) {}
         }
         debugPrint("LOGCAT_DEBUG: [NotificationStorage] Synced ${remoteList.length} remote notifications for '$username'");
