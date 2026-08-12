@@ -4076,6 +4076,26 @@ class _FeedPostLikeButtonState extends State<FeedPostLikeButton> {
         final currentUsername = prefs.getString('userName') ?? prefs.getString('username') ?? 'balt.user';
         final currentPhoto = prefs.getString('userPhoto') ?? prefs.getString('profilePhoto') ?? '';
 
+        // Create like notification for the reel owner
+        if (_isLiked) {
+          final reelOwner = widget.post['username']?.toString() ?? '';
+          debugPrint("LOGCAT_DEBUG: [HomeFeed_syncLikeWithApi] reelOwner='$reelOwner', currentUsername='$currentUsername'");
+          if (reelOwner.isNotEmpty && reelOwner != currentUsername) {
+            final reelThumb = widget.post['imageUrl']?.toString() ?? widget.post['thumbnailUrl']?.toString() ?? '';
+            debugPrint("LOGCAT_DEBUG: [HomeFeed_syncLikeWithApi] Creating like notification from='$currentUsername' to='$reelOwner'");
+            await NotificationStorage.createNotification(
+              type: 'like',
+              fromUsername: currentUsername,
+              fromUserPhoto: currentPhoto,
+              toUsername: reelOwner,
+              message: 'liked your reel.',
+              reelId: postId.toString(),
+              reelThumbnail: reelThumb,
+            );
+            debugPrint("LOGCAT_DEBUG: [HomeFeed_syncLikeWithApi] Like notification created successfully");
+          }
+        }
+
         final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
         final response = await http.post(
           Uri.parse('${ApiConfig.baseUrl}/user/reels/$postId/like'),
