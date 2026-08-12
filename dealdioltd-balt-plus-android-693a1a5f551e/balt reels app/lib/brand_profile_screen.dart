@@ -969,29 +969,39 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
         },
         body: Builder(
           builder: (context) {
-            final List<Map<String, dynamic>> allMedia = [..._userReels, ..._userPosts];
+            final List<Map<String, dynamic>> reelsOnly = _userReels.where((r) {
+              final vUrl = (r['videoUrl'] ?? r['dealVideo'] ?? r['mediaUrl'] ?? '').toString();
+              return vUrl.isNotEmpty && vUrl.startsWith('http');
+            }).toList();
+
+            final List<Map<String, dynamic>> postsOnly = [..._userPosts, ..._userReels.where((r) {
+              final vUrl = (r['videoUrl'] ?? r['dealVideo'] ?? r['mediaUrl'] ?? '').toString();
+              return vUrl.isEmpty || !vUrl.startsWith('http') || r['type'] == 'POST';
+            })];
+
+            final displayReels = reelsOnly.isNotEmpty ? reelsOnly : _userReels;
+            final displayPosts = postsOnly.isNotEmpty ? postsOnly : _userPosts;
+
             return TabBarView(
               controller: _tabController,
               children: [
-                // Tab 0: Reels
+                // Tab 0: Reels Only (Videos)
                 _buildMediaGrid(
-                  _userReels.isNotEmpty 
-                      ? _userReels 
-                      : (allMedia.isNotEmpty ? allMedia : _deals.where((d) => d['isReel'] == true).toList()), 
+                  displayReels.isNotEmpty 
+                      ? displayReels 
+                      : _deals.where((d) => d['isReel'] == true).toList(), 
                   isReelTab: true,
                 ),
-                // Tab 1: Posts / All Media (Middle tab highlighted in screenshot)
+                // Tab 1: Posts Only (Middle Grid Tab circled in yellow!)
                 _buildMediaGrid(
-                  allMedia.isNotEmpty 
-                      ? allMedia 
-                      : (_userPosts.isNotEmpty ? _userPosts : _deals), 
+                  displayPosts.isNotEmpty 
+                      ? displayPosts 
+                      : _deals.where((d) => d['isReel'] != true).toList(), 
                   isReelTab: false,
                 ),
-                // Tab 2: Saved / Offers
+                // Tab 2: Saved / Bookmarks
                 _buildMediaGrid(
-                  allMedia.isNotEmpty 
-                      ? allMedia 
-                      : _deals, 
+                  _deals, 
                   isReelTab: false,
                 ),
               ],

@@ -2825,12 +2825,21 @@ class _HomeScreenState extends State<HomeScreen> {
                         return _buildSavedReelsGrid();
                       }
 
-                      final List<Map<String, dynamic>> allProfileMedia = [..._profileReels, ..._profilePosts];
+                      final List<Map<String, dynamic>> reelsOnly = _profileReels.where((r) {
+                        final vUrl = (r['videoUrl'] ?? r['dealVideo'] ?? r['mediaUrl'] ?? '').toString();
+                        return vUrl.isNotEmpty && vUrl.startsWith('http');
+                      }).toList();
+
+                      final List<Map<String, dynamic>> postsOnly = [..._profilePosts, ..._profileReels.where((r) {
+                        final vUrl = (r['videoUrl'] ?? r['dealVideo'] ?? r['mediaUrl'] ?? '').toString();
+                        return vUrl.isEmpty || !vUrl.startsWith('http') || r['type'] == 'POST';
+                      })];
+
                       List<Map<String, dynamic>> activeList = _profileReels;
                       if (_selectedProfileTab == 0) {
-                        activeList = _profileReels.isNotEmpty ? _profileReels : allProfileMedia;
+                        activeList = reelsOnly.isNotEmpty ? reelsOnly : _profileReels;
                       } else if (_selectedProfileTab == 1) {
-                        activeList = allProfileMedia.isNotEmpty ? allProfileMedia : (_profilePosts.isNotEmpty ? _profilePosts : _profileReels);
+                        activeList = postsOnly.isNotEmpty ? postsOnly : _profilePosts;
                       }
                       if (activeList.isEmpty) {
                         return Center(
