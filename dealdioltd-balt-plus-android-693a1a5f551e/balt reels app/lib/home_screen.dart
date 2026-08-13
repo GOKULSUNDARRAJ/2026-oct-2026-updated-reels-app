@@ -1501,6 +1501,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
         if (myUsername.isEmpty) return;
 
+        // Register FCM token with backend to ensure closed-app push notifications work
+        NotificationService().registerTokenForUser(myUsername);
+
         final response = await http.get(
           Uri.parse('${ApiConfig.baseUrl}/user/chat/conversations?username=$myUsername'),
         ).timeout(const Duration(seconds: 4));
