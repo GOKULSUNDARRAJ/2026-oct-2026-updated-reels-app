@@ -122,6 +122,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Timer? _chatNotificationTimer;
   int _unreadChatCount = 0;
   String? _lastNotifiedMessageTime;
+  final Set<String> _shownNotificationIds = {};
   List<dynamic> _cachedConversationsList = [];
   bool _isConversationsLoaded = false;
   String _searchQuery = '';
@@ -1560,8 +1561,29 @@ class _HomeScreenState extends State<HomeScreen> {
           }
           await _refreshNotificationCount();
         }
+
+        // Also poll activity notifications for system push notification banner
+        final activityNotifs = await NotificationStorage.getNotifications(myUsername);
+        for (final item in activityNotifs) {
+          if (!item.isRead && !_shownNotificationIds.contains(item.id)) {
+            _shownNotificationIds.add(item.id);
+            if (item.fromUsername.trim().toLowerCase() != myUsername.trim().toLowerCase()) {
+              debugPrint("LOGCAT_DEBUG: Triggering system push notification banner for activity item '${item.id}' from '${item.fromUsername}'");
+              await NotificationService().showNotification(
+                title: item.fromUsername,
+                body: item.message,
+                payload: jsonEncode({
+                  'type': item.type,
+                  'fromUsername': item.fromUsername,
+                  'toUsername': item.toUsername,
+                  'reelId': item.reelId,
+                }),
+              );
+            }
+          }
+        }
       } catch (e) {
-        debugPrint('Chat polling error: $e');
+        debugPrint('Chat & Notification polling error: $e');
       }
     });
   }
