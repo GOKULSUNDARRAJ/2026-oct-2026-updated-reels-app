@@ -388,34 +388,7 @@ class NotificationStorage {
         'reelThumbnail': reelThumbnail,
       });
 
-      // Post to chat pipeline - this is the ONLY working delivery path to the backend
-      // The backend sets unread=false for sender, unread=true for recipient
-      try {
-        final reelTag = (reelId != null && reelId.isNotEmpty) ? ' [reelId:$reelId]' : '';
-        final notifText = type == 'like'
-            ? '❤️ Liked your reel$reelTag'
-            : (type == 'comment'
-                ? '💬 Commented: $message$reelTag'
-                : (type == 'reply' ? '↩️ Replied: $message$reelTag' : '👤 Started following you'));
-
-        await http.post(
-          Uri.parse('${ApiConfig.baseUrl}/user/chat/send'),
-          headers: {'Content-Type': 'application/json'},
-          body: jsonEncode({
-            'sender': fromUsername,
-            'receiver': toUsername,
-            'fromUsername': fromUsername,
-            'toUsername': toUsername,
-            'messageText': notifText,
-            'type': type,
-            'reelId': reelId,
-            'userPhoto': fromUserPhoto,
-          }),
-        ).timeout(const Duration(seconds: 4));
-        debugPrint("LOGCAT_DEBUG: [NotificationStorage] Chat send dispatched for recipient '$toUsername'");
-      } catch (e) {
-        debugPrint("LOGCAT_DEBUG: [NotificationStorage] Chat send info: $e");
-      }
+      // Activity notifications (like, comment, follow) are NOT sent to chat pipeline so direct chat histories are never corrupted.
 
       // Post to notification creation API
       await http.post(

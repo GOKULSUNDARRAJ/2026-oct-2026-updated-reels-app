@@ -319,12 +319,21 @@ class NotificationService {
       iOS: const DarwinNotificationDetails(presentAlert: true, presentBadge: true, presentSound: true),
     );
 
+    String? finalPayload = payload;
+    if (finalPayload == null || finalPayload.isEmpty) {
+      finalPayload = jsonEncode({
+        'type': isActivityNotification ? (lowerBody.contains('liked') ? 'like' : (lowerBody.contains('commented') ? 'comment' : 'follow')) : 'chat',
+        'fromUsername': senderName,
+        'message': cleanBody,
+      });
+    }
+
     await _localNotifications.show(
       DateTime.now().millisecondsSinceEpoch.remainder(100000),
       isActivityNotification ? null : title,
       cleanBody,
       details,
-      payload: payload,
+      payload: finalPayload,
     );
   }
 

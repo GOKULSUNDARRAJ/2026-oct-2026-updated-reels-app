@@ -1337,20 +1337,145 @@ class _HomeScreenState extends State<HomeScreen> {
   void _handleNotificationTap() {
     final data = NotificationService.notificationTapNotifier.value;
     if (data != null && mounted) {
-      final String? targetUser = data['sender']?.toString() ?? data['username']?.toString();
-      if (targetUser != null && targetUser.isNotEmpty) {
+      final String type = data['type']?.toString() ?? '';
+      final String reelId = data['reelId']?.toString() ?? '';
+
+      // Activity notifications (like, comment, reply, follow) or payloads with reelId open the Reels Player page
+      if (type == 'like' || type == 'comment' || type == 'reply' || type == 'follow' || reelId.isNotEmpty) {
+        _openReelFromPushNotification(data);
+      } else {
+        // Direct chat message opens DirectChatScreen
+        final String? targetUser = data['sender']?.toString() ?? data['username']?.toString() ?? data['fromUsername']?.toString();
+        if (targetUser != null && targetUser.isNotEmpty) {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => DirectChatScreen(
+                targetUsername: targetUser,
+                targetUserPhoto: data['userPhoto']?.toString() ?? '',
+                targetRole: 'shopowner',
+              ),
+            ),
+          );
+        }
+      }
+      NotificationService.notificationTapNotifier.value = null;
+    }
+  }
+
+  Future<void> _openReelFromPushNotification(Map<String, dynamic> data) async {
+    final String type = data['type']?.toString() ?? 'like';
+    final String reelId = data['reelId']?.toString() ?? '';
+
+    // Show loading indicator
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const Center(child: CircularProgressIndicator(color: Color(0xFFE9610B))),
+    );
+
+    try {
+      List<Map<String, dynamic>> reelsList = [];
+      int targetIndex = -1;
+
+      // 1. Search home feed _reels first (preserves full deal overlay & Claim button)
+      if (_reels.isNotEmpty) {
+        reelsList = _reels.map((e) => Map<String, dynamic>.from(e)).toList();
+        if (reelId.isNotEmpty) {
+          for (int i = 0; i < reelsList.length; i++) {
+            final r = reelsList[i];
+            final id1 = r['id']?.toString() ?? '';
+            final id2 = r['_id']?.toString() ?? '';
+            if (id1 == reelId || id2 == reelId || (id1.isNotEmpty && reelId.contains(id1)) || (id2.isNotEmpty && reelId.contains(id2))) {
+              targetIndex = i;
+              break;
+            }
+          }
+        }
+      }
+
+      // 2. If target reel not found in _reels, fetch published reels of current user
+      if (targetIndex == -1 && _profileName.isNotEmpty) {
+        try {
+          final url = '${ApiConfig.baseUrl}/user/reels?limit=50&username=${Uri.encodeComponent(_profileName)}';
+          final response = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 4));
+          if (response.statusCode == 200) {
+            final List<dynamic> list = jsonDecode(response.body);
+            final userReels = list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+            if (userReels.isNotEmpty) {
+              if (reelId.isNotEmpty) {
+                for (int i = 0; i < userReels.length; i++) {
+                  final r = userReels[i];
+                  final id1 = r['id']?.toString() ?? '';
+                  final id2 = r['_id']?.toString() ?? '';
+                  if (id1 == reelId || id2 == reelId || (id1.isNotEmpty && reelId.contains(id1)) || (id2.isNotEmpty && reelId.contains(id2))) {
+                    targetIndex = i;
+                    reelsList = userReels;
+                    break;
+                  }
+                }
+              }
+              if (targetIndex == -1 && reelsList.isEmpty) {
+                reelsList = userReels;
+                targetIndex = 0;
+              }
+            }
+          }
+        } catch (e) {
+          debugPrint("Error fetching user reels for push notification: $e");
+        }
+      }
+
+      // 3. If target reel still not found, fetch all reels from server
+      if (targetIndex == -1) {
+        try {
+          final response = await http.get(Uri.parse('${ApiConfig.baseUrl}/user/reels')).timeout(const Duration(seconds: 4));
+          if (response.statusCode == 200) {
+            final List<dynamic> list = jsonDecode(response.body);
+            final allReels = list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+            if (allReels.isNotEmpty) {
+              if (reelId.isNotEmpty) {
+                for (int i = 0; i < allReels.length; i++) {
+                  final r = allReels[i];
+                  final id1 = r['id']?.toString() ?? '';
+                  final id2 = r['_id']?.toString() ?? '';
+                  if (id1 == reelId || id2 == reelId || (id1.isNotEmpty && reelId.contains(id1)) || (id2.isNotEmpty && reelId.contains(id2))) {
+                    targetIndex = i;
+                    reelsList = allReels;
+                    break;
+                  }
+                }
+              }
+              if (targetIndex == -1 && reelsList.isEmpty) {
+                reelsList = allReels;
+                targetIndex = 0;
+              }
+            }
+          }
+        } catch (e) {
+          debugPrint("Error fetching all reels for push notification: $e");
+        }
+      }
+
+      if (targetIndex == -1) targetIndex = 0;
+
+      if (!mounted) return;
+      Navigator.pop(context); // Close loading dialog
+
+      if (reelsList.isNotEmpty) {
         Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (_) => DirectChatScreen(
-              targetUsername: targetUser,
-              targetUserPhoto: data['userPhoto']?.toString() ?? '',
-              targetRole: 'shopowner',
+            builder: (_) => ProfileReelsPlayerScreen(
+              reels: reelsList,
+              initialIndex: targetIndex,
+              autoOpenComments: type == 'comment' || type == 'reply',
             ),
           ),
         );
       }
-      NotificationService.notificationTapNotifier.value = null;
+    } catch (e) {
+      if (mounted) Navigator.pop(context);
     }
   }
 
@@ -3259,29 +3384,7 @@ class _HomeScreenState extends State<HomeScreen> {
           return const Center(child: CircularProgressIndicator(color: Color(0xFFE9610B)));
         }
 
-        // Filter out activity notifications (like, comment, reply, follow) from the Messages tab
-        final chatConversations = _cachedConversationsList.where((item) {
-          final msgText = item['lastMessage']?.toString() ?? item['message']?.toString() ?? '';
-          final msgType = item['type']?.toString() ?? item['messageType']?.toString() ?? '';
-          final isNotif = msgType == 'like' ||
-              msgType == 'comment' ||
-              msgType == 'reply' ||
-              msgType == 'follow' ||
-              msgText.contains('Liked') ||
-              msgText.contains('liked') ||
-              msgText.contains('Commented') ||
-              msgText.contains('commented') ||
-              msgText.contains('following') ||
-              msgText.contains('Replied') ||
-              msgText.contains('❤️') ||
-              msgText.contains('💬') ||
-              msgText.contains('↩️') ||
-              msgText.contains('👤') ||
-              msgText.contains('[reelId:');
-          return !isNotif;
-        }).toList();
-
-        if (chatConversations.isEmpty) {
+        if (_cachedConversationsList.isEmpty) {
           return Center(
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -3308,14 +3411,29 @@ class _HomeScreenState extends State<HomeScreen> {
           },
           child: ListView.separated(
             padding: const EdgeInsets.symmetric(vertical: 8),
-            itemCount: chatConversations.length,
+            itemCount: _cachedConversationsList.length,
             separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1, indent: 70),
             itemBuilder: (context, index) {
-              final item = chatConversations[index];
+              final item = _cachedConversationsList[index];
               final partner = item['username']?.toString() ?? 'Shop';
-              final lastMsg = item['lastMessage']?.toString() ?? '';
+              String rawLastMsg = item['lastMessage']?.toString() ?? '';
               final unread = item['unread'] == true;
               final String timeStr = _formatChatTimestamp(item['createdAt']?.toString());
+
+              // Clean display subtitle if last message was an activity notification tag
+              if (rawLastMsg.contains('Liked') ||
+                  rawLastMsg.contains('liked') ||
+                  rawLastMsg.contains('Commented') ||
+                  rawLastMsg.contains('commented') ||
+                  rawLastMsg.contains('following') ||
+                  rawLastMsg.contains('Replied') ||
+                  rawLastMsg.contains('❤️') ||
+                  rawLastMsg.contains('💬') ||
+                  rawLastMsg.contains('↩️') ||
+                  rawLastMsg.contains('👤') ||
+                  rawLastMsg.contains('[reelId:')) {
+                rawLastMsg = 'Tap to message';
+              }
 
               return ListTile(
                 leading: CircleAvatar(
@@ -3345,7 +3463,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                 ),
                 subtitle: Text(
-                  lastMsg,
+                  rawLastMsg,
                   style: TextStyle(
                     color: unread ? Colors.white : Colors.white54,
                     fontWeight: unread ? FontWeight.bold : FontWeight.normal,
