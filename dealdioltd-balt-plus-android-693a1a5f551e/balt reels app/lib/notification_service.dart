@@ -44,8 +44,10 @@ class NotificationService {
             final data = jsonDecode(response.payload!);
             notificationTapNotifier.value = Map<String, dynamic>.from(data);
           } catch (e) {
-            debugPrint('Notification payload parse error: $e');
+            notificationTapNotifier.value = {'type': 'like'};
           }
+        } else {
+          notificationTapNotifier.value = {'type': 'like'};
         }
       },
     );
@@ -159,8 +161,50 @@ class NotificationService {
           showNotification(title: rawTitle, body: rawBody, payload: jsonEncode(message.data));
         }
       });
+
+      // Background FCM message tap listener (when app in background)
+      FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
+        debugPrint('LOGCAT_DEBUG: [FCM] Notification opened app with data: ${message.data}');
+        final Map<String, dynamic> data = Map<String, dynamic>.from(message.data);
+        if (data.isEmpty || data['type'] == null) {
+          data['type'] = 'like';
+        }
+        notificationTapNotifier.value = data;
+      });
+
+      // Cold start FCM message tap listener (when app completely closed)
+      FirebaseMessaging.instance.getInitialMessage().then((RemoteMessage? message) {
+        if (message != null) {
+          debugPrint('LOGCAT_DEBUG: [FCM] Initial notification opened app with data: ${message.data}');
+          final Map<String, dynamic> data = Map<String, dynamic>.from(message.data);
+          if (data.isEmpty || data['type'] == null) {
+            data['type'] = 'like';
+          }
+          notificationTapNotifier.value = data;
+        }
+      });
     } catch (e) {
       debugPrint('FCM init error: $e');
+    }
+
+    // Check cold start for local notification tap
+    try {
+      final launchDetails = await _localNotifications.getNotificationAppLaunchDetails();
+      if (launchDetails != null && launchDetails.didNotificationLaunchApp) {
+        final payload = launchDetails.notificationResponse?.payload;
+        if (payload != null && payload.isNotEmpty) {
+          try {
+            final data = jsonDecode(payload);
+            notificationTapNotifier.value = Map<String, dynamic>.from(data);
+          } catch (_) {
+            notificationTapNotifier.value = {'type': 'like'};
+          }
+        } else {
+          notificationTapNotifier.value = {'type': 'like'};
+        }
+      }
+    } catch (e) {
+      debugPrint('Cold start local notification check error: $e');
     }
   }
 

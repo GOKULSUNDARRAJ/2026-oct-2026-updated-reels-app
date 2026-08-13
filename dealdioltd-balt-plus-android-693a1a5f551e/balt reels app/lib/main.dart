@@ -1,11 +1,34 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'notification_service.dart';
 import 'splash_screen.dart';
 
 const String apiBaseUrl = 'https://reels-app-service.onrender.com';
+
+@pragma('vm:entry-point')
+Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+  try {
+    await Firebase.initializeApp();
+    debugPrint("Handling background FCM message: ${message.messageId}");
+    await NotificationService().init();
+    final String rawTitle = (message.notification?.title ?? message.data['title'] ?? message.data['fromUsername'] ?? 'Balt App').toString();
+    final String rawBody = (message.notification?.body ?? message.data['body'] ?? message.data['messageText'] ?? message.data['message'] ?? '').toString();
+    if (rawTitle.isNotEmpty && rawBody.isNotEmpty) {
+      await NotificationService().showNotification(
+        title: rawTitle,
+        body: rawBody,
+        payload: jsonEncode(message.data),
+      );
+    }
+  } catch (e) {
+    debugPrint("Error handling background message: $e");
+  }
+}
 
 Future<void> _initNoMediaDirectories() async {
   try {
@@ -56,6 +79,7 @@ void main() async {
   
   try {
     await Firebase.initializeApp();
+    FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
   } catch (e) {
     debugPrint('Firebase initialization failed: $e');
   }
