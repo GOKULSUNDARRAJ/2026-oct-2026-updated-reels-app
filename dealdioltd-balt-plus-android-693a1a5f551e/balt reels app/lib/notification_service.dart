@@ -217,59 +217,102 @@ class NotificationService {
       }
     }
 
-    final Person sender = Person(
-      name: title,
-      key: title,
-      icon: null,
-    );
+    // Determine notification type from payload or body text
+    bool isActivityNotification = false;
+    if (payload != null && payload.isNotEmpty) {
+      try {
+        final data = jsonDecode(payload);
+        final t = data['type']?.toString() ?? '';
+        if (t == 'like' || t == 'comment' || t == 'reply' || t == 'follow') {
+          isActivityNotification = true;
+        }
+      } catch (_) {}
+    }
+    if (!isActivityNotification) {
+      final lb = cleanBody.toLowerCase();
+      if (lb.contains('liked') || lb.contains('commented') || lb.contains('following') || lb.contains('replied')) {
+        isActivityNotification = true;
+      }
+    }
 
-    final Message message = Message(
-      cleanBody,
-      DateTime.now(),
-      sender,
-    );
+    final AndroidNotificationDetails androidDetails;
 
-    final MessagingStyleInformation messagingStyle = MessagingStyleInformation(
-      sender,
-      groupConversation: false,
-      conversationTitle: title,
-      messages: [message],
-    );
+    if (isActivityNotification) {
+      // Standard activity notification (Instagram style: clean body, no reply/mute buttons, no chat avatar circle)
+      androidDetails = AndroidNotificationDetails(
+        'activity_channel',
+        'Activity Notifications',
+        channelDescription: 'Notifications for likes, comments, and followers',
+        importance: Importance.max,
+        priority: Priority.high,
+        showWhen: true,
+        playSound: true,
+        enableVibration: true,
+        styleInformation: BigTextStyleInformation(
+          cleanBody,
+          contentTitle: title,
+          htmlFormatContentTitle: false,
+          htmlFormatBigText: false,
+        ),
+        category: AndroidNotificationCategory.social,
+        actions: null, // NO Reply / Mark as read / Mute buttons
+      );
+    } else {
+      // Direct message chat notification
+      final Person sender = Person(
+        name: title,
+        key: title,
+        icon: null,
+      );
 
-    final AndroidNotificationDetails androidDetails = AndroidNotificationDetails(
-      'chat_messages_channel',
-      'Chat Messages',
-      channelDescription: 'Notifications for direct chat messages',
-      importance: Importance.max,
-      priority: Priority.high,
-      showWhen: true,
-      playSound: true,
-      enableVibration: true,
-      styleInformation: messagingStyle,
-      category: AndroidNotificationCategory.message,
-      actions: const [
-        AndroidNotificationAction(
-          'action_reply',
-          'Reply',
-          inputs: [
-            AndroidNotificationActionInput(
-              label: 'Type message...',
-            ),
-          ],
-          showsUserInterface: true,
-        ),
-        AndroidNotificationAction(
-          'action_read',
-          'Mark as read',
-          showsUserInterface: false,
-        ),
-        AndroidNotificationAction(
-          'action_mute',
-          'Mute',
-          showsUserInterface: false,
-        ),
-      ],
-    );
+      final Message message = Message(
+        cleanBody,
+        DateTime.now(),
+        sender,
+      );
+
+      final MessagingStyleInformation messagingStyle = MessagingStyleInformation(
+        sender,
+        groupConversation: false,
+        conversationTitle: title,
+        messages: [message],
+      );
+
+      androidDetails = AndroidNotificationDetails(
+        'chat_messages_channel',
+        'Chat Messages',
+        channelDescription: 'Notifications for direct chat messages',
+        importance: Importance.max,
+        priority: Priority.high,
+        showWhen: true,
+        playSound: true,
+        enableVibration: true,
+        styleInformation: messagingStyle,
+        category: AndroidNotificationCategory.message,
+        actions: const [
+          AndroidNotificationAction(
+            'action_reply',
+            'Reply',
+            inputs: [
+              AndroidNotificationActionInput(
+                label: 'Type message...',
+              ),
+            ],
+            showsUserInterface: true,
+          ),
+          AndroidNotificationAction(
+            'action_read',
+            'Mark as read',
+            showsUserInterface: false,
+          ),
+          AndroidNotificationAction(
+            'action_mute',
+            'Mute',
+            showsUserInterface: false,
+          ),
+        ],
+      );
+    }
 
     final NotificationDetails details = NotificationDetails(
       android: androidDetails,
@@ -279,7 +322,7 @@ class NotificationService {
     await _localNotifications.show(
       DateTime.now().millisecondsSinceEpoch.remainder(100000),
       title,
-      body,
+      cleanBody,
       details,
       payload: payload,
     );
