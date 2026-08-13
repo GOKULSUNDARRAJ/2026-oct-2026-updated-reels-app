@@ -848,6 +848,63 @@ router.post(['/chat/send', '/user/chat/send', '/send'], async (req, res) => {
       image_url: imageUrl || null
     });
 
+    // Send FCM push notification to recipient device via Firebase Admin SDK
+    try {
+      const admin = require('firebase-admin');
+      const { Sequelize } = require('sequelize');
+      const receiverUser = await User.findOne({
+        where: Sequelize.where(
+          Sequelize.fn('LOWER', Sequelize.col('username')),
+          receiver.trim().toLowerCase()
+        )
+      });
+
+      if (receiverUser && receiverUser.fcmToken && admin.apps.length) {
+        const cleanMsg = (messageText || '').replaceAll(/\[reelId:[^\]]+\]/g, '').trim();
+        const notifType = (cleanMsg.contains && cleanMsg.contains('comment')) || (messageText || '').includes('comment')
+            ? 'comment'
+            : (messageText || '').includes('follow')
+                ? 'follow'
+                : 'like';
+
+        const payloadData = {
+          fromUsername: sender.trim(),
+          toUsername: receiver.trim(),
+          message: (messageText || '').trim(),
+          type: notifType
+        };
+
+        const match = (messageText || '').match(/\[reelId:([^\]]+)\]/);
+        if (match) {
+          payloadData.reelId = match[1];
+        }
+
+        await admin.messaging().send({
+          token: receiverUser.fcmToken,
+          notification: {
+            title: sender.trim(),
+            body: cleanMsg || 'Sent you a message',
+          },
+          data: payloadData,
+          android: {
+            priority: 'high',
+            notification: {
+              channelId: 'activity_channel',
+              priority: 'high',
+              sound: 'default'
+            }
+          }
+        });
+        console.log(`🔥 FCM push notification sent to user '${receiver.trim()}' (token: ${receiverUser.fcmToken.substring(0, 15)}...)`);
+      } else if (!receiverUser) {
+        console.log(`⚠️ FCM push skipped: User '${receiver.trim()}' not found in database`);
+      } else if (!receiverUser.fcmToken) {
+        console.log(`⚠️ FCM push skipped: User '${receiver.trim()}' has no registered fcmToken`);
+      }
+    } catch (fcmErr) {
+      console.error('🔥 FCM push notification error:', fcmErr.message);
+    }
+
     return res.json({ status: 'success', message: newMessage });
   } catch (err) {
     console.error('Send chat message error:', err);

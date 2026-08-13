@@ -7,6 +7,19 @@ const adminRoutes = require('./routes/adminRoutes');
 const ChatMessage = require('./models/ChatMessage');
 
 const path = require('path');
+const admin = require('firebase-admin');
+
+try {
+  const serviceAccount = require('./serviceAccountKey.json');
+  if (!admin.apps.length) {
+    admin.initializeApp({
+      credential: admin.credential.cert(serviceAccount)
+    });
+    console.log('🔥 Firebase Admin SDK initialized successfully');
+  }
+} catch (e) {
+  console.error('🔥 Firebase Admin initialization warning:', e.message);
+}
 
 const app = express();
 const PORT = process.env.PORT || 3000;
