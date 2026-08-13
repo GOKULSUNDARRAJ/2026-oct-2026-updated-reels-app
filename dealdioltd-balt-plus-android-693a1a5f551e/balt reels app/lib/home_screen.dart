@@ -1378,9 +1378,9 @@ class _HomeScreenState extends State<HomeScreen> {
       List<Map<String, dynamic>> reelsList = [];
       int targetIndex = -1;
 
-      // 1. Search home feed _reels first (preserves full deal overlay & Claim button)
-      if (_reels.isNotEmpty) {
-        reelsList = _reels.map((e) => Map<String, dynamic>.from(e)).toList();
+      // 1. Search home feed _reelsData first (preserves full deal overlay & Claim button)
+      if (_reelsData.isNotEmpty) {
+        reelsList = _reelsData.map((e) => Map<String, dynamic>.from(e)).toList();
         if (reelId.isNotEmpty) {
           for (int i = 0; i < reelsList.length; i++) {
             final r = reelsList[i];
