@@ -461,6 +461,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   ];
   bool _isMuted = false;
   bool _isMusicOpen = false;
+  bool _isMusicExpanded = false;
   bool _isAudioTrackMuted = false;
   bool _isVoiceRecording = false;
   bool _captionsEnabled = false;
@@ -3184,6 +3185,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     _slideController.forward();
     setState(() {
       _isMusicOpen = true;
+      _isMusicExpanded = false; // Starts at half height, expands on slide up
     });
     if (_modalSongs.isEmpty && !_isLoadingSongs) {
       _fetchSongs('anirudh');
@@ -3197,21 +3199,53 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Column(
         children: [
-          // Drag Handle / Close indicator
-          const SizedBox(height: 8),
+          // Drag Handle / Slide indicator (Slide UP for full bottom sheet, Slide DOWN to shrink/close)
           GestureDetector(
+            onVerticalDragUpdate: (details) {
+              if (details.primaryDelta! < -4) {
+                // Sliding UP -> Expand to full bottom sheet
+                if (!_isMusicExpanded) {
+                  setState(() {
+                    _isMusicExpanded = true;
+                  });
+                }
+              } else if (details.primaryDelta! > 4) {
+                // Sliding DOWN -> Shrink to half height or close
+                if (_isMusicExpanded) {
+                  setState(() {
+                    _isMusicExpanded = false;
+                  });
+                } else {
+                  setState(() {
+                    _isMusicOpen = false;
+                    _isMusicExpanded = false;
+                    if (!_isTimelineMode) _slideController.reverse();
+                  });
+                }
+              }
+            },
             onTap: () {
               setState(() {
-                _isMusicOpen = false;
-                if (!_isTimelineMode) _slideController.reverse();
+                if (!_isMusicExpanded) {
+                  _isMusicExpanded = true;
+                } else {
+                  _isMusicExpanded = false;
+                }
               });
             },
             child: Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: Colors.white24,
-                borderRadius: BorderRadius.circular(2),
+              width: double.infinity,
+              color: Colors.transparent,
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Center(
+                child: Container(
+                  width: 44,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: Colors.white38,
+                    borderRadius: BorderRadius.circular(2.5),
+                  ),
+                ),
               ),
             ),
           ),
@@ -6727,11 +6761,15 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                     left: 0,
                     right: 0,
                     top: _isMusicOpen ? null : statusBarHeight + 20.0 + (safeAreaHeight - 100.0) * 0.58,
-                    height: _isMusicOpen ? MediaQuery.of(context).size.height * 0.55 : null,
+                    height: _isMusicOpen
+                        ? MediaQuery.of(context).size.height * (_isMusicExpanded ? 0.92 : 0.55)
+                        : null,
                     child: _isMusicOpen
                         ? SafeArea(
-                            child: Container(
-                              height: MediaQuery.of(context).size.height * 0.55,
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 250),
+                              curve: Curves.easeOutCubic,
+                              height: MediaQuery.of(context).size.height * (_isMusicExpanded ? 0.92 : 0.55),
                               color: Colors.black,
                               child: Column(
                                 children: [
