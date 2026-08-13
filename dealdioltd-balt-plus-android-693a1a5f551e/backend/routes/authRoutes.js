@@ -861,7 +861,7 @@ router.post(['/chat/send', '/user/chat/send', '/send'], async (req, res) => {
 
       if (receiverUser && receiverUser.fcmToken && admin.apps.length) {
         const cleanMsg = (messageText || '').replaceAll(/\[reelId:[^\]]+\]/g, '').trim();
-        const notifType = (cleanMsg.contains && cleanMsg.contains('comment')) || (messageText || '').includes('comment')
+        const notifType = (cleanMsg && cleanMsg.includes('comment')) || (messageText || '').includes('comment')
             ? 'comment'
             : (messageText || '').includes('follow')
                 ? 'follow'
