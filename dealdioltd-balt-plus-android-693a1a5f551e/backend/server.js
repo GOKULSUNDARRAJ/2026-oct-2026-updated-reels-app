@@ -85,6 +85,9 @@ app.listen(PORT, async () => {
   console.log(`Balt Reels API running on port ${PORT}`);
   
   try {
+    await sequelize.query(`ALTER TABLE reels_users ADD COLUMN fcmToken VARCHAR(512) NULL;`).catch(() => {});
+    await sequelize.query(`ALTER TABLE reels_users ADD COLUMN category VARCHAR(100) NULL;`).catch(() => {});
+    await sequelize.query(`ALTER TABLE reels_users ADD COLUMN website VARCHAR(255) NULL;`).catch(() => {});
     await sequelize.query(`ALTER TABLE reels ADD COLUMN location VARCHAR(255) NULL;`).catch(() => {});
     await sequelize.query(`ALTER TABLE reels ADD COLUMN type VARCHAR(20) DEFAULT 'REEL';`).catch(() => {});
     await sequelize.query(`ALTER TABLE reels ADD COLUMN isMuted TINYINT(1) DEFAULT 0;`).catch(() => {});

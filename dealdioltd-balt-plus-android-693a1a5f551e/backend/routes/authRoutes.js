@@ -1001,7 +1001,7 @@ router.post(['/user/update-fcm-token', '/update-fcm-token'], async (req, res) =>
     const { Sequelize } = require('sequelize');
     const lowerUsername = username.trim().toLowerCase();
 
-    const user = await User.findOne({
+    let user = await User.findOne({
       where: Sequelize.where(
         Sequelize.fn('LOWER', Sequelize.col('username')),
         lowerUsername
@@ -1011,10 +1011,16 @@ router.post(['/user/update-fcm-token', '/update-fcm-token'], async (req, res) =>
     if (user) {
       user.fcmToken = fcmToken;
       await user.save();
-      return res.json({ status: 'success', message: 'FCM token updated successfully' });
+    } else {
+      user = await User.create({
+        username: username.trim(),
+        role: 'user',
+        fcmToken: fcmToken
+      });
+      console.log(`👤 Auto-created user record for '${username.trim()}' with FCM Token`);
     }
 
-    return res.status(404).json({ error: 'User not found' });
+    return res.json({ status: 'success', message: 'FCM token updated successfully' });
   } catch (err) {
     console.error('Update FCM token error:', err);
     return res.status(500).json({ error: err.message || 'Internal server error' });
