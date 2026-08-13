@@ -7446,12 +7446,14 @@ class ProfileReelsPlayerScreen extends StatefulWidget {
   final List<Map<String, dynamic>> reels;
   final int initialIndex;
   final VoidCallback? onReelDeleted;
+  final bool autoOpenComments;
 
   const ProfileReelsPlayerScreen({
     Key? key,
     required this.reels,
     required this.initialIndex,
     this.onReelDeleted,
+    this.autoOpenComments = false,
   }) : super(key: key);
 
   @override
@@ -7468,6 +7470,13 @@ class _ProfileReelsPlayerScreenState extends State<ProfileReelsPlayerScreen> {
     super.initState();
     _currentIndex = widget.initialIndex;
     _pageController = PageController(initialPage: widget.initialIndex);
+    if (widget.autoOpenComments && widget.reels.isNotEmpty && widget.initialIndex < widget.reels.length) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _showCommentsBottomSheet(context, widget.reels[widget.initialIndex]);
+        }
+      });
+    }
   }
 
   @override
@@ -7552,6 +7561,93 @@ class _ProfileReelsPlayerScreenState extends State<ProfileReelsPlayerScreen> {
                   );
                 },
               ),
+        bottomNavigationBar: _buildPlayerBottomNav(),
+      ),
+    );
+  }
+
+  Widget _buildPlayerBottomNav() {
+    const Color activeColor = Colors.white;
+    const Color inactiveColor = Colors.white54;
+    const Color barBg = Colors.black;
+
+    return Container(
+      color: barBg,
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: SafeArea(
+        top: false,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceAround,
+          children: [
+            _buildPlayerNavItem(0, Icons.home, Icons.home_outlined, activeColor, inactiveColor),
+            _buildPlayerNavItem(1, Icons.play_circle_filled, Icons.play_circle_outline, activeColor, inactiveColor),
+            _buildPlayerCreateButton(),
+            _buildPlayerNavItem(3, Icons.chat_bubble, Icons.chat_bubble_outline, activeColor, inactiveColor, svgAsset: 'assets/icons/chat.svg'),
+            _buildPlayerNavItem(4, Icons.person, Icons.person_outline, activeColor, inactiveColor),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPlayerNavItem(int index, IconData selectedIcon, IconData outlineIcon, Color activeCol, Color inactiveCol, {String? svgAsset}) {
+    final bool isActive = index == 1; // Play (Reels) tab is active
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          if (index == 1) return; // Already on Reels tab
+          Navigator.pop(context, index);
+        },
+        child: Container(
+          height: 48,
+          alignment: Alignment.center,
+          child: svgAsset != null
+              ? SvgPicture.asset(
+                  svgAsset,
+                  width: 26,
+                  height: 26,
+                  colorFilter: ColorFilter.mode(isActive ? activeCol : inactiveCol, BlendMode.srcIn),
+                )
+              : Icon(
+                  isActive ? selectedIcon : outlineIcon,
+                  color: isActive ? activeCol : inactiveCol,
+                  size: 28,
+                ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPlayerCreateButton() {
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (context) => const NewMediaScreen()),
+          );
+        },
+        child: Container(
+          height: 48,
+          alignment: Alignment.center,
+          child: Container(
+            width: 48,
+            height: 32,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Center(
+              child: Icon(
+                Icons.add,
+                color: Colors.black,
+                size: 22,
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

@@ -126,90 +126,93 @@ class _NotificationScreenState extends State<NotificationScreen> {
 
     try {
       List<Map<String, dynamic>> reelsList = [];
-      int targetIndex = 0;
+      int targetIndex = -1;
 
-      // 1. Fetch recipient user's own reels (since likes/comments are on the recipient's reels)
-      if (widget.currentUsername.isNotEmpty) {
-        try {
-          final url = '${ApiConfig.baseUrl}/user/reels?limit=50&username=${Uri.encodeComponent(widget.currentUsername)}';
-          final response = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 4));
-          if (response.statusCode == 200) {
-            final List<dynamic> list = jsonDecode(response.body);
-            reelsList = list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
-          }
-        } catch (e) {
-          debugPrint("Error fetching user reels for notification tap: $e");
-        }
-      }
-
-      // 2. If user's reels is empty, search homeFeedData
-      if (reelsList.isEmpty && widget.homeFeedData.isNotEmpty) {
+      // 1. First search widget.homeFeedData for exact matching reel (preserves full deal overlay & Claim button)
+      if (widget.homeFeedData.isNotEmpty) {
         reelsList = widget.homeFeedData.map((e) => Map<String, dynamic>.from(e)).toList();
-      }
-
-      // 3. If still empty, fetch all reels from server
-      if (reelsList.isEmpty) {
-        try {
-          final response = await http.get(Uri.parse('${ApiConfig.baseUrl}/user/reels')).timeout(const Duration(seconds: 4));
-          if (response.statusCode == 200) {
-            final List<dynamic> list = jsonDecode(response.body);
-            reelsList = list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
-          }
-        } catch (e) {
-          debugPrint("Error fetching all reels for notification tap: $e");
-        }
-      }
-
-      // 4. Match the exact target reel inside reelsList using reelId or thumbnail
-      if (reelsList.isNotEmpty) {
-        bool found = false;
         if (reelId.isNotEmpty) {
           for (int i = 0; i < reelsList.length; i++) {
             final r = reelsList[i];
             final id1 = r['id']?.toString() ?? '';
             final id2 = r['_id']?.toString() ?? '';
-            final id3 = r['reelId']?.toString() ?? '';
-            final id4 = r['postId']?.toString() ?? '';
-            if (id1 == reelId || id2 == reelId || id3 == reelId || id4 == reelId ||
-                (id1.isNotEmpty && reelId.contains(id1)) ||
-                (id2.isNotEmpty && reelId.contains(id2))) {
+            if (id1 == reelId || id2 == reelId || (id1.isNotEmpty && reelId.contains(id1)) || (id2.isNotEmpty && reelId.contains(id2))) {
               targetIndex = i;
-              found = true;
-              debugPrint("LOGCAT_DEBUG: [_openReelForNotification] Matched reel at index $i (targetId=$reelId)");
-              break;
-            }
-          }
-        }
-        if (!found && thumb.isNotEmpty) {
-          for (int i = 0; i < reelsList.length; i++) {
-            final url = reelsList[i]['imageUrl']?.toString() ?? reelsList[i]['thumbnailUrl']?.toString() ?? reelsList[i]['videoUrl']?.toString() ?? '';
-            if (url.isNotEmpty && (url == thumb || url.contains(thumb) || thumb.contains(url))) {
-              targetIndex = i;
-              found = true;
-              debugPrint("LOGCAT_DEBUG: [_openReelForNotification] Matched reel thumbnail at index $i");
+              debugPrint("LOGCAT_DEBUG: [_openReelForNotification] Matched reel in homeFeedData at index $i (targetId=$reelId)");
               break;
             }
           }
         }
       }
 
-      // 5. If still not found by ID, attempt to fetch the specific single reel from API
-      if (reelsList.isEmpty && reelId.isNotEmpty) {
+      // 2. If target reel not found in homeFeedData, fetch recipient's own published reels
+      if (targetIndex == -1 && widget.currentUsername.isNotEmpty) {
         try {
-          final response = await http.get(Uri.parse('${ApiConfig.baseUrl}/user/reels/$reelId')).timeout(const Duration(seconds: 4));
+          final url = '${ApiConfig.baseUrl}/user/reels?limit=50&username=${Uri.encodeComponent(widget.currentUsername)}';
+          final response = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 4));
           if (response.statusCode == 200) {
-            final decoded = jsonDecode(response.body);
-            if (decoded is Map<String, dynamic> && decoded.isNotEmpty) {
-              reelsList = [decoded];
-              targetIndex = 0;
-            } else if (decoded is List && decoded.isNotEmpty) {
-              reelsList = [Map<String, dynamic>.from(decoded.first)];
-              targetIndex = 0;
+            final List<dynamic> list = jsonDecode(response.body);
+            final userReels = list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+            if (userReels.isNotEmpty) {
+              if (reelId.isNotEmpty) {
+                for (int i = 0; i < userReels.length; i++) {
+                  final r = userReels[i];
+                  final id1 = r['id']?.toString() ?? '';
+                  final id2 = r['_id']?.toString() ?? '';
+                  if (id1 == reelId || id2 == reelId || (id1.isNotEmpty && reelId.contains(id1)) || (id2.isNotEmpty && reelId.contains(id2))) {
+                    targetIndex = i;
+                    reelsList = userReels;
+                    debugPrint("LOGCAT_DEBUG: [_openReelForNotification] Matched reel in userReels at index $i (targetId=$reelId)");
+                    break;
+                  }
+                }
+              }
+              if (targetIndex == -1 && reelsList.isEmpty) {
+                reelsList = userReels;
+                targetIndex = 0;
+              }
             }
           }
         } catch (e) {
-          debugPrint("Error fetching single reel for notification tap: $e");
+          debugPrint("Error fetching user reels: $e");
         }
+      }
+
+      // 3. If target reel still not found, fetch all reels from server
+      if (targetIndex == -1) {
+        try {
+          final response = await http.get(Uri.parse('${ApiConfig.baseUrl}/user/reels')).timeout(const Duration(seconds: 4));
+          if (response.statusCode == 200) {
+            final List<dynamic> list = jsonDecode(response.body);
+            final allReels = list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+            if (allReels.isNotEmpty) {
+              if (reelId.isNotEmpty) {
+                for (int i = 0; i < allReels.length; i++) {
+                  final r = allReels[i];
+                  final id1 = r['id']?.toString() ?? '';
+                  final id2 = r['_id']?.toString() ?? '';
+                  if (id1 == reelId || id2 == reelId || (id1.isNotEmpty && reelId.contains(id1)) || (id2.isNotEmpty && reelId.contains(id2))) {
+                    targetIndex = i;
+                    reelsList = allReels;
+                    debugPrint("LOGCAT_DEBUG: [_openReelForNotification] Matched reel in allReels at index $i (targetId=$reelId)");
+                    break;
+                  }
+                }
+              }
+              if (targetIndex == -1 && reelsList.isEmpty) {
+                reelsList = allReels;
+                targetIndex = 0;
+              }
+            }
+          }
+        } catch (e) {
+          debugPrint("Error fetching all reels: $e");
+        }
+      }
+
+      // 4. Fallback index safety
+      if (targetIndex == -1) {
+        targetIndex = 0;
       }
 
       if (!mounted) return;
@@ -222,6 +225,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
             builder: (_) => ProfileReelsPlayerScreen(
               reels: reelsList,
               initialIndex: targetIndex,
+              autoOpenComments: item.type == 'comment' || item.type == 'reply',
             ),
           ),
         );
