@@ -52,19 +52,28 @@ class NotificationService {
       },
     );
 
-    // Create high importance Android notification channel
-    const AndroidNotificationChannel channel = AndroidNotificationChannel(
-      'chat_messages_channel', // id
-      'Chat Messages', // title
+    // Create high importance Android notification channels
+    const AndroidNotificationChannel activityChannel = AndroidNotificationChannel(
+      'activity_channel',
+      'Activity Notifications',
+      description: 'Notifications for likes, comments, and followers',
+      importance: Importance.max,
+      playSound: true,
+      enableVibration: true,
+    );
+
+    const AndroidNotificationChannel chatChannel = AndroidNotificationChannel(
+      'chat_messages_channel',
+      'Chat Messages',
       description: 'Notifications for direct chat messages',
       importance: Importance.max,
       playSound: true,
       enableVibration: true,
     );
 
-    await _localNotifications
-        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
-        ?.createNotificationChannel(channel);
+    final androidPlugin = _localNotifications.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    await androidPlugin?.createNotificationChannel(activityChannel);
+    await androidPlugin?.createNotificationChannel(chatChannel);
 
     // Request Android 13+ (API 33+) Notification Permission for Google Pixel & Stock Android
     try {
