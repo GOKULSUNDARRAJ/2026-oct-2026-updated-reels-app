@@ -71,6 +71,7 @@ class NotificationItem {
 
 class NotificationStorage {
   static const String _storageKey = 'app_notifications';
+  static final Set<String> _shownNotificationIds = {};
 
   static Future<List<NotificationItem>> getNotifications(String username) async {
     debugPrint("LOGCAT_DEBUG: [NotificationStorage] getNotifications called for username='$username'");
@@ -126,8 +127,10 @@ class NotificationStorage {
                         ? 'follow'
                         : 'like';
 
+            final notifId = '${notifType}_${partner}_${username}_${dt.millisecondsSinceEpoch}';
+
             final notifItem = NotificationItem(
-              id: '${notifType}_${partner}_${username}_${dt.millisecondsSinceEpoch}',
+              id: notifId,
               type: notifType,
               fromUsername: partner,
               fromUserPhoto: c['userPhoto']?.toString() ?? '',
@@ -138,15 +141,17 @@ class NotificationStorage {
               isRead: !isUnread,
             );
 
-            final bool isNew = await addNotification(username, notifItem);
+            await addNotification(username, notifItem);
 
-            // Trigger push banner for NEW unread notifications on recipient's device
-            if (isNew && isUnread &&
+            // Trigger push banner for UNREAD notifications on recipient's device that haven't shown banner yet
+            if (isUnread &&
+                !_shownNotificationIds.contains(notifId) &&
                 currentUsername.isNotEmpty &&
                 username.trim().toLowerCase() == currentUsername &&
                 partner.trim().toLowerCase() != currentUsername) {
+              _shownNotificationIds.add(notifId);
               try {
-                debugPrint("LOGCAT_DEBUG: [NotificationStorage] Push banner on '$username': '$notifType' from '$partner'");
+                debugPrint("LOGCAT_DEBUG: [NotificationStorage] Triggering Push banner on '$username': '$notifType' from '$partner'");
                 await NotificationService().showNotification(
                   title: partner,
                   body: cleanMsg,
