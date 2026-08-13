@@ -225,6 +225,28 @@ class NotificationService {
     }
   }
 
+  Future<void> registerTokenForUser(String username) async {
+    if (username.isEmpty) return;
+    try {
+      final messaging = FirebaseMessaging.instance;
+      final String? token = await messaging.getToken();
+      if (token != null && token.isNotEmpty) {
+        debugPrint("LOGCAT_DEBUG: Registering FCM token for username '$username'");
+        await http.post(
+          Uri.parse('${ApiConfig.baseUrl}/user/update-fcm-token'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'username': username,
+            'fcmToken': token,
+            'token': token,
+          }),
+        ).timeout(const Duration(seconds: 8));
+      }
+    } catch (e) {
+      debugPrint("Error registering FCM token for user $username: $e");
+    }
+  }
+
   Future<void> showNotification({
     required String title,
     required String body,

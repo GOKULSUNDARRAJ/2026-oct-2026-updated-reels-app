@@ -255,6 +255,9 @@ class _HomeScreenState extends State<HomeScreen> {
     _loadCachedConversations();
     _startChatNotificationPolling();
     NotificationService().init();
+    if (_profileName.isNotEmpty) {
+      NotificationService().registerTokenForUser(_profileName);
+    }
     NotificationService.notificationTapNotifier.addListener(_handleNotificationTap);
     _refreshNotificationCount();
   }
