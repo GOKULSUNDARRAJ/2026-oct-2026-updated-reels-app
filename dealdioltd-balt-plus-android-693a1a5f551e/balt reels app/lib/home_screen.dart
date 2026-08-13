@@ -1562,26 +1562,9 @@ class _HomeScreenState extends State<HomeScreen> {
           await _refreshNotificationCount();
         }
 
-        // Also poll activity notifications for system push notification banner
-        final activityNotifs = await NotificationStorage.getNotifications(myUsername);
-        for (final item in activityNotifs) {
-          if (!item.isRead && !_shownNotificationIds.contains(item.id)) {
-            _shownNotificationIds.add(item.id);
-            if (item.fromUsername.trim().toLowerCase() != myUsername.trim().toLowerCase()) {
-              debugPrint("LOGCAT_DEBUG: Triggering system push notification banner for activity item '${item.id}' from '${item.fromUsername}'");
-              await NotificationService().showNotification(
-                title: item.fromUsername,
-                body: item.message,
-                payload: jsonEncode({
-                  'type': item.type,
-                  'fromUsername': item.fromUsername,
-                  'toUsername': item.toUsername,
-                  'reelId': item.reelId,
-                }),
-              );
-            }
-          }
-        }
+        // Poll activity notifications (getNotifications syncs from backend and triggers push banners internally)
+        await NotificationStorage.getNotifications(myUsername);
+        await _refreshNotificationCount();
       } catch (e) {
         debugPrint('Chat & Notification polling error: $e');
       }
