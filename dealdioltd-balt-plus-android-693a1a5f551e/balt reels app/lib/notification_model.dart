@@ -109,23 +109,27 @@ class NotificationStorage {
             // Clean visible display message
             final cleanMsg = msg.replaceAll(RegExp(r'\s*\[reelId:[^\]]+\]'), '');
 
-            // Only process notification-type messages (likes, comments, follows)
+            final lowerMsg = msg.toLowerCase();
+
+            // Only process notification-type messages (likes, comments, replies, follows)
             final isNotificationType =
-                msg.contains('Liked') || msg.contains('liked') ||
-                msg.contains('Commented') || msg.contains('commented') ||
-                msg.contains('following') || msg.contains('Replied') ||
+                lowerMsg.contains('liked') ||
+                lowerMsg.contains('commented') ||
+                lowerMsg.contains('replied') ||
+                lowerMsg.contains('reply') ||
+                lowerMsg.contains('following') ||
                 msg.contains('❤️') || msg.contains('💬') || msg.contains('↩️') || msg.contains('👤');
 
             if (!isNotificationType || partner.isEmpty) continue;
 
             // Determine the notification type from the message text
-            final notifType = (msg.contains('Liked') || msg.contains('liked') || msg.contains('❤️'))
+            final notifType = (lowerMsg.contains('liked') || msg.contains('❤️'))
                 ? 'like'
-                : (msg.contains('Commented') || msg.contains('commented') || msg.contains('💬'))
+                : (lowerMsg.contains('commented') || lowerMsg.contains('replied') || lowerMsg.contains('reply') || msg.contains('💬') || msg.contains('↩️'))
                     ? 'comment'
-                    : (msg.contains('following') || msg.contains('👤'))
+                    : (lowerMsg.contains('following') || msg.contains('👤'))
                         ? 'follow'
-                        : 'like';
+                        : 'comment';
 
             final notifId = '${notifType}_${partner}_${username}_${dt.millisecondsSinceEpoch}';
 
