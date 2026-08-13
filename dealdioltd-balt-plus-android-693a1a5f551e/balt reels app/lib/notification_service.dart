@@ -238,7 +238,7 @@ class NotificationService {
     final AndroidNotificationDetails androidDetails;
 
     if (isActivityNotification) {
-      // Standard activity notification (Instagram style: clean body, no reply/mute buttons, no chat avatar circle)
+      // Standard activity notification (Instagram style: clean body, no reply/mute buttons, no duplicate title header line)
       androidDetails = AndroidNotificationDetails(
         'activity_channel',
         'Activity Notifications',
@@ -250,7 +250,7 @@ class NotificationService {
         enableVibration: true,
         styleInformation: BigTextStyleInformation(
           cleanBody,
-          contentTitle: title,
+          contentTitle: null,
           htmlFormatContentTitle: false,
           htmlFormatBigText: false,
         ),
@@ -321,7 +321,7 @@ class NotificationService {
 
     await _localNotifications.show(
       DateTime.now().millisecondsSinceEpoch.remainder(100000),
-      title,
+      isActivityNotification ? null : title,
       cleanBody,
       details,
       payload: payload,
