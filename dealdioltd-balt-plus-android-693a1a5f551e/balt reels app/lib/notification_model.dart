@@ -385,7 +385,9 @@ class NotificationStorage {
         },
         body: jsonEncode({
           'sender': fromUsername,
+          'receiver': toUsername,
           'recipient': toUsername,
+          'messageText': chatMessage,
           'message': chatMessage,
           'type': type,
         }),
