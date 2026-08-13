@@ -187,6 +187,36 @@ class NotificationService {
     String? payload,
     String? senderAvatarUrl,
   }) async {
+    // Clean and format body to Instagram-style notification banner
+    String cleanBody = body.replaceAll(RegExp(r'\s*\[reelId:[^\]]+\]'), '').trim();
+
+    // Remove leading icons if present
+    if (cleanBody.startsWith('❤️ ')) cleanBody = cleanBody.substring(3).trim();
+    if (cleanBody.startsWith('💬 ')) cleanBody = cleanBody.substring(3).trim();
+    if (cleanBody.startsWith('↩️ ')) cleanBody = cleanBody.substring(3).trim();
+    if (cleanBody.startsWith('👤 ')) cleanBody = cleanBody.substring(3).trim();
+
+    final senderName = title.isNotEmpty ? title : 'User';
+    final lowerBody = cleanBody.toLowerCase();
+
+    if (lowerBody == 'liked your reel.' || lowerBody == 'liked your reel') {
+      cleanBody = '$senderName liked your reel.';
+    } else if (lowerBody == 'commented on your reel.' || lowerBody == 'commented on your reel') {
+      cleanBody = '$senderName commented on your reel.';
+    } else if (lowerBody == 'started following you.' || lowerBody == 'started following you') {
+      cleanBody = '$senderName started following you.';
+    } else if (lowerBody.startsWith('commented:')) {
+      final commentContent = cleanBody.substring(10).trim();
+      cleanBody = '$senderName commented: $commentContent';
+    } else if (lowerBody.startsWith('replied:')) {
+      final replyContent = cleanBody.substring(8).trim();
+      cleanBody = '$senderName replied: $replyContent';
+    } else if (!lowerBody.startsWith(senderName.toLowerCase())) {
+      if (lowerBody.startsWith('liked') || lowerBody.startsWith('commented') || lowerBody.startsWith('replied') || lowerBody.startsWith('started')) {
+        cleanBody = '$senderName $cleanBody';
+      }
+    }
+
     final Person sender = Person(
       name: title,
       key: title,
@@ -194,7 +224,7 @@ class NotificationService {
     );
 
     final Message message = Message(
-      body,
+      cleanBody,
       DateTime.now(),
       sender,
     );
