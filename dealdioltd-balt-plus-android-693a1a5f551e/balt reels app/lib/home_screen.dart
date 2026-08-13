@@ -1273,13 +1273,20 @@ class _HomeScreenState extends State<HomeScreen> {
     final savedCity = prefs.getString('user_selected_city');
     setState(() {
       _userRole = prefs.getString('userRole') ?? 'user';
-      _profileName = prefs.getString('userName') ?? '';
+      _profileName = prefs.getString('userName') ?? prefs.getString('username') ?? '';
       _profileEmail = prefs.getString('userEmail') ?? '';
       _profileRole = prefs.getString('userRole') ?? 'user';
       if (savedCity != null && savedCity.isNotEmpty) {
         _currentCity = savedCity;
       }
     });
+
+    final nameToRegister = _profileName.isNotEmpty
+        ? _profileName
+        : (prefs.getString('userName') ?? prefs.getString('username') ?? prefs.getString('userEmail')?.split('@').first ?? '');
+    if (nameToRegister.isNotEmpty) {
+      NotificationService().registerTokenForUser(nameToRegister);
+    }
     _detectCurrentLocation();
   }
 
