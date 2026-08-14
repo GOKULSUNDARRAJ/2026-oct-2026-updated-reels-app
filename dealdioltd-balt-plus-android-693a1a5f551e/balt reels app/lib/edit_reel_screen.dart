@@ -2720,6 +2720,8 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   }
 
   void _openMusicPickerSheet(BuildContext context) {
+    final ScrollController onlineScrollController = ScrollController();
+    StateSetter? modalStateSetter;
     String searchQuery = '';
     List<Map<String, dynamic>> apiSongs = [];
     List<Map<String, dynamic>> localSongs = [];
@@ -2790,6 +2792,14 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         isMoreLoading = false;
       });
     }
+
+    onlineScrollController.addListener(() {
+      if (onlineScrollController.position.pixels >= onlineScrollController.position.maxScrollExtent - 200) {
+        if (!isLoading && !isMoreLoading && hasMoreOnline && modalStateSetter != null) {
+          fetchOnlineSongs(searchQuery, modalStateSetter!, loadNext: true);
+        }
+      }
+    });
 
     Future<void> fetchLocalSongs(StateSetter setModalState) async {
       setModalState(() {
@@ -2867,6 +2877,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         bool isTrimmerDownloading = false;
         return StatefulBuilder(
           builder: (context, setModalState) {
+            modalStateSetter = setModalState;
             _musicSheetStateSetter = setModalState;
             if (!initialFetchDone) {
               initialFetchDone = true;
@@ -3053,28 +3064,15 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                     else
                       Expanded(
                         child: ListView.builder(
+                          controller: onlineScrollController,
                           padding: const EdgeInsets.symmetric(horizontal: 16),
-                          itemCount: displaySongs.length + (hasMoreOnline ? 1 : 0),
+                          itemCount: displaySongs.length + (isMoreLoading ? 1 : 0),
                           itemBuilder: (context, index) {
                             if (index == displaySongs.length) {
-                              return Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 16.0),
+                              return const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 16.0),
                                 child: Center(
-                                  child: isMoreLoading
-                                      ? const CircularProgressIndicator(color: Color(0xFFFFD60A), strokeWidth: 2)
-                                      : TextButton(
-                                          onPressed: () {
-                                            fetchOnlineSongs(searchQuery, setModalState, loadNext: true);
-                                          },
-                                          child: const Text(
-                                            'Load More (+5)',
-                                            style: TextStyle(
-                                              color: Color(0xFFFFD60A),
-                                              fontWeight: FontWeight.bold,
-                                              fontSize: 15,
-                                            ),
-                                          ),
-                                        ),
+                                  child: CircularProgressIndicator(color: Color(0xFFFFD60A), strokeWidth: 2),
                                 ),
                               );
                             }
@@ -3604,6 +3602,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       },
     ).whenComplete(() {
       _musicSheetStateSetter = null;
+      onlineScrollController.dispose();
     });
   }  void _openAudioDialog() {
     _openMusicPickerSheet(context);
