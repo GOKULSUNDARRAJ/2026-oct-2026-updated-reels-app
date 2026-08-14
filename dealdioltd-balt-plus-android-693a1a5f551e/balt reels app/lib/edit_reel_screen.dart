@@ -667,6 +667,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
     _catalogPlayer!.onPlayerStateChanged.listen((state) {
       if (!_isDisposed) {
+        debugPrint('LOGCAT_DEBUG_Music: _catalogPlayer state changed to: $state');
         setState(() {
           _isMiniPlayerPlaying = state == PlayerState.playing;
           if (state == PlayerState.playing || state == PlayerState.paused || state == PlayerState.completed) {
@@ -2439,7 +2440,11 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   }
 
   Future<void> _playCatalogAudio(String url, {Duration? seekTo}) async {
-    if (_isDisposed || url.isEmpty) return;
+    if (_isDisposed || url.isEmpty) {
+      debugPrint('LOGCAT_DEBUG_Music: _playCatalogAudio ignored: page disposed or url empty');
+      return;
+    }
+    debugPrint('LOGCAT_DEBUG_Music: _playCatalogAudio requested. URL: $url, seekTo: $seekTo');
 
     if (_isPlaying) {
       _pausePlayback();
@@ -2447,7 +2452,10 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
     if (url == _loadedCatalogAudioUrl && _catalogPlayer != null) {
       try {
-        _catalogPlayer!.resume().catchError((_) {});
+        debugPrint('LOGCAT_DEBUG_Music: Catalog audio already loaded. Resuming...');
+        _catalogPlayer!.resume().catchError((e) {
+          debugPrint('LOGCAT_DEBUG_Music: Resume catalog player error callback: $e');
+        });
         if (seekTo != null) {
           _catalogPlayer!.seek(seekTo).catchError((_) {});
         }
@@ -2456,7 +2464,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           _isAudioDownloading = false;
         });
       } catch (e) {
-        print('Error resuming catalog audio: $e');
+        debugPrint('LOGCAT_DEBUG_Music: Error resuming catalog audio: $e');
       }
       return;
     }
@@ -2472,24 +2480,39 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       final file = File('$tempDir/$fileName');
       
       if (file.existsSync() && file.lengthSync() > 1000) {
+        debugPrint('LOGCAT_DEBUG_Music: Cache hit! Playing catalog audio from cached file: ${file.path}');
         await _catalogPlayer!.stop().catchError((_) {});
-        await _catalogPlayer!.play(DeviceFileSource(file.path), position: seekTo).catchError((_) {});
+        await _catalogPlayer!.play(DeviceFileSource(file.path), position: seekTo).catchError((e) {
+          debugPrint('LOGCAT_DEBUG_Music: Play cached file error callback: $e');
+        });
         _loadedCatalogAudioUrl = url;
       } else {
+        debugPrint('LOGCAT_DEBUG_Music: Cache miss! Playing catalog audio directly from URL source: $url');
         await _catalogPlayer!.stop().catchError((_) {});
-        await _catalogPlayer!.play(UrlSource(url), position: seekTo).catchError((_) {});
+        await _catalogPlayer!.play(UrlSource(url), position: seekTo).catchError((e) {
+          debugPrint('LOGCAT_DEBUG_Music: Play UrlSource error callback: $e');
+        });
         _loadedCatalogAudioUrl = url;
 
+        debugPrint('LOGCAT_DEBUG_Music: Starting background download of catalog audio: $url');
         http.get(Uri.parse(url)).then((response) {
           if (response.statusCode == 200) {
-            file.writeAsBytes(response.bodyBytes).catchError((_) => file);
+            file.writeAsBytes(response.bodyBytes).then((_) {
+              debugPrint('LOGCAT_DEBUG_Music: Catalog audio background download completed and saved. Path: ${file.path}, Size: ${file.lengthSync()} bytes');
+            }).catchError((_) => file);
+          } else {
+            debugPrint('LOGCAT_DEBUG_Music: Catalog audio background download failed. Status code: ${response.statusCode}');
           }
-        }).catchError((_) {});
+        }).catchError((e) {
+          debugPrint('LOGCAT_DEBUG_Music: Catalog audio background download error: $e');
+        });
       }
     } catch (e) {
-      print('Error playing catalog audio: $e');
+      debugPrint('LOGCAT_DEBUG_Music: Error playing catalog audio: $e. Trying fallback');
       await _catalogPlayer!.stop().catchError((_) {});
-      await _catalogPlayer!.play(UrlSource(url), position: seekTo).catchError((_) {});
+      await _catalogPlayer!.play(UrlSource(url), position: seekTo).catchError((err) {
+        debugPrint('LOGCAT_DEBUG_Music: Fallback play UrlSource error callback: $err');
+      });
       _loadedCatalogAudioUrl = url;
     }
   }
