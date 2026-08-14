@@ -2455,6 +2455,22 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     }
     debugPrint('LOGCAT_DEBUG_Music: _playCatalogAudio requested. URL: $url, seekTo: $seekTo');
 
+    if (url == _selectedAudioUrl && _selectedAudioName != null) {
+      AudioCacheManager.instance.saveSongMetadata(
+        audioUrl: url,
+        audioName: _selectedAudioName!,
+        artistName: _selectedAudioArtist ?? 'Original Audio',
+        imageUrl: _selectedAudioImageUrl ?? '',
+      ).catchError((_) {});
+    } else if (_pendingAudioMap != null && (_pendingAudioMap!['audioUrl'] ?? '') == url) {
+      AudioCacheManager.instance.saveSongMetadata(
+        audioUrl: url,
+        audioName: _pendingAudioMap!['audioName'] ?? 'Unknown Track',
+        artistName: _pendingAudioMap!['artistName'] ?? 'Original Audio',
+        imageUrl: _pendingAudioMap!['imageUrl'] ?? '',
+      ).catchError((_) {});
+    }
+
     if (_isPlaying) {
       _pausePlayback();
     }
@@ -3124,7 +3140,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                                 color: Color(0xFF34C759),
                                                 size: 22,
                                               )
-                                            : DownloadProgressButton(url: song['audioUrl'] ?? '')),
+                                            : DownloadProgressButton(url: song['audioUrl'] ?? '', song: song)),
                                   ],
                                 ),
                               ),
@@ -3247,7 +3263,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                               strokeWidth: 2,
                                             ),
                                           )
-                                        : (isSelected ? const Icon(Icons.check_circle, color: Color(0xFF34C759), size: 22) : DownloadProgressButton(url: song['audioUrl'] ?? '')),
+                                        : (isSelected ? const Icon(Icons.check_circle, color: Color(0xFF34C759), size: 22) : DownloadProgressButton(url: song['audioUrl'] ?? '', song: song)),
                                   ],
                                 ),
                               ),
@@ -3358,7 +3374,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                                 color: Color(0xFF34C759),
                                                 size: 22,
                                               )
-                                            : DownloadProgressButton(url: song['audioUrl'] ?? '')),
+                                            : DownloadProgressButton(url: song['audioUrl'] ?? '', song: song)),
                                   ],
                                 ),
                               ),

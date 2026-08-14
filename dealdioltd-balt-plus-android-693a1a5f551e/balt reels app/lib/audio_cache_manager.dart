@@ -560,11 +560,39 @@ class AudioCacheManager {
     }
     return downloadedList;
   }
+
+  Future<void> saveSongMetadata({
+    required String audioUrl,
+    required String audioName,
+    required String artistName,
+    required String imageUrl,
+  }) async {
+    if (audioUrl.isEmpty) return;
+    
+    final idx = _cachedApiSongs.indexWhere((s) => (s['audioUrl'] ?? '') == audioUrl);
+    if (idx == -1) {
+      _cachedApiSongs.add({
+        'audioName': audioName,
+        'artistName': artistName,
+        'imageUrl': imageUrl,
+        'audioUrl': audioUrl,
+      });
+      
+      try {
+        final dir = await _getCacheDirectory();
+        await File('$dir/cached_music_catalog.json').writeAsString(jsonEncode(_cachedApiSongs));
+        print("[LOGCAT_DEBUG_Music] 💾 Saved new song metadata to disk cache: $audioName");
+      } catch (e) {
+        print("[LOGCAT_DEBUG_Music] ❌ Failed saving song metadata: $e");
+      }
+    }
+  }
 }
 
 class DownloadProgressButton extends StatefulWidget {
   final String url;
-  const DownloadProgressButton({Key? key, required this.url}) : super(key: key);
+  final Map<String, dynamic>? song;
+  const DownloadProgressButton({Key? key, required this.url, this.song}) : super(key: key);
 
   @override
   State<DownloadProgressButton> createState() => _DownloadProgressButtonState();
@@ -574,21 +602,25 @@ class _DownloadProgressButtonState extends State<DownloadProgressButton> {
   double _progress = -1.0;
   bool _isCached = false;
 
+  String get _effectiveUrl => widget.url.isNotEmpty 
+      ? widget.url 
+      : (widget.song?['audioUrl']?.toString() ?? '');
+
   @override
   void initState() {
     super.initState();
     _checkCacheStatus();
-    AudioCacheManager.instance.registerProgressCallback(widget.url, _onProgressUpdate);
+    AudioCacheManager.instance.registerProgressCallback(_effectiveUrl, _onProgressUpdate);
   }
 
   @override
   void dispose() {
-    AudioCacheManager.instance.unregisterProgressCallback(widget.url, _onProgressUpdate);
+    AudioCacheManager.instance.unregisterProgressCallback(_effectiveUrl, _onProgressUpdate);
     super.dispose();
   }
 
   Future<void> _checkCacheStatus() async {
-    final path = await AudioCacheManager.instance.getCachedFilePath(widget.url);
+    final path = await AudioCacheManager.instance.getCachedFilePath(_effectiveUrl);
     if (mounted) {
       setState(() {
         _isCached = path != null;
@@ -609,7 +641,18 @@ class _DownloadProgressButtonState extends State<DownloadProgressButton> {
   }
 
   Future<void> _startDownload() async {
-    if (_isCached || _progress >= 0.0) return;
+    final url = _effectiveUrl;
+    if (url.isEmpty || _isCached || _progress >= 0.0) return;
+
+    if (widget.song != null) {
+      await AudioCacheManager.instance.saveSongMetadata(
+        audioUrl: url,
+        audioName: widget.song!['audioName']?.toString() ?? 'Unknown Track',
+        artistName: widget.song!['artistName']?.toString() ?? 'Original Audio',
+        imageUrl: widget.song!['imageUrl']?.toString() ?? '',
+      );
+    }
+
     final count = await AudioCacheManager.instance.getDownloadedSongsCount();
     if (count >= 100) {
       if (mounted) {
@@ -630,7 +673,7 @@ class _DownloadProgressButtonState extends State<DownloadProgressButton> {
       _progress = 0.0;
     });
     try {
-      final path = await AudioCacheManager.instance.preCacheTrack(widget.url);
+      final path = await AudioCacheManager.instance.preCacheTrack(url);
       if (mounted) {
         setState(() {
           _isCached = path != null;
