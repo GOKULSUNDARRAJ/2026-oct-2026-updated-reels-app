@@ -5322,7 +5322,7 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
       builder: (modalContext) {
         return StatefulBuilder(
           builder: (context, setModalState) {
-            final displaySongs = apiSongs.isNotEmpty ? apiSongs : _musicCatalog;
+            final displaySongs = apiSongs;
             return Container(
               padding: EdgeInsets.only(
                 top: 16,

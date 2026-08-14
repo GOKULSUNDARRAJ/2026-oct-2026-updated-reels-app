@@ -2738,7 +2738,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
               fetchOnlineSongs(searchQuery, setModalState);
             }
 
-            final displaySongs = apiSongs.isNotEmpty ? apiSongs : _musicCatalog;
+            final displaySongs = apiSongs;
 
             return Container(
               padding: EdgeInsets.only(
