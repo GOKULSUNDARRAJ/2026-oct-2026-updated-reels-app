@@ -2760,15 +2760,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
               apiSongs = fetchedList;
               isLoading = false;
             });
-            // Background precache top 5 results
-            Future.microtask(() async {
-              for (final song in fetchedList.take(5)) {
-                final url = song['audioUrl']?.toString() ?? '';
-                if (url.isNotEmpty) {
-                  AudioCacheManager.instance.preCacheTrack(url).catchError((_) {});
-                }
-              }
-            });
+
             return;
           }
         }
