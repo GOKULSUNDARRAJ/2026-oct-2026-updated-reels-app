@@ -65,6 +65,36 @@ class AudioCacheManager {
 
   List<Map<String, dynamic>> get cachedSongs => _cachedApiSongs;
 
+  // === API Response Cache (SQLite / File Persistent Cache for 0ms Load) ===
+  final Map<String, String> _apiMemoryCache = {};
+
+  Future<String?> getApiCache(String key) async {
+    if (_apiMemoryCache.containsKey(key)) {
+      return _apiMemoryCache[key];
+    }
+    try {
+      final dir = await _getCacheDirectory();
+      final hash = _getDeterministicHash(key);
+      final file = File('$dir/api_cache_$hash.json');
+      if (file.existsSync()) {
+        final content = await file.readAsString();
+        _apiMemoryCache[key] = content;
+        return content;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> saveApiCache(String key, String responseJson) async {
+    _apiMemoryCache[key] = responseJson;
+    try {
+      final dir = await _getCacheDirectory();
+      final hash = _getDeterministicHash(key);
+      final file = File('$dir/api_cache_$hash.json');
+      await file.writeAsString(responseJson);
+    } catch (_) {}
+  }
+
   static int _getDeterministicHash(String str) {
     int hash = 5381;
     for (int i = 0; i < str.length; i++) {

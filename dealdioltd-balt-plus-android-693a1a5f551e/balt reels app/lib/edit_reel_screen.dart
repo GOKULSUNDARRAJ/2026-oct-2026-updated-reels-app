@@ -2762,21 +2762,44 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     }
 
     Future<void> performSearch(String query, StateSetter setModalState) async {
-      setModalState(() {
-        isLoading = true;
-        currentOnlinePage = 1;
-        apiSongs = [];
-        hasMoreOnline = false;
-      });
+      final term = query.trim().isEmpty ? 'anirudh' : query.trim();
+      final cacheKey = 'search_${term.toLowerCase()}_page_1';
+
+      // 1. Instant Cache-First Display (0ms load time)
+      final cachedJson = await AudioCacheManager.instance.getApiCache(cacheKey);
+      if (cachedJson != null && cachedJson.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(cachedJson);
+          final cachedList = _parseApiSongs(decoded);
+          if (cachedList.isNotEmpty) {
+            final bool apiHasMore = decoded['hasMore'] == true || cachedList.length >= 20;
+            setModalState(() {
+              apiSongs = cachedList;
+              hasMoreOnline = apiHasMore;
+              isLoading = false;
+              currentOnlinePage = 1;
+            });
+          }
+        } catch (_) {}
+      } else {
+        setModalState(() {
+          isLoading = true;
+          currentOnlinePage = 1;
+          apiSongs = [];
+          hasMoreOnline = false;
+        });
+      }
+
+      // 2. Fetch latest from Network & update cache
       try {
-        final term = query.trim().isEmpty ? 'anirudh' : query.trim();
         final response = await http.get(
-          Uri.parse('http://aruvi.thirai.net/api/search?q=${Uri.encodeComponent(term)}&page=1&limit=5'),
+          Uri.parse('http://aruvi.thirai.net/api/search?q=${Uri.encodeComponent(term)}&page=1&limit=20'),
         ).timeout(const Duration(seconds: 8));
         if (response.statusCode == 200) {
           final decoded = jsonDecode(response.body);
           final fetchedList = _parseApiSongs(decoded);
-          final bool apiHasMore = decoded['hasMore'] == true || fetchedList.length >= 5;
+          final bool apiHasMore = decoded['hasMore'] == true || fetchedList.length >= 20;
+          await AudioCacheManager.instance.saveApiCache(cacheKey, response.body);
           setModalState(() {
             apiSongs = fetchedList;
             hasMoreOnline = apiHasMore;
@@ -2800,13 +2823,16 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       });
       try {
         final term = searchQuery.trim().isEmpty ? 'anirudh' : searchQuery.trim();
+        final cacheKey = 'search_${term.toLowerCase()}_page_$currentOnlinePage';
+        
         final response = await http.get(
-          Uri.parse('http://aruvi.thirai.net/api/search?q=${Uri.encodeComponent(term)}&page=$currentOnlinePage&limit=5'),
+          Uri.parse('http://aruvi.thirai.net/api/search?q=${Uri.encodeComponent(term)}&page=$currentOnlinePage&limit=20'),
         ).timeout(const Duration(seconds: 8));
         if (response.statusCode == 200) {
           final decoded = jsonDecode(response.body);
           final fetchedList = _parseApiSongs(decoded);
-          final bool apiHasMore = decoded['hasMore'] == true || fetchedList.length >= 5;
+          final bool apiHasMore = decoded['hasMore'] == true || fetchedList.length >= 20;
+          await AudioCacheManager.instance.saveApiCache(cacheKey, response.body);
           setModalState(() {
             apiSongs.addAll(fetchedList);
             hasMoreOnline = apiHasMore;
