@@ -2722,6 +2722,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   void _openMusicPickerSheet(BuildContext context) {
     final ScrollController onlineScrollController = ScrollController();
     StateSetter? modalStateSetter;
+    Timer? searchDebounce;
     String searchQuery = '';
     List<Map<String, dynamic>> apiSongs = [];
     List<Map<String, dynamic>> localSongs = [];
@@ -2730,65 +2731,90 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     bool isLoading = false;
     bool isMoreLoading = false;
     int currentOnlinePage = 1;
-    bool hasMoreOnline = true;
+    bool hasMoreOnline = false;
     bool isLoadingLocal = false;
     bool isLoadingDownloads = false;
     bool initialFetchDone = false;
 
-    Future<void> fetchOnlineSongs(String query, StateSetter setModalState, {bool loadNext = false}) async {
-      if (loadNext && !hasMoreOnline) return;
-
-      setModalState(() {
-        if (loadNext) {
-          isMoreLoading = true;
-        } else {
-          isLoading = true;
+    List<Map<String, dynamic>> _parseApiSongs(dynamic decoded) {
+      final List<Map<String, dynamic>> result = [];
+      if (decoded['status'] == true && decoded['songs'] != null) {
+        final List<dynamic> rawSongs = decoded['songs'];
+        for (final item in rawSongs) {
+          final title = item['audioName'] ?? item['name'] ?? item['title'] ?? 'Unknown Track';
+          final artist = item['categoryName'] ?? item['artist'] ?? item['artistName'] ?? 'Original Audio';
+          final imageUrl = item['imageUrl'] ?? item['image'] ?? item['cover'] ?? '';
+          final audioUrl = item['audioUrl'] ?? item['url'] ?? item['mp3'] ?? '';
+          if (audioUrl.toString().isNotEmpty) {
+            result.add({
+              'audioName': title,
+              'artistName': artist,
+              'imageUrl': imageUrl.isNotEmpty ? imageUrl : 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300',
+              'audioUrl': audioUrl,
+            });
+          }
         }
+      }
+      return result;
+    }
+
+    Future<void> performSearch(String query, StateSetter setModalState) async {
+      setModalState(() {
+        isLoading = true;
+        currentOnlinePage = 1;
+        apiSongs = [];
+        hasMoreOnline = false;
       });
       try {
         final term = query.trim().isEmpty ? 'anirudh' : query.trim();
-        final int targetPage = loadNext ? (currentOnlinePage + 1) : 1;
-        final response = await http.get(Uri.parse('http://aruvi.thirai.net/api/search?q=&page=$targetPage&limit=5'.replaceAll('q=&', 'q=${Uri.encodeComponent(term)}&'))).timeout(const Duration(seconds: 8));
+        final response = await http.get(
+          Uri.parse('http://aruvi.thirai.net/api/search?q=${Uri.encodeComponent(term)}&page=1&limit=5'),
+        ).timeout(const Duration(seconds: 8));
         if (response.statusCode == 200) {
           final decoded = jsonDecode(response.body);
-          if (decoded['status'] == true && decoded['songs'] != null) {
-            final List<dynamic> rawSongs = decoded['songs'];
-            final List<Map<String, dynamic>> fetchedList = [];
-            for (final item in rawSongs) {
-              final title = item['audioName'] ?? item['name'] ?? item['title'] ?? 'Unknown Track';
-              final artist = item['categoryName'] ?? item['artist'] ?? item['artistName'] ?? 'Original Audio';
-              final imageUrl = item['imageUrl'] ?? item['image'] ?? item['cover'] ?? '';
-              final audioUrl = item['audioUrl'] ?? item['url'] ?? item['mp3'] ?? '';
-              if (audioUrl.toString().isNotEmpty) {
-                fetchedList.add({
-                  'audioName': title,
-                  'artistName': artist,
-                  'imageUrl': imageUrl.isNotEmpty ? imageUrl : 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300',
-                  'audioUrl': audioUrl,
-                });
-              }
-            }
-            setModalState(() {
-              if (loadNext) {
-                apiSongs.addAll(fetchedList);
-                currentOnlinePage = targetPage;
-              } else {
-                apiSongs = fetchedList;
-                currentOnlinePage = 1;
-              }
-              hasMoreOnline = fetchedList.length >= 5;
-              isLoading = false;
-              isMoreLoading = false;
-            });
-
-            return;
-          }
+          final fetchedList = _parseApiSongs(decoded);
+          final bool apiHasMore = decoded['hasMore'] == true || fetchedList.length >= 5;
+          setModalState(() {
+            apiSongs = fetchedList;
+            hasMoreOnline = apiHasMore;
+            isLoading = false;
+          });
+          return;
         }
       } catch (e) {
         print('Error fetching online songs: $e');
       }
       setModalState(() {
         isLoading = false;
+      });
+    }
+
+    Future<void> loadMore(StateSetter setModalState) async {
+      if (isMoreLoading || !hasMoreOnline) return;
+      setModalState(() {
+        isMoreLoading = true;
+        currentOnlinePage++;
+      });
+      try {
+        final term = searchQuery.trim().isEmpty ? 'anirudh' : searchQuery.trim();
+        final response = await http.get(
+          Uri.parse('http://aruvi.thirai.net/api/search?q=${Uri.encodeComponent(term)}&page=$currentOnlinePage&limit=5'),
+        ).timeout(const Duration(seconds: 8));
+        if (response.statusCode == 200) {
+          final decoded = jsonDecode(response.body);
+          final fetchedList = _parseApiSongs(decoded);
+          final bool apiHasMore = decoded['hasMore'] == true || fetchedList.length >= 5;
+          setModalState(() {
+            apiSongs.addAll(fetchedList);
+            hasMoreOnline = apiHasMore;
+            isMoreLoading = false;
+          });
+          return;
+        }
+      } catch (e) {
+        print('Error loading more online songs: $e');
+      }
+      setModalState(() {
         isMoreLoading = false;
       });
     }
@@ -2796,7 +2822,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     onlineScrollController.addListener(() {
       if (onlineScrollController.position.pixels >= onlineScrollController.position.maxScrollExtent - 200) {
         if (!isLoading && !isMoreLoading && hasMoreOnline && modalStateSetter != null) {
-          fetchOnlineSongs(searchQuery, modalStateSetter!, loadNext: true);
+          loadMore(modalStateSetter!);
         }
       }
     });
@@ -2881,7 +2907,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             _musicSheetStateSetter = setModalState;
             if (!initialFetchDone) {
               initialFetchDone = true;
-              fetchOnlineSongs(searchQuery, setModalState);
+              performSearch(searchQuery, setModalState);
             }
 
             final displaySongs = apiSongs;
@@ -3026,9 +3052,14 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                         style: const TextStyle(color: Colors.white, fontSize: 14),
                         onChanged: (val) {
                           searchQuery = val;
+                          if (searchDebounce?.isActive ?? false) searchDebounce!.cancel();
+                          searchDebounce = Timer(const Duration(milliseconds: 500), () {
+                            performSearch(val, setModalState);
+                          });
                         },
                         onSubmitted: (val) {
-                          fetchOnlineSongs(val, setModalState);
+                          if (searchDebounce?.isActive ?? false) searchDebounce!.cancel();
+                          performSearch(val, setModalState);
                         },
                         decoration: InputDecoration(
                           hintText: 'Search songs...',
@@ -3037,7 +3068,8 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                           suffixIcon: IconButton(
                             icon: const Icon(Icons.arrow_forward, color: Colors.white70, size: 18),
                             onPressed: () {
-                              fetchOnlineSongs(searchQuery, setModalState);
+                              if (searchDebounce?.isActive ?? false) searchDebounce!.cancel();
+                              performSearch(searchQuery, setModalState);
                             },
                           ),
                           border: InputBorder.none,
@@ -3065,12 +3097,12 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                       Expanded(
                         child: ListView.builder(
                           controller: onlineScrollController,
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          itemCount: displaySongs.length + (isMoreLoading ? 1 : 0),
+                          padding: const EdgeInsets.only(left: 16, right: 16, bottom: 100),
+                          itemCount: displaySongs.length + (hasMoreOnline ? 1 : 0),
                           itemBuilder: (context, index) {
                             if (index == displaySongs.length) {
                               return const Padding(
-                                padding: EdgeInsets.symmetric(vertical: 16.0),
+                                padding: EdgeInsets.all(16.0),
                                 child: Center(
                                   child: CircularProgressIndicator(color: Color(0xFFFFD60A), strokeWidth: 2),
                                 ),
@@ -3602,6 +3634,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       },
     ).whenComplete(() {
       _musicSheetStateSetter = null;
+      searchDebounce?.cancel();
       onlineScrollController.dispose();
     });
   }  void _openAudioDialog() {
