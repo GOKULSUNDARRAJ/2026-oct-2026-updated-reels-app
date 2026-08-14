@@ -650,17 +650,27 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         });
 
         // Loop audio within trimmer crop window
-        if (_isAudioTrimmerOpen && _audioDuration > Duration.zero && !_isSeekingCatalog) {
+        if (_isAudioTrimmerOpen && _audioDuration > Duration.zero) {
           final startMs = (_audioTrimStart * _audioDuration.inMilliseconds).round();
           final durationLimitMs = _videoController?.value.duration.inMilliseconds ?? 15000;
           final endMs = startMs + durationLimitMs;
-          if (pos.inMilliseconds >= endMs || pos.inMilliseconds < startMs - 200) {
-            _isSeekingCatalog = true;
-            _catalogPlayer!.seek(Duration(milliseconds: startMs)).then((_) {
-              _isSeekingCatalog = false;
-            }).catchError((_) {
-              _isSeekingCatalog = false;
-            });
+          
+          // Debug logs for loop boundary checks
+          if (pos.inMilliseconds % 500 < 50) {
+            debugPrint('LOGCAT_DEBUG_Music: pos: ${pos.inMilliseconds} ms, startMs: $startMs ms, endMs: $endMs ms, _isSeekingCatalog: $_isSeekingCatalog');
+          }
+          
+          if (!_isSeekingCatalog) {
+            if (pos.inMilliseconds >= endMs || pos.inMilliseconds < startMs - 200) {
+              debugPrint('LOGCAT_DEBUG_Music: Loop boundary hit! Seeking to startMs: $startMs ms');
+              _isSeekingCatalog = true;
+              _catalogPlayer!.seek(Duration(milliseconds: startMs)).then((_) {
+                _isSeekingCatalog = false;
+              }).catchError((e) {
+                _isSeekingCatalog = false;
+                debugPrint('LOGCAT_DEBUG_Music: Loop seek error: $e');
+              });
+            }
           }
         }
       }
@@ -2451,14 +2461,16 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
     if (url == _loadedCatalogAudioUrl && _catalogPlayer != null) {
       try {
-        debugPrint('LOGCAT_DEBUG_Music: Catalog audio already loaded. Resuming and seeking...');
+        debugPrint('LOGCAT_DEBUG_Music: Catalog audio already loaded. Resuming and seeking to ${seekTo?.inMilliseconds} ms...');
         await _catalogPlayer!.resume().catchError((e) {
           debugPrint('LOGCAT_DEBUG_Music: Resume catalog player error callback: $e');
         });
         if (seekTo != null) {
           _isSeekingCatalog = true;
-          await Future.delayed(const Duration(milliseconds: 50));
+          await Future.delayed(const Duration(milliseconds: 100));
+          debugPrint('LOGCAT_DEBUG_Music: Invoking seek to: 	ext${seekTo.inMilliseconds} ms');
           await _catalogPlayer!.seek(seekTo).then((_) {
+            debugPrint('LOGCAT_DEBUG_Music: Seek completed successfully to ${seekTo.inMilliseconds} ms');
             _isSeekingCatalog = false;
           }).catchError((e) {
             _isSeekingCatalog = false;
@@ -4248,11 +4260,26 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                     debugPrint('LOGCAT_DEBUG_Music: Scrubber scroll started. Pausing catalog player.');
                                     _catalogPlayer?.pause().catchError((_) {});
                                   } else if (notification is ScrollEndNotification) {
-                                    final startMs = (_audioTrimStart * _audioDuration.inMilliseconds).round();
-                                    debugPrint('LOGCAT_DEBUG_Music: Scrubber scroll ended. Seeking and playing from: $startMs ms');
-                                    if (_selectedAudioUrl != null && _selectedAudioUrl!.isNotEmpty) {
-                                      _playCatalogAudio(_selectedAudioUrl!, seekTo: Duration(milliseconds: startMs));
-                                    }
+                                    Future.microtask(() async {
+                                      var dur = _audioDuration;
+                                      if (dur == Duration.zero && _catalogPlayer != null) {
+                                        final fetched = await _catalogPlayer!.getDuration().catchError((_) => null);
+                                        if (fetched != null && fetched > Duration.zero) {
+                                          dur = fetched;
+                                          setState(() {
+                                            _audioDuration = fetched;
+                                          });
+                                        }
+                                      }
+                                      if (dur == Duration.zero) {
+                                        dur = const Duration(seconds: 30);
+                                      }
+                                      final startMs = (_audioTrimStart * dur.inMilliseconds).round();
+                                      debugPrint('LOGCAT_DEBUG_Music: Scrubber scroll ended. startMs: $startMs ms, trimStart: $_audioTrimStart, duration: ${dur.inMilliseconds} ms');
+                                      if (_selectedAudioUrl != null && _selectedAudioUrl!.isNotEmpty) {
+                                        _playCatalogAudio(_selectedAudioUrl!, seekTo: Duration(milliseconds: startMs));
+                                      }
+                                    });
                                   }
                                   return false;
                                 },
