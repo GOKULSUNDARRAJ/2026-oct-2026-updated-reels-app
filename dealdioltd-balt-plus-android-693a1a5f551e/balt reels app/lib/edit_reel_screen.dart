@@ -388,6 +388,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   bool _isLoadingApiSongs = false;
   Timer? _searchDebounceTimer;
   bool _isAudioLoading = false;
+  StateSetter? _musicSheetStateSetter;
   String? _previewingUrl;
   bool _isPreviewPlaying = false;
 
@@ -674,6 +675,9 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             _isAudioLoading = false;
           }
         });
+        if (_musicSheetStateSetter != null) {
+          _musicSheetStateSetter!(() {});
+        }
       }
     });
 
@@ -2457,7 +2461,11 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         setState(() {
           _isMiniPlayerPlaying = true;
           _isAudioDownloading = false;
+          _isAudioLoading = false;
         });
+        if (_musicSheetStateSetter != null) {
+          _musicSheetStateSetter!(() {});
+        }
       } catch (e) {
         debugPrint('LOGCAT_DEBUG_Music: Error resuming catalog audio: $e');
       }
@@ -2467,7 +2475,11 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     setState(() {
       _isMiniPlayerPlaying = true;
       _isAudioDownloading = false;
+      _isAudioLoading = true;
     });
+    if (_musicSheetStateSetter != null) {
+      _musicSheetStateSetter!(() {});
+    }
 
     try {
       final cachedPath = await AudioCacheManager.instance.getCachedFilePath(url);
@@ -2783,6 +2795,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       builder: (modalContext) {
         return StatefulBuilder(
           builder: (context, setModalState) {
+            _musicSheetStateSetter = setModalState;
             if (!initialFetchDone) {
               initialFetchDone = true;
               fetchOnlineSongs(searchQuery, setModalState);
@@ -2984,6 +2997,10 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                     _pendingAudioMap = song;
                                     _previewingUrl = song['audioUrl'];
                                     _isPreviewPlaying = true;
+                                    _isAudioLoading = true;
+                                  });
+                                  setState(() {
+                                    _isAudioLoading = true;
                                   });
                                   if (song['audioUrl'] != null) {
                                     _playCatalogAudio(song['audioUrl']);
@@ -3119,6 +3136,10 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                     _pendingAudioMap = song;
                                     _previewingUrl = song['audioUrl'];
                                     _isPreviewPlaying = true;
+                                    _isAudioLoading = true;
+                                  });
+                                  setState(() {
+                                    _isAudioLoading = true;
                                   });
                                   if (song['audioUrl'] != null) {
                                     _playCatalogAudio(song['audioUrl']);
@@ -3217,6 +3238,10 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                     _pendingAudioMap = song;
                                     _previewingUrl = song['audioUrl'];
                                     _isPreviewPlaying = true;
+                                    _isAudioLoading = true;
+                                  });
+                                  setState(() {
+                                    _isAudioLoading = true;
                                   });
                                   if (song['audioUrl'] != null) {
                                     _playCatalogAudio(song['audioUrl']);
@@ -3443,7 +3468,9 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           },
         );
       },
-    );
+    ).whenComplete(() {
+      _musicSheetStateSetter = null;
+    });
   }  void _openAudioDialog() {
     _openMusicPickerSheet(context);
   }
