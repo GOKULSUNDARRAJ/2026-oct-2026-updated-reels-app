@@ -11,6 +11,7 @@ import 'package:http/http.dart' as http;
 import 'edit_reel_screen.dart'; // Import VideoClip & TextClip
 import 'package:photo_manager/photo_manager.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'audio_cache_manager.dart';
 
 class AIChatEditorScreen extends StatefulWidget {
   final List<VideoClip> videoClips;
