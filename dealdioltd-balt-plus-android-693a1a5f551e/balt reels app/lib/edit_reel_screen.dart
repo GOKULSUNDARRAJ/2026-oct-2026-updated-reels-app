@@ -1094,10 +1094,10 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
   Future<void> _playAudioClip(AudioClip clip, int targetSourceMs) async {
     if (_isDisposed) {
-      debugPrint('[Musicset] _playAudioClip ignored: page disposed');
+      debugPrint('LOGCAT_DEBUG_Music _playAudioClip ignored: page disposed');
       return;
     }
-    debugPrint('[Musicset] _playAudioClip requested. Clip ID: ${clip.id}, audioUrl: ${clip.audioUrl}, targetSourceMs: $targetSourceMs');
+    debugPrint('LOGCAT_DEBUG_Music _playAudioClip requested. Clip ID: ${clip.id}, audioUrl: ${clip.audioUrl}, targetSourceMs: $targetSourceMs');
 
     clip.audioPlayer.setAudioContext(AudioContext(
       android: const AudioContextAndroid(
@@ -1112,24 +1112,24 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         options: const {},
       ),
     )).catchError((e) {
-      debugPrint('[Musicset] setAudioContext error callback: $e');
+      debugPrint('LOGCAT_DEBUG_Music setAudioContext error callback: $e');
     });
 
     if (clip.isSourceSet) {
       if (!clip.isPlaying) {
-        debugPrint('[Musicset] Clip source already set. Resuming playback from: $targetSourceMs ms');
+        debugPrint('LOGCAT_DEBUG_Music Clip source already set. Resuming playback from: $targetSourceMs ms');
         clip.audioPlayer.setVolume(clip.volume * (_isAudioTrackMuted ? 0.0 : 1.0)).catchError((_) {});
         clip.audioPlayer.seek(Duration(milliseconds: targetSourceMs)).catchError((_) {});
         clip.audioPlayer.resume().then((_) {
           clip.isPlaying = true;
-          debugPrint('[Musicset] Resumed clip successfully');
+          debugPrint('LOGCAT_DEBUG_Music Resumed clip successfully');
         }).catchError((e) {
-          debugPrint('[Musicset] Resume clip error callback: $e');
+          debugPrint('LOGCAT_DEBUG_Music Resume clip error callback: $e');
         });
       } else {
-        debugPrint('[Musicset] Clip already playing. Seeking to: $targetSourceMs ms');
+        debugPrint('LOGCAT_DEBUG_Music Clip already playing. Seeking to: $targetSourceMs ms');
         clip.audioPlayer.seek(Duration(milliseconds: targetSourceMs)).catchError((e) {
-          debugPrint('[Musicset] Seek error callback: $e');
+          debugPrint('LOGCAT_DEBUG_Music Seek error callback: $e');
         });
       }
     } else {
@@ -1137,33 +1137,33 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           ? clip.localPath!
           : (clip.audioUrl.isNotEmpty ? clip.audioUrl : 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3');
 
-      debugPrint('[Musicset] Source path/url resolved to: $urlOrPath');
+      debugPrint('LOGCAT_DEBUG_Music Source path/url resolved to: $urlOrPath');
       Source source;
       if (urlOrPath.startsWith('http')) {
         final tempDir = Directory.systemTemp.path;
         final fileName = 'audio_cache_${urlOrPath.hashCode}.mp3';
         final cachedFile = File('$tempDir/$fileName');
         if (cachedFile.existsSync() && cachedFile.lengthSync() > 1000) {
-          debugPrint('[Musicset] Cache hit! Playing from cached file: ${cachedFile.path}');
+          debugPrint('LOGCAT_DEBUG_Music Cache hit! Playing from cached file: ${cachedFile.path}');
           source = DeviceFileSource(cachedFile.path);
         } else {
-          debugPrint('[Musicset] Cache miss! Playing directly from URL source: $urlOrPath');
+          debugPrint('LOGCAT_DEBUG_Music Cache miss! Playing directly from URL source: $urlOrPath');
           source = UrlSource(urlOrPath);
-          debugPrint('[Musicset] Starting background download to cache: $urlOrPath');
+          debugPrint('LOGCAT_DEBUG_Music Starting background download to cache: $urlOrPath');
           http.get(Uri.parse(urlOrPath)).then((response) {
             if (response.statusCode == 200) {
               cachedFile.writeAsBytes(response.bodyBytes).then((_) {
-                debugPrint('[Musicset] Background download completed and saved. Path: ${cachedFile.path}, Size: ${cachedFile.lengthSync()} bytes');
+                debugPrint('LOGCAT_DEBUG_Music Background download completed and saved. Path: ${cachedFile.path}, Size: ${cachedFile.lengthSync()} bytes');
               }).catchError((_) => cachedFile);
             } else {
-              debugPrint('[Musicset] Background download failed. Status code: ${response.statusCode}');
+              debugPrint('LOGCAT_DEBUG_Music Background download failed. Status code: ${response.statusCode}');
             }
           }).catchError((e) {
-            debugPrint('[Musicset] Background download error: $e');
+            debugPrint('LOGCAT_DEBUG_Music Background download error: $e');
           });
         }
       } else {
-        debugPrint('[Musicset] Playing local file: $urlOrPath');
+        debugPrint('LOGCAT_DEBUG_Music Playing local file: $urlOrPath');
         source = DeviceFileSource(urlOrPath);
       }
 
@@ -1173,18 +1173,18 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       clip.isPlaying = true;
 
       try {
-        debugPrint('[Musicset] Setting source on player...');
+        debugPrint('LOGCAT_DEBUG_Music Setting source on player...');
         await clip.audioPlayer.setSource(source);
         await clip.audioPlayer.setVolume(clip.volume * (_isAudioTrackMuted ? 0.0 : 1.0));
         if (targetSourceMs > 0) {
-          debugPrint('[Musicset] Seeking to targetSourceMs: $targetSourceMs ms');
+          debugPrint('LOGCAT_DEBUG_Music Seeking to targetSourceMs: $targetSourceMs ms');
           await clip.audioPlayer.seek(Duration(milliseconds: targetSourceMs));
         }
-        debugPrint('[Musicset] Playback starting...');
+        debugPrint('LOGCAT_DEBUG_Music Playback starting...');
         await clip.audioPlayer.resume();
-        debugPrint('[Musicset] Playback started');
+        debugPrint('LOGCAT_DEBUG_Music Playback started');
       } catch (e) {
-        debugPrint('[Musicset] Error setting source or starting playback: $e');
+        debugPrint('LOGCAT_DEBUG_Music Error setting source or starting playback: $e');
       }
     }
   }

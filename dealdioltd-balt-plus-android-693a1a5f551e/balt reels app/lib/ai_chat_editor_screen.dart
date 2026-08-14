@@ -5121,24 +5121,24 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
 
   Future<void> _playChatAudio(String url, {Duration? position}) async {
     if (url.isEmpty || _chatAudioPlayer == null) {
-      debugPrint('[Musicset] playChatAudio ignored: url is empty or player is null');
+      debugPrint('LOGCAT_DEBUG_Music playChatAudio ignored: url is empty or player is null');
       return;
     }
-    debugPrint('[Musicset] playChatAudio requested. URL: $url, position: $position');
+    debugPrint('LOGCAT_DEBUG_Music playChatAudio requested. URL: $url, position: $position');
     setState(() {
       _isChatAudioPlaying = true;
     });
 
     final isLocalFile = !url.startsWith('http://') && !url.startsWith('https://');
-    debugPrint('[Musicset] isLocalFile: $isLocalFile');
+    debugPrint('LOGCAT_DEBUG_Music isLocalFile: $isLocalFile');
     if (isLocalFile) {
       try {
-        debugPrint('[Musicset] Playing local file: $url');
+        debugPrint('LOGCAT_DEBUG_Music Playing local file: $url');
         await _chatAudioPlayer!.play(DeviceFileSource(url), position: position).catchError((e) {
-          debugPrint('[Musicset] play local file error callback: $e');
+          debugPrint('LOGCAT_DEBUG_Music play local file error callback: $e');
         });
       } catch (e) {
-        debugPrint('[Musicset] Error playing local chat audio: $e');
+        debugPrint('LOGCAT_DEBUG_Music Error playing local chat audio: $e');
       }
       return;
     }
@@ -5149,33 +5149,33 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
       final file = File('$tempDir/$fileName');
 
       if (file.existsSync() && file.lengthSync() > 1000) {
-        debugPrint('[Musicset] Cache hit! Playing from cached file: ${file.path}');
+        debugPrint('LOGCAT_DEBUG_Music Cache hit! Playing from cached file: ${file.path}');
         await _chatAudioPlayer!.play(DeviceFileSource(file.path), position: position).catchError((e) {
-          debugPrint('[Musicset] play cached file error callback: $e');
+          debugPrint('LOGCAT_DEBUG_Music play cached file error callback: $e');
         });
       } else {
-        debugPrint('[Musicset] Cache miss! Playing directly from URL: $url');
+        debugPrint('LOGCAT_DEBUG_Music Cache miss! Playing directly from URL: $url');
         await _chatAudioPlayer!.play(UrlSource(url), position: position).catchError((e) {
-          debugPrint('[Musicset] play UrlSource error callback: $e');
+          debugPrint('LOGCAT_DEBUG_Music play UrlSource error callback: $e');
         });
         
-        debugPrint('[Musicset] Starting background download to cache: $url');
+        debugPrint('LOGCAT_DEBUG_Music Starting background download to cache: $url');
         http.get(Uri.parse(url)).timeout(const Duration(seconds: 30)).then((response) async {
           if (response.statusCode == 200) {
             await file.writeAsBytes(response.bodyBytes);
-            debugPrint('[Musicset] Background download completed and saved. Path: ${file.path}, Size: ${file.lengthSync()} bytes');
+            debugPrint('LOGCAT_DEBUG_Music Background download completed and saved. Path: ${file.path}, Size: ${file.lengthSync()} bytes');
           } else {
-            debugPrint('[Musicset] Background download failed. Status code: ${response.statusCode}');
+            debugPrint('LOGCAT_DEBUG_Music Background download failed. Status code: ${response.statusCode}');
           }
         }).catchError((e) {
-          debugPrint('[Musicset] Background download error: $e');
+          debugPrint('LOGCAT_DEBUG_Music Background download error: $e');
         });
       }
     } catch (e) {
-      debugPrint('[Musicset] Exception in playChatAudio: $e. Playing via UrlSource fallback');
+      debugPrint('LOGCAT_DEBUG_Music Exception in playChatAudio: $e. Playing via UrlSource fallback');
       if (!mounted) return;
       await _chatAudioPlayer!.play(UrlSource(url), position: position).catchError((err) {
-        debugPrint('[Musicset] play UrlSource fallback error callback: $err');
+        debugPrint('LOGCAT_DEBUG_Music play UrlSource fallback error callback: $err');
       });
     }
   }
