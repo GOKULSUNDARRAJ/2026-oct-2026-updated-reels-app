@@ -211,8 +211,8 @@ class _HomeScreenState extends State<HomeScreen> {
         final hasVideo = item['videoUrl'] != null && item['videoUrl'].toString().isNotEmpty;
 
         return GestureDetector(
-          onTap: () {
-            Navigator.push(
+          onTap: () async {
+            final dynamic navResult = await Navigator.push(
               context,
               MaterialPageRoute(
                 builder: (context) => ProfileReelsPlayerScreen(
@@ -221,6 +221,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             );
+            if (navResult is int && mounted) {
+              setState(() {
+                _activeNavIndex = navResult;
+              });
+            }
           },
           child: Stack(
             fit: StackFit.expand,
@@ -3098,7 +3103,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
                           return GestureDetector(
                             onTap: () async {
-                              final bool? isDeleted = await Navigator.push(
+                              final dynamic navResult = await Navigator.push(
                                 context,
                                 MaterialPageRoute(
                                   builder: (context) => ProfileReelsPlayerScreen(
@@ -3111,10 +3116,14 @@ class _HomeScreenState extends State<HomeScreen> {
                                   ),
                                 ),
                               );
-                              if (isDeleted == true) {
+                              if (navResult is int && mounted) {
+                                setState(() {
+                                  _activeNavIndex = navResult;
+                                });
+                              } else if (navResult == true && mounted) {
                                 _fetchUserReelsAndPosts();
                                 _fetchFeedFromApi(loadMore: false);
-                                if (mounted) setState(() {});
+                                setState(() {});
                               }
                             },
                             child: Stack(
@@ -3799,8 +3808,8 @@ class _HomeScreenState extends State<HomeScreen> {
                               final username = item['username'] ?? 'user';
 
                               return GestureDetector(
-                                onTap: () {
-                                  Navigator.push(
+                                onTap: () async {
+                                  final dynamic navResult = await Navigator.push(
                                     context,
                                     MaterialPageRoute(
                                       builder: (_) => ProfileReelsPlayerScreen(
@@ -3809,6 +3818,11 @@ class _HomeScreenState extends State<HomeScreen> {
                                       ),
                                     ),
                                   );
+                                  if (navResult is int && mounted) {
+                                    setState(() {
+                                      _activeNavIndex = navResult;
+                                    });
+                                  }
                                 },
                                 child: ClipRRect(
                                   borderRadius: BorderRadius.circular(10),
@@ -8212,8 +8226,8 @@ class _SavedReelsScreenState extends State<SavedReelsScreen> {
                     final videoUrl = item['videoUrl']?.toString() ?? '';
 
                     return GestureDetector(
-                      onTap: () {
-                        Navigator.push(
+                      onTap: () async {
+                        final dynamic navResult = await Navigator.push(
                           context,
                           MaterialPageRoute(
                             builder: (_) => ProfileReelsPlayerScreen(
@@ -8222,6 +8236,9 @@ class _SavedReelsScreenState extends State<SavedReelsScreen> {
                             ),
                           ),
                         );
+                        if (navResult is int && mounted) {
+                          Navigator.pop(context, navResult);
+                        }
                       },
                       child: Stack(
                         fit: StackFit.expand,

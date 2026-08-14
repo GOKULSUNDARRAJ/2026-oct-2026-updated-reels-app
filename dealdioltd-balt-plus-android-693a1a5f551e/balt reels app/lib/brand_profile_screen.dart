@@ -1133,7 +1133,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
 
         return GestureDetector(
           onTap: () async {
-            final bool? isDeleted = await Navigator.push(
+            final dynamic navResult = await Navigator.push(
               context,
               MaterialPageRoute(
                 builder: (_) => ProfileReelsPlayerScreen(
@@ -1145,9 +1145,11 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
                 ),
               ),
             );
-            if (isDeleted == true) {
+            if (navResult is int && mounted) {
+              Navigator.pop(context, navResult);
+            } else if (navResult == true && mounted) {
               _fetchBrandMedia();
-              if (mounted) setState(() {});
+              setState(() {});
             }
           },
           child: Stack(
