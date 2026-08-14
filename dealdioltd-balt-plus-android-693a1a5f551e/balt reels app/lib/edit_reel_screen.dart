@@ -651,8 +651,9 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
         // Loop audio within trimmer crop window
         if (_isAudioTrimmerOpen && _audioDuration > Duration.zero) {
-          final startMs = (_audioTrimStart * _audioDuration.inMilliseconds).round();
           final durationLimitMs = _videoController?.value.duration.inMilliseconds ?? 15000;
+          final int maxStartMs = (_audioDuration.inMilliseconds - durationLimitMs).clamp(0, _audioDuration.inMilliseconds);
+          final int startMs = (_audioTrimStart * _audioDuration.inMilliseconds).round().clamp(0, maxStartMs);
           final endMs = startMs + durationLimitMs;
           
           if (!_isSeekingCatalog) {
@@ -4430,19 +4431,17 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                     final double offset = notification.metrics.pixels;
                                     final double maxScroll = notification.metrics.maxScrollExtent;
                                     if (maxScroll > 0) {
+                                      final double videoDurMs = (_videoController?.value.duration.inMilliseconds ?? 15000).toDouble();
+                                      final double songDurMs = _audioDuration.inMilliseconds > 0 ? _audioDuration.inMilliseconds.toDouble() : 30000.0;
+                                      final double maxTrimStart = ((songDurMs - videoDurMs) / songDurMs).clamp(0.0, 1.0);
                                       setState(() {
-                                        _audioTrimStart = (offset / maxScroll).clamp(0.0, 1.0);
+                                        _audioTrimStart = (offset / maxScroll).clamp(0.0, maxTrimStart);
                                       });
                                     }
                                   } else if (notification is ScrollEndNotification) {
                                     Future.microtask(() async {
                                       final double offset = notification.metrics.pixels;
                                       final double maxScroll = notification.metrics.maxScrollExtent;
-                                      if (maxScroll > 0) {
-                                        setState(() {
-                                          _audioTrimStart = (offset / maxScroll).clamp(0.0, 1.0);
-                                        });
-                                      }
                                       
                                       var dur = _audioDuration;
                                       if (dur == Duration.zero && _catalogPlayer != null) {
@@ -4457,8 +4456,19 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                       if (dur == Duration.zero) {
                                         dur = const Duration(seconds: 30);
                                       }
-                                      final startMs = (_audioTrimStart * dur.inMilliseconds).round();
-                                      debugPrint('LOGCAT_DEBUG_Music: Scrubber scroll ended. startMs: $startMs ms, trimStart: $_audioTrimStart, offset: $offset, maxScroll: $maxScroll, duration: ${dur.inMilliseconds} ms');
+
+                                      final double videoDurMs = (_videoController?.value.duration.inMilliseconds ?? 15000).toDouble();
+                                      final double songDurMs = dur.inMilliseconds.toDouble();
+                                      final double maxTrimStart = ((songDurMs - videoDurMs) / songDurMs).clamp(0.0, 1.0);
+
+                                      if (maxScroll > 0) {
+                                        setState(() {
+                                          _audioTrimStart = (offset / maxScroll).clamp(0.0, maxTrimStart);
+                                        });
+                                      }
+
+                                      final int startMs = (_audioTrimStart * dur.inMilliseconds).round().clamp(0, (dur.inMilliseconds - videoDurMs.round()).clamp(0, dur.inMilliseconds));
+                                      debugPrint('LOGCAT_DEBUG_Music: Scrubber scroll ended. startMs: $startMs ms, trimStart: $_audioTrimStart, maxTrimStart: $maxTrimStart, duration: ${dur.inMilliseconds} ms');
                                       if (_selectedAudioUrl != null && _selectedAudioUrl!.isNotEmpty) {
                                         _playCatalogAudio(_selectedAudioUrl!, seekTo: Duration(milliseconds: startMs));
                                       }
