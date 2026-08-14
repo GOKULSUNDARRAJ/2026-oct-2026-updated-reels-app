@@ -2726,17 +2726,27 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     List<Map<String, dynamic>> downloadedSongs = [];
     String sheetSourceMode = 'Online'; // 'Online', 'Media', or 'Downloads'
     bool isLoading = false;
+    bool isMoreLoading = false;
+    int currentOnlinePage = 1;
+    bool hasMoreOnline = true;
     bool isLoadingLocal = false;
     bool isLoadingDownloads = false;
     bool initialFetchDone = false;
 
-    Future<void> fetchOnlineSongs(String query, StateSetter setModalState) async {
+    Future<void> fetchOnlineSongs(String query, StateSetter setModalState, {bool loadNext = false}) async {
+      if (loadNext && !hasMoreOnline) return;
+
       setModalState(() {
-        isLoading = true;
+        if (loadNext) {
+          isMoreLoading = true;
+        } else {
+          isLoading = true;
+        }
       });
       try {
         final term = query.trim().isEmpty ? 'anirudh' : query.trim();
-        final response = await http.get(Uri.parse('http://aruvi.thirai.net/api/search?q=${Uri.encodeComponent(term)}&page=1&limit=30')).timeout(const Duration(seconds: 8));
+        final int targetPage = loadNext ? (currentOnlinePage + 1) : 1;
+        final response = await http.get(Uri.parse('http://aruvi.thirai.net/api/search?q=&page=$targetPage&limit=5'.replaceAll('q=&', 'q=${Uri.encodeComponent(term)}&'))).timeout(const Duration(seconds: 8));
         if (response.statusCode == 200) {
           final decoded = jsonDecode(response.body);
           if (decoded['status'] == true && decoded['songs'] != null) {
@@ -2757,8 +2767,16 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
               }
             }
             setModalState(() {
-              apiSongs = fetchedList;
+              if (loadNext) {
+                apiSongs.addAll(fetchedList);
+                currentOnlinePage = targetPage;
+              } else {
+                apiSongs = fetchedList;
+                currentOnlinePage = 1;
+              }
+              hasMoreOnline = fetchedList.length >= 5;
               isLoading = false;
+              isMoreLoading = false;
             });
 
             return;
@@ -2769,6 +2787,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       }
       setModalState(() {
         isLoading = false;
+        isMoreLoading = false;
       });
     }
 
@@ -3035,8 +3054,30 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                       Expanded(
                         child: ListView.builder(
                           padding: const EdgeInsets.symmetric(horizontal: 16),
-                          itemCount: displaySongs.length,
+                          itemCount: displaySongs.length + (hasMoreOnline ? 1 : 0),
                           itemBuilder: (context, index) {
+                            if (index == displaySongs.length) {
+                              return Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 16.0),
+                                child: Center(
+                                  child: isMoreLoading
+                                      ? const CircularProgressIndicator(color: Color(0xFFFFD60A), strokeWidth: 2)
+                                      : TextButton(
+                                          onPressed: () {
+                                            fetchOnlineSongs(searchQuery, setModalState, loadNext: true);
+                                          },
+                                          child: const Text(
+                                            'Load More (+5)',
+                                            style: TextStyle(
+                                              color: Color(0xFFFFD60A),
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 15,
+                                            ),
+                                          ),
+                                        ),
+                                ),
+                              );
+                            }
                             final song = displaySongs[index];
                             final isSelected = _pendingAudioMap != null
                                 ? (_pendingAudioMap?['audioUrl'] == song['audioUrl'])
