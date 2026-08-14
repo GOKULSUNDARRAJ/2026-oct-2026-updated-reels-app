@@ -2786,12 +2786,19 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           final imageUrl = item['imageUrl'] ?? item['image'] ?? item['cover'] ?? '';
           final audioUrl = item['audioUrl'] ?? item['url'] ?? item['mp3'] ?? '';
           if (audioUrl.toString().isNotEmpty) {
-            result.add({
+            final songMap = {
               'audioName': title,
               'artistName': artist,
               'imageUrl': imageUrl.isNotEmpty ? imageUrl : 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300',
               'audioUrl': audioUrl,
-            });
+            };
+            result.add(songMap);
+            AudioCacheManager.instance.saveSongMetadata(
+              audioUrl: audioUrl,
+              audioName: title,
+              artistName: artist,
+              imageUrl: imageUrl.isNotEmpty ? imageUrl : 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300',
+            );
           }
         }
       }

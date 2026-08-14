@@ -111,14 +111,20 @@ class AudioCacheManager {
       if (cacheFile.existsSync() && cacheFile.lengthSync() > 10) {
         final content = await cacheFile.readAsString();
         final List<dynamic> jsonList = jsonDecode(content);
-        _cachedApiSongs = jsonList.map((e) => Map<String, dynamic>.from(e)).toList();
+        final loaded = jsonList.map((e) => Map<String, dynamic>.from(e)).toList();
+        for (final item in loaded) {
+          final url = item['audioUrl']?.toString() ?? '';
+          if (url.isNotEmpty && !_cachedApiSongs.any((s) => (s['audioUrl'] ?? '') == url)) {
+            _cachedApiSongs.add(item);
+          }
+        }
         print("[LOGCAT_DEBUG_Music]   📂 Loaded ${_cachedApiSongs.length} songs from disk cache");
         return _cachedApiSongs;
       }
     } catch (e) {
       print("[LOGCAT_DEBUG_Music]   ❌ Failed reading cached songs: $e");
     }
-    return [];
+    return _cachedApiSongs;
   }
 
   // ══════════════════════════════════════════════════════════════════
@@ -229,48 +235,60 @@ class AudioCacheManager {
   Future<String?> getCachedFilePath(String url) async {
     if (url.isEmpty) return null;
 
-    // Tier 1: Memory cache (0ms)
-    if (_memoryCache.containsKey(url)) {
-      final file = File(_memoryCache[url]!);
-      if (file.existsSync() && file.lengthSync() > 1000) {
-        _lastAccessTime[url] = DateTime.now().millisecondsSinceEpoch;
-        return file.path;
-      } else {
-        _memoryCache.remove(url);
+    final urlsToCheck = <String>{
+      url,
+      if (url.startsWith('http://')) url.replaceFirst('http://', 'https://'),
+      if (url.startsWith('https://')) url.replaceFirst('https://', 'http://'),
+    };
+
+    // Tier 1: Memory cache
+    for (final u in urlsToCheck) {
+      if (_memoryCache.containsKey(u)) {
+        final file = File(_memoryCache[u]!);
+        if (file.existsSync() && file.lengthSync() > 1000) {
+          _lastAccessTime[u] = DateTime.now().millisecondsSinceEpoch;
+          return file.path;
+        } else {
+          _memoryCache.remove(u);
+        }
       }
     }
 
-    // Tier 2: Disk cache
+    // Tier 2: Disk cache (audio_cache dir)
     try {
       final dir = await _getCacheDirectory();
-      final hash = _getDeterministicHash(url);
-      final file = File('$dir/audio_$hash.mp3');
-      if (file.existsSync() && file.lengthSync() > 1000) {
-        _memoryCache[url] = file.path;
-        _downloaded.add(url);
-        _lastAccessTime[url] = DateTime.now().millisecondsSinceEpoch;
-        return file.path;
-      }
+      for (final u in urlsToCheck) {
+        final hash = _getDeterministicHash(u);
+        final file = File('$dir/audio_$hash.mp3');
+        if (file.existsSync() && file.lengthSync() > 1000) {
+          _memoryCache[url] = file.path;
+          _downloaded.add(url);
+          _lastAccessTime[url] = DateTime.now().millisecondsSinceEpoch;
+          return file.path;
+        }
 
-      // Legacy name check
-      final legacyFile = File('$dir/audio_${url.hashCode}.mp3');
-      if (legacyFile.existsSync() && legacyFile.lengthSync() > 1000) {
-        _memoryCache[url] = legacyFile.path;
-        _downloaded.add(url);
-        _lastAccessTime[url] = DateTime.now().millisecondsSinceEpoch;
-        return legacyFile.path;
+        // Check legacy hashCode
+        final legacyFile = File('$dir/audio_${u.hashCode}.mp3');
+        if (legacyFile.existsSync() && legacyFile.lengthSync() > 1000) {
+          _memoryCache[url] = legacyFile.path;
+          _downloaded.add(url);
+          _lastAccessTime[url] = DateTime.now().millisecondsSinceEpoch;
+          return legacyFile.path;
+        }
       }
     } catch (_) {}
 
     // Tier 3: Temp dir
     try {
       final tempDir = Directory.systemTemp.path;
-      final tempFile = File('$tempDir/audio_cache_${url.hashCode}.mp3');
-      if (tempFile.existsSync() && tempFile.lengthSync() > 1000) {
-        _memoryCache[url] = tempFile.path;
-        _downloaded.add(url);
-        _lastAccessTime[url] = DateTime.now().millisecondsSinceEpoch;
-        return tempFile.path;
+      for (final u in urlsToCheck) {
+        final tempFile = File('$tempDir/audio_cache_${u.hashCode}.mp3');
+        if (tempFile.existsSync() && tempFile.lengthSync() > 1000) {
+          _memoryCache[url] = tempFile.path;
+          _downloaded.add(url);
+          _lastAccessTime[url] = DateTime.now().millisecondsSinceEpoch;
+          return tempFile.path;
+        }
       }
     } catch (_) {}
 
@@ -319,6 +337,8 @@ class AudioCacheManager {
   }
 
   Future<List<Map<String, dynamic>>> getDownloadedSongs() async {
+    await loadCachedSongsFromDisk();
+    
     final List<Map<String, dynamic>> downloadedList = [];
     final Set<String> seenUrls = {};
 
@@ -343,27 +363,26 @@ class AudioCacheManager {
   }) async {
     if (audioUrl.isEmpty) return;
     
+    // Ensure existing disk songs are loaded first
+    await loadCachedSongsFromDisk();
+
     final idx = _cachedApiSongs.indexWhere((s) => (s['audioUrl'] ?? '') == audioUrl);
+    final entry = {
+      'audioName': audioName,
+      'artistName': artistName,
+      'imageUrl': imageUrl,
+      'audioUrl': audioUrl,
+    };
     if (idx == -1) {
-      _cachedApiSongs.add({
-        'audioName': audioName,
-        'artistName': artistName,
-        'imageUrl': imageUrl,
-        'audioUrl': audioUrl,
-      });
+      _cachedApiSongs.add(entry);
     } else {
-      _cachedApiSongs[idx] = {
-        'audioName': audioName,
-        'artistName': artistName,
-        'imageUrl': imageUrl,
-        'audioUrl': audioUrl,
-      };
+      _cachedApiSongs[idx] = entry;
     }
     
     try {
       final dir = await _getCacheDirectory();
       await File('$dir/cached_music_catalog.json').writeAsString(jsonEncode(_cachedApiSongs));
-      print("[LOGCAT_DEBUG_Music] 💾 Saved new song metadata to disk cache: $audioName");
+      print("[LOGCAT_DEBUG_Music] 💾 Saved song metadata to disk cache: $audioName (Total: ${_cachedApiSongs.length})");
     } catch (e) {
       print("[LOGCAT_DEBUG_Music] ❌ Failed saving song metadata: $e");
     }
@@ -483,7 +502,6 @@ class _DownloadProgressButtonState extends State<DownloadProgressButton> {
     if (url.isEmpty || _progress >= 0.0) return;
 
     if (_isCached) {
-      // Remove from downloads
       await AudioCacheManager.instance.removeDownloadedSong(url);
       if (mounted) {
         setState(() {
