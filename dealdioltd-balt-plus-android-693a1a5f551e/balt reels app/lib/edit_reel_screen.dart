@@ -2488,6 +2488,10 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             await _catalogPlayer!.play(UrlSource(url)).catchError((_) {});
           }
         } else {
+          if (!_isAudioTrimmerOpen) {
+            debugPrint('LOGCAT_DEBUG_Music: Not in trimmer. Seeking to 0 ms before resuming.');
+            await _catalogPlayer!.seek(Duration.zero).catchError((_) {});
+          }
           await _catalogPlayer!.resume().catchError((e) {
             debugPrint('LOGCAT_DEBUG_Music: Resume catalog player error callback: $e');
           });
@@ -2564,17 +2568,6 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             debugPrint('LOGCAT_DEBUG_Music: Seek UrlSource error callback: $e');
           });
         }
-
-        debugPrint('LOGCAT_DEBUG_Music: Triggering AudioCacheManager to pre-cache catalog audio: $url');
-        AudioCacheManager.instance.preCacheTrack(url).then((path) {
-          if (path != null) {
-            debugPrint('LOGCAT_DEBUG_Music: Pre-caching completed by AudioCacheManager. Path: $path');
-          } else {
-            debugPrint('LOGCAT_DEBUG_Music: Pre-caching failed or returned null');
-          }
-        }).catchError((e) {
-          debugPrint('LOGCAT_DEBUG_Music: Pre-caching error: $e');
-        });
       }
     } catch (e) {
       debugPrint('LOGCAT_DEBUG_Music: Error playing catalog audio: $e. Trying fallback');

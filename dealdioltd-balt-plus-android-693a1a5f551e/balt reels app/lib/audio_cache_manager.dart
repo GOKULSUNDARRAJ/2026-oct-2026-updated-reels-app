@@ -302,20 +302,7 @@ class AudioCacheManager {
 
   /// Called when user plays a song — prioritize neighbors and download all remaining NOW
   void onSongPlayStarted({String? playingUrl, List<Map<String, dynamic>>? playlist}) {
-    _isSongPlaying = true;
-    print("[LOGCAT_DEBUG_Music] 🎵 Song play detected — rushing all remaining downloads");
-
-    // Prioritize neighbors of the playing song
-    if (playingUrl != null && playlist != null) {
-      final idx = playlist.indexWhere((s) => (s['audioUrl'] ?? s['url'] ?? '') == playingUrl);
-      if (idx != -1) {
-        // Priority: next 3 songs after current
-        for (int i = idx + 1; i <= idx + 3 && i < playlist.length; i++) {
-          final u = playlist[i]['audioUrl']?.toString() ?? '';
-          if (u.isNotEmpty) _enqueue(u, priority: true);
-        }
-      }
-    }
+    // Disabled background downloading on play per user request
   }
 
   /// Pre-cache a single track (public API — used by playback methods)
@@ -372,12 +359,7 @@ class AudioCacheManager {
 
   /// Preload next track in playlist
   void preloadNextSong(List<Map<String, dynamic>> playlist, int currentIndex) {
-    for (int i = currentIndex + 1; i <= currentIndex + 2 && i < playlist.length; i++) {
-      final url = playlist[i]['audioUrl']?.toString() ?? playlist[i]['url']?.toString() ?? '';
-      if (url.isNotEmpty) {
-        _enqueue(url, priority: true);
-      }
-    }
+    // Disabled automatic preloading per user request
   }
 
   // ══════════════════════════════════════════════════════════════════
