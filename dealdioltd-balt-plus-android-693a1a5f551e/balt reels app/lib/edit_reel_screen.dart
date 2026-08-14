@@ -1141,26 +1141,21 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       debugPrint('LOGCAT_DEBUG_Music Source path/url resolved to: $urlOrPath');
       Source source;
       if (urlOrPath.startsWith('http')) {
-        final tempDir = Directory.systemTemp.path;
-        final fileName = 'audio_cache_${urlOrPath.hashCode}.mp3';
-        final cachedFile = File('$tempDir/$fileName');
-        if (cachedFile.existsSync() && cachedFile.lengthSync() > 1000) {
-          debugPrint('LOGCAT_DEBUG_Music Cache hit! Playing from cached file: ${cachedFile.path}');
+        final cachedPath = await AudioCacheManager.instance.getCachedFilePath(urlOrPath);
+        final cachedFile = File(cachedPath ?? '');
+        if (cachedPath != null && cachedFile.existsSync() && cachedFile.lengthSync() > 1000) {
+          debugPrint('LOGCAT_DEBUG_Music Cache hit! Playing from cached file: $cachedPath');
           source = DeviceFileSource(cachedFile.path);
         } else {
           debugPrint('LOGCAT_DEBUG_Music Cache miss! Playing directly from URL source: $urlOrPath');
           source = UrlSource(urlOrPath);
-          debugPrint('LOGCAT_DEBUG_Music Starting background download to cache: $urlOrPath');
-          http.get(Uri.parse(urlOrPath)).then((response) {
-            if (response.statusCode == 200) {
-              cachedFile.writeAsBytes(response.bodyBytes).then((_) {
-                debugPrint('LOGCAT_DEBUG_Music Background download completed and saved. Path: ${cachedFile.path}, Size: ${cachedFile.lengthSync()} bytes');
-              }).catchError((_) => cachedFile);
-            } else {
-              debugPrint('LOGCAT_DEBUG_Music Background download failed. Status code: ${response.statusCode}');
+          debugPrint('LOGCAT_DEBUG_Music Triggering AudioCacheManager to pre-cache timeline audio: $urlOrPath');
+          AudioCacheManager.instance.preCacheTrack(urlOrPath).then((path) {
+            if (path != null) {
+              debugPrint('LOGCAT_DEBUG_Music Pre-caching completed by AudioCacheManager. Path: $path');
             }
           }).catchError((e) {
-            debugPrint('LOGCAT_DEBUG_Music Background download error: $e');
+            debugPrint('LOGCAT_DEBUG_Music Pre-caching error: $e');
           });
         }
       } else {
@@ -2475,14 +2470,11 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     });
 
     try {
-      final tempDir = Directory.systemTemp.path;
-      final fileName = 'audio_cache_${url.hashCode}.mp3';
-      final file = File('$tempDir/$fileName');
-      
-      if (file.existsSync() && file.lengthSync() > 1000) {
-        debugPrint('LOGCAT_DEBUG_Music: Cache hit! Playing catalog audio from cached file: ${file.path}');
+      final cachedPath = await AudioCacheManager.instance.getCachedFilePath(url);
+      if (cachedPath != null && File(cachedPath).existsSync()) {
+        debugPrint('LOGCAT_DEBUG_Music: Cache hit! Playing catalog audio from cached file: $cachedPath');
         await _catalogPlayer!.stop().catchError((_) {});
-        await _catalogPlayer!.play(DeviceFileSource(file.path), position: seekTo).catchError((e) {
+        await _catalogPlayer!.play(DeviceFileSource(cachedPath), position: seekTo).catchError((e) {
           debugPrint('LOGCAT_DEBUG_Music: Play cached file error callback: $e');
         });
         _loadedCatalogAudioUrl = url;
@@ -2494,17 +2486,15 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         });
         _loadedCatalogAudioUrl = url;
 
-        debugPrint('LOGCAT_DEBUG_Music: Starting background download of catalog audio: $url');
-        http.get(Uri.parse(url)).then((response) {
-          if (response.statusCode == 200) {
-            file.writeAsBytes(response.bodyBytes).then((_) {
-              debugPrint('LOGCAT_DEBUG_Music: Catalog audio background download completed and saved. Path: ${file.path}, Size: ${file.lengthSync()} bytes');
-            }).catchError((_) => file);
+        debugPrint('LOGCAT_DEBUG_Music: Triggering AudioCacheManager to pre-cache catalog audio: $url');
+        AudioCacheManager.instance.preCacheTrack(url).then((path) {
+          if (path != null) {
+            debugPrint('LOGCAT_DEBUG_Music: Pre-caching completed by AudioCacheManager. Path: $path');
           } else {
-            debugPrint('LOGCAT_DEBUG_Music: Catalog audio background download failed. Status code: ${response.statusCode}');
+            debugPrint('LOGCAT_DEBUG_Music: Pre-caching failed or returned null');
           }
         }).catchError((e) {
-          debugPrint('LOGCAT_DEBUG_Music: Catalog audio background download error: $e');
+          debugPrint('LOGCAT_DEBUG_Music: Pre-caching error: $e');
         });
       }
     } catch (e) {

@@ -5144,12 +5144,10 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
     }
 
     try {
-      final tempDir = Directory.systemTemp.path;
-      final fileName = 'audio_cache_${url.hashCode}.mp3';
-      final file = File('$tempDir/$fileName');
-
-      if (file.existsSync() && file.lengthSync() > 1000) {
-        debugPrint('LOGCAT_DEBUG_Music Cache hit! Playing from cached file: ${file.path}');
+      final cachedPath = await AudioCacheManager.instance.getCachedFilePath(url);
+      final file = File(cachedPath ?? '');
+      if (cachedPath != null && file.existsSync() && file.lengthSync() > 1000) {
+        debugPrint('LOGCAT_DEBUG_Music Cache hit! Playing from cached file: $cachedPath');
         await _chatAudioPlayer!.play(DeviceFileSource(file.path), position: position).catchError((e) {
           debugPrint('LOGCAT_DEBUG_Music play cached file error callback: $e');
         });
@@ -5159,16 +5157,15 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
           debugPrint('LOGCAT_DEBUG_Music play UrlSource error callback: $e');
         });
         
-        debugPrint('LOGCAT_DEBUG_Music Starting background download to cache: $url');
-        http.get(Uri.parse(url)).timeout(const Duration(seconds: 30)).then((response) async {
-          if (response.statusCode == 200) {
-            await file.writeAsBytes(response.bodyBytes);
-            debugPrint('LOGCAT_DEBUG_Music Background download completed and saved. Path: ${file.path}, Size: ${file.lengthSync()} bytes');
+        debugPrint('LOGCAT_DEBUG_Music Triggering AudioCacheManager to pre-cache track: $url');
+        AudioCacheManager.instance.preCacheTrack(url).then((path) {
+          if (path != null) {
+            debugPrint('LOGCAT_DEBUG_Music Pre-caching completed by AudioCacheManager. Path: $path');
           } else {
-            debugPrint('LOGCAT_DEBUG_Music Background download failed. Status code: ${response.statusCode}');
+            debugPrint('LOGCAT_DEBUG_Music Pre-caching failed or returned null');
           }
         }).catchError((e) {
-          debugPrint('LOGCAT_DEBUG_Music Background download error: $e');
+          debugPrint('LOGCAT_DEBUG_Music Pre-caching error: $e');
         });
       }
     } catch (e) {
