@@ -655,21 +655,38 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           final durationLimitMs = _videoController?.value.duration.inMilliseconds ?? 15000;
           final endMs = startMs + durationLimitMs;
           
-          // Debug logs for loop boundary checks
-          if (pos.inMilliseconds % 500 < 50) {
-            debugPrint('LOGCAT_DEBUG_Music: pos: ${pos.inMilliseconds} ms, startMs: $startMs ms, endMs: $endMs ms, _isSeekingCatalog: $_isSeekingCatalog');
-          }
-          
           if (!_isSeekingCatalog) {
             if (pos.inMilliseconds >= endMs || pos.inMilliseconds < startMs - 200) {
               debugPrint('LOGCAT_DEBUG_Music: Loop boundary hit! Seeking to startMs: $startMs ms');
               _isSeekingCatalog = true;
-              _catalogPlayer!.seek(Duration(milliseconds: startMs)).then((_) {
-                _isSeekingCatalog = false;
-              }).catchError((e) {
-                _isSeekingCatalog = false;
-                debugPrint('LOGCAT_DEBUG_Music: Loop seek error: $e');
-              });
+              
+              final bool isInactive = _catalogPlayer!.state == PlayerState.completed || _catalogPlayer!.state == PlayerState.stopped;
+              if (isInactive && _selectedAudioUrl != null) {
+                // Player completed — must re-play source, seek() won't work
+                debugPrint('LOGCAT_DEBUG_Music: Player inactive (${ _catalogPlayer!.state}). Re-playing from $startMs ms.');
+                () async {
+                  try {
+                    final cachedPath = await AudioCacheManager.instance.getCachedFilePath(_selectedAudioUrl!);
+                    if (cachedPath != null && File(cachedPath).existsSync()) {
+                      await _catalogPlayer!.play(DeviceFileSource(cachedPath));
+                    } else {
+                      await _catalogPlayer!.play(UrlSource(_selectedAudioUrl!));
+                    }
+                    await Future.delayed(const Duration(milliseconds: 120));
+                    await _catalogPlayer!.seek(Duration(milliseconds: startMs));
+                  } catch (e) {
+                    debugPrint('LOGCAT_DEBUG_Music: Loop re-play error: $e');
+                  }
+                  _isSeekingCatalog = false;
+                }();
+              } else {
+                _catalogPlayer!.seek(Duration(milliseconds: startMs)).then((_) {
+                  _isSeekingCatalog = false;
+                }).catchError((e) {
+                  _isSeekingCatalog = false;
+                  debugPrint('LOGCAT_DEBUG_Music: Loop seek error: $e');
+                });
+              }
             }
           }
         }
@@ -687,6 +704,28 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         });
         if (_musicSheetStateSetter != null) {
           _musicSheetStateSetter!(() {});
+        }
+
+        // Auto-restart loop when song completes while trimmer is open
+        if (state == PlayerState.completed && _isAudioTrimmerOpen && _selectedAudioUrl != null && !_isSeekingCatalog) {
+          debugPrint('LOGCAT_DEBUG_Music: Song completed while trimmer open. Auto-restarting from trim start.');
+          final startMs = (_audioTrimStart * _audioDuration.inMilliseconds).round();
+          _isSeekingCatalog = true;
+          () async {
+            try {
+              final cachedPath = await AudioCacheManager.instance.getCachedFilePath(_selectedAudioUrl!);
+              if (cachedPath != null && File(cachedPath).existsSync()) {
+                await _catalogPlayer!.play(DeviceFileSource(cachedPath));
+              } else {
+                await _catalogPlayer!.play(UrlSource(_selectedAudioUrl!));
+              }
+              await Future.delayed(const Duration(milliseconds: 120));
+              await _catalogPlayer!.seek(Duration(milliseconds: startMs));
+            } catch (e) {
+              debugPrint('LOGCAT_DEBUG_Music: Auto-restart error: $e');
+            }
+            _isSeekingCatalog = false;
+          }();
         }
       }
     });
