@@ -211,21 +211,8 @@ class _HomeScreenState extends State<HomeScreen> {
         final hasVideo = item['videoUrl'] != null && item['videoUrl'].toString().isNotEmpty;
 
         return GestureDetector(
-          onTap: () async {
-            final dynamic navResult = await Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (context) => ProfileReelsPlayerScreen(
-                  reels: _savedReelsData,
-                  initialIndex: index,
-                ),
-              ),
-            );
-            if (navResult is int && mounted) {
-              setState(() {
-                _activeNavIndex = navResult;
-              });
-            }
+          onTap: () {
+            _navigateToReelInTab(item);
           },
           child: Stack(
             fit: StackFit.expand,
@@ -3102,29 +3089,8 @@ class _HomeScreenState extends State<HomeScreen> {
                           }
 
                           return GestureDetector(
-                            onTap: () async {
-                              final dynamic navResult = await Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (context) => ProfileReelsPlayerScreen(
-                                    reels: activeList,
-                                    initialIndex: index,
-                                    onReelDeleted: () {
-                                      _fetchUserReelsAndPosts();
-                                      _fetchFeedFromApi(loadMore: false);
-                                    },
-                                  ),
-                                ),
-                              );
-                              if (navResult is int && mounted) {
-                                setState(() {
-                                  _activeNavIndex = navResult;
-                                });
-                              } else if (navResult == true && mounted) {
-                                _fetchUserReelsAndPosts();
-                                _fetchFeedFromApi(loadMore: false);
-                                setState(() {});
-                              }
+                            onTap: () {
+                              _navigateToReelInTab(item);
                             },
                             child: Stack(
                               fit: StackFit.expand,
@@ -3808,21 +3774,8 @@ class _HomeScreenState extends State<HomeScreen> {
                               final username = item['username'] ?? 'user';
 
                               return GestureDetector(
-                                onTap: () async {
-                                  final dynamic navResult = await Navigator.push(
-                                    context,
-                                    MaterialPageRoute(
-                                      builder: (_) => ProfileReelsPlayerScreen(
-                                        reels: matchingReels,
-                                        initialIndex: index,
-                                      ),
-                                    ),
-                                  );
-                                  if (navResult is int && mounted) {
-                                    setState(() {
-                                      _activeNavIndex = navResult;
-                                    });
-                                  }
+                                onTap: () {
+                                  _navigateToReelInTab(item);
                                 },
                                 child: ClipRRect(
                                   borderRadius: BorderRadius.circular(10),
