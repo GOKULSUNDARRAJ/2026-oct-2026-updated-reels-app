@@ -2451,15 +2451,20 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
     if (url == _loadedCatalogAudioUrl && _catalogPlayer != null) {
       try {
-        debugPrint('LOGCAT_DEBUG_Music: Catalog audio already loaded. Seeking and resuming...');
-        if (seekTo != null) {
-          await _catalogPlayer!.seek(seekTo).catchError((e) {
-            debugPrint('LOGCAT_DEBUG_Music: Seek catalog player error callback: $e');
-          });
-        }
+        debugPrint('LOGCAT_DEBUG_Music: Catalog audio already loaded. Resuming and seeking...');
         await _catalogPlayer!.resume().catchError((e) {
           debugPrint('LOGCAT_DEBUG_Music: Resume catalog player error callback: $e');
         });
+        if (seekTo != null) {
+          _isSeekingCatalog = true;
+          await Future.delayed(const Duration(milliseconds: 50));
+          await _catalogPlayer!.seek(seekTo).then((_) {
+            _isSeekingCatalog = false;
+          }).catchError((e) {
+            _isSeekingCatalog = false;
+            debugPrint('LOGCAT_DEBUG_Music: Seek catalog player error callback: $e');
+          });
+        }
         setState(() {
           _isMiniPlayerPlaying = true;
           _isAudioDownloading = false;
@@ -2488,17 +2493,37 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       if (cachedPath != null && File(cachedPath).existsSync()) {
         debugPrint('LOGCAT_DEBUG_Music: Cache hit! Playing catalog audio from cached file: $cachedPath');
         await _catalogPlayer!.stop().catchError((_) {});
-        await _catalogPlayer!.play(DeviceFileSource(cachedPath), position: seekTo).catchError((e) {
+        await _catalogPlayer!.play(DeviceFileSource(cachedPath)).catchError((e) {
           debugPrint('LOGCAT_DEBUG_Music: Play cached file error callback: $e');
         });
         _loadedCatalogAudioUrl = url;
+        if (seekTo != null) {
+          _isSeekingCatalog = true;
+          await Future.delayed(const Duration(milliseconds: 100));
+          await _catalogPlayer!.seek(seekTo).then((_) {
+            _isSeekingCatalog = false;
+          }).catchError((e) {
+            _isSeekingCatalog = false;
+            debugPrint('LOGCAT_DEBUG_Music: Seek cached player error callback: $e');
+          });
+        }
       } else {
         debugPrint('LOGCAT_DEBUG_Music: Cache miss! Playing catalog audio directly from URL source: $url');
         await _catalogPlayer!.stop().catchError((_) {});
-        await _catalogPlayer!.play(UrlSource(url), position: seekTo).catchError((e) {
+        await _catalogPlayer!.play(UrlSource(url)).catchError((e) {
           debugPrint('LOGCAT_DEBUG_Music: Play UrlSource error callback: $e');
         });
         _loadedCatalogAudioUrl = url;
+        if (seekTo != null) {
+          _isSeekingCatalog = true;
+          await Future.delayed(const Duration(milliseconds: 150));
+          await _catalogPlayer!.seek(seekTo).then((_) {
+            _isSeekingCatalog = false;
+          }).catchError((e) {
+            _isSeekingCatalog = false;
+            debugPrint('LOGCAT_DEBUG_Music: Seek UrlSource error callback: $e');
+          });
+        }
 
         debugPrint('LOGCAT_DEBUG_Music: Triggering AudioCacheManager to pre-cache catalog audio: $url');
         AudioCacheManager.instance.preCacheTrack(url).then((path) {
