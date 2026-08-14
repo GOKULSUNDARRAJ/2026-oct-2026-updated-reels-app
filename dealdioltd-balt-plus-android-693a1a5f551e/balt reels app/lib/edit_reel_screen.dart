@@ -4012,8 +4012,9 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                         _trimScrollController.removeListener(_trimScrollListener);
                         setState(() {
                           _isAudioTrimmerOpen = false;
-                          _isMusicOpen = true;
+                          _isMusicOpen = false;
                         });
+                        _openMusicPickerSheet(context);
                       },
                       child: Container(
                         padding: const EdgeInsets.all(8),
