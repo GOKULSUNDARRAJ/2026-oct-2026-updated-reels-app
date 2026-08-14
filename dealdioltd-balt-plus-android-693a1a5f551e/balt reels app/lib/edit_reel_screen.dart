@@ -3571,66 +3571,26 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                     ),
                                     const SizedBox(width: 12),
                                     GestureDetector(
-                                      onTap: isTrimmerDownloading 
-                                          ? null 
-                                          : () async {
+                                      onTap: () async {
                                               final String songUrl = _pendingAudioMap?['audioUrl'] ?? '';
                                               if (songUrl.isEmpty) return;
                                               
-                                              setModalState(() {
-                                                isTrimmerDownloading = true;
-                                                _isAudioLoading = true;
+                                              Navigator.pop(modalContext);
+                                              setState(() {
+                                                _selectedAudioName = _pendingAudioMap?['audioName'];
+                                                _selectedAudioArtist = _pendingAudioMap?['artistName'];
+                                                _selectedAudioImageUrl = _pendingAudioMap?['imageUrl'];
+                                                _selectedAudioUrl = songUrl;
+                                                _audioTrimStart = 0.0;
+                                                _isAudioTrimmerOpen = true;
                                               });
-                                              if (_musicSheetStateSetter != null) {
-                                                _musicSheetStateSetter!(() {});
-                                              }
-                                              
-                                              try {
-                                                final path = await AudioCacheManager.instance.preCacheTrack(songUrl);
-                                                if (path != null) {
-                                                  await AudioCacheManager.instance.saveSongMetadata(
-                                                    audioUrl: songUrl,
-                                                    audioName: _pendingAudioMap?['audioName'] ?? 'Unknown Track',
-                                                    artistName: _pendingAudioMap?['artistName'] ?? 'Original Audio',
-                                                    imageUrl: _pendingAudioMap?['imageUrl'] ?? '',
-                                                  );
-                                                  
-                                                  Navigator.pop(modalContext);
-                                                  setState(() {
-                                                    _selectedAudioName = _pendingAudioMap?['audioName'];
-                                                    _selectedAudioArtist = _pendingAudioMap?['artistName'];
-                                                    _selectedAudioImageUrl = _pendingAudioMap?['imageUrl'];
-                                                    _selectedAudioUrl = songUrl;
-                                                    _audioTrimStart = 0.0;
-                                                    _isAudioTrimmerOpen = true;
-                                                  });
-                                                  _playCatalogAudio(songUrl);
-                                                } else {
-                                                  ScaffoldMessenger.of(context).showSnackBar(
-                                                    const SnackBar(content: Text('Failed to download song for trimming.')),
-                                                  );
-                                                }
-                                              } catch (e) {
-                                                debugPrint('LOGCAT_DEBUG_Music: Error preparing trimmer: $e');
-                                              } finally {
-                                                if (modalContext.mounted) {
-                                                  setModalState(() {
-                                                    isTrimmerDownloading = false;
-                                                    _isAudioLoading = false;
-                                                  });
-                                                }
-                                              }
+                                              _playCatalogAudio(songUrl);
                                             },
                                       child: Container(
                                         width: 36,
                                         height: 36,
                                         decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-                                        child: isTrimmerDownloading
-                                            ? const Padding(
-                                                padding: EdgeInsets.all(8.0),
-                                                child: CircularProgressIndicator(color: Colors.black, strokeWidth: 2),
-                                              )
-                                            : const Icon(Icons.arrow_forward_rounded, color: Colors.black, size: 20),
+                                        child: const Icon(Icons.arrow_forward_rounded, color: Colors.black, size: 20),
                                       ),
                                     ),
                                   ],
