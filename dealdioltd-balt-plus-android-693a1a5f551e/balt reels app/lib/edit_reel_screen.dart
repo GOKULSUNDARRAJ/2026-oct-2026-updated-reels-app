@@ -4259,8 +4259,24 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                   if (notification is ScrollStartNotification) {
                                     debugPrint('LOGCAT_DEBUG_Music: Scrubber scroll started. Pausing catalog player.');
                                     _catalogPlayer?.pause().catchError((_) {});
+                                  } else if (notification is ScrollUpdateNotification) {
+                                    final double offset = notification.metrics.pixels;
+                                    final double maxScroll = notification.metrics.maxScrollExtent;
+                                    if (maxScroll > 0) {
+                                      setState(() {
+                                        _audioTrimStart = (offset / maxScroll).clamp(0.0, 1.0);
+                                      });
+                                    }
                                   } else if (notification is ScrollEndNotification) {
                                     Future.microtask(() async {
+                                      final double offset = notification.metrics.pixels;
+                                      final double maxScroll = notification.metrics.maxScrollExtent;
+                                      if (maxScroll > 0) {
+                                        setState(() {
+                                          _audioTrimStart = (offset / maxScroll).clamp(0.0, 1.0);
+                                        });
+                                      }
+                                      
                                       var dur = _audioDuration;
                                       if (dur == Duration.zero && _catalogPlayer != null) {
                                         final fetched = await _catalogPlayer!.getDuration().catchError((_) => null);
@@ -4275,7 +4291,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                         dur = const Duration(seconds: 30);
                                       }
                                       final startMs = (_audioTrimStart * dur.inMilliseconds).round();
-                                      debugPrint('LOGCAT_DEBUG_Music: Scrubber scroll ended. startMs: $startMs ms, trimStart: $_audioTrimStart, duration: ${dur.inMilliseconds} ms');
+                                      debugPrint('LOGCAT_DEBUG_Music: Scrubber scroll ended. startMs: $startMs ms, trimStart: $_audioTrimStart, offset: $offset, maxScroll: $maxScroll, duration: ${dur.inMilliseconds} ms');
                                       if (_selectedAudioUrl != null && _selectedAudioUrl!.isNotEmpty) {
                                         _playCatalogAudio(_selectedAudioUrl!, seekTo: Duration(milliseconds: startMs));
                                       }
