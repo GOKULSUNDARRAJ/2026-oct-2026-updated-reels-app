@@ -2623,39 +2623,48 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       });
       try {
         final term = query.trim().isEmpty ? 'anirudh' : query.trim();
-        final response = await http.get(Uri.parse('https://reels-app-service.onrender.com/api/audio/search?term=$term')).timeout(const Duration(seconds: 15));
+        final response = await http.get(Uri.parse('http://aruvi.thirai.net/api/search?q=${Uri.encodeComponent(term)}&page=1&limit=30')).timeout(const Duration(seconds: 8));
         if (response.statusCode == 200) {
-          final List<dynamic> data = json.decode(response.body);
-          final fetchedList = data.map((item) => {
-            'audioName': item['audioName'] ?? 'Unknown Track',
-            'artistName': item['artistName'] ?? 'Unknown Artist',
-            'imageUrl': item['imageUrl'] ?? '',
-            'audioUrl': item['audioUrl'] ?? '',
-          }).toList();
-          setModalState(() {
-            apiSongs = fetchedList;
-            isLoading = false;
-          });
-          // Background precache top 5 results
-          Future.microtask(() async {
-            for (final song in fetchedList.take(5)) {
-              final url = song['audioUrl']?.toString() ?? '';
-              if (url.isNotEmpty) {
-                AudioCacheManager.instance.preCacheTrack(url).catchError((_) {});
+          final decoded = jsonDecode(response.body);
+          if (decoded['status'] == true && decoded['songs'] != null) {
+            final List<dynamic> rawSongs = decoded['songs'];
+            final List<Map<String, dynamic>> fetchedList = [];
+            for (final item in rawSongs) {
+              final title = item['audioName'] ?? item['name'] ?? item['title'] ?? 'Unknown Track';
+              final artist = item['categoryName'] ?? item['artist'] ?? item['artistName'] ?? 'Original Audio';
+              final imageUrl = item['imageUrl'] ?? item['image'] ?? item['cover'] ?? '';
+              final audioUrl = item['audioUrl'] ?? item['url'] ?? item['mp3'] ?? '';
+              if (audioUrl.toString().isNotEmpty) {
+                fetchedList.add({
+                  'audioName': title,
+                  'artistName': artist,
+                  'imageUrl': imageUrl.isNotEmpty ? imageUrl : 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300',
+                  'audioUrl': audioUrl,
+                });
               }
             }
-          });
-        } else {
-          setModalState(() {
-            isLoading = false;
-          });
+            setModalState(() {
+              apiSongs = fetchedList;
+              isLoading = false;
+            });
+            // Background precache top 5 results
+            Future.microtask(() async {
+              for (final song in fetchedList.take(5)) {
+                final url = song['audioUrl']?.toString() ?? '';
+                if (url.isNotEmpty) {
+                  AudioCacheManager.instance.preCacheTrack(url).catchError((_) {});
+                }
+              }
+            });
+            return;
+          }
         }
       } catch (e) {
         print('Error fetching online songs: $e');
-        setModalState(() {
-          isLoading = false;
-        });
       }
+      setModalState(() {
+        isLoading = false;
+      });
     }
 
     Future<void> fetchLocalSongs(StateSetter setModalState) async {
