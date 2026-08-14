@@ -3237,7 +3237,14 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                                 color: Color(0xFF34C759),
                                                 size: 22,
                                               )
-                                            : DownloadProgressButton(url: song['audioUrl'] ?? '', song: song)),
+                                            : DownloadProgressButton(
+                                                key: ValueKey('online_${song['audioUrl']}'),
+                                                url: song['audioUrl'] ?? '',
+                                                song: song,
+                                                onStatusChanged: () {
+                                                  setModalState(() {});
+                                                },
+                                              )),
                                   ],
                                 ),
                               ),
@@ -3360,7 +3367,20 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                               strokeWidth: 2,
                                             ),
                                           )
-                                        : (isSelected ? const Icon(Icons.check_circle, color: Color(0xFF34C759), size: 22) : DownloadProgressButton(url: song['audioUrl'] ?? '', song: song)),
+                                        : (isSelected
+                                            ? const Icon(
+                                                Icons.check_circle,
+                                                color: Color(0xFF34C759),
+                                                size: 22,
+                                              )
+                                            : DownloadProgressButton(
+                                                key: ValueKey('media_${song['audioUrl']}'),
+                                                url: song['audioUrl'] ?? '',
+                                                song: song,
+                                                onStatusChanged: () {
+                                                  setModalState(() {});
+                                                },
+                                              )),
                                   ],
                                 ),
                               ),
@@ -3471,7 +3491,15 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                                 color: Color(0xFF34C759),
                                                 size: 22,
                                               )
-                                            : DownloadProgressButton(url: song['audioUrl'] ?? '', song: song)),
+                                            : DownloadProgressButton(
+                                                key: ValueKey('downloads_${song['audioUrl']}'),
+                                                url: song['audioUrl'] ?? '',
+                                                song: song,
+                                                initialCached: true,
+                                                onStatusChanged: () {
+                                                  fetchDownloadedSongs(setModalState);
+                                                },
+                                              )),
                                   ],
                                 ),
                               ),

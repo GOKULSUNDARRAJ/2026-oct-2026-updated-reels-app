@@ -2,17 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 /// AudioCacheManager — Production-grade audio caching with:
-/// 1. 2-concurrent-worker download queue (not 1 sequential, not 20 parallel)
-/// 2. Priority queue — when user plays song N, neighbors N±1, N±2 jump to front
-/// 3. Proper app cache directory (survives OS temp cleanup)
-/// 4. Memory → Disk two-tier lookup for instant playback
-/// 5. Staggered batches: first 5 immediately, next 5 after 10s, rest after 10s
-/// 6. When user plays a song: all remaining download immediately (no more waiting)
-/// 7. LRU eviction when cache exceeds 100MB
+/// 1. 1-worker download queue to protect streaming bandwidth
+/// 2. Proper app cache directory (survives OS temp cleanup)
+/// 3. Memory → Disk two-tier lookup for instant playback
+/// 4. LRU eviction when cache exceeds 100MB
 class AudioCacheManager {
   static final AudioCacheManager instance = AudioCacheManager._internal();
   AudioCacheManager._internal();
@@ -21,10 +17,12 @@ class AudioCacheManager {
   final Map<String, List<void Function(double)>> _progressCallbacks = {};
 
   void registerProgressCallback(String url, void Function(double) callback) {
+    if (url.isEmpty) return;
     _progressCallbacks.putIfAbsent(url, () => []).add(callback);
   }
 
   void unregisterProgressCallback(String url, void Function(double) callback) {
+    if (url.isEmpty) return;
     _progressCallbacks[url]?.remove(callback);
   }
 
@@ -41,26 +39,23 @@ class AudioCacheManager {
   final Map<String, String> _memoryCache = {}; // url -> localFilePath
   final Map<String, int> _lastAccessTime = {};  // url -> epoch ms
   bool _isInitialized = false;
-  bool _isSongPlaying = false;
-  String? _cacheDir; // proper app cache directory
+  String? _cacheDir;
 
   // === Download Queue ===
   final List<String> _downloadQueue = [];
   final Set<String> _downloading = {};   // currently downloading URLs
   final Set<String> _downloaded = {};    // already completed URLs
   int _activeWorkers = 0;
-  static const int _maxConcurrentDownloads = 1; // 1 worker to protect streaming bandwidth
+  static const int _maxConcurrentDownloads = 1;
   bool _isQueuePaused = false;
   Completer<void>? _queueDrainCompleter;
 
   void pauseBackgroundDownloads() {
     _isQueuePaused = true;
-    print("[LOGCAT_DEBUG_Music] ⏸ Background downloads paused for active playback streaming");
   }
 
   void resumeBackgroundDownloads() {
     _isQueuePaused = false;
-    print("[LOGCAT_DEBUG_Music] ▶ Background downloads resumed");
     _startWorkers();
   }
 
@@ -68,66 +63,20 @@ class AudioCacheManager {
   static const int _maxCacheSizeBytes = 100 * 1024 * 1024; // 100 MB
   List<Map<String, dynamic>> _cachedApiSongs = [];
 
-  final List<Map<String, dynamic>> _defaultCatalog = [
-    {
-      'audioName': 'Darling (feat. Sapna Chaudhary)',
-      'artistName': 'Amanraj Gill, Komal Chaudhary',
-      'imageUrl': 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300',
-      'audioUrl': 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3',
-    },
-    {
-      'audioName': 'Chella-Kutti',
-      'artistName': 'Anirudh Ravichander',
-      'imageUrl': 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=300',
-      'audioUrl': 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3',
-    },
-    {
-      'audioName': 'Dub-Theri-Step',
-      'artistName': 'G.V. Prakash Kumar',
-      'imageUrl': 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=300',
-      'audioUrl': 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-3.mp3',
-    },
-    {
-      'audioName': 'Eena-Meena-Teeka',
-      'artistName': 'G.V. Prakash Kumar, Uthara Unnikrishnan',
-      'imageUrl': 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300',
-      'audioUrl': 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-4.mp3',
-    },
-    {
-      'audioName': 'En-Jeevan',
-      'artistName': 'G.V. Prakash Kumar, Hariharan, Saindhavi',
-      'imageUrl': 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=300',
-      'audioUrl': 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-5.mp3',
-    },
-    {
-      'audioName': 'Jitthu-Jiladi',
-      'artistName': 'G.V. Prakash Kumar, Deva',
-      'imageUrl': 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=300',
-      'audioUrl': 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-6.mp3',
-    },
-    {
-      'audioName': 'Raangu',
-      'artistName': 'G.V. Prakash Kumar, T. Rajendar',
-      'imageUrl': 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300',
-      'audioUrl': 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-7.mp3',
-    },
-    {
-      'audioName': 'Thaimai',
-      'artistName': 'G.V. Prakash Kumar, Bombay Jayashri',
-      'imageUrl': 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=300',
-      'audioUrl': 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-8.mp3',
-    },
-  ];
-
-  List<Map<String, dynamic>> get defaultCatalog => _defaultCatalog;
-
   List<Map<String, dynamic>> get cachedSongs => _cachedApiSongs;
+
+  static int _getDeterministicHash(String str) {
+    int hash = 5381;
+    for (int i = 0; i < str.length; i++) {
+      hash = (((hash << 5) + hash) + str.codeUnitAt(i)) & 0x7FFFFFFF;
+    }
+    return hash;
+  }
 
   // ══════════════════════════════════════════════════════════════════
   // INITIALIZATION
   // ══════════════════════════════════════════════════════════════════
 
-  /// Get proper app cache directory (survives OS temp cleanup)
   Future<String> _getCacheDirectory() async {
     if (_cacheDir != null) return _cacheDir!;
     try {
@@ -143,7 +92,6 @@ class AudioCacheManager {
     return _cacheDir!;
   }
 
-  /// Call on app launch — loads disk cache, fetches API, starts background downloads
   Future<void> initAndPreloadCatalog() async {
     if (_isInitialized) return;
     _isInitialized = true;
@@ -153,12 +101,9 @@ class AudioCacheManager {
       await _getCacheDirectory();
       await loadCachedSongsFromDisk();
       await _cleanOldCacheIfNeeded();
-      // Background online API fetch disabled per user request to only load local storage songs.
-      // await fetchAndCacheApiSongsInBackground();
     });
   }
 
-  /// Load locally stored JSON catalog (instant — 0ms network)
   Future<List<Map<String, dynamic>>> loadCachedSongsFromDisk() async {
     try {
       final dir = await _getCacheDirectory();
@@ -167,45 +112,19 @@ class AudioCacheManager {
         final content = await cacheFile.readAsString();
         final List<dynamic> jsonList = jsonDecode(content);
         _cachedApiSongs = jsonList.map((e) => Map<String, dynamic>.from(e)).toList();
-        print("[LOGCAT_DEBUG_Music]   📂 Loaded ${_cachedApiSongs.length} songs from disk cache instantly");
+        print("[LOGCAT_DEBUG_Music]   📂 Loaded ${_cachedApiSongs.length} songs from disk cache");
         return _cachedApiSongs;
       }
     } catch (e) {
       print("[LOGCAT_DEBUG_Music]   ❌ Failed reading cached songs: $e");
     }
-    return _defaultCatalog;
+    return [];
   }
 
   // ══════════════════════════════════════════════════════════════════
-  // DOWNLOAD QUEUE WITH 2 CONCURRENT WORKERS
+  // DOWNLOAD WORKER
   // ══════════════════════════════════════════════════════════════════
 
-  /// Enqueue a URL for download (deduplicates automatically)
-  void _enqueue(String url, {bool priority = false}) {
-    if (url.isEmpty || _downloaded.contains(url) || _downloading.contains(url)) return;
-    if (_downloadQueue.contains(url)) {
-      if (priority) {
-        _downloadQueue.remove(url);
-        _downloadQueue.insert(0, url);
-      }
-      return;
-    }
-    if (priority) {
-      _downloadQueue.insert(0, url);
-    } else {
-      _downloadQueue.add(url);
-    }
-    _startWorkers();
-  }
-
-  /// Enqueue multiple URLs
-  void _enqueueAll(List<String> urls, {bool priority = false}) {
-    for (final url in urls) {
-      _enqueue(url, priority: priority);
-    }
-  }
-
-  /// Start download workers
   void _startWorkers() {
     if (_isQueuePaused) return;
     while (_activeWorkers < _maxConcurrentDownloads && _downloadQueue.isNotEmpty) {
@@ -214,7 +133,6 @@ class AudioCacheManager {
     }
   }
 
-  /// Single download worker — pulls from queue until empty
   Future<void> _runWorker() async {
     while (_downloadQueue.isNotEmpty && !_isQueuePaused) {
       final url = _downloadQueue.removeAt(0);
@@ -232,24 +150,17 @@ class AudioCacheManager {
     }
   }
 
-  /// Wait until all queued downloads finish
-  Future<void> _waitForQueueDrain() async {
-    if (_downloadQueue.isEmpty && _activeWorkers == 0) return;
-    _queueDrainCompleter ??= Completer<void>();
-    return _queueDrainCompleter!.future;
-  }
-
-  /// Core download: downloads single track to disk with HttpClient chunk-streaming & headers
   Future<String?> _downloadTrack(String url) async {
     final String shortUrl = url.substring(url.lastIndexOf('/') + 1);
     try {
       final dir = await _getCacheDirectory();
-      final fileName = 'audio_${url.hashCode}.mp3';
+      final hash = _getDeterministicHash(url);
+      final fileName = 'audio_$hash.mp3';
       final file = File('$dir/$fileName');
 
-      // Already on disk
       if (file.existsSync() && file.lengthSync() > 1000) {
         _memoryCache[url] = file.path;
+        _downloaded.add(url);
         _lastAccessTime[url] = DateTime.now().millisecondsSinceEpoch;
         print("[LOGCAT_DEBUG_Music]   📦 Already cached: $shortUrl");
         return file.path;
@@ -282,13 +193,12 @@ class AudioCacheManager {
         if (file.existsSync() && file.lengthSync() > 1000) {
           final int sizeKB = (file.lengthSync() / 1024).round();
           _memoryCache[url] = file.path;
+          _downloaded.add(url);
           _lastAccessTime[url] = DateTime.now().millisecondsSinceEpoch;
           print("[LOGCAT_DEBUG_Music]   ✅ Downloaded $shortUrl — ${sizeKB}KB in ${sw.elapsedMilliseconds}ms");
           _notifyProgress(url, 1.0);
           return file.path;
         }
-      } else {
-        print("[LOGCAT_DEBUG_Music]   ⚠ Bad response $shortUrl — status:${response.statusCode}");
       }
     } catch (e) {
       print("[LOGCAT_DEBUG_Music]   ❌ Failed $shortUrl: $e");
@@ -300,24 +210,22 @@ class AudioCacheManager {
   // PUBLIC API
   // ══════════════════════════════════════════════════════════════════
 
-  /// Called when user plays a song — prioritize neighbors and download all remaining NOW
-  void onSongPlayStarted({String? playingUrl, List<Map<String, dynamic>>? playlist}) {
-    // Disabled background downloading on play per user request
-  }
+  void onSongPlayStarted({String? playingUrl, List<Map<String, dynamic>>? playlist}) {}
 
-  /// Pre-cache a single track (public API — used by playback methods)
   Future<String?> preCacheTrack(String url) async {
     if (url.isEmpty) return null;
-
-    // Check memory + disk first
     final cached = await getCachedFilePath(url);
     if (cached != null) return cached;
-
-    // Download directly (blocking — for on-demand use)
     return await _downloadTrack(url);
   }
 
-  /// Returns cached local path if exists (memory first, then disk)
+  bool isUrlCachedSync(String url) {
+    if (url.isEmpty) return false;
+    if (_memoryCache.containsKey(url)) return true;
+    if (_downloaded.contains(url)) return true;
+    return false;
+  }
+
   Future<String?> getCachedFilePath(String url) async {
     if (url.isEmpty) return null;
 
@@ -327,156 +235,49 @@ class AudioCacheManager {
       if (file.existsSync() && file.lengthSync() > 1000) {
         _lastAccessTime[url] = DateTime.now().millisecondsSinceEpoch;
         return file.path;
+      } else {
+        _memoryCache.remove(url);
       }
     }
 
     // Tier 2: Disk cache
     try {
       final dir = await _getCacheDirectory();
-      final fileName = 'audio_${url.hashCode}.mp3';
-      final file = File('$dir/$fileName');
+      final hash = _getDeterministicHash(url);
+      final file = File('$dir/audio_$hash.mp3');
       if (file.existsSync() && file.lengthSync() > 1000) {
         _memoryCache[url] = file.path;
+        _downloaded.add(url);
         _lastAccessTime[url] = DateTime.now().millisecondsSinceEpoch;
         return file.path;
       }
+
+      // Legacy name check
+      final legacyFile = File('$dir/audio_${url.hashCode}.mp3');
+      if (legacyFile.existsSync() && legacyFile.lengthSync() > 1000) {
+        _memoryCache[url] = legacyFile.path;
+        _downloaded.add(url);
+        _lastAccessTime[url] = DateTime.now().millisecondsSinceEpoch;
+        return legacyFile.path;
+      }
     } catch (_) {}
 
-    // Tier 3: Legacy systemTemp path (backward compat)
+    // Tier 3: Temp dir
     try {
       final tempDir = Directory.systemTemp.path;
-      final fileName = 'audio_cache_${url.hashCode}.mp3';
-      final file = File('$tempDir/$fileName');
-      if (file.existsSync() && file.lengthSync() > 1000) {
-        _memoryCache[url] = file.path;
+      final tempFile = File('$tempDir/audio_cache_${url.hashCode}.mp3');
+      if (tempFile.existsSync() && tempFile.lengthSync() > 1000) {
+        _memoryCache[url] = tempFile.path;
+        _downloaded.add(url);
         _lastAccessTime[url] = DateTime.now().millisecondsSinceEpoch;
-        return file.path;
+        return tempFile.path;
       }
     } catch (_) {}
 
     return null;
   }
 
-  /// Preload next track in playlist
-  void preloadNextSong(List<Map<String, dynamic>> playlist, int currentIndex) {
-    // Disabled automatic preloading per user request
-  }
-
-  // ══════════════════════════════════════════════════════════════════
-  // BACKGROUND API FETCH + STAGGERED DOWNLOAD
-  // ══════════════════════════════════════════════════════════════════
-
-  Future<void> fetchAndCacheApiSongsInBackground() async {
-    try {
-      print("[LOGCAT_DEBUG_Music] ═══ BACKGROUND API FETCH STARTED ═══");
-      final Stopwatch sw = Stopwatch()..start();
-      final url = Uri.parse('http://aruvi.thirai.net/api/search?q=anirudh&page=1&limit=30');
-      final response = await http.get(url).timeout(const Duration(seconds: 10));
-      sw.stop();
-      print("[LOGCAT_DEBUG_Music]   API: ${sw.elapsedMilliseconds}ms — status:${response.statusCode}");
-
-      List<Map<String, dynamic>> fetchedList = [];
-      if (response.statusCode == 200) {
-        final decoded = jsonDecode(response.body);
-        if (decoded['status'] == true && decoded['songs'] != null) {
-          for (final item in decoded['songs']) {
-            final title = item['audioName'] ?? item['name'] ?? item['title'] ?? 'Unknown Track';
-            final artist = item['categoryName'] ?? item['artist'] ?? item['artistName'] ?? 'Original Audio';
-            final imageUrl = item['imageUrl'] ?? item['image'] ?? item['cover'] ?? '';
-            final audioUrl = item['audioUrl'] ?? item['url'] ?? item['mp3'] ?? '';
-            if (audioUrl.toString().isNotEmpty) {
-              fetchedList.add({
-                'audioName': title,
-                'artistName': artist,
-                'imageUrl': imageUrl.isNotEmpty ? imageUrl : 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300',
-                'audioUrl': audioUrl.toString(),
-              });
-            }
-          }
-        }
-      }
-
-      // iTunes fallback
-      if (fetchedList.isEmpty) {
-        final fbUrl = Uri.parse('https://itunes.apple.com/search?term=trending&media=music&limit=30');
-        final fbRes = await http.get(fbUrl).timeout(const Duration(seconds: 10));
-        if (fbRes.statusCode == 200) {
-          final data = jsonDecode(fbRes.body);
-          for (final item in (data['results'] as List<dynamic>? ?? [])) {
-            final trackName = item['trackName']?.toString();
-            final previewUrl = item['previewUrl']?.toString();
-            if (trackName != null && previewUrl != null && previewUrl.isNotEmpty) {
-              fetchedList.add({
-                'audioName': trackName,
-                'artistName': item['artistName']?.toString() ?? 'Artist',
-                'imageUrl': (item['artworkUrl100']?.toString() ?? '').replaceAll('100x100bb', '300x300bb'),
-                'audioUrl': previewUrl,
-              });
-            }
-          }
-        }
-      }
-
-      if (fetchedList.isEmpty) return;
-
-      // Save metadata to disk
-      _cachedApiSongs = fetchedList;
-      final dir = await _getCacheDirectory();
-      await File('$dir/cached_music_catalog.json').writeAsString(jsonEncode(fetchedList));
-      print("[LOGCAT_DEBUG_Music]   💾 Saved ${fetchedList.length} songs metadata to disk");
-
-      // Collect all audio URLs
-      final allUrls = fetchedList.map((s) => s['audioUrl']?.toString() ?? '').where((u) => u.isNotEmpty).toList();
-
-      final batch1 = allUrls.take(5).toList();                                                           // first 5
-      final batch2 = allUrls.length > 5 ? allUrls.sublist(5, allUrls.length > 10 ? 10 : allUrls.length).toList() : <String>[];  // next 5
-      final batch3 = allUrls.length > 10 ? allUrls.sublist(10).toList() : <String>[];                    // remaining
-
-      print("[LOGCAT_DEBUG_Music]   📦 Plan: batch1=${batch1.length}, batch2=${batch2.length}, batch3=${batch3.length}");
-
-      // === BATCH 1: First 5 songs — download immediately with 2 workers ===
-      print("[LOGCAT_DEBUG_Music]   ⬇ BATCH 1: downloading ${batch1.length} tracks NOW (2 concurrent)...");
-      _enqueueAll(batch1);
-      await _waitForQueueDrain();
-      print("[LOGCAT_DEBUG_Music]   ✅ BATCH 1 COMPLETE");
-
-      // === BATCH 2: Next 5 songs — wait 10s (skip wait if user is already playing) ===
-      if (batch2.isNotEmpty) {
-        if (_isSongPlaying) {
-          print("[LOGCAT_DEBUG_Music]   🎵 Song playing — skipping wait, batch 2 NOW");
-        } else {
-          print("[LOGCAT_DEBUG_Music]   ⏳ Waiting 10s before batch 2...");
-          await Future.delayed(const Duration(seconds: 10));
-        }
-        print("[LOGCAT_DEBUG_Music]   ⬇ BATCH 2: downloading ${batch2.length} tracks (2 concurrent)...");
-        _enqueueAll(batch2);
-        await _waitForQueueDrain();
-        print("[LOGCAT_DEBUG_Music]   ✅ BATCH 2 COMPLETE");
-      }
-
-      // === BATCH 3: Remaining songs — wait another 10s (skip if playing) ===
-      if (batch3.isNotEmpty) {
-        if (_isSongPlaying) {
-          print("[LOGCAT_DEBUG_Music]   🎵 Song playing — skipping wait, batch 3 NOW");
-        } else {
-          print("[LOGCAT_DEBUG_Music]   ⏳ Waiting 10s before batch 3...");
-          await Future.delayed(const Duration(seconds: 10));
-        }
-        print("[LOGCAT_DEBUG_Music]   ⬇ BATCH 3: downloading ${batch3.length} tracks (2 concurrent)...");
-        _enqueueAll(batch3);
-        await _waitForQueueDrain();
-        print("[LOGCAT_DEBUG_Music]   ✅ BATCH 3 COMPLETE");
-      }
-
-      print("[LOGCAT_DEBUG_Music] ═══ ALL DOWNLOADS COMPLETE ═══");
-    } catch (e) {
-      print("[LOGCAT_DEBUG_Music] ❌ Background fetch error: $e");
-    }
-  }
-
-  // ══════════════════════════════════════════════════════════════════
-  // CACHE CLEANUP (LRU eviction when > 100MB)
-  // ══════════════════════════════════════════════════════════════════
+  void preloadNextSong(List<Map<String, dynamic>> playlist, int currentIndex) {}
 
   Future<void> _cleanOldCacheIfNeeded() async {
     try {
@@ -484,14 +285,12 @@ class AudioCacheManager {
       if (!dir.existsSync()) return;
 
       final files = dir.listSync().whereType<File>().where((f) => f.path.endsWith('.mp3')).toList();
-
       int totalSize = 0;
       for (final f in files) {
         totalSize += f.lengthSync();
       }
 
       if (totalSize > _maxCacheSizeBytes) {
-        print("[LOGCAT_DEBUG_Music]   🧹 Cache ${(totalSize / 1024 / 1024).toStringAsFixed(1)}MB > 100MB. Evicting...");
         files.sort((a, b) => a.lastModifiedSync().compareTo(b.lastModifiedSync()));
         for (final f in files) {
           if (totalSize <= _maxCacheSizeBytes * 0.7) break;
@@ -501,7 +300,6 @@ class AudioCacheManager {
             totalSize -= size;
           } catch (_) {}
         }
-        print("[LOGCAT_DEBUG_Music]   🧹 After cleanup: ${(totalSize / 1024 / 1024).toStringAsFixed(1)}MB");
       }
     } catch (e) {
       debugPrint("[AudioCacheManager] Error cleaning cache: $e");
@@ -521,23 +319,17 @@ class AudioCacheManager {
   }
 
   Future<List<Map<String, dynamic>>> getDownloadedSongs() async {
-    final allSongs = <String, Map<String, dynamic>>{};
-    
-    for (final song in _defaultCatalog) {
-      final url = song['audioUrl']?.toString() ?? '';
-      if (url.isNotEmpty) allSongs[url] = song;
-    }
-    
-    for (final song in _cachedApiSongs) {
-      final url = song['audioUrl']?.toString() ?? '';
-      if (url.isNotEmpty) allSongs[url] = song;
-    }
-    
     final List<Map<String, dynamic>> downloadedList = [];
-    for (final entry in allSongs.entries) {
-      final cachedPath = await getCachedFilePath(entry.key);
-      if (cachedPath != null) {
-        downloadedList.add(entry.value);
+    final Set<String> seenUrls = {};
+
+    for (final song in List<Map<String, dynamic>>.from(_cachedApiSongs)) {
+      final url = song['audioUrl']?.toString() ?? '';
+      if (url.isNotEmpty && !seenUrls.contains(url)) {
+        final cachedPath = await getCachedFilePath(url);
+        if (cachedPath != null) {
+          seenUrls.add(url);
+          downloadedList.add(song);
+        }
       }
     }
     return downloadedList;
@@ -559,22 +351,64 @@ class AudioCacheManager {
         'imageUrl': imageUrl,
         'audioUrl': audioUrl,
       });
-      
-      try {
-        final dir = await _getCacheDirectory();
-        await File('$dir/cached_music_catalog.json').writeAsString(jsonEncode(_cachedApiSongs));
-        print("[LOGCAT_DEBUG_Music] 💾 Saved new song metadata to disk cache: $audioName");
-      } catch (e) {
-        print("[LOGCAT_DEBUG_Music] ❌ Failed saving song metadata: $e");
-      }
+    } else {
+      _cachedApiSongs[idx] = {
+        'audioName': audioName,
+        'artistName': artistName,
+        'imageUrl': imageUrl,
+        'audioUrl': audioUrl,
+      };
     }
+    
+    try {
+      final dir = await _getCacheDirectory();
+      await File('$dir/cached_music_catalog.json').writeAsString(jsonEncode(_cachedApiSongs));
+      print("[LOGCAT_DEBUG_Music] 💾 Saved new song metadata to disk cache: $audioName");
+    } catch (e) {
+      print("[LOGCAT_DEBUG_Music] ❌ Failed saving song metadata: $e");
+    }
+  }
+
+  Future<void> removeDownloadedSong(String url) async {
+    if (url.isEmpty) return;
+    _downloaded.remove(url);
+    final cachedPath = _memoryCache.remove(url);
+    if (cachedPath != null) {
+      try {
+        final f = File(cachedPath);
+        if (f.existsSync()) f.deleteSync();
+      } catch (_) {}
+    }
+    try {
+      final dir = await _getCacheDirectory();
+      final hash = _getDeterministicHash(url);
+      final f1 = File('$dir/audio_$hash.mp3');
+      if (f1.existsSync()) f1.deleteSync();
+      final f2 = File('$dir/audio_${url.hashCode}.mp3');
+      if (f2.existsSync()) f2.deleteSync();
+    } catch (_) {}
+
+    _cachedApiSongs.removeWhere((s) => (s['audioUrl'] ?? '') == url);
+    try {
+      final dir = await _getCacheDirectory();
+      await File('$dir/cached_music_catalog.json').writeAsString(jsonEncode(_cachedApiSongs));
+    } catch (_) {}
   }
 }
 
 class DownloadProgressButton extends StatefulWidget {
   final String url;
   final Map<String, dynamic>? song;
-  const DownloadProgressButton({Key? key, required this.url, this.song}) : super(key: key);
+  final bool? initialCached;
+  final VoidCallback? onStatusChanged;
+
+  const DownloadProgressButton({
+    Key? key,
+    required this.url,
+    this.song,
+    this.initialCached,
+    this.onStatusChanged,
+  }) : super(key: key);
 
   @override
   State<DownloadProgressButton> createState() => _DownloadProgressButtonState();
@@ -591,8 +425,30 @@ class _DownloadProgressButtonState extends State<DownloadProgressButton> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialCached != null) {
+      _isCached = widget.initialCached!;
+    } else {
+      _isCached = AudioCacheManager.instance.isUrlCachedSync(_effectiveUrl);
+    }
     _checkCacheStatus();
     AudioCacheManager.instance.registerProgressCallback(_effectiveUrl, _onProgressUpdate);
+  }
+
+  @override
+  void didUpdateWidget(DownloadProgressButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldUrl = oldWidget.url.isNotEmpty ? oldWidget.url : (oldWidget.song?['audioUrl']?.toString() ?? '');
+    final newUrl = _effectiveUrl;
+    if (oldUrl != newUrl) {
+      AudioCacheManager.instance.unregisterProgressCallback(oldUrl, _onProgressUpdate);
+      if (widget.initialCached != null) {
+        _isCached = widget.initialCached!;
+      } else {
+        _isCached = AudioCacheManager.instance.isUrlCachedSync(newUrl);
+      }
+      _checkCacheStatus();
+      AudioCacheManager.instance.registerProgressCallback(newUrl, _onProgressUpdate);
+    }
   }
 
   @override
@@ -622,9 +478,28 @@ class _DownloadProgressButtonState extends State<DownloadProgressButton> {
     }
   }
 
-  Future<void> _startDownload() async {
+  Future<void> _toggleDownload() async {
     final url = _effectiveUrl;
-    if (url.isEmpty || _isCached || _progress >= 0.0) return;
+    if (url.isEmpty || _progress >= 0.0) return;
+
+    if (_isCached) {
+      // Remove from downloads
+      await AudioCacheManager.instance.removeDownloadedSong(url);
+      if (mounted) {
+        setState(() {
+          _isCached = false;
+          _progress = -1.0;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Removed from Downloads'),
+            duration: Duration(seconds: 1),
+          ),
+        );
+      }
+      widget.onStatusChanged?.call();
+      return;
+    }
 
     if (widget.song != null) {
       await AudioCacheManager.instance.saveSongMetadata(
@@ -662,6 +537,7 @@ class _DownloadProgressButtonState extends State<DownloadProgressButton> {
           _progress = -1.0;
         });
       }
+      widget.onStatusChanged?.call();
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -700,7 +576,7 @@ class _DownloadProgressButtonState extends State<DownloadProgressButton> {
     }
 
     return GestureDetector(
-      onTap: _startDownload,
+      onTap: _toggleDownload,
       behavior: HitTestBehavior.opaque,
       child: Container(
         padding: const EdgeInsets.all(4),
