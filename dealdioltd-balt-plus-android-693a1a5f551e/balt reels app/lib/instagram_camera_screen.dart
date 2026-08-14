@@ -646,48 +646,7 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
       print('Error fetching songs from primary API: $e');
     }
 
-    // Fast iTunes search fallback (1.5s timeout max)
-    try {
-      String searchTerm = query.trim().isEmpty ? 'trending hindi punjabi' : query.trim();
-      final url = Uri.parse('https://itunes.apple.com/search?term=${Uri.encodeComponent(searchTerm)}&media=music&limit=30');
-      final response = await http.get(url).timeout(const Duration(milliseconds: 1500));
-
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        final results = data['results'] as List<dynamic>? ?? [];
-
-        final List<Map<String, dynamic>> fetchedList = [];
-        for (final item in results) {
-          final trackName = item['trackName']?.toString();
-          final previewUrl = item['previewUrl']?.toString();
-          final artistName = item['artistName']?.toString() ?? 'Artist';
-          final rawArt = item['artworkUrl100']?.toString() ?? '';
-          final imageUrl = rawArt.replaceAll('100x100bb', '300x300bb');
-
-          if (trackName != null && previewUrl != null && previewUrl.isNotEmpty) {
-            fetchedList.add({
-              'audioName': trackName,
-              'artistName': artistName,
-              'imageUrl': imageUrl.isNotEmpty
-                  ? imageUrl
-                  : 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300',
-              'audioUrl': previewUrl,
-            });
-            _preCacheAudio(previewUrl);
-          }
-        }
-
-        if (fetchedList.isNotEmpty) {
-          setModalState(() {
-            _apiSongs = fetchedList;
-            _isLoadingApiSongs = false;
-          });
-          return;
-        }
-      }
-    } catch (e) {
-      print('Error fetching fallback iTunes songs: $e');
-    }
+    // Only use primary API, no iTunes fallback
 
     setModalState(() {
       _isLoadingApiSongs = false;
