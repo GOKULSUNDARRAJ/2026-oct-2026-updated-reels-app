@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'notification_service.dart';
 import 'splash_screen.dart';
+import 'audio_cache_manager.dart';
 
 const String apiBaseUrl = 'https://reels-app-service.onrender.com';
 
@@ -76,6 +77,7 @@ Future<void> _initNoMediaDirectories() async {
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await _initNoMediaDirectories();
+  AudioCacheManager.instance.initAndPreloadCatalog();
   
   try {
     await Firebase.initializeApp();

@@ -248,73 +248,107 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
 
   void _preCacheAudio(String url) {
     if (url.isEmpty) return;
-    try {
-      final tempDir = Directory.systemTemp.path;
-      final fileName = 'audio_cache_${url.hashCode}.mp3';
-      final file = File('$tempDir/$fileName');
-      if (!file.existsSync() || file.lengthSync() <= 1000) {
-        http.get(Uri.parse(url)).then((res) {
+    Future.microtask(() async {
+      try {
+        final tempDir = Directory.systemTemp.path;
+        final fileName = 'audio_cache_${url.hashCode}.mp3';
+        final file = File('$tempDir/$fileName');
+        if (!file.existsSync() || file.lengthSync() <= 1000) {
+          final res = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 10));
           if (res.statusCode == 200) {
-            file.writeAsBytesSync(res.bodyBytes);
+            await file.writeAsBytes(res.bodyBytes);
           }
-        }).catchError((_) {});
-      }
-    } catch (_) {}
+        }
+      } catch (_) {}
+    });
   }
 
   Future<void> _playAudioFast(String url, {Duration? position}) async {
     if (_cameraAudioPlayer == null || url.isEmpty) return;
-    print("[AudioPlayer Log] Starting fast play for url: $url");
+    final Stopwatch totalStopwatch = Stopwatch()..start();
+    final String shortUrl = url.length > 60 ? '${url.substring(0, 60)}...' : url;
+
+    print("[LOGCAT_DEBUG_Music] ═══════════════════════════════════════════════");
+    print("[LOGCAT_DEBUG_Music] ▶ CAMERA PLAY REQUEST at ${DateTime.now().toIso8601String()}");
+    print("[LOGCAT_DEBUG_Music]   URL: $shortUrl");
+    print("[LOGCAT_DEBUG_Music]   Position: ${position?.inMilliseconds ?? 0}ms");
+
     setState(() {
       _isAudioLoading = true;
     });
     try {
+      final Stopwatch stopStopwatch = Stopwatch()..start();
       await _cameraAudioPlayer!.stop().catchError((_) {});
+      stopStopwatch.stop();
+      print("[LOGCAT_DEBUG_Music]   ⏹ Player stopped in ${stopStopwatch.elapsedMilliseconds}ms");
 
+      final Stopwatch cacheCheckStopwatch = Stopwatch()..start();
       final cachedPath = await _getCachedAudioPath(url);
+      cacheCheckStopwatch.stop();
+      print("[LOGCAT_DEBUG_Music]   🔍 Cache check in ${cacheCheckStopwatch.elapsedMilliseconds}ms — ${cachedPath != null ? 'HIT ✅' : 'MISS ❌'}");
+
       if (cachedPath != null) {
-        print("[AudioPlayer Log] Local cache hit: $cachedPath. Playing instantly.");
+        print("[LOGCAT_DEBUG_Music]   📂 LOCAL FILE: $cachedPath");
+        print("[LOGCAT_DEBUG_Music]   🎵 Playing from local cache...");
+        final Stopwatch playStopwatch = Stopwatch()..start();
         _cameraAudioPlayer!.setVolume(1.0).catchError((_) {});
         _cameraAudioPlayer!.play(DeviceFileSource(cachedPath), position: position).then((_) {
-          setState(() {
-            _isAudioLoading = false;
-          });
-        }).catchError((_) {});
+          playStopwatch.stop();
+          print("[LOGCAT_DEBUG_Music]   🔊 LOCAL play() callback in ${playStopwatch.elapsedMilliseconds}ms");
+          if (mounted) setState(() => _isAudioLoading = false);
+        }).catchError((e) {
+          print("[LOGCAT_DEBUG_Music]   ❌ LOCAL play() error: $e");
+        });
+        if (mounted) setState(() => _isAudioLoading = false);
+        totalStopwatch.stop();
+        print("[LOGCAT_DEBUG_Music]   ✅ PLAY STARTED (LOCAL) — total setup: ${totalStopwatch.elapsedMilliseconds}ms");
+        print("[LOGCAT_DEBUG_Music] ═══════════════════════════════════════════════");
         return;
       }
 
-      print("[AudioPlayer Log] Local cache miss. Streaming directly from URL: $url");
-      _cameraAudioPlayer!.setVolume(1.0).catchError((_) {});
-      _cameraAudioPlayer!.play(UrlSource(url), position: position).then((_) {
-        setState(() {
-          _isAudioLoading = false;
-        });
-      }).catchError((_) {});
-
+      print("[LOGCAT_DEBUG_Music]   🌐 STREAMING from URL (fire-and-forget)...");
       final tempDir = Directory.systemTemp.path;
       final fileName = 'audio_cache_${url.hashCode}.mp3';
       final file = File('$tempDir/$fileName');
-      print("[AudioPlayer Log] Initiating background pre-cache download to: ${file.path}");
-      http.get(Uri.parse(url)).then((response) {
-        if (response.statusCode == 200) {
+
+      final Stopwatch streamStopwatch = Stopwatch()..start();
+      _cameraAudioPlayer!.setVolume(1.0).catchError((_) {});
+      _cameraAudioPlayer!.play(UrlSource(url), position: position).then((_) {
+        streamStopwatch.stop();
+        print("[LOGCAT_DEBUG_Music]   🔊 URL STREAM play() callback — buffer+start: ${streamStopwatch.elapsedMilliseconds}ms");
+        if (mounted) setState(() => _isAudioLoading = false);
+      }).catchError((e) {
+        streamStopwatch.stop();
+        print("[LOGCAT_DEBUG_Music]   ❌ URL STREAM play() error after ${streamStopwatch.elapsedMilliseconds}ms: $e");
+      });
+      if (mounted) setState(() => _isAudioLoading = false);
+      totalStopwatch.stop();
+      print("[LOGCAT_DEBUG_Music]   ✅ PLAY STARTED (URL STREAM) — total setup: ${totalStopwatch.elapsedMilliseconds}ms");
+      print("[LOGCAT_DEBUG_Music]   ⬇ Starting background download...");
+
+      // Background download
+      final Stopwatch downloadStopwatch = Stopwatch()..start();
+      http.get(Uri.parse(url)).timeout(const Duration(seconds: 15)).then((response) {
+        if (response.statusCode == 200 && response.bodyBytes.length > 1000) {
+          final int downloadSizeKB = (response.bodyBytes.length / 1024).round();
           file.writeAsBytes(response.bodyBytes).then((_) {
-            print("[AudioPlayer Log] Pre-cache download completed and saved successfully.");
-          }).catchError((e) {
-            print("[AudioPlayer Log] Failed to save pre-cached audio file: $e");
-          });
+            downloadStopwatch.stop();
+            print("[LOGCAT_DEBUG_Music]   💾 DOWNLOAD COMPLETE — ${downloadSizeKB}KB in ${downloadStopwatch.elapsedMilliseconds}ms → ${file.path}");
+          }).catchError((_) {});
         } else {
-          print("[AudioPlayer Log] Pre-cache download HTTP failure: ${response.statusCode}");
+          downloadStopwatch.stop();
+          print("[LOGCAT_DEBUG_Music]   ⚠ Download response: status=${response.statusCode}, size=${response.bodyBytes.length}B in ${downloadStopwatch.elapsedMilliseconds}ms");
         }
       }).catchError((e) {
-        print("[AudioPlayer Log] Pre-cache download request failed: $e");
+        downloadStopwatch.stop();
+        print("[LOGCAT_DEBUG_Music]   ❌ DOWNLOAD FAILED after ${downloadStopwatch.elapsedMilliseconds}ms: $e");
       });
+      print("[LOGCAT_DEBUG_Music] ═══════════════════════════════════════════════");
     } catch (e) {
-      print("[AudioPlayer Log] Fast audio play error: $e");
-      _cameraAudioPlayer?.play(UrlSource(url), position: position).then((_) {
-        setState(() {
-          _isAudioLoading = false;
-        });
-      }).catchError((_) {});
+      totalStopwatch.stop();
+      print("[LOGCAT_DEBUG_Music]   ❌ PLAY ERROR after ${totalStopwatch.elapsedMilliseconds}ms: $e");
+      if (mounted) setState(() => _isAudioLoading = false);
+      print("[LOGCAT_DEBUG_Music] ═══════════════════════════════════════════════");
     }
   }
 
@@ -756,42 +790,7 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
               ),
             ],
           ),
-          const SizedBox(height: 16),
-
-          // Tabs
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: ['For you', 'Trending', 'Saved', 'Original audio'].map((label) {
-                final bool isActive = _activeMusicTab == label;
-                return GestureDetector(
-                  onTap: () {
-                    setState(() {
-                      _activeMusicTab = label;
-                      _apiSongs.clear();
-                    });
-                    _fetchSongsFromApi(_musicSearchQuery, label, (fn) { setState(fn); });
-                  },
-                  child: Container(
-                    margin: const EdgeInsets.only(right: 8),
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: isActive ? Colors.white : const Color(0xFF2C2C2E),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      label,
-                      style: TextStyle(
-                        color: isActive ? Colors.black : Colors.white,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                );
-              }).toList(),
-            ),
-          ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 8),
 
           // List
           Expanded(
@@ -1396,11 +1395,28 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
     final activeEffect = _effects[_selectedEffectIndex];
     final selectedAudioTitle = _selectedAudioMap?['audioName'];
 
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: SafeArea(
-        child: Stack(
-          children: [
+    return PopScope(
+      canPop: !_isMusicOpen && !_isAudioTrimmerOpen,
+      onPopInvokedWithResult: (bool didPop, dynamic result) {
+        if (didPop) return;
+        if (_isAudioTrimmerOpen) {
+          setState(() {
+            _isAudioTrimmerOpen = false;
+          });
+        } else if (_isMusicOpen) {
+          final bool isSongSelected = _pendingAudioMap != null || _selectedAudioMap != null;
+          if (isSongSelected) {
+            setState(() {
+              _isMusicOpen = false;
+            });
+          }
+        }
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: SafeArea(
+          child: Stack(
+            children: [
             // Thin horizontal recording progress indicator bar at the top of the viewport
             if (_isRecording)
               Positioned(
@@ -1876,7 +1892,8 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
           ],
         ),
       ),
-    );
+    ),
+  );
   }
 
   Widget _buildSidebarItem(IconData icon, String label, {String? badgeText, String? valueText, VoidCallback? onTap}) {

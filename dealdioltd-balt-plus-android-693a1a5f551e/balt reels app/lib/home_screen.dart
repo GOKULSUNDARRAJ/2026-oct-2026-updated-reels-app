@@ -55,6 +55,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _isLoadingApi = false;
   int _focusedReelIndex = 0;
   int _activeNavIndex = 0;
+  bool _isAddPageOpen = false;
   final List<int> _tabHistory = [0];
 
   void _switchTab(int index) {
@@ -2370,7 +2371,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     return ReelPlayer(
                       key: ValueKey(reelId),
                       reelData: reelItem,
-                      isFocused: _focusedReelIndex == index,
+                      isFocused: !_isAddPageOpen && _activeNavIndex == 0 && _focusedReelIndex == index,
                       onDelete: () {
                         setState(() {
                           if (reelItem['id'] != null) {
@@ -3956,11 +3957,19 @@ class _HomeScreenState extends State<HomeScreen> {
     return Expanded(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () {
-          Navigator.push(
+        onTap: () async {
+          setState(() {
+            _isAddPageOpen = true;
+          });
+          await Navigator.push(
             context,
             MaterialPageRoute(builder: (context) => const NewMediaScreen()),
           );
+          if (mounted) {
+            setState(() {
+              _isAddPageOpen = false;
+            });
+          }
         },
         child: Container(
           height: 48,
@@ -7622,6 +7631,7 @@ class _ProfileReelsPlayerScreenState extends State<ProfileReelsPlayerScreen> {
   late PageController _pageController;
   late int _currentIndex;
   bool _hasDeletedReels = false;
+  bool _isAddPageOpen = false;
 
   @override
   void initState() {
@@ -7695,7 +7705,7 @@ class _ProfileReelsPlayerScreenState extends State<ProfileReelsPlayerScreen> {
                   return ReelPlayer(
                     key: ValueKey(reelId),
                     reelData: reelItem,
-                    isFocused: _currentIndex == index,
+                    isFocused: !_isAddPageOpen && _currentIndex == index,
                     onDelete: () {
                       setState(() {
                         _hasDeletedReels = true;
@@ -7781,11 +7791,19 @@ class _ProfileReelsPlayerScreenState extends State<ProfileReelsPlayerScreen> {
     return Expanded(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () {
-          Navigator.push(
+        onTap: () async {
+          setState(() {
+            _isAddPageOpen = true;
+          });
+          await Navigator.push(
             context,
             MaterialPageRoute(builder: (context) => const NewMediaScreen()),
           );
+          if (mounted) {
+            setState(() {
+              _isAddPageOpen = false;
+            });
+          }
         },
         child: Container(
           height: 48,
