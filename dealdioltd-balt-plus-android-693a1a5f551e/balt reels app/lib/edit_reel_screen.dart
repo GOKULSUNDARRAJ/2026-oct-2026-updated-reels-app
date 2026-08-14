@@ -3906,27 +3906,9 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       body: SafeArea(
         child: Stack(
           children: [
-            // ── Full-screen video background ──
+            // ── Full-screen black background ──
             Positioned.fill(
-              child: widget.isVideo
-                  ? (_isInitialized
-                      ? FittedBox(
-                          fit: BoxFit.cover,
-                          child: SizedBox(
-                            width: _videoController!.value.size.width,
-                            height: _videoController!.value.size.height,
-                            child: _effectiveColorFilter != null
-                                ? ColorFiltered(
-                                    colorFilter: _effectiveColorFilter!,
-                                    child: VideoPlayer(_videoController!),
-                                  )
-                                : VideoPlayer(_videoController!),
-                          ),
-                        )
-                      : Container(color: Colors.black))
-                  : (widget.mediaPath != null
-                      ? Image.file(File(widget.mediaPath!), fit: BoxFit.cover)
-                      : Image.network(widget.mockUrl ?? '', fit: BoxFit.cover)),
+              child: Container(color: Colors.black),
             ),
 
             // ── Dark scrim at top and bottom ──
@@ -4196,18 +4178,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                   ),
                   const SizedBox(height: 8),
 
-                  // Dot indicators
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Container(width: 6, height: 6, decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.white38)),
-                      const SizedBox(width: 4),
-                      Container(width: 8, height: 8, decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.redAccent)),
-                      const SizedBox(width: 4),
-                      Container(width: 6, height: 6, decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.white38)),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
+
 
                   // Waveform scrubber (Fixed center selection box + scrollable lines)
                   SizedBox(
