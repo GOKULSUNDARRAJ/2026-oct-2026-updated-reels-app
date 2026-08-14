@@ -2371,7 +2371,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     return ReelPlayer(
                       key: ValueKey(reelId),
                       reelData: reelItem,
-                      isFocused: !_isAddPageOpen && _activeNavIndex == 0 && _focusedReelIndex == index,
+                      isFocused: !_isAddPageOpen && _activeNavIndex == 1 && _focusedReelIndex == index,
                       onDelete: () {
                         setState(() {
                           if (reelItem['id'] != null) {
