@@ -2451,13 +2451,15 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
     if (url == _loadedCatalogAudioUrl && _catalogPlayer != null) {
       try {
-        debugPrint('LOGCAT_DEBUG_Music: Catalog audio already loaded. Resuming...');
-        _catalogPlayer!.resume().catchError((e) {
+        debugPrint('LOGCAT_DEBUG_Music: Catalog audio already loaded. Seeking and resuming...');
+        if (seekTo != null) {
+          await _catalogPlayer!.seek(seekTo).catchError((e) {
+            debugPrint('LOGCAT_DEBUG_Music: Seek catalog player error callback: $e');
+          });
+        }
+        await _catalogPlayer!.resume().catchError((e) {
           debugPrint('LOGCAT_DEBUG_Music: Resume catalog player error callback: $e');
         });
-        if (seekTo != null) {
-          _catalogPlayer!.seek(seekTo).catchError((_) {});
-        }
         setState(() {
           _isMiniPlayerPlaying = true;
           _isAudioDownloading = false;
@@ -4215,10 +4217,24 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                           alignment: Alignment.center,
                           children: [
                             Positioned.fill(
-                              child: SingleChildScrollView(
-                                controller: _trimScrollController,
-                                scrollDirection: Axis.horizontal,
-                                physics: const ClampingScrollPhysics(),
+                              child: NotificationListener<ScrollNotification>(
+                                onNotification: (ScrollNotification notification) {
+                                  if (notification is ScrollStartNotification) {
+                                    debugPrint('LOGCAT_DEBUG_Music: Scrubber scroll started. Pausing catalog player.');
+                                    _catalogPlayer?.pause().catchError((_) {});
+                                  } else if (notification is ScrollEndNotification) {
+                                    final startMs = (_audioTrimStart * _audioDuration.inMilliseconds).round();
+                                    debugPrint('LOGCAT_DEBUG_Music: Scrubber scroll ended. Seeking and playing from: $startMs ms');
+                                    if (_selectedAudioUrl != null && _selectedAudioUrl!.isNotEmpty) {
+                                      _playCatalogAudio(_selectedAudioUrl!, seekTo: Duration(milliseconds: startMs));
+                                    }
+                                  }
+                                  return false;
+                                },
+                                child: SingleChildScrollView(
+                                  controller: _trimScrollController,
+                                  scrollDirection: Axis.horizontal,
+                                  physics: const ClampingScrollPhysics(),
                                 child: Padding(
                                   padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
                                   child: Container(
@@ -4247,7 +4263,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                   ),
                                 ),
                               ),
-                            ),
+                            )),
 
                             IgnorePointer(
                               child: SizedBox(
