@@ -2461,15 +2461,27 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
     if (url == _loadedCatalogAudioUrl && _catalogPlayer != null) {
       try {
-        debugPrint('LOGCAT_DEBUG_Music: Catalog audio already loaded. Resuming and seeking to ${seekTo?.inMilliseconds} ms...');
-        await _catalogPlayer!.resume().catchError((e) {
-          debugPrint('LOGCAT_DEBUG_Music: Resume catalog player error callback: $e');
-        });
+        final bool isInactive = _catalogPlayer!.state == PlayerState.completed || _catalogPlayer!.state == PlayerState.stopped;
+        debugPrint('LOGCAT_DEBUG_Music: Catalog audio already loaded. isInactive: $isInactive, State: 	${_catalogPlayer!.state}');
+        
+        if (isInactive) {
+          final cachedPath = await AudioCacheManager.instance.getCachedFilePath(url);
+          if (cachedPath != null && File(cachedPath).existsSync()) {
+            await _catalogPlayer!.play(DeviceFileSource(cachedPath)).catchError((_) {});
+          } else {
+            await _catalogPlayer!.play(UrlSource(url)).catchError((_) {});
+          }
+        } else {
+          await _catalogPlayer!.resume().catchError((e) {
+            debugPrint('LOGCAT_DEBUG_Music: Resume catalog player error callback: $e');
+          });
+        }
+
         if (seekTo != null) {
           _isSeekingCatalog = true;
-          await Future.delayed(const Duration(milliseconds: 100));
-          debugPrint('LOGCAT_DEBUG_Music: Invoking seek to: 	ext${seekTo.inMilliseconds} ms');
-          await _catalogPlayer!.seek(seekTo).then((_) {
+          await Future.delayed(const Duration(milliseconds: 120));
+          debugPrint('LOGCAT_DEBUG_Music: Invoking seek to: ${seekTo.inMilliseconds} ms');
+          _catalogPlayer!.seek(seekTo).then((_) {
             debugPrint('LOGCAT_DEBUG_Music: Seek completed successfully to ${seekTo.inMilliseconds} ms');
             _isSeekingCatalog = false;
           }).catchError((e) {
@@ -2511,8 +2523,8 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         _loadedCatalogAudioUrl = url;
         if (seekTo != null) {
           _isSeekingCatalog = true;
-          await Future.delayed(const Duration(milliseconds: 100));
-          await _catalogPlayer!.seek(seekTo).then((_) {
+          await Future.delayed(const Duration(milliseconds: 120));
+          _catalogPlayer!.seek(seekTo).then((_) {
             _isSeekingCatalog = false;
           }).catchError((e) {
             _isSeekingCatalog = false;
@@ -2529,7 +2541,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         if (seekTo != null) {
           _isSeekingCatalog = true;
           await Future.delayed(const Duration(milliseconds: 150));
-          await _catalogPlayer!.seek(seekTo).then((_) {
+          _catalogPlayer!.seek(seekTo).then((_) {
             _isSeekingCatalog = false;
           }).catchError((e) {
             _isSeekingCatalog = false;
