@@ -5120,17 +5120,25 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
   }
 
   Future<void> _playChatAudio(String url, {Duration? position}) async {
-    if (url.isEmpty || _chatAudioPlayer == null) return;
+    if (url.isEmpty || _chatAudioPlayer == null) {
+      debugPrint('[Musicset] playChatAudio ignored: url is empty or player is null');
+      return;
+    }
+    debugPrint('[Musicset] playChatAudio requested. URL: $url, position: $position');
     setState(() {
       _isChatAudioPlaying = true;
     });
 
     final isLocalFile = !url.startsWith('http://') && !url.startsWith('https://');
+    debugPrint('[Musicset] isLocalFile: $isLocalFile');
     if (isLocalFile) {
       try {
-        await _chatAudioPlayer!.play(DeviceFileSource(url), position: position).catchError((_) {});
+        debugPrint('[Musicset] Playing local file: $url');
+        await _chatAudioPlayer!.play(DeviceFileSource(url), position: position).catchError((e) {
+          debugPrint('[Musicset] play local file error callback: $e');
+        });
       } catch (e) {
-        print('Error playing local chat audio: $e');
+        debugPrint('[Musicset] Error playing local chat audio: $e');
       }
       return;
     }
@@ -5141,20 +5149,34 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
       final file = File('$tempDir/$fileName');
 
       if (file.existsSync() && file.lengthSync() > 1000) {
-        await _chatAudioPlayer!.play(DeviceFileSource(file.path), position: position).catchError((_) {});
+        debugPrint('[Musicset] Cache hit! Playing from cached file: ${file.path}');
+        await _chatAudioPlayer!.play(DeviceFileSource(file.path), position: position).catchError((e) {
+          debugPrint('[Musicset] play cached file error callback: $e');
+        });
       } else {
-        // Play immediately via UrlSource to eliminate loading delay
-        await _chatAudioPlayer!.play(UrlSource(url), position: position).catchError((_) {});
-        // Concurrently download and cache in background
+        debugPrint('[Musicset] Cache miss! Playing directly from URL: $url');
+        await _chatAudioPlayer!.play(UrlSource(url), position: position).catchError((e) {
+          debugPrint('[Musicset] play UrlSource error callback: $e');
+        });
+        
+        debugPrint('[Musicset] Starting background download to cache: $url');
         http.get(Uri.parse(url)).timeout(const Duration(seconds: 30)).then((response) async {
           if (response.statusCode == 200) {
             await file.writeAsBytes(response.bodyBytes);
+            debugPrint('[Musicset] Background download completed and saved. Path: ${file.path}, Size: ${file.lengthSync()} bytes');
+          } else {
+            debugPrint('[Musicset] Background download failed. Status code: ${response.statusCode}');
           }
-        }).catchError((_) {});
+        }).catchError((e) {
+          debugPrint('[Musicset] Background download error: $e');
+        });
       }
     } catch (e) {
+      debugPrint('[Musicset] Exception in playChatAudio: $e. Playing via UrlSource fallback');
       if (!mounted) return;
-      await _chatAudioPlayer!.play(UrlSource(url), position: position).catchError((_) {});
+      await _chatAudioPlayer!.play(UrlSource(url), position: position).catchError((err) {
+        debugPrint('[Musicset] play UrlSource fallback error callback: $err');
+      });
     }
   }
 
