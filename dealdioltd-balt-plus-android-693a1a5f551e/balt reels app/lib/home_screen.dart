@@ -2458,31 +2458,176 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildRestaurantsTab() {
-    final List<Map<String, dynamic>> restaurants = _registeredRestaurants.map<Map<String, dynamic>>((rest) {
-      final name = (rest['username'] ?? rest['name'] ?? rest['restaurantName'] ?? 'Restaurant').toString();
+    final List<Map<String, dynamic>> defaultFeatured = [
+      {
+        'name': "McDonald's",
+        'category': 'Burger, Fast Food, Wings',
+        'cover': 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=800',
+        'logo': 'https://upload.wikimedia.org/wikipedia/commons/thumb/3/36/McDonald%27s_Golden_Arches.svg/1200px-McDonald%27s_Golden_Arches.svg.png',
+        'rating': '4.2',
+        'ratingCount': '(1k+)',
+        'deliveryTime': '25–30 mins',
+        'distance': '1.2 km',
+        'priceInfo': '₹200 for one / Free Delivery',
+        'deal': 'FLAT 50% OFF up to ₹100',
+        'isPrimaryDeal': true,
+        'bio': 'Welcome to McDonald\'s! Enjoy fresh burgers, crispy fries and refreshing drinks.',
+        'phone': '+91 98765 43210',
+        'website': 'www.mcdonalds.com',
+        'address': 'Connaught Place, New Delhi',
+      },
+      {
+        'name': 'KFC',
+        'category': 'American, Fried Chicken',
+        'cover': 'https://images.unsplash.com/photo-1626082927389-6cd097cdc6ec?w=800',
+        'logo': 'https://upload.wikimedia.org/wikipedia/en/thumb/b/bf/KFC_logo.svg/1200px-KFC_logo.svg.png',
+        'rating': '4.1',
+        'ratingCount': '(800+)',
+        'deliveryTime': '20–25 min',
+        'distance': '0.9 km',
+        'priceInfo': '₹250 for one',
+        'deal': 'WEEKEND DEAL: Get free wings',
+        'isPrimaryDeal': false,
+        'bio': 'It\'s Finger Lickin\' Good! Serving the best crispy fried chicken.',
+        'phone': '+91 98765 12345',
+        'website': 'www.kfc.com',
+        'address': 'Indiranagar, Bengaluru',
+      },
+      {
+        'name': "Domino's Pizza",
+        'category': 'Pizza, Fast Food, Italian',
+        'cover': 'https://images.unsplash.com/photo-1513104890138-7c749659a591?w=800',
+        'logo': 'https://upload.wikimedia.org/wikipedia/commons/thumb/7/74/Dominos_pizza_logo.svg/1200px-Dominos_pizza_logo.svg.png',
+        'rating': '4.3',
+        'ratingCount': '(2.5k+)',
+        'deliveryTime': '20–30 mins',
+        'distance': '1.5 km',
+        'priceInfo': '₹200 for one / Free Delivery',
+        'deal': 'FLAT 40% OFF on all pizzas',
+        'isPrimaryDeal': true,
+        'bio': 'Hot & fresh pizza delivered in 30 minutes or free!',
+        'phone': '+91 98765 67890',
+        'website': 'www.dominos.com',
+        'address': 'Bandra West, Mumbai',
+      },
+      {
+        'name': 'Burger King',
+        'category': 'Burger, American, Fast Food',
+        'cover': 'https://images.unsplash.com/photo-1571091718767-18b5b1457add?w=800',
+        'logo': 'https://upload.wikimedia.org/wikipedia/commons/thumb/8/85/Burger_King_logo_%281999%29.svg/1200px-Burger_King_logo_%281999%29.svg.png',
+        'rating': '4.2',
+        'ratingCount': '(950+)',
+        'deliveryTime': '25–35 mins',
+        'distance': '2.0 km',
+        'priceInfo': '₹200 for one',
+        'deal': 'FLAT 50% OFF up to ₹120',
+        'isPrimaryDeal': true,
+        'bio': 'Taste is King! Flame-grilled burgers crafted to perfection.',
+        'phone': '+91 98765 54321',
+        'website': 'www.burgerking.com',
+        'address': 'Sector 18, Noida',
+      },
+      {
+        'name': 'Subway',
+        'category': 'Healthy Food, Sandwiches, Salads',
+        'cover': 'https://images.unsplash.com/photo-1509722747041-616f39b57569?w=800',
+        'logo': 'https://upload.wikimedia.org/wikipedia/commons/thumb/5/5c/Subway_2016_logo.svg/1200px-Subway_2016_logo.svg.png',
+        'rating': '4.0',
+        'ratingCount': '(600+)',
+        'deliveryTime': '15–25 mins',
+        'distance': '1.1 km',
+        'priceInfo': '₹180 for one',
+        'deal': 'COMBO DEAL: Buy 1 Get 1 50% OFF',
+        'isPrimaryDeal': false,
+        'bio': 'Eat Fresh! Custom submarine sandwiches and healthy fresh salads.',
+        'phone': '+91 98765 98765',
+        'website': 'www.subway.com',
+        'address': 'Jubilee Hills, Hyderabad',
+      },
+      {
+        'name': 'Starbucks',
+        'category': 'Coffee, Beverages, Bakery',
+        'cover': 'https://images.unsplash.com/photo-1501339847302-ac426a4a7cbb?w=800',
+        'logo': 'https://upload.wikimedia.org/wikipedia/en/thumb/d/d3/Starbucks_Corporation_Logo_2011.svg/1200px-Starbucks_Corporation_Logo_2011.svg.png',
+        'rating': '4.5',
+        'ratingCount': '(3k+)',
+        'deliveryTime': '15–20 mins',
+        'distance': '0.8 km',
+        'priceInfo': '₹350 for one',
+        'deal': 'FREE BEVERAGE on orders over ₹500',
+        'isPrimaryDeal': false,
+        'bio': 'To inspire and nurture the human spirit – one person, one cup.',
+        'phone': '+91 98765 11223',
+        'website': 'www.starbucks.com',
+        'address': 'MG Road, Pune',
+      },
+    ];
+
+    final List<Map<String, dynamic>> combinedList = [];
+    final Set<String> seenNames = {};
+
+    // 1. Add all API registered restaurants
+    for (final rest in _registeredRestaurants) {
+      final name = (rest['username'] ?? rest['name'] ?? rest['restaurantName'] ?? 'Restaurant').toString().trim();
+      if (name.isEmpty || seenNames.contains(name.toLowerCase())) continue;
+      seenNames.add(name.toLowerCase());
+
       final phone = (rest['phoneNumber'] ?? rest['phone'] ?? '').toString();
       final bio = (rest['bio'] ?? rest['description'] ?? 'Fresh deals & unique offers from $name.').toString();
-      final category = (rest['category'] ?? rest['type'] ?? 'American- Fried Chicken').toString();
-      final address = (rest['address'] ?? rest['location'] ?? '43 Charing Cross Rd, London WC2H 0AP').toString();
+      final category = (rest['category'] ?? rest['type'] ?? 'Fast Food, Drinks').toString();
+      final address = (rest['address'] ?? rest['location'] ?? '43 Charing Cross Rd, London').toString();
       final userPhoto = (rest['userPhoto'] ?? rest['logo'] ?? '').toString();
       final website = 'www.${name.toLowerCase().replaceAll(' ', '')}.com';
-      return {
+
+      // Look for a high quality cover in feed if available
+      String cover = '';
+      for (final post in _homeFeedData) {
+        if ((post['username'] ?? '').toString().toLowerCase() == name.toLowerCase()) {
+          final pImg = (post['imageUrl'] ?? post['productImage'] ?? '').toString();
+          if (pImg.isNotEmpty && pImg.startsWith('http')) {
+            cover = pImg;
+            break;
+          }
+        }
+      }
+      if (cover.isEmpty) {
+        cover = 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=800';
+      }
+
+      combinedList.add({
         'name': name,
         'logo': userPhoto,
+        'cover': cover,
         'category': category,
         'address': address,
         'bio': bio,
         'phone': phone,
         'website': website,
         'email': rest['email'] ?? '',
-      };
-    }).toList();
+        'rating': (rest['rating'] ?? '4.2').toString(),
+        'ratingCount': '(500+)',
+        'deliveryTime': '20–30 mins',
+        'distance': '1.2 km',
+        'priceInfo': '₹200 for one / Free Delivery',
+        'deal': 'FLAT 50% OFF up to ₹100',
+        'isPrimaryDeal': true,
+      });
+    }
+
+    // 2. Add default featured brands if not already present
+    for (final feat in defaultFeatured) {
+      final name = feat['name'].toString().toLowerCase();
+      if (!seenNames.contains(name)) {
+        seenNames.add(name);
+        combinedList.add(feat);
+      }
+    }
 
     return SafeArea(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 1. Header (Location & Notifications)
+          // 1. Header (Location & Chat/Notifications)
           Padding(
             padding: const EdgeInsets.fromLTRB(16.0, 4.0, 16.0, 8.0),
             child: Row(
@@ -2557,7 +2702,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
 
-          // 2. Section Title: "Restaurants" with orange underline indicator
+          // 2. Section Title: "Restaurants" with black underline indicator
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
             child: Column(
@@ -2566,33 +2711,39 @@ class _HomeScreenState extends State<HomeScreen> {
                 const Text(
                   'Restaurants',
                   style: TextStyle(
-                    fontSize: 32,
-                    fontWeight: FontWeight.w900,
-                    fontStyle: FontStyle.italic,
-                    fontFamily: 'serif',
+                    fontSize: 28,
+                    fontWeight: FontWeight.bold,
                     color: Colors.black,
+                    letterSpacing: -0.5,
                   ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 6),
                 Container(
-                  width: 75,
-                  height: 4,
-                  color: const Color(0xFFE9610B),
+                  width: 65,
+                  height: 3.5,
+                  decoration: BoxDecoration(
+                    color: Colors.black,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
 
-          // 3. Vertical Restaurants List
+          // 3. Vertical Restaurants Cards List
           Expanded(
             child: ListView.builder(
               padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
               physics: const BouncingScrollPhysics(),
-              itemCount: restaurants.length,
+              itemCount: combinedList.length,
               itemBuilder: (context, index) {
-                final rest = restaurants[index];
+                final rest = combinedList[index];
                 final logoUrl = (rest['logo'] ?? '').toString();
+                final coverUrl = (rest['cover'] ?? '').toString().isNotEmpty
+                    ? rest['cover'].toString()
+                    : 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=800';
+
                 bool hasValidLogo = logoUrl.isNotEmpty && logoUrl.startsWith('http') && !logoUrl.contains('photo-1568901346375');
                 String resolvedLogo = logoUrl;
 
@@ -2610,6 +2761,15 @@ class _HomeScreenState extends State<HomeScreen> {
                     }
                   }
                 }
+
+                final rating = (rest['rating'] ?? '4.2').toString();
+                final ratingCount = (rest['ratingCount'] ?? '(1k+)').toString();
+                final category = (rest['category'] ?? 'Fast Food').toString();
+                final deliveryTime = (rest['deliveryTime'] ?? '25–30 mins').toString();
+                final distance = (rest['distance'] ?? '1.2 km').toString();
+                final priceInfo = (rest['priceInfo'] ?? '₹200 for one / Free Delivery').toString();
+                final dealText = (rest['deal'] ?? 'FLAT 50% OFF up to ₹100').toString();
+                final bool isPrimaryDeal = rest['isPrimaryDeal'] == true;
 
                 return GestureDetector(
                   onTap: () {
@@ -2629,123 +2789,206 @@ class _HomeScreenState extends State<HomeScreen> {
                     );
                   },
                   child: Container(
-                    margin: const EdgeInsets.only(bottom: 16.0),
+                    margin: const EdgeInsets.only(bottom: 20.0),
                     decoration: BoxDecoration(
                       color: Colors.white,
-                      borderRadius: BorderRadius.circular(16.0),
+                      borderRadius: BorderRadius.circular(20.0),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withOpacity(0.04),
-                          blurRadius: 10,
+                          color: Colors.black.withOpacity(0.06),
+                          blurRadius: 16,
                           offset: const Offset(0, 4),
                         ),
                       ],
+                      border: Border.all(color: const Color(0xFFEEEEEE), width: 1),
                     ),
-                    padding: const EdgeInsets.all(12.0),
-                    child: Row(
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // Logo Avatar
-                        Container(
-                          width: 80,
-                          height: 80,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: const Color(0xFFF5F5F5),
-                            border: Border.all(color: Colors.black12),
-                            image: hasValidLogo
-                                ? DecorationImage(
-                                    image: NetworkImage(resolvedLogo),
-                                    fit: BoxFit.cover,
-                                  )
-                                : null,
-                          ),
-                          child: !hasValidLogo
-                              ? Center(
-                                  child: Text(
-                                    rest['name'].toString().isNotEmpty ? rest['name'].toString()[0].toUpperCase() : 'S',
-                                    style: const TextStyle(
-                                      color: Color(0xFFE9610B),
-                                      fontSize: 32,
-                                      fontWeight: FontWeight.bold,
-                                    ),
+                        // 1. Food Banner with Floating Brand Logo Badge on Top-Right
+                        Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            SizedBox(
+                              height: 180,
+                              width: double.infinity,
+                              child: Image.network(
+                                coverUrl,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => Container(
+                                  color: Colors.grey.shade200,
+                                  child: const Center(
+                                    child: Icon(Icons.fastfood, size: 48, color: Colors.grey),
                                   ),
-                                )
-                              : null,
+                                ),
+                              ),
+                            ),
+                            // Floating Brand Logo Badge
+                            Positioned(
+                              top: 14,
+                              right: 14,
+                              child: Container(
+                                width: 50,
+                                height: 50,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: Colors.white,
+                                  border: Border.all(color: Colors.white, width: 2.5),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.black.withOpacity(0.22),
+                                      blurRadius: 6,
+                                      offset: const Offset(0, 2),
+                                    ),
+                                  ],
+                                ),
+                                child: ClipOval(
+                                  child: hasValidLogo
+                                      ? Image.network(
+                                          resolvedLogo,
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (_, __, ___) => Center(
+                                            child: Text(
+                                              rest['name'].toString().isNotEmpty ? rest['name'].toString()[0].toUpperCase() : 'R',
+                                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 22, color: Color(0xFFE9610B)),
+                                            ),
+                                          ),
+                                        )
+                                      : Center(
+                                          child: Text(
+                                            rest['name'].toString().isNotEmpty ? rest['name'].toString()[0].toUpperCase() : 'R',
+                                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 22, color: Color(0xFFE9610B)),
+                                          ),
+                                        ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(width: 16),
-                        // Information
-                        Expanded(
+
+                        // 2. Content Info Body
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
+                              // Row 1: Restaurant Name & Rating Pill
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      rest['name'],
+                                      style: const TextStyle(
+                                        fontSize: 20,
+                                        fontWeight: FontWeight.w800,
+                                        color: Colors.black,
+                                        letterSpacing: -0.3,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFE8F5E9),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(Icons.star, color: Color(0xFF2E7D32), size: 14),
+                                        const SizedBox(width: 3),
+                                        Text(
+                                          rating,
+                                          style: const TextStyle(
+                                            color: Color(0xFF2E7D32),
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 13,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 3),
+                                        Text(
+                                          ratingCount,
+                                          style: const TextStyle(
+                                            color: Color(0xFF616161),
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+
+                              // Row 2: Cuisine / Category
                               Text(
-                                rest['name'],
+                                category,
                                 style: const TextStyle(
-                                  color: Colors.black,
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.bold,
+                                  fontSize: 14,
+                                  color: Color(0xFF757575),
+                                  fontWeight: FontWeight.w400,
                                 ),
-                              ),
-                              const SizedBox(height: 4),
-                              Row(
-                                children: [
-                                  const Icon(Icons.restaurant_menu, size: 14, color: Colors.purple),
-                                  const SizedBox(width: 6),
-                                  Expanded(
-                                    child: Text(
-                                      rest['category'],
-                                      style: const TextStyle(
-                                        color: Colors.black54,
-                                        fontSize: 13,
-                                      ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              Row(
-                                children: [
-                                  const Icon(Icons.location_on, size: 14, color: Colors.blue),
-                                  const SizedBox(width: 6),
-                                  Expanded(
-                                    child: Text(
-                                      rest['address'],
-                                      style: const TextStyle(
-                                        color: Colors.black54,
-                                        fontSize: 13,
-                                      ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                ],
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
                               const SizedBox(height: 8),
-                              // Badges row
+
+                              // Row 3: Meta Info (Time | Distance | Price)
                               Row(
                                 children: [
-                                  const Icon(Icons.navigation, size: 13, color: Colors.redAccent),
+                                  const Icon(Icons.access_time_outlined, size: 14, color: Color(0xFF757575)),
                                   const SizedBox(width: 4),
-                                  const Text('1.0 mi', style: TextStyle(color: Colors.black87, fontSize: 12, fontWeight: FontWeight.bold)),
-                                  const SizedBox(width: 14),
-                                  const Icon(Icons.person, size: 13, color: Colors.deepPurpleAccent),
+                                  Text(
+                                    deliveryTime,
+                                    style: const TextStyle(fontSize: 13, color: Color(0xFF424242), fontWeight: FontWeight.w500),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text('|', style: TextStyle(color: Colors.grey.shade400, fontSize: 13)),
+                                  const SizedBox(width: 8),
+                                  const Icon(Icons.location_on_outlined, size: 14, color: Color(0xFF757575)),
                                   const SizedBox(width: 4),
-                                  const Text('1.0 mi', style: TextStyle(color: Colors.black87, fontSize: 12, fontWeight: FontWeight.bold)),
-                                  const SizedBox(width: 14),
-                                  const Icon(Icons.local_offer, size: 13, color: Color(0xFF4CAF50)),
+                                  Text(
+                                    distance,
+                                    style: const TextStyle(fontSize: 13, color: Color(0xFF424242), fontWeight: FontWeight.w500),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text('|', style: TextStyle(color: Colors.grey.shade400, fontSize: 13)),
+                                  const SizedBox(width: 8),
+                                  const Icon(Icons.shopping_bag_outlined, size: 14, color: Color(0xFF757575)),
                                   const SizedBox(width: 4),
-                                  const Text(
-                                    '18 Deals',
-                                    style: TextStyle(
-                                      color: Color(0xFF4CAF50),
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.bold,
+                                  Expanded(
+                                    child: Text(
+                                      priceInfo,
+                                      style: const TextStyle(fontSize: 13, color: Color(0xFF424242), fontWeight: FontWeight.w500),
+                                      overflow: TextOverflow.ellipsis,
                                     ),
                                   ),
                                 ],
+                              ),
+                              const SizedBox(height: 10),
+
+                              // Row 4: Deal / Offer Pill
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                decoration: BoxDecoration(
+                                  color: isPrimaryDeal ? const Color(0xFF1E60B5) : const Color(0xFFE3F2FD),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  dealText,
+                                  style: TextStyle(
+                                    color: isPrimaryDeal ? Colors.white : const Color(0xFF0D47A1),
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.2,
+                                  ),
+                                ),
                               ),
                             ],
                           ),
