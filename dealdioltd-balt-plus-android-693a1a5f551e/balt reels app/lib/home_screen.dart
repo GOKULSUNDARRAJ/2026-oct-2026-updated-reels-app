@@ -5902,7 +5902,7 @@ class _RotatingLocationTimeSubtitleState extends State<RotatingLocationTimeSubti
 
     // Only alternate if both location and time are available
     if (hasLoc && hasTime) {
-      _timer = Timer.periodic(const Duration(seconds: 10), (timer) {
+      _timer = Timer.periodic(const Duration(seconds: 3), (timer) {
         if (mounted) {
           setState(() {
             _showLocation = !_showLocation;
