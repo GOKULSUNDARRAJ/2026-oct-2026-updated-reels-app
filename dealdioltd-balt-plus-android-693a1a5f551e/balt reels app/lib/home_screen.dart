@@ -1896,8 +1896,8 @@ class _HomeScreenState extends State<HomeScreen> {
       }
 
       if (apiItems.isNotEmpty) {
-        // Pre-download video files locally FIRST before rendering UI on any device!
-        await _preCacheApiReels(apiItems);
+        // Asynchronously pre-cache videos in the background WITHOUT blocking UI rendering!
+        _preCacheApiReels(apiItems);
       }
 
       if (apiItems.isNotEmpty || localReels.isNotEmpty) {
@@ -5983,6 +5983,7 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
                     ? ClipRRect(
                         child: FeedVideoPlayerCard(
                           videoUrl: videoUrl,
+                          imageUrl: imageUrl,
                           isTabActive: _activeNavIndex == 0,
                           onTapNavigateToReels: () {
                             _navigateToReelInTab(post);
@@ -7552,12 +7553,14 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
 class FeedVideoPlayerCard extends StatefulWidget {
   final String videoUrl;
+  final String? imageUrl;
   final bool isTabActive;
   final VoidCallback? onTapNavigateToReels;
 
   const FeedVideoPlayerCard({
     Key? key,
     required this.videoUrl,
+    this.imageUrl,
     this.isTabActive = true,
     this.onTapNavigateToReels,
   }) : super(key: key);
@@ -7595,10 +7598,21 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     final path = widget.videoUrl;
     if (path.startsWith('http')) {
       try {
-        final file = await ReelsCacheManager.instance.getSingleFile(path);
-        _controller = VideoPlayerController.file(file);
+        final fileInfo = await ReelsCacheManager.instance.getFileFromCache(path);
+        if (fileInfo != null && fileInfo.file.existsSync()) {
+          _controller = VideoPlayerController.file(fileInfo.file);
+          debugPrint("Feed card loaded instantly from cache file: ${fileInfo.file.path}");
+        } else {
+          // Stream instantly via networkUrl - 0ms delay!
+          _controller = VideoPlayerController.networkUrl(Uri.parse(path));
+          // Background cache download without blocking playback
+          ReelsCacheManager.instance.getSingleFile(path).catchError((e) {
+            debugPrint("Background cache error for feed card: $e");
+            return null as dynamic;
+          });
+        }
       } catch (e) {
-        debugPrint("Cache failed for Feed card, playing from network: $e");
+        debugPrint("Cache check failed for Feed card, playing from network: $e");
         _controller = VideoPlayerController.networkUrl(Uri.parse(path));
       }
     } else {
@@ -7644,8 +7658,25 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     if (!_isInitialized || _controller == null) {
       return Container(
         color: const Color(0xFF2C2C2E),
-        child: const Center(
-          child: CircularProgressIndicator(color: Color(0xFFFFD60A)),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            if (widget.imageUrl != null && widget.imageUrl!.isNotEmpty)
+              Positioned.fill(
+                child: Image.network(
+                  widget.imageUrl!,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => Container(color: const Color(0xFF2C2C2E)),
+                ),
+              ),
+            const Center(
+              child: SizedBox(
+                width: 24,
+                height: 24,
+                child: CircularProgressIndicator(color: Color(0xFFFFD60A), strokeWidth: 2),
+              ),
+            ),
+          ],
         ),
       );
     }
