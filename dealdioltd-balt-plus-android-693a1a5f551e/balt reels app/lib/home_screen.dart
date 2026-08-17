@@ -1864,14 +1864,33 @@ class _HomeScreenState extends State<HomeScreen> {
         final itemId = item['id'];
         final isLocallyLiked = itemId != null && prefs.getBool('liked_reel_$itemId') == true;
 
+        final audioUrl = item['audioUrl'] ?? item['audioPath'] ?? item['audio'] ?? item['musicUrl'];
+        final audioPath = item['audioPath'] ?? item['audioUrl'] ?? item['audio'] ?? item['musicUrl'];
+        final audioClips = item['audioClips'];
+        final musicName = item['musicName'] ?? item['audioTitle'];
+        final localImagePath = item['localImagePath'];
+        final bool hasAudio = (audioUrl != null && audioUrl.toString().trim().isNotEmpty) ||
+            (audioPath != null && audioPath.toString().trim().isNotEmpty) ||
+            (audioClips != null && audioClips.isNotEmpty);
+
+        final String? effectiveMusicName = isPost
+            ? (hasAudio ? (musicName ?? 'Original Audio') : null)
+            : (musicName ?? (hasAudio ? 'Original Audio' : 'Original Sound - ${item['userName'] ?? 'Balt'}'));
+
         apiItems.add({
           'id': itemId,
           'type': isPost ? 'POST' : 'REEL',
           'videoUrl': isPost ? null : (videoUrl ?? 'https://vjs.zencdn.net/v/oceans.mp4'),
           'imageUrl': imageUrl ?? 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_200/product/8e84d22af5a169fc.png',
+          'localImagePath': localImagePath,
           'username': item['userName'] ?? item['username'] ?? item['productAgentName'] ?? 'balt.user',
           'caption': item['caption'] ?? item['productName'] ?? '',
-          'musicName': item['musicName'] ?? 'Original Sound - ${item['userName'] ?? 'Balt'}',
+          'musicName': effectiveMusicName,
+          'audioUrl': audioUrl,
+          'audioPath': audioPath,
+          'audioClips': audioClips,
+          'trimStartMs': item['trimStartMs'],
+          'trimEndMs': item['trimEndMs'],
           'likes': item['likesCount'] ?? item['likes'] ?? '0',
           'comments': item['commentsCount'] ?? item['comments'] ?? '0',
           'shares': item['sharesCount'] ?? item['shares'] ?? '0',
@@ -5993,30 +6012,64 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
                           },
                         ),
                       )
-                    : (imageUrl.isNotEmpty
-                        ? GestureDetector(
-                            onTap: () {
-                              _navigateToReelInTab(post);
-                            },
-                            child: CachedNetworkImage(
-                              imageUrl: imageUrl,
-                              fit: BoxFit.cover,
-                              memCacheWidth: 1080,
-                              placeholder: (context, url) => Container(
-                                color: const Color(0xFF2C2C2E),
-                                child: const Center(
-                                  child: SizedBox(
-                                    width: 24,
-                                    height: 24,
-                                    child: CircularProgressIndicator(color: Color(0xFFFFD60A), strokeWidth: 2),
-                                  ),
-                                ),
-                              ),
-                              errorWidget: (context, url, error) => Container(color: Colors.grey[300]),
-                            ),
-                          )
-                        : Container(color: Colors.grey[300])),
+                    : GestureDetector(
+                        onTap: () {
+                          _navigateToReelInTab(post);
+                        },
+                        child: (post['localImagePath'] != null && post['localImagePath'].toString().isNotEmpty && File(post['localImagePath'].toString()).existsSync())
+                            ? Image.file(
+                                File(post['localImagePath'].toString()),
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => Container(color: Colors.grey[300]),
+                              )
+                            : (imageUrl.isNotEmpty
+                                ? CachedNetworkImage(
+                                    imageUrl: imageUrl,
+                                    fit: BoxFit.cover,
+                                    memCacheWidth: 1080,
+                                    placeholder: (context, url) => Container(
+                                      color: const Color(0xFF2C2C2E),
+                                      child: const Center(
+                                        child: SizedBox(
+                                          width: 24,
+                                          height: 24,
+                                          child: CircularProgressIndicator(color: Color(0xFFFFD60A), strokeWidth: 2),
+                                        ),
+                                      ),
+                                    ),
+                                    errorWidget: (context, url, error) => Container(color: Colors.grey[300]),
+                                  )
+                                : Container(color: Colors.grey[300])),
+                      ),
               ),
+              if (post['musicName'] != null && post['musicName'].toString().isNotEmpty)
+                Positioned(
+                  left: 12,
+                  bottom: 12,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: Colors.black54,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.music_note, color: Colors.white, size: 14),
+                        const SizedBox(width: 4),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 180),
+                          child: Text(
+                            post['musicName'].toString(),
+                            style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
@@ -7005,42 +7058,51 @@ class _ReelPlayerState extends State<ReelPlayer> {
     Widget mediaContent;
 
     if (isPost) {
+      final localImgPath = widget.reelData['localImagePath']?.toString() ?? '';
+      final hasLocalImg = localImgPath.isNotEmpty && File(localImgPath).existsSync();
+
       mediaContent = InteractiveViewer(
         minScale: 1.0,
         maxScale: 3.0,
         child: Center(
-          child: imageUrl != null && imageUrl.toString().startsWith('http')
-              ? CachedNetworkImage(
-                  imageUrl: imageUrl.toString(),
+          child: hasLocalImg
+              ? Image.file(
+                  File(localImgPath),
                   fit: BoxFit.contain,
-                  memCacheWidth: 1080,
-                  placeholder: (context, url) => Container(
-                    color: Colors.black,
-                    child: const Center(
-                      child: SizedBox(
-                        width: 28,
-                        height: 28,
-                        child: CircularProgressIndicator(
-                          valueColor: AlwaysStoppedAnimation<Color>(Colors.white38),
-                          strokeWidth: 2,
+                  errorBuilder: (_, __, ___) => Container(color: Colors.black),
+                )
+              : (imageUrl != null && imageUrl.toString().startsWith('http')
+                  ? CachedNetworkImage(
+                      imageUrl: imageUrl.toString(),
+                      fit: BoxFit.contain,
+                      memCacheWidth: 1080,
+                      placeholder: (context, url) => Container(
+                        color: Colors.black,
+                        child: const Center(
+                          child: SizedBox(
+                            width: 28,
+                            height: 28,
+                            child: CircularProgressIndicator(
+                              valueColor: AlwaysStoppedAnimation<Color>(Colors.white38),
+                              strokeWidth: 2,
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-                  errorWidget: (context, error, stackTrace) => Container(
-                    color: Colors.black,
-                    child: const Center(
-                      child: Icon(Icons.broken_image_outlined, color: Colors.white38, size: 48),
-                    ),
-                  ),
-                )
-              : (imageUrl != null && File(imageUrl).existsSync()
-                  ? Image.file(
-                      File(imageUrl),
-                      fit: BoxFit.contain,
-                      errorBuilder: (_, __, ___) => Container(color: Colors.black),
+                      errorWidget: (context, error, stackTrace) => Container(
+                        color: Colors.black,
+                        child: const Center(
+                          child: Icon(Icons.broken_image_outlined, color: Colors.white38, size: 48),
+                        ),
+                      ),
                     )
-                  : Container(color: Colors.black)),
+                  : (imageUrl != null && File(imageUrl).existsSync()
+                      ? Image.file(
+                          File(imageUrl),
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, __, ___) => Container(color: Colors.black),
+                        )
+                      : Container(color: Colors.black))),
         ),
       );
     } else if (_isInitialized && _controller != null) {

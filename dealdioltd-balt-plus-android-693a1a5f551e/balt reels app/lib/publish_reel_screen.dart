@@ -1863,16 +1863,25 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       finalCaption += ' ||DEAL_DATA:$dealJsonStr||';
     }
 
+    final bool hasAudio = (audioUrl != null && audioUrl.isNotEmpty) ||
+        (audioPath != null && audioPath.isNotEmpty) ||
+        (audioClips != null && audioClips.isNotEmpty);
+
+    final String? effectiveMusicName = !isVideo
+        ? (hasAudio ? (audioTitle ?? 'Original Audio') : null)
+        : (audioTitle ?? (hasAudio ? 'Original Audio' : 'Original Sound - $currentShopName'));
+
     final newFeedItem = {
       'id': DateTime.now().millisecondsSinceEpoch,
       'type': isVideo ? 'REEL' : 'POST',
       'videoUrl': isVideo ? uploadedMediaUrl : null,
-      'localVideoPath': mediaPath,
+      'localVideoPath': isVideo ? mediaPath : null,
+      'localImagePath': isVideo ? null : mediaPath,
       'imageUrl': isVideo ? (thumbUrl ?? 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=500') : uploadedMediaUrl,
       'username': currentShopName,
       'caption': finalCaption,
-      'musicName': audioTitle ?? 'Original Sound - balt.user',
-      'audioUrl': audioUrl ?? audioPath ?? 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3',
+      'musicName': effectiveMusicName,
+      'audioUrl': audioUrl ?? audioPath,
       'audioPath': audioPath ?? audioUrl,
       'filterName': filterName,
       'videoClips': videoClips,
@@ -2381,6 +2390,15 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                     ),
 
                     const SizedBox(height: 16),
+
+                    if (!widget.isVideo && widget.audioTitle != null && widget.audioTitle!.isNotEmpty) ...[
+                      _buildOptionRow(
+                        icon: Icons.music_note_rounded,
+                        title: 'Audio: ${widget.audioTitle}',
+                        onTap: () {},
+                      ),
+                      const SizedBox(height: 12),
+                    ],
 
                     // List Options (Add location)
                     _buildOptionRow(

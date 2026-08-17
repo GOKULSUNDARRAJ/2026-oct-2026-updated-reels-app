@@ -5667,10 +5667,45 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     
     // Reset notifier
     backgroundExportNotifier.value = null;
+
+    // Serialize audio clips
+    String? audioTitle;
+    String? audioUrl;
+    String? audioPath;
+    int trimStartMs = 0;
+    int trimEndMs = 0;
+
+    final List<Map<String, dynamic>> serializedAudioClips = _audioClips.map((ac) {
+      return {
+        'id': ac.id,
+        'audioName': ac.audioName,
+        'artistName': ac.artistName,
+        'audioUrl': ac.audioUrl,
+        'localPath': ac.localPath,
+        'imageUrl': ac.imageUrl,
+        'startTimeMs': ac.startTime.inMilliseconds,
+        'durationMs': ac.duration.inMilliseconds,
+        'trimStartMs': ac.trimStart.inMilliseconds,
+        'volume': ac.volume,
+        'isVoiceover': ac.isVoiceover,
+      };
+    }).toList();
+
+    if (_audioClips.isNotEmpty) {
+      final firstAudio = _audioClips.first;
+      audioTitle = firstAudio.artistName.isNotEmpty
+          ? "${firstAudio.audioName} • ${firstAudio.artistName}"
+          : firstAudio.audioName;
+      audioUrl = firstAudio.audioUrl;
+      audioPath = firstAudio.localPath;
+      trimStartMs = firstAudio.trimStart.inMilliseconds;
+      trimEndMs = (firstAudio.trimStart + firstAudio.duration).inMilliseconds;
+    }
     
     final bool hasVideoClips = widget.isVideo ||
         _videoClips.any((c) => c.isVideo) ||
-        _videoClips.length > 1;
+        _videoClips.length > 1 ||
+        _audioClips.isNotEmpty;
 
     if (hasVideoClips) {
       final tempDir = Directory.systemTemp.path;
@@ -5690,6 +5725,12 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             mediaPath: sessionOutputPath,
             isVideo: true,
             isMuted: _isMuted,
+            audioTitle: audioTitle,
+            audioUrl: audioUrl,
+            audioPath: audioPath,
+            audioClips: serializedAudioClips.isNotEmpty ? serializedAudioClips : null,
+            trimStartMs: trimStartMs,
+            trimEndMs: trimEndMs,
           ),
         ),
       );
@@ -5703,6 +5744,12 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             mediaPath: imagePath,
             isVideo: false,
             isMuted: _isMuted,
+            audioTitle: audioTitle,
+            audioUrl: audioUrl,
+            audioPath: audioPath,
+            audioClips: serializedAudioClips.isNotEmpty ? serializedAudioClips : null,
+            trimStartMs: trimStartMs,
+            trimEndMs: trimEndMs,
           ),
         ),
       );
@@ -5837,7 +5884,13 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         }
 
         final double startSec = clip.trimStart.inMilliseconds / 1000.0;
-        final double durationSec = clip.timelineDuration.inMilliseconds / 1000.0;
+        double durationSec = clip.timelineDuration.inMilliseconds / 1000.0;
+        if (!clip.isVideo && _audioClips.isNotEmpty && _videoClips.length == 1) {
+          final maxAudioEnd = _audioClips.map((a) => (a.startTime + a.duration).inMilliseconds / 1000.0).fold<double>(0.0, (prev, elem) => elem > prev ? elem : prev);
+          if (maxAudioEnd > 0) {
+            durationSec = maxAudioEnd.clamp(5.0, 30.0);
+          }
+        }
 
         // Speed multiplier
         final double ptsMultiplier = 1.0 / clip.speed;
@@ -6253,10 +6306,18 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       } else {
         // Build inputs and filter graph for mixing multiple audio tracks dynamically
         String inputs = '-i "$concatVideoPath"';
-        String filterGraph = '[0:a]volume=1.0[a0]';
-        String mixInputs = '[a0]';
-        int validTrackCount = 0;
+        String filterGraph = '';
+        String mixInputs = '';
+        int totalMixInputs = 0;
 
+        final bool hasOriginalAudio = !_isMuted && _videoClips.any((c) => c.isVideo && c.volume > 0.0);
+        if (hasOriginalAudio) {
+          filterGraph = '[0:a]volume=1.0[a0]';
+          mixInputs = '[a0]';
+          totalMixInputs = 1;
+        }
+
+        int validTrackCount = 0;
         for (int i = 0; i < _audioClips.length; i++) {
           final clip = _audioClips[i];
           final path = clip.localPath ?? clip.audioUrl;
@@ -6272,14 +6333,27 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           final int inputIdx = validTrackCount + 1;
           final String delayFilter = delayMs > 0 ? 'adelay=$delayMs|$delayMs,' : '';
           
-          filterGraph += ';[$inputIdx:a]${delayFilter}volume=$vol[a$inputIdx]';
+          if (filterGraph.isNotEmpty) {
+            filterGraph += ';';
+          }
+          filterGraph += '[$inputIdx:a]${delayFilter}volume=$vol[a$inputIdx]';
           mixInputs += '[a$inputIdx]';
           validTrackCount++;
+          totalMixInputs++;
         }
 
         if (validTrackCount > 0) {
-          final int totalMixInputs = validTrackCount + 1;
-          final String finalFilterGraph = '$filterGraph;$mixInputs amix=inputs=$totalMixInputs:duration=first[a]';
+          final String finalFilterGraph;
+          if (!hasOriginalAudio && validTrackCount == 1) {
+            final clip = _audioClips.firstWhere((c) => (c.localPath ?? c.audioUrl).isNotEmpty);
+            final double vol = clip.volume;
+            final int delayMs = clip.startTime.inMilliseconds;
+            final String delayFilter = delayMs > 0 ? 'adelay=$delayMs|$delayMs,' : '';
+            finalFilterGraph = '[1:a]${delayFilter}volume=$vol,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]';
+          } else {
+            finalFilterGraph = '$filterGraph;$mixInputs amix=inputs=$totalMixInputs:duration=first[a]';
+          }
+
           final mixCmd = '$inputs -filter_complex "$finalFilterGraph" -map 0:v -map "[a]" -preset superfast -y "$finalOutputPath"';
           
           print('Executing Multi-Audio Mix Command:');
@@ -6289,7 +6363,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           print('  Mix Return Code: $mixReturnCode');
           
           if (!ReturnCode.isSuccess(mixReturnCode)) {
-            print('  Mix command failed. Trying fallback multi-audio mixing (without original audio channel)...');
+            print('  Mix command failed. Trying fallback multi-audio mixing...');
             String fallbackFilterGraph = '';
             String fallbackMixInputs = '';
             for (int i = 0; i < validTrackCount; i++) {
@@ -6305,7 +6379,9 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
               fallbackFilterGraph += '[$inputIdx:a]${delayFilter}volume=$vol[a$inputIdx]';
               fallbackMixInputs += '[a$inputIdx]';
             }
-            final String finalFallbackFilter = '$fallbackFilterGraph;$fallbackMixInputs amix=inputs=$validTrackCount:duration=longest[a]';
+            final String finalFallbackFilter = validTrackCount > 1
+                ? '$fallbackFilterGraph;$fallbackMixInputs amix=inputs=$validTrackCount:duration=longest[a]'
+                : '[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]';
             final fallbackMixCmd = '$inputs -filter_complex "$finalFallbackFilter" -map 0:v -map "[a]" -preset superfast -y "$finalOutputPath"';
             
             print('  Fallback Mix Command: $fallbackMixCmd');
@@ -6313,8 +6389,10 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             final fallbackMixCode = await fallbackMixSession.getReturnCode();
             print('  Fallback Mix Return Code: $fallbackMixCode');
           }
-        } else {
-          print('No valid background music tracks to mix. Copying concat video to final output.');
+        }
+
+        if (!File(finalOutputPath).existsSync()) {
+          print('Mixed file missing, copying concat video to final output as fallback.');
           await File(concatVideoPath).copy(finalOutputPath);
         }
       }
