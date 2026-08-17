@@ -61,6 +61,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void _switchTab(int index) {
     if (_activeNavIndex == index) return;
     ReelAudioManager.stopAll();
+    FeedVideoManager.stopAll();
     setState(() {
       _activeNavIndex = index;
       if (index == 0) {
@@ -84,6 +85,7 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
     ReelAudioManager.stopAll();
+    FeedVideoManager.stopAll();
     setState(() {
       if (_tabHistory.length > 1) {
         _tabHistory.removeLast();
@@ -1761,6 +1763,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _navigateToReelInTab(Map<String, dynamic> post) {
     ReelAudioManager.stopAll();
+    FeedVideoManager.stopAll();
     int targetIdx = _reelsData.indexWhere((r) => r['id']?.toString() == post['id']?.toString());
     if (targetIdx < 0) {
       _reelsData.insert(0, post);
@@ -6145,6 +6148,34 @@ class ReelAudioManager {
   }
 }
 
+/// Single Source of Truth Video/Audio Manager for Home Feed
+class FeedVideoManager {
+  static String? _activeVideoKey;
+  static VideoPlayerController? _activeController;
+
+  static void setActive(String key, VideoPlayerController controller) {
+    if (_activeVideoKey != null && _activeVideoKey != key) {
+      try {
+        _activeController?.pause();
+      } catch (_) {}
+    }
+    _activeVideoKey = key;
+    _activeController = controller;
+  }
+
+  static void stopAll() {
+    try {
+      _activeController?.pause();
+    } catch (_) {}
+    _activeVideoKey = null;
+    _activeController = null;
+  }
+
+  static bool isActive(String key) {
+    return _activeVideoKey != null && _activeVideoKey == key;
+  }
+}
+
 class ReelPlayer extends StatefulWidget {
   final Map<String, dynamic> reelData;
   final bool isFocused;
@@ -7538,6 +7569,7 @@ class FeedVideoPlayerCard extends StatefulWidget {
 class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
   VideoPlayerController? _controller;
   bool _isInitialized = false;
+  bool _isVisible = false;
 
   @override
   void initState() {
@@ -7548,9 +7580,14 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
   @override
   void didUpdateWidget(covariant FeedVideoPlayerCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.isTabActive && _controller != null && _controller!.value.isPlaying) {
-      _controller!.pause();
-      if (mounted) setState(() {});
+    if (!widget.isTabActive) {
+      _controller?.pause();
+      if (FeedVideoManager.isActive(widget.videoUrl)) {
+        FeedVideoManager.stopAll();
+      }
+    } else if (widget.isTabActive && _isVisible && _isInitialized && _controller != null) {
+      FeedVideoManager.setActive(widget.videoUrl, _controller!);
+      _controller!.play();
     }
   }
 
@@ -7582,7 +7619,9 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
         setState(() {
           _isInitialized = true;
         });
-        if (widget.isTabActive) {
+        // NEVER auto-play on init. Only play when visible!
+        if (widget.isTabActive && _isVisible) {
+          FeedVideoManager.setActive(widget.videoUrl, _controller!);
           _controller!.play();
         }
       }
@@ -7593,6 +7632,9 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
 
   @override
   void dispose() {
+    if (FeedVideoManager.isActive(widget.videoUrl)) {
+      FeedVideoManager.stopAll();
+    }
     _controller?.dispose();
     super.dispose();
   }
@@ -7609,18 +7651,26 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     }
 
     return VisibilityDetector(
-      key: Key(widget.videoUrl),
+      key: ValueKey('feed_vis_${widget.videoUrl}_${identityHashCode(this)}'),
       onVisibilityChanged: (visibilityInfo) {
         final visiblePercentage = visibilityInfo.visibleFraction * 100;
-        if (visiblePercentage >= 50 && widget.isTabActive) {
-          if (_isInitialized && _controller != null && !_controller!.value.isPlaying) {
-            _controller!.play();
-            if (mounted) setState(() {});
+        if (visiblePercentage >= 65 && widget.isTabActive) {
+          _isVisible = true;
+          if (_isInitialized && _controller != null) {
+            FeedVideoManager.setActive(widget.videoUrl, _controller!);
+            if (!_controller!.value.isPlaying) {
+              _controller!.play();
+              if (mounted) setState(() {});
+            }
           }
-        } else {
+        } else if (visiblePercentage < 40 || !widget.isTabActive) {
+          _isVisible = false;
           if (_isInitialized && _controller != null && _controller!.value.isPlaying) {
             _controller!.pause();
             if (mounted) setState(() {});
+          }
+          if (FeedVideoManager.isActive(widget.videoUrl)) {
+            FeedVideoManager.stopAll();
           }
         }
       },
@@ -7637,13 +7687,15 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
           }
         },
         onLongPressEnd: (_) {
-          if (_controller != null && !_controller!.value.isPlaying) {
+          if (_controller != null && !_controller!.value.isPlaying && widget.isTabActive && _isVisible) {
+            FeedVideoManager.setActive(widget.videoUrl, _controller!);
             _controller!.play();
             if (mounted) setState(() {});
           }
         },
         onLongPressUp: () {
-          if (_controller != null && !_controller!.value.isPlaying) {
+          if (_controller != null && !_controller!.value.isPlaying && widget.isTabActive && _isVisible) {
+            FeedVideoManager.setActive(widget.videoUrl, _controller!);
             _controller!.play();
             if (mounted) setState(() {});
           }
@@ -7689,9 +7741,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
                     shape: BoxShape.circle,
                   ),
                   child: Icon(
-                    (_controller?.value.volume ?? 1.0) == 0.0
-                        ? Icons.volume_off
-                        : Icons.volume_up,
+                    _controller!.value.volume > 0.0 ? Icons.volume_up : Icons.volume_off,
                     color: Colors.white,
                     size: 20,
                   ),
