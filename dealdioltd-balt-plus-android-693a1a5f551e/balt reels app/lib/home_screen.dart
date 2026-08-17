@@ -45,6 +45,7 @@ class ReelsCacheManager {
 
 class HomeScreen extends StatefulWidget {
   static final ValueNotifier<Map<String, dynamic>?> newPostNotifier = ValueNotifier(null);
+  static final ValueNotifier<String?> globalDeletedPostNotifier = ValueNotifier(null);
 
   const HomeScreen({super.key});
 
@@ -244,6 +245,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _loadUserRole();
     _feedPageController = PageController();
     HomeScreen.newPostNotifier.addListener(_handleNewPost);
+    HomeScreen.globalDeletedPostNotifier.addListener(_handleGlobalDeletedPost);
     FeedPostFollowButton.globalFollowNotifier.addListener(_handleGlobalFollowStateChange);
     _loadCachedFeedAndReels();
     _fetchFeedFromApi();
@@ -259,6 +261,13 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     NotificationService.notificationTapNotifier.addListener(_handleNotificationTap);
     _refreshNotificationCount();
+  }
+
+  void _handleGlobalDeletedPost() {
+    final delId = HomeScreen.globalDeletedPostNotifier.value;
+    if (delId != null && mounted) {
+      removePostFromFeed(delId);
+    }
   }
 
   void _handleGlobalFollowStateChange() {
@@ -1338,6 +1347,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _chatNotificationTimer?.cancel();
     NotificationService.notificationTapNotifier.removeListener(_handleNotificationTap);
     HomeScreen.newPostNotifier.removeListener(_handleNewPost);
+    HomeScreen.globalDeletedPostNotifier.removeListener(_handleGlobalDeletedPost);
     FeedPostFollowButton.globalFollowNotifier.removeListener(_handleGlobalFollowStateChange);
     _feedPageController.dispose();
     super.dispose();
@@ -1662,6 +1672,7 @@ class _HomeScreenState extends State<HomeScreen> {
       final reelsJson = prefs.getString('cached_reels_json');
       final feedJson = prefs.getString('cached_home_feed_json');
       final followingJson = prefs.getString('cached_following_restaurants');
+      final deletedIds = (prefs.getStringList('deleted_reel_ids') ?? []).toSet();
 
       final localReelsStrings = prefs.getStringList('local_shared_reels') ?? [];
       final List<Map<String, dynamic>> localReels = [];
@@ -1670,7 +1681,7 @@ class _HomeScreenState extends State<HomeScreen> {
         try {
           final map = Map<String, dynamic>.from(jsonDecode(str));
           final idStr = map['id']?.toString();
-          if (idStr != null && !seenLocalIds.contains(idStr)) {
+          if (idStr != null && !seenLocalIds.contains(idStr) && !deletedIds.contains(idStr)) {
             seenLocalIds.add(idStr);
             localReels.add(map);
           }
@@ -1684,7 +1695,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
         for (final l in localReels) {
           final id = l['id']?.toString();
-          if (id != null && !seen.contains(id)) {
+          if (id != null && !seen.contains(id) && !deletedIds.contains(id)) {
             seen.add(id);
             reelsList.add(l);
           }
@@ -1692,7 +1703,7 @@ class _HomeScreenState extends State<HomeScreen> {
         for (final d in decoded) {
           final item = Map<String, dynamic>.from(d);
           final id = item['id']?.toString();
-          if (id != null && !seen.contains(id)) {
+          if (id != null && !seen.contains(id) && !deletedIds.contains(id)) {
             seen.add(id);
             reelsList.add(item);
           }
@@ -1711,7 +1722,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
         for (final l in localReels) {
           final id = l['id']?.toString();
-          if (id != null && !seen.contains(id)) {
+          if (id != null && !seen.contains(id) && !deletedIds.contains(id)) {
             seen.add(id);
             feedList.add(l);
           }
@@ -1719,7 +1730,7 @@ class _HomeScreenState extends State<HomeScreen> {
         for (final d in decoded) {
           final item = Map<String, dynamic>.from(d);
           final id = item['id']?.toString();
-          if (id != null && !seen.contains(id)) {
+          if (id != null && !seen.contains(id) && !deletedIds.contains(id)) {
             seen.add(id);
             feedList.add(item);
           }
@@ -1854,14 +1865,18 @@ class _HomeScreenState extends State<HomeScreen> {
       ];
       
       final prefs = await SharedPreferences.getInstance();
+      final deletedIds = (prefs.getStringList('deleted_reel_ids') ?? []).toSet();
       final List<Map<String, dynamic>> apiItems = [];
       for (final item in rawFeed) {
+        final itemId = item['id']?.toString();
+        if (itemId != null && deletedIds.contains(itemId)) {
+          continue;
+        }
         final rawType = (item['type'] ?? item['productType'] ?? 'REEL').toString().toUpperCase();
         final isPost = rawType == 'POST' || rawType == 'POSE' || rawType == 'PHOTO';
         
         final videoUrl = item['videoUrl'] ?? item['dealVideo'] ?? item['mediaUrl'];
         final imageUrl = item['imageUrl'] ?? item['productImage'] ?? item['dealImage'];
-        final itemId = item['id'];
         final isLocallyLiked = itemId != null && prefs.getBool('liked_reel_$itemId') == true;
 
         final audioUrl = item['audioUrl'] ?? item['audioPath'] ?? item['audio'] ?? item['musicUrl'];
@@ -1910,7 +1925,7 @@ class _HomeScreenState extends State<HomeScreen> {
         try {
           final map = Map<String, dynamic>.from(jsonDecode(str));
           final idStr = map['id']?.toString();
-          if (idStr != null && !seenLocalIds.contains(idStr)) {
+          if (idStr != null && !seenLocalIds.contains(idStr) && !deletedIds.contains(idStr)) {
             seenLocalIds.add(idStr);
             localReels.add(map);
           }
@@ -4096,6 +4111,9 @@ void showGlobalPostOptionsSheet(BuildContext context, Map<String, dynamic> post,
                 Navigator.pop(ctx);
                 final id = post['id'];
                 if (id == null) return;
+                final idStr = id.toString();
+
+                HomeScreen.globalDeletedPostNotifier.value = idStr;
 
                 if (onDeleteCallback != null) {
                   onDeleteCallback();
@@ -4105,18 +4123,24 @@ void showGlobalPostOptionsSheet(BuildContext context, Map<String, dynamic> post,
                 try {
                   final homeState = context.findAncestorStateOfType<_HomeScreenState>();
                   if (homeState != null) {
-                    homeState.removePostFromFeed(id.toString());
+                    homeState.removePostFromFeed(idStr);
                   }
                 } catch (_) {}
 
-                // Remove from SharedPreferences local cache
+                // Remove from SharedPreferences local cache and mark as deleted
                 try {
                   final prefs = await SharedPreferences.getInstance();
+                  final deleted = prefs.getStringList('deleted_reel_ids') ?? [];
+                  if (!deleted.contains(idStr)) {
+                    deleted.add(idStr);
+                    await prefs.setStringList('deleted_reel_ids', deleted);
+                  }
+
                   final localReelsStrings = prefs.getStringList('local_shared_reels') ?? [];
                   final updatedLocal = localReelsStrings.where((str) {
                     try {
                       final decoded = jsonDecode(str);
-                      return decoded['id']?.toString() != id.toString();
+                      return decoded['id']?.toString() != idStr;
                     } catch (_) {
                       return true;
                     }
@@ -4126,17 +4150,17 @@ void showGlobalPostOptionsSheet(BuildContext context, Map<String, dynamic> post,
                   final cachedReels = prefs.getString('cached_reels_json');
                   if (cachedReels != null && cachedReels.isNotEmpty) {
                     final List<dynamic> decoded = jsonDecode(cachedReels);
-                    final filtered = decoded.where((item) => item['id']?.toString() != id.toString()).toList();
+                    final filtered = decoded.where((item) => item['id']?.toString() != idStr).toList();
                     await prefs.setString('cached_reels_json', jsonEncode(filtered));
                   }
 
                   final cachedFeed = prefs.getString('cached_home_feed_json');
                   if (cachedFeed != null && cachedFeed.isNotEmpty) {
                     final List<dynamic> decoded = jsonDecode(cachedFeed);
-                    final filtered = decoded.where((item) => item['id']?.toString() != id.toString()).toList();
+                    final filtered = decoded.where((item) => item['id']?.toString() != idStr).toList();
                     await prefs.setString('cached_home_feed_json', jsonEncode(filtered));
                   }
-                  debugPrint("Post $id deleted from SharedPreferences cache successfully!");
+                  debugPrint("Post $idStr deleted from SharedPreferences cache successfully!");
                 } catch (e) {
                   debugPrint("Error clearing post from SharedPreferences: $e");
                 }

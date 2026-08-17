@@ -34,8 +34,19 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
   Timer? _pollingTimer;
   Map<String, dynamic>? _replyingToMessage;
   Set<String> _activeReelIds = {};
+  Set<String> _deletedReelIds = {};
   List<Map<String, dynamic>> _activeReels = [];
   bool _activeReelsFetched = false;
+
+  void _onGlobalDeletedPostInChat() {
+    final delId = HomeScreen.globalDeletedPostNotifier.value;
+    if (delId != null && mounted) {
+      setState(() {
+        _deletedReelIds.add(delId);
+        _activeReelIds.remove(delId);
+      });
+    }
+  }
 
   String? _extractReelId(Map<String, dynamic> msg) {
     if (msg['reelId'] != null) return msg['reelId'].toString();
@@ -61,8 +72,11 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
     if (!isReelMsg) return false;
 
     final reelId = _extractReelId(msg);
-    if (reelId != null && _activeReelsFetched) {
-      if (!_activeReelIds.contains(reelId)) {
+    if (reelId != null) {
+      if (_deletedReelIds.contains(reelId)) {
+        return true;
+      }
+      if (_activeReelsFetched && !_activeReelIds.contains(reelId)) {
         return true;
       }
     }
@@ -95,6 +109,10 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
             _activeReelsFetched = true;
           });
         }
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setStringList('cached_active_reel_ids', activeIds.toList());
+        } catch (_) {}
       }
     } catch (e) {
       debugPrint("Error verifying reels availability: $e");
@@ -261,11 +279,13 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
   @override
   void initState() {
     super.initState();
+    HomeScreen.globalDeletedPostNotifier.addListener(_onGlobalDeletedPostInChat);
     _loadCurrentUserAndFetch();
   }
 
   @override
   void dispose() {
+    HomeScreen.globalDeletedPostNotifier.removeListener(_onGlobalDeletedPostInChat);
     _pollingTimer?.cancel();
     _messageController.dispose();
     _scrollController.dispose();
@@ -278,6 +298,16 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
     try {
       final prefs = await SharedPreferences.getInstance();
       _currentUsername = prefs.getString('userName') ?? prefs.getString('username') ?? 'balt.user';
+
+      // 0. Load deleted reel IDs & cached active reel IDs instantly on frame 0
+      final deletedList = prefs.getStringList('deleted_reel_ids') ?? [];
+      _deletedReelIds = deletedList.toSet();
+
+      final cachedActive = prefs.getStringList('cached_active_reel_ids') ?? [];
+      if (cachedActive.isNotEmpty) {
+        _activeReelIds = cachedActive.toSet();
+        _activeReelsFetched = true;
+      }
 
       // 1. Load cached messages from local storage INSTANTLY
       final cachedJson = prefs.getString(_cacheKey);
@@ -948,12 +978,12 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                         const SizedBox(width: 8),
                                       ],
                                       Container(
-                                        padding: isMediaMsg ? EdgeInsets.zero : const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                        padding: (isMediaMsg || isReelUnavailable) ? EdgeInsets.zero : const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                                         constraints: BoxConstraints(
-                                          maxWidth: MediaQuery.of(context).size.width * (isReelMsg ? 0.60 : 0.75),
+                                          maxWidth: MediaQuery.of(context).size.width * (isReelMsg ? (isReelUnavailable ? 0.72 : 0.60) : 0.75),
                                         ),
                                         decoration: BoxDecoration(
-                                          color: isMediaMsg ? Colors.transparent : (isMe ? const Color(0xFF7000FF) : const Color(0xFF262626)),
+                                          color: (isMediaMsg || isReelUnavailable) ? Colors.transparent : (isMe ? const Color(0xFF7000FF) : const Color(0xFF262626)),
                                           borderRadius: BorderRadius.circular(20),
                                         ),
                                         child: Column(
