@@ -2458,140 +2458,44 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildRestaurantsTab() {
-    final List<Map<String, dynamic>> defaultFeatured = [
-      {
-        'name': "McDonald's",
-        'category': 'Burger, Fast Food, Wings',
-        'cover': 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=800',
-        'logo': 'https://upload.wikimedia.org/wikipedia/commons/thumb/3/36/McDonald%27s_Golden_Arches.svg/1200px-McDonald%27s_Golden_Arches.svg.png',
-        'rating': '4.2',
-        'ratingCount': '(1k+)',
-        'deliveryTime': '25–30 mins',
-        'distance': '1.2 km',
-        'priceInfo': '₹200 for one / Free Delivery',
-        'deal': 'FLAT 50% OFF up to ₹100',
-        'isPrimaryDeal': true,
-        'bio': 'Welcome to McDonald\'s! Enjoy fresh burgers, crispy fries and refreshing drinks.',
-        'phone': '+91 98765 43210',
-        'website': 'www.mcdonalds.com',
-        'address': 'Connaught Place, New Delhi',
-      },
-      {
-        'name': 'KFC',
-        'category': 'American, Fried Chicken',
-        'cover': 'https://images.unsplash.com/photo-1626082927389-6cd097cdc6ec?w=800',
-        'logo': 'https://upload.wikimedia.org/wikipedia/en/thumb/b/bf/KFC_logo.svg/1200px-KFC_logo.svg.png',
-        'rating': '4.1',
-        'ratingCount': '(800+)',
-        'deliveryTime': '20–25 min',
-        'distance': '0.9 km',
-        'priceInfo': '₹250 for one',
-        'deal': 'WEEKEND DEAL: Get free wings',
-        'isPrimaryDeal': false,
-        'bio': 'It\'s Finger Lickin\' Good! Serving the best crispy fried chicken.',
-        'phone': '+91 98765 12345',
-        'website': 'www.kfc.com',
-        'address': 'Indiranagar, Bengaluru',
-      },
-      {
-        'name': "Domino's Pizza",
-        'category': 'Pizza, Fast Food, Italian',
-        'cover': 'https://images.unsplash.com/photo-1513104890138-7c749659a591?w=800',
-        'logo': 'https://upload.wikimedia.org/wikipedia/commons/thumb/7/74/Dominos_pizza_logo.svg/1200px-Dominos_pizza_logo.svg.png',
-        'rating': '4.3',
-        'ratingCount': '(2.5k+)',
-        'deliveryTime': '20–30 mins',
-        'distance': '1.5 km',
-        'priceInfo': '₹200 for one / Free Delivery',
-        'deal': 'FLAT 40% OFF on all pizzas',
-        'isPrimaryDeal': true,
-        'bio': 'Hot & fresh pizza delivered in 30 minutes or free!',
-        'phone': '+91 98765 67890',
-        'website': 'www.dominos.com',
-        'address': 'Bandra West, Mumbai',
-      },
-      {
-        'name': 'Burger King',
-        'category': 'Burger, American, Fast Food',
-        'cover': 'https://images.unsplash.com/photo-1571091718767-18b5b1457add?w=800',
-        'logo': 'https://upload.wikimedia.org/wikipedia/commons/thumb/8/85/Burger_King_logo_%281999%29.svg/1200px-Burger_King_logo_%281999%29.svg.png',
-        'rating': '4.2',
-        'ratingCount': '(950+)',
-        'deliveryTime': '25–35 mins',
-        'distance': '2.0 km',
-        'priceInfo': '₹200 for one',
-        'deal': 'FLAT 50% OFF up to ₹120',
-        'isPrimaryDeal': true,
-        'bio': 'Taste is King! Flame-grilled burgers crafted to perfection.',
-        'phone': '+91 98765 54321',
-        'website': 'www.burgerking.com',
-        'address': 'Sector 18, Noida',
-      },
-      {
-        'name': 'Subway',
-        'category': 'Healthy Food, Sandwiches, Salads',
-        'cover': 'https://images.unsplash.com/photo-1509722747041-616f39b57569?w=800',
-        'logo': 'https://upload.wikimedia.org/wikipedia/commons/thumb/5/5c/Subway_2016_logo.svg/1200px-Subway_2016_logo.svg.png',
-        'rating': '4.0',
-        'ratingCount': '(600+)',
-        'deliveryTime': '15–25 mins',
-        'distance': '1.1 km',
-        'priceInfo': '₹180 for one',
-        'deal': 'COMBO DEAL: Buy 1 Get 1 50% OFF',
-        'isPrimaryDeal': false,
-        'bio': 'Eat Fresh! Custom submarine sandwiches and healthy fresh salads.',
-        'phone': '+91 98765 98765',
-        'website': 'www.subway.com',
-        'address': 'Jubilee Hills, Hyderabad',
-      },
-      {
-        'name': 'Starbucks',
-        'category': 'Coffee, Beverages, Bakery',
-        'cover': 'https://images.unsplash.com/photo-1501339847302-ac426a4a7cbb?w=800',
-        'logo': 'https://upload.wikimedia.org/wikipedia/en/thumb/d/d3/Starbucks_Corporation_Logo_2011.svg/1200px-Starbucks_Corporation_Logo_2011.svg.png',
-        'rating': '4.5',
-        'ratingCount': '(3k+)',
-        'deliveryTime': '15–20 mins',
-        'distance': '0.8 km',
-        'priceInfo': '₹350 for one',
-        'deal': 'FREE BEVERAGE on orders over ₹500',
-        'isPrimaryDeal': false,
-        'bio': 'To inspire and nurture the human spirit – one person, one cup.',
-        'phone': '+91 98765 11223',
-        'website': 'www.starbucks.com',
-        'address': 'MG Road, Pune',
-      },
-    ];
-
     final List<Map<String, dynamic>> combinedList = [];
     final Set<String> seenNames = {};
 
     // 1. Add all API registered restaurants
     for (final rest in _registeredRestaurants) {
-      final name = (rest['username'] ?? rest['name'] ?? rest['restaurantName'] ?? 'Restaurant').toString().trim();
+      final name = (rest['username'] ?? rest['name'] ?? rest['restaurantName'] ?? '').toString().trim();
       if (name.isEmpty || seenNames.contains(name.toLowerCase())) continue;
       seenNames.add(name.toLowerCase());
 
       final phone = (rest['phoneNumber'] ?? rest['phone'] ?? '').toString();
       final bio = (rest['bio'] ?? rest['description'] ?? 'Fresh deals & unique offers from $name.').toString();
-      final category = (rest['category'] ?? rest['type'] ?? 'Fast Food, Drinks').toString();
-      final address = (rest['address'] ?? rest['location'] ?? '43 Charing Cross Rd, London').toString();
+      final category = (rest['category'] ?? rest['type'] ?? 'Restaurant & Cafe').toString();
+      final address = (rest['address'] ?? rest['location'] ?? 'Location not specified').toString();
       final userPhoto = (rest['userPhoto'] ?? rest['logo'] ?? '').toString();
-      final website = 'www.${name.toLowerCase().replaceAll(' ', '')}.com';
+      final website = (rest['website'] ?? 'www.${name.toLowerCase().replaceAll(' ', '')}.com').toString();
 
-      // Look for a high quality cover in feed if available
-      String cover = '';
+      // Look for genuine cover and deals in feed
+      String cover = (rest['coverImage'] ?? rest['cover'] ?? '').toString();
+      String dealText = (rest['deal'] ?? rest['offer'] ?? '').toString();
+      bool hasPrimaryDeal = false;
+
       for (final post in _homeFeedData) {
         if ((post['username'] ?? '').toString().toLowerCase() == name.toLowerCase()) {
-          final pImg = (post['imageUrl'] ?? post['productImage'] ?? '').toString();
-          if (pImg.isNotEmpty && pImg.startsWith('http')) {
+          final pImg = (post['imageUrl'] ?? post['productImage'] ?? post['dealImage'] ?? '').toString();
+          if (cover.isEmpty && pImg.isNotEmpty && pImg.startsWith('http')) {
             cover = pImg;
-            break;
+          }
+          final dTitle = (post['dealTitle'] ?? post['deal_title'] ?? post['caption'] ?? '').toString();
+          if (dealText.isEmpty && dTitle.isNotEmpty) {
+            dealText = dTitle;
+            hasPrimaryDeal = true;
           }
         }
       }
       if (cover.isEmpty) {
-        cover = 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=800';
+        cover = userPhoto.isNotEmpty && userPhoto.startsWith('http')
+            ? userPhoto
+            : 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=800';
       }
 
       combinedList.add({
@@ -2605,22 +2509,48 @@ class _HomeScreenState extends State<HomeScreen> {
         'website': website,
         'email': rest['email'] ?? '',
         'rating': (rest['rating'] ?? '4.2').toString(),
-        'ratingCount': '(500+)',
-        'deliveryTime': '20–30 mins',
-        'distance': '1.2 km',
-        'priceInfo': '₹200 for one / Free Delivery',
-        'deal': 'FLAT 50% OFF up to ₹100',
-        'isPrimaryDeal': true,
+        'ratingCount': (rest['ratingCount'] ?? '(100+)').toString(),
+        'deliveryTime': (rest['deliveryTime'] ?? '20–30 mins').toString(),
+        'distance': (rest['distance'] ?? '1.2 km').toString(),
+        'priceInfo': (rest['priceInfo'] ?? '₹200 for one / Free Delivery').toString(),
+        'deal': dealText.isNotEmpty ? dealText : 'SPECIAL OFFER AVAILABLE',
+        'isPrimaryDeal': hasPrimaryDeal || (rest['isPrimaryDeal'] == true),
       });
     }
 
-    // 2. Add default featured brands if not already present
-    for (final feat in defaultFeatured) {
-      final name = feat['name'].toString().toLowerCase();
-      if (!seenNames.contains(name)) {
-        seenNames.add(name);
-        combinedList.add(feat);
-      }
+    // 2. Also check for any shop accounts with active deals in feed
+    for (final post in _homeFeedData) {
+      final name = (post['username'] ?? '').toString().trim();
+      if (name.isEmpty || seenNames.contains(name.toLowerCase()) || name == 'balt.user') continue;
+      
+      final bool isShop = (post['dealTitle'] != null && post['dealTitle'].toString().isNotEmpty) ||
+                          (post['dealPrice'] != null) ||
+                          (post['type'] == 'REEL' && post['productName'] != null);
+      if (!isShop) continue;
+
+      seenNames.add(name.toLowerCase());
+      final userPhoto = (post['userPhoto'] ?? '').toString();
+      final cover = (post['imageUrl'] ?? post['productImage'] ?? userPhoto).toString();
+      final dealTitle = (post['dealTitle'] ?? post['caption'] ?? 'Special Offer Available').toString();
+
+      combinedList.add({
+        'name': name,
+        'logo': userPhoto,
+        'cover': cover.isNotEmpty ? cover : 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=800',
+        'category': (post['category'] ?? 'Restaurant & Cafe').toString(),
+        'address': (post['location'] ?? 'Nearby').toString(),
+        'bio': 'Welcome to $name profile on Balt.',
+        'phone': '',
+        'website': 'www.${name.toLowerCase().replaceAll(' ', '')}.com',
+        'email': '',
+        'rating': '4.2',
+        'ratingCount': '(50+)',
+        'deliveryTime': '20–30 mins',
+        'distance': '1.0 km',
+        'priceInfo': post['dealPrice'] != null ? '₹${post['dealPrice']} for one' : '₹200 for one',
+        'deal': dealTitle,
+        'isPrimaryDeal': true,
+      });
     }
 
     return SafeArea(
@@ -2733,11 +2663,34 @@ class _HomeScreenState extends State<HomeScreen> {
 
           // 3. Vertical Restaurants Cards List
           Expanded(
-            child: ListView.builder(
-              padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
-              physics: const BouncingScrollPhysics(),
-              itemCount: combinedList.length,
-              itemBuilder: (context, index) {
+            child: combinedList.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 32.0),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.storefront_outlined, size: 64, color: Colors.grey.shade400),
+                          const SizedBox(height: 16),
+                          const Text(
+                            'No Restaurants Available',
+                            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black87),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Available shops and restaurants in $_currentCity will appear here once registered.',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(fontSize: 14, color: Colors.black54),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : ListView.builder(
+                    padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+                    physics: const BouncingScrollPhysics(),
+                    itemCount: combinedList.length,
+                    itemBuilder: (context, index) {
                 final rest = combinedList[index];
                 final logoUrl = (rest['logo'] ?? '').toString();
                 final coverUrl = (rest['cover'] ?? '').toString().isNotEmpty
