@@ -7010,10 +7010,24 @@ class _ReelPlayerState extends State<ReelPlayer> {
         maxScale: 3.0,
         child: Center(
           child: imageUrl != null && imageUrl.toString().startsWith('http')
-              ? Image.network(
-                  imageUrl,
+              ? CachedNetworkImage(
+                  imageUrl: imageUrl.toString(),
                   fit: BoxFit.contain,
-                  errorBuilder: (context, error, stackTrace) => Container(
+                  memCacheWidth: 1080,
+                  placeholder: (context, url) => Container(
+                    color: Colors.black,
+                    child: const Center(
+                      child: SizedBox(
+                        width: 28,
+                        height: 28,
+                        child: CircularProgressIndicator(
+                          valueColor: AlwaysStoppedAnimation<Color>(Colors.white38),
+                          strokeWidth: 2,
+                        ),
+                      ),
+                    ),
+                  ),
+                  errorWidget: (context, error, stackTrace) => Container(
                     color: Colors.black,
                     child: const Center(
                       child: Icon(Icons.broken_image_outlined, color: Colors.white38, size: 48),
@@ -7041,10 +7055,30 @@ class _ReelPlayerState extends State<ReelPlayer> {
         ),
       );
     } else {
-      mediaContent = const Center(
-        child: CircularProgressIndicator(
-          valueColor: AlwaysStoppedAnimation<Color>(Colors.white38),
-        ),
+      mediaContent = Stack(
+        alignment: Alignment.center,
+        children: [
+          if (imageUrl != null && imageUrl.toString().startsWith('http'))
+            Positioned.fill(
+              child: CachedNetworkImage(
+                imageUrl: imageUrl.toString(),
+                fit: isFitMode ? BoxFit.contain : BoxFit.cover,
+                memCacheWidth: 1080,
+                placeholder: (context, url) => Container(color: Colors.black),
+                errorWidget: (context, url, error) => Container(color: Colors.black),
+              ),
+            ),
+          const Center(
+            child: SizedBox(
+              width: 28,
+              height: 28,
+              child: CircularProgressIndicator(
+                valueColor: AlwaysStoppedAnimation<Color>(Colors.white38),
+                strokeWidth: 2,
+              ),
+            ),
+          ),
+        ],
       );
     }
 
@@ -7392,7 +7426,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
                                   shape: BoxShape.circle,
                                   border: Border.all(color: Colors.white, width: 1.5),
                                   image: DecorationImage(
-                                    image: NetworkImage(
+                                    image: CachedNetworkImageProvider(
                                       widget.reelData['userPhoto'] ??
                                           'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png',
                                     ),
