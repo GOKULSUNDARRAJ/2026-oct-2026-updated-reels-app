@@ -33,6 +33,67 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
   String _currentUsername = 'balt.user';
   Timer? _pollingTimer;
   Map<String, dynamic>? _replyingToMessage;
+  Set<String> _activeReelIds = {};
+  bool _activeReelsFetched = false;
+
+  String? _extractReelId(Map<String, dynamic> msg) {
+    if (msg['reelId'] != null) return msg['reelId'].toString();
+    if (msg['reel_id'] != null) return msg['reel_id'].toString();
+    
+    final text = (msg['message_text'] ?? msg['messageText'] ?? '').toString();
+    if (text.contains('/reel/')) {
+      final parts = text.split('/reel/');
+      if (parts.length > 1) {
+        final idPart = parts.last.trim().split(RegExp(r'[\s\n\?]')).first;
+        if (idPart.isNotEmpty) return idPart;
+      }
+    }
+    return null;
+  }
+
+  bool _isReelUnavailable(Map<String, dynamic> msg) {
+    if (msg['is_deleted'] == true || msg['isDeleted'] == true || msg['is_unavailable'] == true) {
+      return true;
+    }
+    final text = (msg['message_text'] ?? msg['messageText'] ?? '').toString();
+    final isReelMsg = text.contains('Reel by @') || text.contains('/reel/');
+    if (!isReelMsg) return false;
+
+    final reelId = _extractReelId(msg);
+    if (reelId != null && _activeReelsFetched) {
+      if (!_activeReelIds.contains(reelId)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Future<void> _verifyReelsAvailability() async {
+    try {
+      final response = await http.get(
+        Uri.parse('${ApiConfig.baseUrl}/user/reels'),
+      ).timeout(const Duration(seconds: 5));
+
+      if (response.statusCode == 200) {
+        final List<dynamic> reels = jsonDecode(response.body);
+        final Set<String> activeIds = {};
+        for (final r in reels) {
+          final id = r['id']?.toString();
+          if (id != null && id.isNotEmpty) {
+            activeIds.add(id);
+          }
+        }
+        if (mounted) {
+          setState(() {
+            _activeReelIds = activeIds;
+            _activeReelsFetched = true;
+          });
+        }
+      }
+    } catch (e) {
+      debugPrint("Error verifying reels availability: $e");
+    }
+  }
 
   @override
   void initState() {
@@ -84,10 +145,12 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
     // 2. Fetch fresh messages silently in background
     await _markAsRead();
     await _fetchMessages(silent: _messages.isNotEmpty);
+    _verifyReelsAvailability();
 
     // Start 3-second polling for real-time messages & seen status updates
     _pollingTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       _fetchMessages(silent: true);
+      _verifyReelsAvailability();
     });
   }
 
@@ -577,8 +640,9 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                           final bool isRead = msg['is_read'] == true || msg['is_read'] == 1 || msg['isRead'] == true;
 
                           final isReelMsg = text.contains('Reel by @') || text.contains('/reel/');
-                          final isHasImage = imgUrl != null && imgUrl.isNotEmpty;
-                          final isMediaMsg = (isReelMsg || isHasImage) && !text.startsWith('↪ Replying to @');
+                          final isReelUnavailable = isReelMsg && _isReelUnavailable(msg);
+                          final isHasImage = imgUrl != null && imgUrl.isNotEmpty && !isReelUnavailable;
+                          final isMediaMsg = (isReelMsg && !isReelUnavailable || isHasImage) && !text.startsWith('↪ Replying to @');
                           final isReplyMsg = text.startsWith('↪ Replying to @');
                           String headerLabel = '';
                           String quoteText = '';
@@ -725,7 +789,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                     mainAxisSize: MainAxisSize.min,
                                     crossAxisAlignment: CrossAxisAlignment.end,
                                     children: [
-                                      if (!isMe && isReelMsg) ...[
+                                      if (!isMe && isReelMsg && !isReelUnavailable) ...[
                                         CircleAvatar(
                                           radius: 14,
                                           backgroundColor: const Color(0xFFE9610B),
@@ -778,7 +842,53 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                                 ),
                                               ),
 
-                                            if (imgUrl != null && imgUrl.isNotEmpty)
+                                            if (isReelUnavailable)
+                                              GestureDetector(
+                                                onTap: () {
+                                                  ScaffoldMessenger.of(context).showSnackBar(
+                                                    const SnackBar(
+                                                      content: Text('This content is no longer available'),
+                                                      behavior: SnackBarBehavior.floating,
+                                                      duration: Duration(seconds: 2),
+                                                    ),
+                                                  );
+                                                },
+                                                child: Container(
+                                                  margin: const EdgeInsets.only(bottom: 6),
+                                                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                                                  constraints: BoxConstraints(
+                                                    maxWidth: MediaQuery.of(context).size.width * 0.72,
+                                                  ),
+                                                  decoration: BoxDecoration(
+                                                    color: const Color(0xFF262626),
+                                                    borderRadius: BorderRadius.circular(18),
+                                                  ),
+                                                  child: Column(
+                                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                                    mainAxisSize: MainAxisSize.min,
+                                                    children: const [
+                                                      Text(
+                                                        'Message unavailable',
+                                                        style: TextStyle(
+                                                          color: Colors.white,
+                                                          fontSize: 15,
+                                                          fontWeight: FontWeight.bold,
+                                                        ),
+                                                      ),
+                                                      SizedBox(height: 6),
+                                                      Text(
+                                                        'This content may have been deleted by its owner or hidden by their privacy settings.',
+                                                        style: TextStyle(
+                                                          color: Colors.white70,
+                                                          fontSize: 13,
+                                                          height: 1.35,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              )
+                                            else if (imgUrl != null && imgUrl.isNotEmpty)
                                               GestureDetector(
                                                 onTap: () {
                                                   if (text.contains('/reel/') || text.contains('Reel by @')) {
@@ -1057,7 +1167,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                           ],
                                         ),
                                       ),
-                                      if (!isMe && isReelMsg) ...[
+                                      if (!isMe && isReelMsg && !isReelUnavailable) ...[
                                         const SizedBox(width: 8),
                                         Column(
                                           mainAxisAlignment: MainAxisAlignment.end,
