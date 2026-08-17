@@ -23,6 +23,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'direct_chat_screen.dart';
 import 'notification_service.dart';
 import 'notification_model.dart';
@@ -2258,7 +2259,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 border: hasValidImage ? null : Border.all(color: const Color(0xFFE9610B), width: 2),
                 image: hasValidImage
                     ? DecorationImage(
-                        image: NetworkImage(resolvedPhoto),
+                        image: CachedNetworkImageProvider(resolvedPhoto),
                         fit: BoxFit.cover,
                         onError: (exception, stackTrace) {},
                       )
@@ -5926,18 +5927,20 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
                 },
                 child: Row(
                   children: [
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Colors.grey[200],
-                        image: DecorationImage(
-                          image: NetworkImage(userPhoto),
-                          fit: BoxFit.cover,
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Colors.grey[200],
+                          image: userPhoto.isNotEmpty && userPhoto.startsWith('http')
+                              ? DecorationImage(
+                                  image: CachedNetworkImageProvider(userPhoto),
+                                  fit: BoxFit.cover,
+                                )
+                              : null,
                         ),
                       ),
-                    ),
                     const SizedBox(width: 12),
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -5995,7 +5998,22 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
                             onTap: () {
                               _navigateToReelInTab(post);
                             },
-                            child: Image.network(imageUrl, fit: BoxFit.cover),
+                            child: CachedNetworkImage(
+                              imageUrl: imageUrl,
+                              fit: BoxFit.cover,
+                              memCacheWidth: 1080,
+                              placeholder: (context, url) => Container(
+                                color: const Color(0xFF2C2C2E),
+                                child: const Center(
+                                  child: SizedBox(
+                                    width: 24,
+                                    height: 24,
+                                    child: CircularProgressIndicator(color: Color(0xFFFFD60A), strokeWidth: 2),
+                                  ),
+                                ),
+                              ),
+                              errorWidget: (context, url, error) => Container(color: Colors.grey[300]),
+                            ),
                           )
                         : Container(color: Colors.grey[300])),
               ),
@@ -7663,10 +7681,12 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
           children: [
             if (widget.imageUrl != null && widget.imageUrl!.isNotEmpty)
               Positioned.fill(
-                child: Image.network(
-                  widget.imageUrl!,
+                child: CachedNetworkImage(
+                  imageUrl: widget.imageUrl!,
                   fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => Container(color: const Color(0xFF2C2C2E)),
+                  memCacheWidth: 1080,
+                  placeholder: (context, url) => Container(color: const Color(0xFF2C2C2E)),
+                  errorWidget: (context, url, error) => Container(color: const Color(0xFF2C2C2E)),
                 ),
               ),
             const Center(
