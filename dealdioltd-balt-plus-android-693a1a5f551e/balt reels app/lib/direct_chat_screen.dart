@@ -34,6 +34,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
   Timer? _pollingTimer;
   Map<String, dynamic>? _replyingToMessage;
   Set<String> _activeReelIds = {};
+  List<Map<String, dynamic>> _activeReels = [];
   bool _activeReelsFetched = false;
 
   String? _extractReelId(Map<String, dynamic> msg) {
@@ -77,21 +78,183 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
       if (response.statusCode == 200) {
         final List<dynamic> reels = jsonDecode(response.body);
         final Set<String> activeIds = {};
+        final List<Map<String, dynamic>> activeList = [];
         for (final r in reels) {
-          final id = r['id']?.toString();
-          if (id != null && id.isNotEmpty) {
-            activeIds.add(id);
+          if (r is Map) {
+            final id = r['id']?.toString();
+            if (id != null && id.isNotEmpty) {
+              activeIds.add(id);
+              activeList.add(Map<String, dynamic>.from(r));
+            }
           }
         }
         if (mounted) {
           setState(() {
             _activeReelIds = activeIds;
+            _activeReels = activeList;
             _activeReelsFetched = true;
           });
         }
       }
     } catch (e) {
       debugPrint("Error verifying reels availability: $e");
+    }
+  }
+
+  Future<void> _openSharedReel(Map<String, dynamic> msg) async {
+    final text = (msg['message_text'] ?? msg['messageText'] ?? '').toString();
+    final reelId = _extractReelId(msg);
+    final String? imgUrl = msg['image_url'] ?? msg['imageUrl'];
+
+    if (!text.contains('/reel/') && !text.contains('Reel by @')) {
+      if (imgUrl != null && imgUrl.isNotEmpty) {
+        _viewFullImage(imgUrl);
+      }
+      return;
+    }
+
+    Map<String, dynamic>? foundReel;
+
+    // 1. Check in _activeReels
+    if (reelId != null && _activeReels.isNotEmpty) {
+      try {
+        final match = _activeReels.firstWhere(
+          (r) => r['id']?.toString() == reelId.toString(),
+          orElse: () => {},
+        );
+        if (match.isNotEmpty) {
+          foundReel = Map<String, dynamic>.from(match);
+        }
+      } catch (_) {}
+    }
+
+    // 2. Check local SharedPreferences caches
+    if (foundReel == null && reelId != null) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final localList = prefs.getStringList('local_shared_reels') ?? [];
+        for (final str in localList) {
+          try {
+            final m = jsonDecode(str);
+            if (m['id']?.toString() == reelId.toString()) {
+              foundReel = Map<String, dynamic>.from(m);
+              break;
+            }
+          } catch (_) {}
+        }
+
+        if (foundReel == null) {
+          final cachedReelsJson = prefs.getString('cached_reels_json');
+          if (cachedReelsJson != null && cachedReelsJson.isNotEmpty) {
+            final List<dynamic> list = jsonDecode(cachedReelsJson);
+            for (final r in list) {
+              if (r['id']?.toString() == reelId.toString()) {
+                foundReel = Map<String, dynamic>.from(r);
+                break;
+              }
+            }
+          }
+        }
+
+        if (foundReel == null) {
+          final cachedFeedJson = prefs.getString('cached_home_feed_json');
+          if (cachedFeedJson != null && cachedFeedJson.isNotEmpty) {
+            final List<dynamic> list = jsonDecode(cachedFeedJson);
+            for (final r in list) {
+              if (r['id']?.toString() == reelId.toString()) {
+                foundReel = Map<String, dynamic>.from(r);
+                break;
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 3. Fallback: Fetch directly from server /user/reels
+    if (foundReel == null && reelId != null) {
+      try {
+        final res = await http.get(Uri.parse('${ApiConfig.baseUrl}/user/reels')).timeout(const Duration(seconds: 5));
+        if (res.statusCode == 200) {
+          final List<dynamic> list = jsonDecode(res.body);
+          for (final r in list) {
+            if (r['id']?.toString() == reelId.toString()) {
+              foundReel = Map<String, dynamic>.from(r);
+              break;
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    String authorName = (foundReel?['username'] ?? foundReel?['userName'] ?? msg['author_username'] ?? msg['authorUsername'] ?? msg['sender_username'] ?? widget.targetUsername).toString();
+    if (text.contains('Reel by @')) {
+      try {
+        authorName = text.split('Reel by @').last.split(':').first.trim();
+      } catch (_) {}
+    }
+
+    String cleanCaption = foundReel?['caption']?.toString() ?? text;
+    if (cleanCaption.contains('Reel by @')) {
+      final cParts = cleanCaption.split(':');
+      if (cParts.length > 1) {
+        cleanCaption = cParts.sublist(1).join(':').trim();
+      }
+    }
+    if (cleanCaption.contains('http://') || cleanCaption.contains('https://')) {
+      cleanCaption = cleanCaption.split('http')[0].trim();
+    }
+    if (cleanCaption.contains('||DEAL_DATA:')) {
+      cleanCaption = cleanCaption.split('||DEAL_DATA:')[0].trim();
+    }
+
+    final rawVideoUrl = (foundReel?['videoUrl'] ?? foundReel?['video_url'] ?? foundReel?['video'] ?? foundReel?['mediaUrl'] ?? foundReel?['media_url'] ?? msg['video_url'] ?? msg['videoUrl'] ?? '').toString();
+    final rawImageUrl = (foundReel?['imageUrl'] ?? foundReel?['image_url'] ?? foundReel?['thumbnail'] ?? foundReel?['thumbnailUrl'] ?? msg['image_url'] ?? msg['imageUrl'] ?? imgUrl ?? '').toString();
+    final rawType = (foundReel?['type'] ?? foundReel?['productType'] ?? 'REEL').toString().toUpperCase();
+    final isPost = rawType == 'POST' || rawType == 'PHOTO' || rawType == 'POSE';
+
+    final effectiveVideoUrl = rawVideoUrl.isNotEmpty
+        ? rawVideoUrl
+        : (isPost ? null : 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4');
+
+    final fullReel = <String, dynamic>{
+      'id': foundReel?['id']?.toString() ?? reelId ?? '1',
+      'type': isPost ? 'POST' : 'REEL',
+      if (effectiveVideoUrl != null) 'videoUrl': effectiveVideoUrl,
+      'imageUrl': rawImageUrl.isNotEmpty ? rawImageUrl : 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_200/product/8e84d22af5a169fc.png',
+      if (foundReel?['localImagePath'] != null) 'localImagePath': foundReel!['localImagePath'],
+      if (foundReel?['localVideoPath'] != null) 'localVideoPath': foundReel!['localVideoPath'],
+      'username': authorName,
+      'userPhoto': foundReel?['userPhoto'] ?? foundReel?['user_photo'] ?? msg['author_photo'] ?? msg['authorPhoto'] ?? '',
+      'caption': cleanCaption,
+      'musicName': foundReel?['musicName'] ?? foundReel?['audioTitle'] ?? 'Original Audio',
+      'audioUrl': foundReel?['audioUrl'] ?? foundReel?['audioPath'],
+      'audioPath': foundReel?['audioPath'] ?? foundReel?['audioUrl'],
+      'audioClips': foundReel?['audioClips'],
+      'videoClips': foundReel?['videoClips'],
+      'likes': foundReel?['likesCount'] ?? foundReel?['likes'] ?? '0',
+      'comments': foundReel?['commentsCount'] ?? foundReel?['comments'] ?? '0',
+      'shares': foundReel?['sharesCount'] ?? foundReel?['shares'] ?? '0',
+      'views': foundReel?['viewsCount'] ?? foundReel?['views'] ?? '1',
+      'isLiked': foundReel?['isLiked'] == true,
+      'location': foundReel?['location'],
+      'createdAt': foundReel?['created_at'] ?? foundReel?['createdAt'] ?? msg['created_at'] ?? msg['createdAt'] ?? DateTime.now().toIso8601String(),
+      'created_at': foundReel?['created_at'] ?? foundReel?['createdAt'] ?? msg['created_at'] ?? msg['createdAt'] ?? DateTime.now().toIso8601String(),
+      if (foundReel?['dealTitle'] != null) 'dealTitle': foundReel!['dealTitle'],
+      if (foundReel?['dealDescription'] != null) 'dealDescription': foundReel!['dealDescription'],
+      if (foundReel?['dealPrice'] != null) 'dealPrice': foundReel!['dealPrice'],
+    };
+
+    if (mounted) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => ProfileReelsPlayerScreen(
+            reels: [fullReel],
+            initialIndex: 0,
+          ),
+        ),
+      );
     }
   }
 
@@ -715,27 +878,11 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                       padding: const EdgeInsets.only(bottom: 6),
                                       child: GestureDetector(
                                         onTap: () {
-                                          String authorName = widget.targetUsername;
-                                          if (quoteText.contains('Reel by @')) {
-                                            authorName = quoteText.split('Reel by @').last.split(':').first.trim();
-                                          }
-                                          Navigator.push(
-                                            context,
-                                            MaterialPageRoute(
-                                              builder: (context) => ProfileReelsPlayerScreen(
-                                                reels: [
-                                                  {
-                                                    'id': '1',
-                                                    'videoUrl': replyImg,
-                                                    'imageUrl': replyImg,
-                                                    'caption': quoteText,
-                                                    'username': authorName,
-                                                  }
-                                                ],
-                                                initialIndex: 0,
-                                              ),
-                                            ),
-                                          );
+                                          _openSharedReel({
+                                            'message_text': quoteText,
+                                            'image_url': replyImg,
+                                            'video_url': replyImg,
+                                          });
                                         },
                                         child: Container(
                                           width: 140,
@@ -890,88 +1037,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                               )
                                             else if (imgUrl != null && imgUrl.isNotEmpty)
                                               GestureDetector(
-                                                onTap: () {
-                                                  if (text.contains('/reel/') || text.contains('Reel by @')) {
-                                                    final parts = text.split('/reel/');
-                                                    final reelId = parts.length > 1 ? parts.last.trim() : '1';
-                                                    
-                                                    String authorName = (msg['author_username'] ?? msg['authorUsername'] ?? msg['sender_username'] ?? msg['sender'] ?? widget.targetUsername).toString();
-                                                    if (text.contains('Reel by @')) {
-                                                      try {
-                                                        authorName = text.split('Reel by @').last.split(':').first.trim();
-                                                      } catch (_) {}
-                                                    }
-
-                                                    String cleanCaption = text;
-                                                    if (cleanCaption.contains('Reel by @')) {
-                                                      final cParts = cleanCaption.split(':');
-                                                      if (cParts.length > 1) {
-                                                        cleanCaption = cParts.sublist(1).join(':').trim();
-                                                      }
-                                                    }
-                                                    if (cleanCaption.contains('http://') || cleanCaption.contains('https://')) {
-                                                      cleanCaption = cleanCaption.split('http')[0].trim();
-                                                    }
-                                                    if (cleanCaption.contains('||DEAL_DATA:')) {
-                                                      cleanCaption = cleanCaption.split('||DEAL_DATA:')[0].trim();
-                                                    }
-
-                                                    final String rawVideoUrl = (msg['video_url'] ?? msg['videoUrl'] ?? msg['video'] ?? msg['mediaUrl'] ?? msg['media_url'] ?? '').toString();
-                                                    final String rawImageUrl = (msg['image_url'] ?? msg['imageUrl'] ?? imgUrl ?? '').toString();
-
-                                                    final bool videoUrlIsImage = rawVideoUrl.endsWith('.jpg') || rawVideoUrl.endsWith('.png') || rawVideoUrl.endsWith('.jpeg') || rawVideoUrl.endsWith('.webp');
-                                                    final bool videoUrlIsVideo = rawVideoUrl.contains('.mp4') || rawVideoUrl.contains('.mov') || rawVideoUrl.contains('.m3u8') || rawVideoUrl.contains('.webm');
-
-                                                    String reelVideoUrl = '';
-                                                    String mediaType = 'REEL';
-
-                                                    if (videoUrlIsVideo) {
-                                                      reelVideoUrl = rawVideoUrl;
-                                                      mediaType = 'REEL';
-                                                    } else if (rawVideoUrl.isNotEmpty && !videoUrlIsImage && rawVideoUrl.startsWith('http')) {
-                                                      reelVideoUrl = rawVideoUrl;
-                                                      mediaType = 'REEL';
-                                                    } else if (text.contains('Reel by @') || text.contains('/reel/')) {
-                                                      reelVideoUrl = 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4';
-                                                      mediaType = 'REEL';
-                                                    } else {
-                                                      mediaType = 'POST';
-                                                      reelVideoUrl = '';
-                                                    }
-
-                                                    final String reelImageUrl = rawImageUrl.isNotEmpty ? rawImageUrl : (videoUrlIsImage ? rawVideoUrl : '');
-                                                    final String authorPhoto = (msg['author_photo'] ?? msg['authorPhoto'] ?? msg['user_photo'] ?? msg['userPhoto'] ?? '').toString();
-
-                                                    final dealTitle = msg['dealTitle'] ?? msg['deal_title'];
-                                                    final dealDescription = msg['dealDescription'] ?? msg['deal_description'];
-                                                    final dealPrice = msg['dealPrice'] ?? msg['deal_price'];
-
-                                                    Navigator.push(
-                                                      context,
-                                                      MaterialPageRoute(
-                                                        builder: (context) => ProfileReelsPlayerScreen(
-                                                          reels: [
-                                                            {
-                                                              'id': reelId,
-                                                              'videoUrl': reelVideoUrl,
-                                                              'imageUrl': reelImageUrl,
-                                                              'caption': cleanCaption,
-                                                              'username': authorName,
-                                                              'userPhoto': authorPhoto,
-                                                              'type': mediaType,
-                                                              if (dealTitle != null) 'dealTitle': dealTitle,
-                                                              if (dealDescription != null) 'dealDescription': dealDescription,
-                                                              if (dealPrice != null) 'dealPrice': dealPrice,
-                                                            }
-                                                          ],
-                                                          initialIndex: 0,
-                                                        ),
-                                                      ),
-                                                    );
-                                                  } else {
-                                                    _viewFullImage(imgUrl);
-                                                  }
-                                                },
+                                                onTap: () => _openSharedReel(msg),
                                                 child: Stack(
                                                   alignment: Alignment.center,
                                                   children: [
