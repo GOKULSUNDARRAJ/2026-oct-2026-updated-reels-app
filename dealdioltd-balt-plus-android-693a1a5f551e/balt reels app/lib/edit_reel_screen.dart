@@ -5870,6 +5870,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       }
       final tempDir = privateDir;
       final List<String> processedClipPaths = [];
+      final List<double> processedClipDurations = [];
 
       // 1. Process each video clip (trim, speed, volume, filters)
       for (int i = 0; i < _videoClips.length; i++) {
@@ -5884,7 +5885,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         }
 
         final double startSec = clip.trimStart.inMilliseconds / 1000.0;
-        double durationSec = clip.timelineDuration.inMilliseconds / 1000.0;
+        double durationSec = (clip.timelineDuration.inMilliseconds / 1000.0) / (clip.speed > 0 ? clip.speed : 1.0);
         if (!clip.isVideo && _audioClips.isNotEmpty && _videoClips.length == 1) {
           final maxAudioEnd = _audioClips.map((a) => (a.startTime + a.duration).inMilliseconds / 1000.0).fold<double>(0.0, (prev, elem) => elem > prev ? elem : prev);
           if (maxAudioEnd > 0) {
@@ -5987,9 +5988,9 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
         final String cmd;
         if (isImageClip) {
-          cmd = '-loop 1 -i "$inputPath" -f lavfi -i anullsrc=r=44100:cl=stereo -filter_complex "[0:v]$filterForClip,format=yuv420p[v];[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]" -map "[v]" -map "[a]" -t $durationSec -preset superfast -y "$outputPath"';
+          cmd = '-loop 1 -r 30 -i "$inputPath" -f lavfi -r 30 -i anullsrc=r=44100:cl=stereo -filter_complex "[0:v]fps=30,settb=AVTB,$filterForClip,format=yuv420p[v];[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]" -map "[v]" -map "[a]" -t $durationSec -preset superfast -y "$outputPath"';
         } else {
-          cmd = '-ss $startSec -t $durationSec -i "$inputPath" -filter_complex "[0:v]$filterForClip,format=yuv420p[v];[0:a]$audioFilter[a]" -map "[v]" -map "[a]" -preset superfast -y "$outputPath"';
+          cmd = '-ss $startSec -t $durationSec -r 30 -i "$inputPath" -filter_complex "[0:v]fps=30,settb=AVTB,$filterForClip,format=yuv420p[v];[0:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,$audioFilter[a]" -map "[v]" -map "[a]" -preset superfast -y "$outputPath"';
         }
 
         renderLog.writeln('Step 1 Clip #$i Primary Command: $cmd');
@@ -6005,12 +6006,13 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           renderLog.writeln('Step 1 Clip #$i Primary Success: $outputPath');
           debugPrint('LOGCAT_DEBUG:   Clip #$i processed successfully. Output: $outputPath');
           processedClipPaths.add(outputPath);
+          processedClipDurations.add(durationSec);
         } else {
           renderLog.writeln('Step 1 Clip #$i Primary Failed ($returnCode). Logs: $logs. Trying fallback command...');
           debugPrint('LOGCAT_DEBUG:   Failed with audio filter. Trying fallback command without audio...');
           final fallbackCmd = isImageClip
-              ? '-loop 1 -i "$inputPath" -filter_complex "[0:v]$filterForClip,format=yuv420p[v]" -map "[v]" -t $durationSec -an -preset superfast -y "$outputPath"'
-              : '-ss $startSec -t $durationSec -i "$inputPath" -filter_complex "[0:v]$filterForClip,format=yuv420p[v]" -map "[v]" -an -preset superfast -y "$outputPath"';
+              ? '-loop 1 -r 30 -i "$inputPath" -filter_complex "[0:v]fps=30,settb=AVTB,$filterForClip,format=yuv420p[v]" -map "[v]" -t $durationSec -an -preset superfast -y "$outputPath"'
+              : '-ss $startSec -t $durationSec -r 30 -i "$inputPath" -filter_complex "[0:v]fps=30,settb=AVTB,$filterForClip,format=yuv420p[v]" -map "[v]" -an -preset superfast -y "$outputPath"';
           renderLog.writeln('Step 1 Clip #$i Fallback Command: $fallbackCmd');
           debugPrint('LOGCAT_DEBUG:   Fallback Command: $fallbackCmd');
           final fallbackSession = await FFmpegKit.execute(fallbackCmd);
@@ -6024,6 +6026,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             renderLog.writeln('Step 1 Clip #$i Fallback Success: $outputPath');
             print('  Clip #$i processed successfully (no audio). Output: $outputPath');
             processedClipPaths.add(outputPath);
+            processedClipDurations.add(durationSec);
           } else {
             renderLog.writeln('Step 1 Clip #$i FAILED BOTH PRIMARY AND FALLBACK COMMANDS!');
             print('  ERROR: Fallback command also failed for Clip #$i.');
@@ -6041,7 +6044,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         throw Exception('Failed to process video clips.');
       }
 
-      // 2. Concatenate video clips
+      // 2. Concatenate video clips with XFADE transitions if applied
       print('Concatenating processed clips...');
       final concatVideoPath = '${tempDir.path}/concat_video.mp4';
       final concatFile = File(concatVideoPath);
@@ -6053,29 +6056,136 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         print('Only 1 clip processed. Copying directly to concat path.');
         await File(processedClipPaths.first).copy(concatVideoPath);
       } else {
-        final listFile = File('${tempDir.path}/clips_list.txt');
-        final contents = processedClipPaths.map((p) => "file '$p'").join('\n');
-        await listFile.writeAsString(contents);
-
-        final concatCmd = '-f concat -safe 0 -i "${listFile.path}" -c copy -y "$concatVideoPath"';
-        print('Executing Concat Command:');
-        print('  Command: $concatCmd');
-        final concatSession = await FFmpegKit.execute(concatCmd);
-        final concatReturnCode = await concatSession.getReturnCode();
-        print('  Concat Return Code: $concatReturnCode');
-        if (!ReturnCode.isSuccess(concatReturnCode)) {
-          print('  Fast concat failed. Running fallback transcoding concatenation...');
-          String inputs = '';
-          String maps = '';
-          for (int i = 0; i < processedClipPaths.length; i++) {
-            inputs += ' -i "${processedClipPaths[i]}"';
-            maps += '[$i:v][$i:a]';
+        bool hasTransitions = false;
+        for (int i = 1; i < _videoClips.length; i++) {
+          if (_videoClips[i].transition != null && _videoClips[i].transition!.type != TransitionType.none) {
+            hasTransitions = true;
+            break;
           }
-          final fallbackConcatCmd = '$inputs -filter_complex "${maps}concat=n=${processedClipPaths.length}:v=1:a=1[v][a]" -map "[v]" -map "[a]" -y "$concatVideoPath"';
-          print('  Fallback Concat Command: $fallbackConcatCmd');
-          final fallbackConcatSession = await FFmpegKit.execute(fallbackConcatCmd);
-          final fallbackConcatCode = await fallbackConcatSession.getReturnCode();
-          print('  Fallback Concat Return Code: $fallbackConcatCode');
+        }
+
+        bool xfadeSucceeded = false;
+        if (hasTransitions && processedClipPaths.length == _videoClips.length && processedClipDurations.length == _videoClips.length) {
+          try {
+            String _getFFmpegTransitionName(TransitionType type) {
+              switch (type) {
+                case TransitionType.crossFade:
+                  return 'fade';
+                case TransitionType.fadeToBlack:
+                  return 'fadeblack';
+                case TransitionType.fadeToWhite:
+                case TransitionType.flash:
+                  return 'fadewhite';
+                case TransitionType.slideLeft:
+                  return 'slideleft';
+                case TransitionType.slideRight:
+                  return 'slideright';
+                case TransitionType.slideUp:
+                  return 'slideup';
+                case TransitionType.slideDown:
+                  return 'slidedown';
+                case TransitionType.push:
+                  return 'smoothleft';
+                case TransitionType.zoomIn:
+                  return 'zoomin';
+                case TransitionType.zoomOut:
+                  return 'zoomout';
+                case TransitionType.blur:
+                  return 'hblur';
+                case TransitionType.spin:
+                  return 'radial';
+                case TransitionType.wipe:
+                  return 'wipeleft';
+                case TransitionType.circleReveal:
+                  return 'circleopen';
+                case TransitionType.none:
+                default:
+                  return 'fade';
+              }
+            }
+
+            String inputArgs = '';
+            for (int i = 0; i < processedClipPaths.length; i++) {
+              inputArgs += ' -i "${processedClipPaths[i]}"';
+            }
+
+            String filterComplex = '';
+            String lastV = '[0:v]';
+            String lastA = '[0:a]';
+            double currentCumDur = processedClipDurations[0];
+
+            for (int i = 1; i < processedClipPaths.length; i++) {
+              final clip = _videoClips[i];
+              final trans = clip.transition;
+              final bool isTrans = trans != null && trans.type != TransitionType.none;
+              final double transDur = isTrans
+                  ? trans.durationSec.clamp(0.1, (processedClipDurations[i - 1] * 0.5).clamp(0.1, 2.0))
+                  : 0.001;
+              final String transName = isTrans ? _getFFmpegTransitionName(trans.type) : 'fade';
+
+              double offset = currentCumDur - transDur;
+              if (offset < 0) offset = 0;
+
+              final String nextV = (i == processedClipPaths.length - 1) ? '[v_concat]' : '[v$i]';
+              final String nextA = (i == processedClipPaths.length - 1) ? '[a_concat]' : '[a$i]';
+
+              filterComplex += '$lastV[$i:v]xfade=transition=$transName:duration=${transDur.toStringAsFixed(3)}:offset=${offset.toStringAsFixed(3)}$nextV;';
+              filterComplex += '$lastA[$i:a]acrossfade=d=${transDur.toStringAsFixed(3)}$nextA;';
+
+              lastV = nextV;
+              lastA = nextA;
+              currentCumDur = offset + processedClipDurations[i];
+            }
+
+            final xfadeCmd = '$inputArgs -filter_complex "$filterComplex" -map "[v_concat]" -map "[a_concat]" -preset superfast -y "$concatVideoPath"';
+            renderLog.writeln('XFADE Concat Command: $xfadeCmd');
+            debugPrint('LOGCAT_DEBUG: Executing XFADE Concat Command:\n$xfadeCmd');
+
+            final xfadeSession = await FFmpegKit.execute(xfadeCmd);
+            final xfadeReturnCode = await xfadeSession.getReturnCode();
+            final xfadeLogs = await xfadeSession.getOutput();
+            renderLog.writeln('XFADE Concat Return Code: $xfadeReturnCode');
+            debugPrint('LOGCAT_DEBUG: XFADE Concat Return Code: $xfadeReturnCode | Logs: $xfadeLogs');
+
+            if (ReturnCode.isSuccess(xfadeReturnCode)) {
+              xfadeSucceeded = true;
+              renderLog.writeln('XFADE Concat Successful!');
+              debugPrint('LOGCAT_DEBUG: XFADE Concat Successful!');
+            } else {
+              renderLog.writeln('XFADE Concat failed ($xfadeReturnCode). Falling back to normal concat.');
+              debugPrint('LOGCAT_DEBUG: XFADE Concat failed ($xfadeReturnCode). Falling back to normal concat.');
+            }
+          } catch (e) {
+            renderLog.writeln('XFADE exception: $e');
+            debugPrint('LOGCAT_DEBUG: XFADE exception: $e');
+          }
+        }
+
+        if (!xfadeSucceeded) {
+          final listFile = File('${tempDir.path}/clips_list.txt');
+          final contents = processedClipPaths.map((p) => "file '$p'").join('\n');
+          await listFile.writeAsString(contents);
+
+          final concatCmd = '-f concat -safe 0 -i "${listFile.path}" -c copy -y "$concatVideoPath"';
+          print('Executing Concat Command:');
+          print('  Command: $concatCmd');
+          final concatSession = await FFmpegKit.execute(concatCmd);
+          final concatReturnCode = await concatSession.getReturnCode();
+          print('  Concat Return Code: $concatReturnCode');
+          if (!ReturnCode.isSuccess(concatReturnCode)) {
+            print('  Fast concat failed. Running fallback transcoding concatenation...');
+            String inputs = '';
+            String maps = '';
+            for (int i = 0; i < processedClipPaths.length; i++) {
+              inputs += ' -i "${processedClipPaths[i]}"';
+              maps += '[$i:v][$i:a]';
+            }
+            final fallbackConcatCmd = '$inputs -filter_complex "${maps}concat=n=${processedClipPaths.length}:v=1:a=1[v][a]" -map "[v]" -map "[a]" -y "$concatVideoPath"';
+            print('  Fallback Concat Command: $fallbackConcatCmd');
+            final fallbackConcatSession = await FFmpegKit.execute(fallbackConcatCmd);
+            final fallbackConcatCode = await fallbackConcatSession.getReturnCode();
+            print('  Fallback Concat Return Code: $fallbackConcatCode');
+          }
         }
       }
 
