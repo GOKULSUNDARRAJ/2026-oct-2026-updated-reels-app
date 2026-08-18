@@ -3555,26 +3555,6 @@ class _HomeScreenState extends State<HomeScreen> {
                                         ],
                                       ),
                                     ),
-                                  if ((rest['email'] ?? '').toString().isNotEmpty)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFF8F9FA),
-                                        borderRadius: BorderRadius.circular(6),
-                                        border: Border.all(color: const Color(0xFFE9ECEF)),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          const Icon(Icons.email_outlined, size: 13, color: Color(0xFF6C757D)),
-                                          const SizedBox(width: 5),
-                                          Text(
-                                            rest['email'].toString(),
-                                            style: const TextStyle(fontSize: 12, color: Color(0xFF343A40), fontWeight: FontWeight.w500),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
                                 ],
                               ),
                             ],
