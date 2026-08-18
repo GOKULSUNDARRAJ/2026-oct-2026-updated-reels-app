@@ -112,6 +112,9 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
     website = extractMarkerVal(rawBio, webMarkers);
     email = extractMarkerVal(rawBio, emaMarkers);
     cover = extractMarkerVal(rawBio, covMarkers);
+    if (cover.isNotEmpty && !cover.startsWith('http')) {
+      cover = 'https://firebasestorage.googleapis.com/v0/b/${ApiConfig.storageBucket}/o/profile_covers%2F$cover';
+    }
 
     return {'bio': bio, 'category': category, 'website': website, 'email': email, 'cover': cover};
   }

@@ -476,7 +476,10 @@ class _HomeScreenState extends State<HomeScreen> {
         for (final rest in list) {
           final name = (rest['username'] ?? rest['name'] ?? rest['restaurantName'] ?? '').toString().trim();
           final rawBio = (rest['bio'] ?? rest['description'] ?? '').toString();
-          final extractedCover = extractMarker(rawBio, covMarkers);
+          String extractedCover = extractMarker(rawBio, covMarkers);
+          if (extractedCover.isNotEmpty && !extractedCover.startsWith('http')) {
+            extractedCover = 'https://firebasestorage.googleapis.com/v0/b/${ApiConfig.storageBucket}/o/profile_covers%2F$extractedCover';
+          }
           final extractedCat = extractMarker(rawBio, catMarkers);
           final extractedWeb = extractMarker(rawBio, webMarkers);
           final extractedEma = extractMarker(rawBio, emaMarkers);
@@ -517,6 +520,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 String uCover = (uData['coverImage'] ?? uData['shopCoverImage'] ?? uData['cover'] ?? '').toString();
                 if (uCover.isEmpty) {
                   uCover = extractMarker(uBio, covMarkers);
+                  if (uCover.isNotEmpty && !uCover.startsWith('http')) {
+                    uCover = 'https://firebasestorage.googleapis.com/v0/b/${ApiConfig.storageBucket}/o/profile_covers%2F$uCover';
+                  }
                 }
                 if (mounted) {
                   setState(() {
@@ -846,13 +852,30 @@ class _HomeScreenState extends State<HomeScreen> {
         });
       }
 
-      // Encode category, website, email, and cover into bio field since backend only stores bio + phoneNumber
-      // Format: actualBio\n[CAT]category\n[WEB]website\n[EMA]email\n[COV]coverUrl
+      // Compact cover URL encoding to fit within MySQL VARCHAR(255) 'bio' column
+      String compactCover = coverUrl;
+      if (compactCover.contains('/o/profile_covers%2F')) {
+        compactCover = compactCover.split('/o/profile_covers%2F').last;
+      } else if (compactCover.contains('/profile_covers/')) {
+        compactCover = compactCover.split('/profile_covers/').last;
+      }
+
       String encodedBio = bio;
-      if (category.isNotEmpty) encodedBio += '\n[CAT]$category\n§CAT§$category\nCAT:$category';
-      if (website.isNotEmpty) encodedBio += '\n[WEB]$website\n§WEB§$website\nWEB:$website';
-      if (email.isNotEmpty) encodedBio += '\n[EMA]$email\n§EMA§$email\nEMA:$email';
-      if (coverUrl.isNotEmpty) encodedBio += '\n[COV]$coverUrl\n§COV§$coverUrl\nCOV:$coverUrl';
+      if (category.isNotEmpty) encodedBio += '\n§CAT§$category';
+      if (website.isNotEmpty) encodedBio += '\n§WEB§$website';
+      if (email.isNotEmpty) encodedBio += '\n§EMA§$email';
+      if (compactCover.isNotEmpty) encodedBio += '\n§COV§$compactCover';
+
+      // Strictly ensure encodedBio NEVER exceeds 245 chars so MySQL never throws ER_DATA_TOO_LONG 500 error
+      if (encodedBio.length > 245) {
+        final overhead = encodedBio.length - 245;
+        final trimmedBio = bio.length > overhead + 2 ? bio.substring(0, bio.length - overhead - 2).trim() : 'Welcome!';
+        encodedBio = trimmedBio;
+        if (category.isNotEmpty) encodedBio += '\n§CAT§$category';
+        if (website.isNotEmpty) encodedBio += '\n§WEB§$website';
+        if (email.isNotEmpty) encodedBio += '\n§EMA§$email';
+        if (compactCover.isNotEmpty) encodedBio += '\n§COV§$compactCover';
+      }
 
       bool foundInRest = false;
       for (int i = 0; i < _registeredRestaurants.length; i++) {
@@ -2811,7 +2834,10 @@ class _HomeScreenState extends State<HomeScreen> {
       if (extCat.isNotEmpty && parsedCategory.isEmpty) parsedCategory = extCat;
       final extWeb = extractMarkerVal(rawBio, webMarkers);
       if (extWeb.isNotEmpty && parsedWebsite.isEmpty) parsedWebsite = extWeb;
-      final extCov = extractMarkerVal(rawBio, covMarkers);
+      String extCov = extractMarkerVal(rawBio, covMarkers);
+      if (extCov.isNotEmpty && !extCov.startsWith('http')) {
+        extCov = 'https://firebasestorage.googleapis.com/v0/b/${ApiConfig.storageBucket}/o/profile_covers%2F$extCov';
+      }
       if (extCov.isNotEmpty && parsedCover.isEmpty) parsedCover = extCov;
 
       final category = parsedCategory.isNotEmpty ? parsedCategory : 'Restaurant & Cafe';
