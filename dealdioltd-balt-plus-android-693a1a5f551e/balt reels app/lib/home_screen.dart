@@ -3447,103 +3447,133 @@ class _HomeScreenState extends State<HomeScreen> {
 
                         // 2. Real Content Info Body from Profile
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+                          padding: const EdgeInsets.all(16.0),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              // Row 1: Restaurant Name
-                              Text(
-                                rest['name'],
-                                style: const TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w800,
-                                  color: Colors.black,
-                                  letterSpacing: -0.3,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              const SizedBox(height: 6),
-
-                              // Row 2: Category / Cuisine Pill
-                              if (category.isNotEmpty) ...[
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFFFF3E0),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    category,
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      color: Color(0xFFE9610B),
-                                      fontWeight: FontWeight.w600,
+                              // Row 1: Restaurant Name & Category Badge
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      rest['name'],
+                                      style: const TextStyle(
+                                        fontSize: 20,
+                                        fontWeight: FontWeight.w800,
+                                        color: Colors.black,
+                                        letterSpacing: -0.3,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                     ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
                                   ),
-                                ),
-                                const SizedBox(height: 8),
-                              ],
+                                  if (category.isNotEmpty) ...[
+                                    const SizedBox(width: 8),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFFFF3E0),
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(color: const Color(0xFFFFE0B2)),
+                                      ),
+                                      child: Text(
+                                        category,
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: Color(0xFFE9610B),
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              const SizedBox(height: 8),
 
-                              // Row 3: Bio / Description from Edit Profile
+                              // Row 2: Bio / Description from Edit Profile
                               if ((rest['bio'] ?? '').toString().isNotEmpty) ...[
                                 Text(
                                   rest['bio'].toString(),
                                   style: const TextStyle(
                                     fontSize: 14,
-                                    color: Color(0xFF424242),
+                                    color: Color(0xFF555555),
                                     fontWeight: FontWeight.w400,
-                                    height: 1.3,
+                                    height: 1.35,
                                   ),
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
                                 ),
-                                const SizedBox(height: 10),
+                                const SizedBox(height: 12),
                               ],
 
-                              // Row 4: Real Contact Details (Phone, Website, Email)
+                              // Row 3: Styled Contact Chips (Phone, Website, Email)
                               Wrap(
-                                spacing: 14,
-                                runSpacing: 6,
+                                spacing: 8,
+                                runSpacing: 8,
                                 crossAxisAlignment: WrapCrossAlignment.center,
                                 children: [
                                   if ((rest['phone'] ?? '').toString().isNotEmpty)
-                                    Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(Icons.phone_outlined, size: 14, color: Color(0xFF757575)),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          rest['phone'].toString(),
-                                          style: const TextStyle(fontSize: 12, color: Color(0xFF616161), fontWeight: FontWeight.w500),
-                                        ),
-                                      ],
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFF8F9FA),
+                                        borderRadius: BorderRadius.circular(6),
+                                        border: Border.all(color: const Color(0xFFE9ECEF)),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(Icons.phone_outlined, size: 13, color: Color(0xFF6C757D)),
+                                          const SizedBox(width: 5),
+                                          Text(
+                                            rest['phone'].toString(),
+                                            style: const TextStyle(fontSize: 12, color: Color(0xFF343A40), fontWeight: FontWeight.w500),
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   if ((rest['website'] ?? '').toString().isNotEmpty)
-                                    Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(Icons.language, size: 14, color: Color(0xFF1E88E5)),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          rest['website'].toString(),
-                                          style: const TextStyle(fontSize: 12, color: Color(0xFF1E88E5), fontWeight: FontWeight.w500),
-                                        ),
-                                      ],
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFF0F7FF),
+                                        borderRadius: BorderRadius.circular(6),
+                                        border: Border.all(color: const Color(0xFFD0E3FF)),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(Icons.language, size: 13, color: Color(0xFF0066CC)),
+                                          const SizedBox(width: 5),
+                                          Text(
+                                            rest['website'].toString(),
+                                            style: const TextStyle(fontSize: 12, color: Color(0xFF0066CC), fontWeight: FontWeight.w600),
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   if ((rest['email'] ?? '').toString().isNotEmpty)
-                                    Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(Icons.email_outlined, size: 14, color: Color(0xFF757575)),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          rest['email'].toString(),
-                                          style: const TextStyle(fontSize: 12, color: Color(0xFF616161), fontWeight: FontWeight.w500),
-                                        ),
-                                      ],
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFF8F9FA),
+                                        borderRadius: BorderRadius.circular(6),
+                                        border: Border.all(color: const Color(0xFFE9ECEF)),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(Icons.email_outlined, size: 13, color: Color(0xFF6C757D)),
+                                          const SizedBox(width: 5),
+                                          Text(
+                                            rest['email'].toString(),
+                                            style: const TextStyle(fontSize: 12, color: Color(0xFF343A40), fontWeight: FontWeight.w500),
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                 ],
                               ),
