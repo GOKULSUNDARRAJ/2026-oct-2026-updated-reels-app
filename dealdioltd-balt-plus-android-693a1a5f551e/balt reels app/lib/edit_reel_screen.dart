@@ -746,6 +746,19 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                   path.toLowerCase().endsWith('.jpg') ||
                   path.toLowerCase().endsWith('.jpeg'))
               : true);
+          
+          TransitionInfo? trans;
+          if (c['transitionType'] != null) {
+            final int tIndex = c['transitionType'] as int;
+            if (tIndex >= 0 && tIndex < TransitionType.values.length) {
+              final tType = TransitionType.values[tIndex];
+              if (tType != TransitionType.none) {
+                final double tDur = (c['transitionDuration'] as num?)?.toDouble() ?? 0.5;
+                trans = TransitionInfo(type: tType, durationSec: tDur);
+              }
+            }
+          }
+
           _videoClips.add(VideoClip(
             id: c['id'],
             mediaPath: c['mediaPath'],
@@ -759,6 +772,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             filterName: c['filterName'],
             colorFilter: _getFilterByName(c['filterName']),
             isVideo: isVid,
+            transition: trans,
           ));
         }
       }
@@ -5570,6 +5584,9 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           'isFitMode': c.isFitMode,
           'volume': c.volume,
           'filterName': c.filterName,
+          'isVideo': c.isVideo,
+          'transitionType': c.transition?.type.index,
+          'transitionDuration': c.transition?.durationSec,
         }).toList(),
         'audioClips': _audioClips.map((c) => {
           'id': c.id,
@@ -5616,34 +5633,108 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   }
 
   Future<bool> _handleExit() async {
-    final result = await showDialog<String>(
+    final result = await showModalBottomSheet<String>(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: const Color(0xFF1C1C1E),
-        title: const Text('Save draft?', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-        content: const Text(
-          'Do you want to save this reel as a draft or discard your edits?',
-          style: TextStyle(color: Colors.white70),
+      backgroundColor: Colors.transparent,
+      builder: (context) => Container(
+        decoration: const BoxDecoration(
+          color: Color(0xFF212124),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, 'cancel'),
-            child: const Text('Cancel', style: TextStyle(color: Colors.white30)),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, 'discard'),
-            child: const Text('Discard', style: TextStyle(color: Colors.redAccent)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF007AFF),
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        padding: EdgeInsets.fromLTRB(20, 12, 20, 24 + MediaQuery.of(context).padding.bottom),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Top Center Drag Handle
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.white24,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
             ),
-            onPressed: () => Navigator.pop(context, 'save'),
-            child: const Text('Save Draft'),
-          ),
-        ],
+            const SizedBox(height: 18),
+
+            // Title
+            const Text(
+              'Save draft?',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 6),
+
+            // Subtitle
+            const Text(
+              'If you go back now, you will lose this draft.',
+              style: TextStyle(
+                color: Colors.white70,
+                fontSize: 13.5,
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            // Option 1: Start over (Discard)
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => Navigator.pop(context, 'discard'),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                child: const Text(
+                  'Start over',
+                  style: TextStyle(
+                    color: Color(0xFFED4956),
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ),
+
+            // Option 2: Save draft
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => Navigator.pop(context, 'save'),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                child: const Text(
+                  'Save draft',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ),
+
+            // Option 3: Keep editing
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => Navigator.pop(context, 'cancel'),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                child: const Text(
+                  'Keep editing',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
 
