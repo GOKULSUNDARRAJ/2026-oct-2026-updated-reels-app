@@ -6033,15 +6033,25 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       );
     }
 
-    // 1. FAST PATH: Already prepared in background!
+    // 1. FAST PATH A: Master video completely rendered in background (< 50ms)
     if (RenderManager.instance.isFinalReady) {
       final preparedPath = RenderManager.instance.preparedFinalPath!;
-      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [Next] 🚀 Using instant pre-rendered output: $preparedPath');
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [Next] 🚀 Master video is fully ready. Instant Next: $preparedPath');
       navigateToPublish(preparedPath);
       return;
     }
 
-    // 2. SLOW/IN-PROGRESS PATH: Show progress modal and await the remaining fraction
+    // 2. FAST PATH B: Progressive Playback! First segment already ready (< 50ms)
+    final readySegments = RenderManager.instance.readySegments;
+    if (readySegments.isNotEmpty && File(readySegments.first).existsSync()) {
+      final firstSeg = readySegments.first;
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [Next] 🚀 Progressive Instant Next: First segment ready (${readySegments.length}/${_videoClips.length}). Playing immediately: $firstSeg');
+      navigateToPublish(firstSeg);
+      return;
+    }
+
+    // 3. MINIMAL AWAIT PATH: User tapped Next in the first fraction of a second
+    // Wait ONLY for the first playable segment (~0.3s - 0.5s), NOT the whole video!
     bool dialogDismissed = false;
     showDialog(
       context: context,
@@ -6056,10 +6066,10 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             child: ValueListenableBuilder<RenderStatus>(
               valueListenable: RenderManager.instance.statusNotifier,
               builder: (context, status, _) {
-                return Column(
+                return const Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const SizedBox(
+                    SizedBox(
                       width: 44,
                       height: 44,
                       child: CircularProgressIndicator(
@@ -6067,14 +6077,14 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                         strokeWidth: 3,
                       ),
                     ),
-                    const SizedBox(height: 20),
+                    SizedBox(height: 20),
                     Text(
-                      status.currentStage,
-                      style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                      'Starting Reel Preview...',
+                      style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
                     ),
-                    const SizedBox(height: 8),
+                    SizedBox(height: 8),
                     Text(
-                      'Preparing your video...',
+                      'Preparing first segment...',
                       style: TextStyle(color: Colors.white70, fontSize: 13),
                     ),
                   ],
@@ -6088,16 +6098,16 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       dialogDismissed = true;
     });
 
-    final finalPath = await RenderManager.instance.getOrAwaitFinalRender();
+    final firstPlayablePath = await RenderManager.instance.getOrAwaitFirstSegment();
     if (mounted && !dialogDismissed) {
       Navigator.of(context, rootNavigator: true).pop();
     }
 
-    final String pathToUse = (finalPath != null && File(finalPath).existsSync())
-        ? finalPath
+    final String pathToUse = (firstPlayablePath != null && File(firstPlayablePath).existsSync())
+        ? firstPlayablePath
         : (_videoClips.isNotEmpty ? (_videoClips.first.mediaPath ?? widget.mediaPath ?? '') : (widget.mediaPath ?? ''));
 
-    debugPrint('LOGCAT_DEBUG_FOR_EDIT: [Next] Navigating to Publish with path: $pathToUse (PreRendered: ${finalPath != null})');
+    debugPrint('LOGCAT_DEBUG_FOR_EDIT: [Next] Progressive preview starting with: $pathToUse');
 
     if (pathToUse.isNotEmpty && (File(pathToUse).existsSync() || pathToUse.startsWith('http'))) {
       navigateToPublish(pathToUse);

@@ -15,6 +15,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'notification_service.dart';
+import 'services/segment_playback_manager.dart';
+import 'services/render_manager.dart';
 
 class PublishReelScreen extends StatefulWidget {
   final String mediaPath;
@@ -58,6 +60,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
   Map<String, dynamic>? _selectedDeal;
   bool _isDealEnabled = false;
   bool _isPublishing = false;
+  final SegmentPlaybackManager _segmentPlayer = SegmentPlaybackManager();
   VideoPlayerController? _videoPlayerController;
   AudioPlayer? _previewAudioPlayer;
   bool _isVideoInitialized = false;
@@ -297,24 +300,29 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
   }
 
   Future<void> _initVideoThumbnail() async {
-    debugPrint("LOGCAT_DEBUG: [PublishScreen] Initializing video preview. Path: ${widget.mediaPath}, IsVideo: ${widget.isVideo}");
-    if (widget.mediaPath.isNotEmpty) {
-      final file = File(widget.mediaPath);
-      if (file.existsSync() && file.lengthSync() > 1000) {
-        debugPrint("LOGCAT_DEBUG: [PublishScreen] Compiled video file exists (${file.lengthSync()} bytes). Loading video...");
-        await _loadVideoFromUrlOrPath(widget.mediaPath, null);
-      } else {
-        debugPrint("LOGCAT_DEBUG: [PublishScreen] Compiled video file not ready yet. Waiting for background export...");
-        backgroundExportNotifier.addListener(_onBackgroundExportComplete);
-        // Don't try to load raw clips here — image files played in VideoPlayer cause garbled output
-      }
-    } else if (_videoClipsData.isNotEmpty) {
-      // Only load if the first clip is actually a video file, not an image
-      final firstClip = _videoClipsData[_currentClipIndex];
-      final isVideo = firstClip['isVideo'] == true;
-      if (isVideo) {
-        await _loadClipAtIndex(_currentClipIndex);
-      }
+    debugPrint("LOGCAT_DEBUG_FOR_EDIT: [PublishScreen] Initializing progressive video preview. Path: ${widget.mediaPath}, IsVideo: ${widget.isVideo}");
+
+    final totalClips = (_videoClipsData.isNotEmpty) ? _videoClipsData.length : 1;
+    final readyList = RenderManager.instance.readySegments;
+    final masterPath = RenderManager.instance.preparedFinalPath;
+
+    final initialList = <String>[];
+    if (readyList.isNotEmpty) {
+      initialList.addAll(readyList);
+    } else if (widget.mediaPath.isNotEmpty && File(widget.mediaPath).existsSync()) {
+      initialList.add(widget.mediaPath);
+    }
+
+    await _segmentPlayer.initialize(
+      initialSegments: initialList,
+      totalExpectedSegments: totalClips,
+      masterPath: masterPath,
+    );
+
+    if (mounted) {
+      setState(() {
+        _isVideoInitialized = true;
+      });
     }
   }
 
@@ -462,23 +470,20 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
   }
 
   void _toggleVideoPlayback() {
-    if (_videoPlayerController == null || !_isVideoInitialized) return;
-    setState(() {
-      if (_videoPlayerController!.value.isPlaying) {
-        _videoPlayerController!.pause();
-        _previewAudioPlayer?.pause();
-        for (final p in _audioPlayersList) {
-          p.pause();
-        }
-      } else {
-        _videoPlayerController!.play();
-        _previewAudioPlayer?.resume();
+    _segmentPlayer.togglePlayPause();
+    if (_segmentPlayer.isPlaying) {
+      _previewAudioPlayer?.resume();
+    } else {
+      _previewAudioPlayer?.pause();
+      for (final p in _audioPlayersList) {
+        p.pause();
       }
-    });
+    }
   }
 
   @override
   void dispose() {
+    _segmentPlayer.dispose();
     backgroundExportNotifier.removeListener(_onBackgroundExportComplete);
     backgroundExportNotifier.value = null;
     _captionController.dispose();
@@ -1796,15 +1801,28 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     final currentShopName = prefs.getString('userName') ?? 'balt.user';
     final currentUserPhoto = prefs.getString('userPhoto') ?? '';
 
-    String uploadedMediaUrl = mediaPath;
+    String actualPathToUpload = mediaPath;
+    if (isVideo) {
+      if (RenderManager.instance.isFinalReady) {
+        actualPathToUpload = RenderManager.instance.preparedFinalPath!;
+      } else {
+        debugPrint('LOGCAT_DEBUG_FOR_EDIT: [PublishScreen] Awaiting final master video render for upload...');
+        final master = await RenderManager.instance.getOrAwaitFinalRender();
+        if (master != null && File(master).existsSync()) {
+          actualPathToUpload = master;
+        }
+      }
+    }
+
+    String uploadedMediaUrl = actualPathToUpload;
     String? thumbUrl;
 
-    if (mediaPath.isNotEmpty && File(mediaPath).existsSync()) {
+    if (actualPathToUpload.isNotEmpty && File(actualPathToUpload).existsSync()) {
       try {
-        final file = File(mediaPath);
+        final file = File(actualPathToUpload);
         final timestamp = DateTime.now().millisecondsSinceEpoch;
         final cleanShopName = currentShopName.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_');
-        final originalName = mediaPath.split('/').last;
+        final originalName = actualPathToUpload.split('/').last;
         final uniqueFileName = "${cleanShopName}_${timestamp}_$originalName";
 
         try {
@@ -2200,20 +2218,22 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
             ? Image.network(_customCoverPath!, fit: BoxFit.contain)
             : Image.file(File(_customCoverPath!), fit: BoxFit.contain))
         : (widget.isVideo
-            ? (_isVideoInitialized && _videoPlayerController != null
-                ? FittedBox(
-                    fit: isFitMode ? BoxFit.contain : BoxFit.contain,
-                    child: SizedBox(
-                      width: _videoPlayerController!.value.size.width > 0
-                          ? _videoPlayerController!.value.size.width
-                          : 1080,
-                      height: _videoPlayerController!.value.size.height > 0
-                          ? _videoPlayerController!.value.size.height
-                          : 1920,
-                      child: VideoPlayer(_videoPlayerController!),
-                    ),
-                  )
-                : _buildFallbackThumbnail())
+            ? ValueListenableBuilder<VideoPlayerController?>(
+                valueListenable: _segmentPlayer.activeControllerNotifier,
+                builder: (context, activeCtrl, _) {
+                  if (activeCtrl != null && activeCtrl.value.isInitialized) {
+                    return FittedBox(
+                      fit: isFitMode ? BoxFit.contain : BoxFit.contain,
+                      child: SizedBox(
+                        width: activeCtrl.value.size.width > 0 ? activeCtrl.value.size.width : 1080,
+                        height: activeCtrl.value.size.height > 0 ? activeCtrl.value.size.height : 1920,
+                        child: VideoPlayer(activeCtrl),
+                      ),
+                    );
+                  }
+                  return _buildFallbackThumbnail();
+                },
+              )
             : (widget.mediaPath.startsWith('http')
                 ? Image.network(
                     widget.mediaPath,
@@ -2364,19 +2384,27 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                                 child: thumbnailWidget,
                               ),
                             ),
-                            if (widget.isVideo && _videoPlayerController != null && !_videoPlayerController!.value.isPlaying)
-                              Positioned.fill(
-                                child: Center(
-                                  child: Container(
-                                    width: 44,
-                                    height: 44,
-                                    decoration: BoxDecoration(
-                                      color: Colors.black.withOpacity(0.6),
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 28),
-                                  ),
-                                ),
+                            if (widget.isVideo)
+                              ValueListenableBuilder<bool>(
+                                valueListenable: _segmentPlayer.isPlayingNotifier,
+                                builder: (context, isPlaying, _) {
+                                  if (!isPlaying) {
+                                    return Positioned.fill(
+                                      child: Center(
+                                        child: Container(
+                                          width: 44,
+                                          height: 44,
+                                          decoration: BoxDecoration(
+                                            color: Colors.black.withOpacity(0.6),
+                                            shape: BoxShape.circle,
+                                          ),
+                                          child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 28),
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                  return const SizedBox.shrink();
+                                },
                               ),
                             Positioned(
                               bottom: 12,

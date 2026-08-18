@@ -226,10 +226,15 @@ class RenderManager {
   Future<File> Function(StickerSnapshot sticker, int index, double width, double height)? rasterizeEmojiHook;
 
   final ValueNotifier<RenderStatus> statusNotifier = ValueNotifier(const RenderStatus());
+  final ValueNotifier<List<String>> readySegmentsNotifier = ValueNotifier<List<String>>([]);
+  final ValueNotifier<int> totalExpectedSegmentsNotifier = ValueNotifier<int>(0);
+  final List<String> _readySegmentsList = [];
 
   RenderStatus get status => statusNotifier.value;
   bool get isFinalReady => status.isReady && _cache.isValidCachedFile(status.finalPreparedPath);
   String? get preparedFinalPath => isFinalReady ? status.finalPreparedPath : null;
+  List<String> get readySegments => readySegmentsNotifier.value;
+  int get totalExpectedSegments => totalExpectedSegmentsNotifier.value;
 
   void _initQueue() {
     _queue = RenderQueue(
@@ -307,6 +312,10 @@ class RenderManager {
     // Cancel obsolete jobs from older versions
     _queue.cancelObsoleteJobs(project.projectId, version);
 
+    _readySegmentsList.clear();
+    readySegmentsNotifier.value = [];
+    totalExpectedSegmentsNotifier.value = project.videoClips.length;
+
     statusNotifier.value = statusNotifier.value.copyWith(
       isProcessing: true,
       currentStage: 'Validating Cache',
@@ -347,6 +356,7 @@ class RenderManager {
         segmentFutures.add(() async {
           final cachedSegment = await _cache.getCachedClipSegment(clipHash);
           if (cachedSegment != null) {
+            _emitReadySegment(cachedSegment);
             return cachedSegment;
           }
           final outputPath = await _cache.getClipCachePath(clipHash);
@@ -363,6 +373,7 @@ class RenderManager {
           if (!success || version != _currentVersion) {
             return null;
           }
+          _emitReadySegment(outputPath);
           return outputPath;
         }());
       }
@@ -912,6 +923,37 @@ class RenderManager {
     }
   }
 
+  void _emitReadySegment(String path) {
+    if (!_readySegmentsList.contains(path) && File(path).existsSync()) {
+      _readySegmentsList.add(path);
+      readySegmentsNotifier.value = List<String>.from(_readySegmentsList);
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] 🟢 Emitted ready segment ${_readySegmentsList.length}/${totalExpectedSegmentsNotifier.value}: $path');
+    }
+  }
+
+  /// Fast retrieval of the first ready segment for instant progressive playback (< 0.5s)
+  Future<String?> getOrAwaitFirstSegment({Duration timeout = const Duration(seconds: 4)}) async {
+    _debounceTimer?.cancel();
+    if (isFinalReady) return status.finalPreparedPath;
+    if (_readySegmentsList.isNotEmpty) return _readySegmentsList.first;
+
+    final completer = Completer<String?>();
+    void listener() {
+      if (readySegmentsNotifier.value.isNotEmpty && !completer.isCompleted) {
+        completer.complete(readySegmentsNotifier.value.first);
+      }
+    }
+
+    readySegmentsNotifier.addListener(listener);
+    _startBackgroundPipeline();
+
+    return completer.future.timeout(timeout, onTimeout: () {
+      return _readySegmentsList.isNotEmpty ? _readySegmentsList.first : null;
+    }).whenComplete(() {
+      readySegmentsNotifier.removeListener(listener);
+    });
+  }
+
   /// Called when User taps Next:
   /// - If already prepared, returns the cached file path immediately (<50ms).
   /// - If processing is in progress, flushes and awaits completion.
@@ -944,6 +986,8 @@ class RenderManager {
       _queue.cancelAll(_activeProject!.projectId);
     }
     _activeProject = null;
+    _readySegmentsList.clear();
+    readySegmentsNotifier.value = [];
     statusNotifier.value = const RenderStatus();
   }
 }
