@@ -2596,7 +2596,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   @override
   void dispose() {
     _isDisposed = true;
-    RenderManager.instance.dispose();
+    // Do NOT dispose RenderManager here: RenderManager must continue rendering segments for PublishReelScreen
     _slideController.dispose();
     _playbackTimer?.cancel();
     _transitionSmoothTimer?.cancel();
@@ -6033,94 +6033,22 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       );
     }
 
-    // 1. FAST PATH A: Master video completely rendered in background (< 50ms)
-    if (RenderManager.instance.isFinalReady) {
-      final preparedPath = RenderManager.instance.preparedFinalPath!;
-      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [Next] 🚀 Master video is fully ready. Instant Next: $preparedPath');
-      navigateToPublish(preparedPath);
-      return;
-    }
+    // Ensure background rendering has the latest editor state
+    _notifyRenderManager(immediate: true);
 
-    // 2. FAST PATH B: Progressive Playback! First segment already ready (< 50ms)
+    // Determine initial segment/master path if already ready
     final readySegments = RenderManager.instance.readySegments;
-    if (readySegments.isNotEmpty && File(readySegments.first).existsSync()) {
-      final firstSeg = readySegments.first;
-      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [Next] 🚀 Progressive Instant Next: First segment ready (${readySegments.length}/${_videoClips.length}). Playing immediately: $firstSeg');
-      navigateToPublish(firstSeg);
-      return;
-    }
+    final masterPath = RenderManager.instance.preparedFinalPath;
+    final String initialPath = (masterPath != null && File(masterPath).existsSync())
+        ? masterPath
+        : (readySegments.isNotEmpty && File(readySegments.first).existsSync())
+            ? readySegments.first
+            : (_videoClips.isNotEmpty ? (_videoClips.first.mediaPath ?? widget.mediaPath ?? '') : (widget.mediaPath ?? ''));
 
-    // 3. MINIMAL AWAIT PATH: User tapped Next in the first fraction of a second
-    // Wait ONLY for the first playable segment (~0.3s - 0.5s), NOT the whole video!
-    bool dialogDismissed = false;
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogCtx) => PopScope(
-        canPop: false,
-        child: Dialog(
-          backgroundColor: const Color(0xFF1A1A1A),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-            child: ValueListenableBuilder<RenderStatus>(
-              valueListenable: RenderManager.instance.statusNotifier,
-              builder: (context, status, _) {
-                return const Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    SizedBox(
-                      width: 44,
-                      height: 44,
-                      child: CircularProgressIndicator(
-                        valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF0095F6)),
-                        strokeWidth: 3,
-                      ),
-                    ),
-                    SizedBox(height: 20),
-                    Text(
-                      'Starting Reel Preview...',
-                      style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
-                    ),
-                    SizedBox(height: 8),
-                    Text(
-                      'Preparing first segment...',
-                      style: TextStyle(color: Colors.white70, fontSize: 13),
-                    ),
-                  ],
-                );
-              },
-            ),
-          ),
-        ),
-      ),
-    ).then((_) {
-      dialogDismissed = true;
-    });
+    debugPrint('LOGCAT_DEBUG_FOR_EDIT: [Next] 🚀 Instant Next: Opening Publish screen immediately with initialPath: $initialPath (Ready: ${readySegments.length}/${_videoClips.length})');
 
-    final firstPlayablePath = await RenderManager.instance.getOrAwaitFirstSegment();
-    if (mounted && !dialogDismissed) {
-      Navigator.of(context, rootNavigator: true).pop();
-    }
-
-    final String pathToUse = (firstPlayablePath != null && File(firstPlayablePath).existsSync())
-        ? firstPlayablePath
-        : (_videoClips.isNotEmpty ? (_videoClips.first.mediaPath ?? widget.mediaPath ?? '') : (widget.mediaPath ?? ''));
-
-    debugPrint('LOGCAT_DEBUG_FOR_EDIT: [Next] Progressive preview starting with: $pathToUse');
-
-    if (pathToUse.isNotEmpty && (File(pathToUse).existsSync() || pathToUse.startsWith('http'))) {
-      navigateToPublish(pathToUse);
-    } else {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Failed to prepare reel. Please try again.'),
-            backgroundColor: Colors.redAccent,
-          ),
-        );
-      }
-    }
+    // Open PublishReelScreen IMMEDIATELY (0ms delay, no dialogs)
+    navigateToPublish(initialPath);
   }
 
   void _showLogDialog(BuildContext context, String logText) {
