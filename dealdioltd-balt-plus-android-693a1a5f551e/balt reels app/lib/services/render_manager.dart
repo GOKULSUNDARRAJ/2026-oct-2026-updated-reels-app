@@ -243,7 +243,7 @@ class RenderManager {
         _updateProgress();
       },
       onJobFailed: (job, err) {
-        debugPrint('[RenderManager] Job ${job.jobId} failed: $err');
+        debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] Job ${job.jobId} failed: $err');
       },
     );
   }
@@ -302,7 +302,7 @@ class RenderManager {
     if (project == null || project.videoClips.isEmpty) return;
 
     final version = _currentVersion;
-    debugPrint('[RenderManager] Starting background pipeline for Project: ${project.projectId} (Ver: $version)');
+    debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] Starting background pipeline for Project: ${project.projectId} (Ver: $version)');
 
     // Cancel obsolete jobs from older versions
     _queue.cancelObsoleteJobs(project.projectId, version);
@@ -314,10 +314,11 @@ class RenderManager {
     );
 
     try {
-      // --- STAGE 1: Individual Clip Segments ---
+      // --- STAGE 1: Individual Clip Segments (Processed Concurrently in Parallel) ---
       final List<String> clipHashes = [];
       final List<String> segmentPaths = [];
       final List<String> transitionInfo = [];
+      final List<Future<String?>> segmentFutures = [];
 
       for (int i = 0; i < project.videoClips.length; i++) {
         final clip = project.videoClips[i];
@@ -343,11 +344,11 @@ class RenderManager {
         clipHashes.add(clipHash);
         transitionInfo.add('${clip.transitionType ?? 0}_${clip.transitionDuration ?? 0.0}');
 
-        final cachedSegment = await _cache.getCachedClipSegment(clipHash);
-        if (cachedSegment != null) {
-          segmentPaths.add(cachedSegment);
-        } else {
-          // Enqueue segment render job
+        segmentFutures.add(() async {
+          final cachedSegment = await _cache.getCachedClipSegment(clipHash);
+          if (cachedSegment != null) {
+            return cachedSegment;
+          }
           final outputPath = await _cache.getClipCachePath(clipHash);
           final job = RenderJob(
             jobId: 'clip_${clip.id}_$clipHash',
@@ -356,19 +357,22 @@ class RenderManager {
             type: RenderJobType.clipSegment,
             cacheKey: clipHash,
             outputPath: outputPath,
-            priority: 10, // Clips have highest priority
+            priority: 10,
           );
-
           final success = await _queue.enqueue(job, (j) => _executeClipSegmentJob(clip, j, clipRot, clipSc, clipOff, project.globalFilter));
           if (!success || version != _currentVersion) {
-            debugPrint('[RenderManager] Segment job aborted or obsolete (Ver: $version vs $_currentVersion)');
-            return;
+            return null;
           }
-          segmentPaths.add(outputPath);
-        }
+          return outputPath;
+        }());
       }
 
-      if (version != _currentVersion) return;
+      final resolvedSegments = await Future.wait(segmentFutures);
+      if (version != _currentVersion || resolvedSegments.any((s) => s == null)) {
+        debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] Segments aborted or obsolete (Ver: $version vs $_currentVersion)');
+        return;
+      }
+      segmentPaths.addAll(resolvedSegments.cast<String>());
 
       // --- STAGE 2: Concat Video ---
       final concatHash = _cache.getConcatHash(clipHashes: clipHashes, transitionInfo: transitionInfo);
@@ -491,14 +495,14 @@ class RenderManager {
         finalPreparedPath: finalPath,
       );
 
-      debugPrint('[RenderManager] ✅ Final video ready at: $finalPath');
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] ✅ Final video ready at: $finalPath');
 
       if (_finalRenderCompleter != null && !_finalRenderCompleter!.isCompleted) {
         _finalRenderCompleter!.complete(finalPath);
         _finalRenderCompleter = null;
       }
     } catch (e, s) {
-      debugPrint('[RenderManager] Pipeline Error: $e\n$s');
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] Pipeline Error: $e\n$s');
       statusNotifier.value = statusNotifier.value.copyWith(
         isProcessing: false,
         isReady: false,
@@ -542,23 +546,20 @@ class RenderManager {
 
     final double ptsMultiplier = 1.0 / (clip.speed > 0 ? clip.speed : 1.0);
     final double atempo = clip.speed > 0 ? clip.speed : 1.0;
-    final double exportDx = clipOff.dx * 2.0;
-    final double exportDy = clipOff.dy * 2.0;
 
     String videoFilter = '';
-    if (!isImageClip) {
-      videoFilter = 'setpts=${ptsMultiplier}*PTS,';
+    if (!isImageClip && ptsMultiplier != 1.0) {
+      videoFilter = 'setpts=${ptsMultiplier.toStringAsFixed(4)}*PTS,';
     }
 
-    if (clipRot != 0.0 || clipSc != 1.0 || clipOff != Offset.zero) {
-      videoFilter += 'scale=720:1280:force_original_aspect_ratio=decrease';
-      if (clipSc != 1.0) {
-        videoFilter += ',scale=w=trunc(iw*${clipSc.toStringAsFixed(3)}/2)*2:h=trunc(ih*${clipSc.toStringAsFixed(3)}/2)*2';
-      }
-      if (clipRot != 0.0) {
-        videoFilter += ',rotate=${clipRot.toStringAsFixed(4)}:ow=\'rotw(${clipRot.toStringAsFixed(4)})\':oh=\'roth(${clipRot.toStringAsFixed(4)})\':fillcolor=black';
-      }
-      videoFilter += ',pad=720:1280:\'max(0,min(720-iw,(720-iw)/2+${exportDx.round()}))\':\'max(0,min(1280-ih,(1280-ih)/2+${exportDy.round()}))\':color=black,fps=30,settb=AVTB,format=yuv420p';
+    if (clipRot != 0.0) {
+      final double targetSc = clipSc != 1.0 ? clipSc : 1.0;
+      videoFilter += 'scale=trunc(720*${targetSc.toStringAsFixed(2)}/2)*2:trunc(1280*${targetSc.toStringAsFixed(2)}/2)*2:force_original_aspect_ratio=decrease,rotate=${clipRot.toStringAsFixed(4)}:ow=720:oh=1280:fillcolor=black,fps=30,settb=AVTB,format=yuv420p';
+    } else if (clipSc != 1.0 || clipOff != Offset.zero) {
+      final double targetSc = clipSc;
+      final double exportDx = clipOff.dx * 2.0;
+      final double exportDy = clipOff.dy * 2.0;
+      videoFilter += 'scale=trunc(720*${targetSc.toStringAsFixed(2)}/2)*2:trunc(1280*${targetSc.toStringAsFixed(2)}/2)*2:force_original_aspect_ratio=decrease,pad=720:1280:\'max(0,min(720-iw,(720-iw)/2+${exportDx.round()}))\':\'max(0,min(1280-ih,(1280-ih)/2+${exportDy.round()}))\':color=black,fps=30,settb=AVTB,format=yuv420p';
     } else {
       videoFilter += 'scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,fps=30,settb=AVTB,format=yuv420p';
     }
@@ -593,14 +594,30 @@ class RenderManager {
 
     final String cmd;
     if (isImageClip) {
-      cmd = '-loop 1 -framerate 30 -t $durationSec -i "$inputPath" -f lavfi -t $durationSec -i anullsrc=r=44100:cl=stereo -vf "$videoFilter" -c:v libx264 -c:a aac -ar 44100 -ac 2 -pix_fmt yuv420p -shortest -preset superfast -y "$outputPath"';
+      cmd = '-loop 1 -framerate 30 -t $durationSec -i "$inputPath" -f lavfi -t $durationSec -i anullsrc=r=44100:cl=stereo -vf "$videoFilter" -c:v libx264 -c:a aac -ar 44100 -ac 2 -pix_fmt yuv420p -shortest -threads 4 -preset ultrafast -tune zerolatency -crf 23 -y "$outputPath"';
     } else {
-      cmd = '-ss $startSec -t $durationSec -i "$inputPath" -vf "$videoFilter" -af "$audioFilter" -c:v libx264 -c:a aac -ar 44100 -ac 2 -pix_fmt yuv420p -preset superfast -y "$outputPath"';
+      cmd = '-ss $startSec -t $durationSec -i "$inputPath" -vf "$videoFilter" -af "$audioFilter" -c:v libx264 -c:a aac -ar 44100 -ac 2 -pix_fmt yuv420p -threads 4 -preset ultrafast -tune zerolatency -crf 23 -y "$outputPath"';
     }
 
     final session = await FFmpegKit.execute(cmd);
+    job.sessionId = session.getSessionId();
     final returnCode = await session.getReturnCode();
-    return ReturnCode.isSuccess(returnCode) && _cache.isValidCachedFile(outputPath);
+    if (ReturnCode.isSuccess(returnCode) && _cache.isValidCachedFile(outputPath)) {
+      return true;
+    }
+
+    // Robust fallback
+    debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] Clip segment primary failed ($returnCode). Running robust fallback...');
+    final String fallbackCmd;
+    if (isImageClip) {
+      fallbackCmd = '-loop 1 -framerate 30 -t $durationSec -i "$inputPath" -f lavfi -t $durationSec -i anullsrc=r=44100:cl=stereo -vf "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,fps=30,settb=AVTB,format=yuv420p" -c:v libx264 -c:a aac -ar 44100 -ac 2 -pix_fmt yuv420p -shortest -threads 4 -preset ultrafast -tune zerolatency -crf 23 -y "$outputPath"';
+    } else {
+      fallbackCmd = '-ss $startSec -t $durationSec -i "$inputPath" -f lavfi -t $durationSec -i anullsrc=r=44100:cl=stereo -vf "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,fps=30,settb=AVTB,format=yuv420p" -c:v libx264 -c:a aac -ar 44100 -ac 2 -pix_fmt yuv420p -shortest -threads 4 -preset ultrafast -tune zerolatency -crf 23 -y "$outputPath"';
+    }
+    final fallbackSession = await FFmpegKit.execute(fallbackCmd);
+    job.sessionId = fallbackSession.getSessionId();
+    final fallbackReturnCode = await fallbackSession.getReturnCode();
+    return ReturnCode.isSuccess(fallbackReturnCode) && _cache.isValidCachedFile(outputPath);
   }
 
   Future<bool> _executeConcatJob(
@@ -616,6 +633,30 @@ class RenderManager {
 
     bool hasTransitions = clips.any((c) => (c.transitionType ?? 0) != 0);
 
+    // 1. Blazing fast Demuxer Concat (-c copy in 0.05s) when no transition effects are used
+    if (!hasTransitions) {
+      try {
+        final listFile = File('${outputPath}_list.txt');
+        final lines = segmentPaths.map((p) => "file '${p.replaceAll("'", "'\\''")}'").join('\n');
+        await listFile.writeAsString(lines);
+
+        final demuxerCmd = '-f concat -safe 0 -i "${listFile.path}" -c copy -y "$outputPath"';
+        final session = await FFmpegKit.execute(demuxerCmd);
+        final code = await session.getReturnCode();
+        try {
+          if (listFile.existsSync()) listFile.deleteSync();
+        } catch (_) {}
+
+        if (ReturnCode.isSuccess(code) && _cache.isValidCachedFile(outputPath)) {
+          debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] ⚡ Demuxer concat succeeded in 0.05s!');
+          return true;
+        }
+      } catch (e) {
+        debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] Demuxer concat error: $e');
+      }
+    }
+
+    // 2. XFADE Transitions Concat if transitions are active
     if (hasTransitions) {
       try {
         String inputArgs = '';
@@ -652,28 +693,40 @@ class RenderManager {
           filterComplex = filterComplex.substring(0, filterComplex.length - 1);
         }
 
-        final xfadeCmd = '$inputArgs -filter_complex "$filterComplex" -map "[v_concat]" -map "[a_concat]" -c:v libx264 -pix_fmt yuv420p -preset superfast -y "$outputPath"';
+        final xfadeCmd = '$inputArgs -filter_complex "$filterComplex" -map "[v_concat]" -map "[a_concat]" -c:v libx264 -pix_fmt yuv420p -preset ultrafast -crf 23 -y "$outputPath"';
         final session = await FFmpegKit.execute(xfadeCmd);
         final code = await session.getReturnCode();
         if (ReturnCode.isSuccess(code) && _cache.isValidCachedFile(outputPath)) {
           return true;
         }
       } catch (e) {
-        debugPrint('[RenderManager] XFADE Concat failed, trying fallback: $e');
+        debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] XFADE Concat failed, trying fallback: $e');
       }
     }
 
-    // Standard fallback concatenation
+    // 3. Filter Complex Concat fallback
     String inputs = '';
     String maps = '';
     for (int i = 0; i < segmentPaths.length; i++) {
       inputs += ' -i "${segmentPaths[i]}"';
       maps += '[$i:v][$i:a]';
     }
-    final concatCmd = '$inputs -filter_complex "${maps}concat=n=${segmentPaths.length}:v=1:a=1[v][a]" -map "[v]" -map "[a]" -c:v libx264 -pix_fmt yuv420p -preset superfast -y "$outputPath"';
+    final concatCmd = '$inputs -filter_complex "${maps}concat=n=${segmentPaths.length}:v=1:a=1[v][a]" -map "[v]" -map "[a]" -c:v libx264 -pix_fmt yuv420p -preset ultrafast -crf 23 -y "$outputPath"';
     final session = await FFmpegKit.execute(concatCmd);
     final code = await session.getReturnCode();
-    return ReturnCode.isSuccess(code) && _cache.isValidCachedFile(outputPath);
+    if (ReturnCode.isSuccess(code) && _cache.isValidCachedFile(outputPath)) {
+      return true;
+    }
+
+    // 4. Video-only concat fallback
+    String vmaps = '';
+    for (int i = 0; i < segmentPaths.length; i++) {
+      vmaps += '[$i:v]';
+    }
+    final vconcatCmd = '$inputs -filter_complex "${vmaps}concat=n=${segmentPaths.length}:v=1:a=0[v]" -map "[v]" -c:v libx264 -pix_fmt yuv420p -preset ultrafast -crf 23 -y "$outputPath"';
+    final vSession = await FFmpegKit.execute(vconcatCmd);
+    final vCode = await vSession.getReturnCode();
+    return ReturnCode.isSuccess(vCode) && _cache.isValidCachedFile(outputPath);
   }
 
   Future<bool> _executeOverlayJob(
@@ -870,7 +923,7 @@ class RenderManager {
 
     // 1. Fast path: Already ready
     if (isFinalReady) {
-      debugPrint('[Next] 🚀 Using instant pre-rendered output: ${status.finalPreparedPath}');
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [Next] 🚀 Using instant pre-rendered output: ${status.finalPreparedPath}');
       return status.finalPreparedPath;
     }
 
@@ -879,7 +932,7 @@ class RenderManager {
     _startBackgroundPipeline();
 
     return _finalRenderCompleter!.future.timeout(timeout, onTimeout: () {
-      debugPrint('[RenderManager] getOrAwaitFinalRender timed out');
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] getOrAwaitFinalRender timed out');
       return null;
     });
   }

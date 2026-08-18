@@ -1,3 +1,5 @@
+import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
+
 enum RenderJobType {
   clipSegment,
   concatVideo,
@@ -30,6 +32,7 @@ class RenderJob {
   double progress;
   String? error;
   bool isCancelled;
+  int? sessionId;
 
   RenderJob({
     required this.jobId,
@@ -45,12 +48,18 @@ class RenderJob {
     this.progress = 0.0,
     this.error,
     this.isCancelled = false,
+    this.sessionId,
     DateTime? createdAt,
   }) : createdAt = createdAt ?? DateTime.now();
 
   void cancel() {
     isCancelled = true;
     status = RenderJobStatus.cancelled;
+    if (sessionId != null) {
+      try {
+        FFmpegKit.cancel(sessionId!);
+      } catch (_) {}
+    }
   }
 
   @override

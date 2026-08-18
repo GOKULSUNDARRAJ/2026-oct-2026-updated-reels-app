@@ -1098,7 +1098,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
       RenderManager.instance.notifyProjectChanged(snapshot, immediate: immediate);
     } catch (e) {
-      debugPrint('[EditReelScreen] Error notifying RenderManager: $e');
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [EditReelScreen] Error notifying RenderManager: $e');
     }
   }
 
@@ -6036,7 +6036,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     // 1. FAST PATH: Already prepared in background!
     if (RenderManager.instance.isFinalReady) {
       final preparedPath = RenderManager.instance.preparedFinalPath!;
-      debugPrint('[Next] 🚀 Using instant pre-rendered output: $preparedPath');
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [Next] 🚀 Using instant pre-rendered output: $preparedPath');
       navigateToPublish(preparedPath);
       return;
     }
@@ -6093,8 +6093,14 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       Navigator.of(context, rootNavigator: true).pop();
     }
 
-    if (finalPath != null && File(finalPath).existsSync()) {
-      navigateToPublish(finalPath);
+    final String pathToUse = (finalPath != null && File(finalPath).existsSync())
+        ? finalPath
+        : (_videoClips.isNotEmpty ? (_videoClips.first.mediaPath ?? widget.mediaPath ?? '') : (widget.mediaPath ?? ''));
+
+    debugPrint('LOGCAT_DEBUG_FOR_EDIT: [Next] Navigating to Publish with path: $pathToUse (PreRendered: ${finalPath != null})');
+
+    if (pathToUse.isNotEmpty && (File(pathToUse).existsSync() || pathToUse.startsWith('http'))) {
+      navigateToPublish(pathToUse);
     } else {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

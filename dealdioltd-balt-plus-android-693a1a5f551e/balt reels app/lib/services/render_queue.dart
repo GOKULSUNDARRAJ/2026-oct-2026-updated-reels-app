@@ -4,12 +4,12 @@ import 'render_job.dart';
 
 typedef JobExecutor = Future<bool> Function(RenderJob job);
 
-/// Sequential background queue that runs one heavy FFmpeg render job at a time.
+/// Concurrent background queue that processes up to [maxConcurrentJobs] (default: 2) in parallel.
 /// Supports priority sorting, cancellation of obsolete project version jobs, and progress reporting.
 class RenderQueue {
   final List<_QueuedItem> _queue = [];
-  _QueuedItem? _currentRunningItem;
-  bool _isProcessing = false;
+  final List<_QueuedItem> _runningItems = [];
+  final int maxConcurrentJobs;
 
   final void Function(RenderJob job)? onJobStarted;
   final void Function(RenderJob job)? onJobCompleted;
@@ -17,14 +17,14 @@ class RenderQueue {
   final void Function(RenderJob job, double progress)? onJobProgress;
 
   RenderQueue({
+    this.maxConcurrentJobs = 2,
     this.onJobStarted,
     this.onJobCompleted,
     this.onJobFailed,
     this.onJobProgress,
   });
 
-  bool get isBusy => _isProcessing || _queue.isNotEmpty;
-  RenderJob? get currentJob => _currentRunningItem?.job;
+  bool get isBusy => _runningItems.isNotEmpty || _queue.isNotEmpty;
 
   /// Enqueue a job. If a job with the same cacheKey is already pending or running, returns that job.
   Future<bool> enqueue(RenderJob job, JobExecutor executor) {
@@ -33,23 +33,24 @@ class RenderQueue {
     // Check if already in pending queue with same cacheKey
     final existingIdx = _queue.indexWhere((item) => item.job.cacheKey == job.cacheKey && !item.job.isCancelled);
     if (existingIdx != -1) {
-      debugPrint('[RenderQueue] Job with cacheKey ${job.cacheKey} already in queue. Reusing.');
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderQueue] Job with cacheKey ${job.cacheKey} already in queue. Reusing.');
       return _queue[existingIdx].completer.future;
     }
 
-    // Check if current running job has same cacheKey
-    if (_currentRunningItem != null && _currentRunningItem!.job.cacheKey == job.cacheKey && !_currentRunningItem!.job.isCancelled) {
-      debugPrint('[RenderQueue] Job with cacheKey ${job.cacheKey} is currently processing. Awaiting.');
-      return _currentRunningItem!.completer.future;
+    // Check if any current running job has same cacheKey
+    final runningIdx = _runningItems.indexWhere((item) => item.job.cacheKey == job.cacheKey && !item.job.isCancelled);
+    if (runningIdx != -1) {
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderQueue] Job with cacheKey ${job.cacheKey} is currently processing. Awaiting.');
+      return _runningItems[runningIdx].completer.future;
     }
 
     final item = _QueuedItem(job: job, executor: executor, completer: completer);
     _queue.add(item);
     _sortQueue();
 
-    debugPrint('[RenderQueue] Enqueued job: ${job.jobId} (Type: ${job.type}, CacheKey: ${job.cacheKey}, Priority: ${job.priority}, QueueSize: ${_queue.length})');
+    debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderQueue] Enqueued job: ${job.jobId} (Type: ${job.type}, CacheKey: ${job.cacheKey}, Priority: ${job.priority}, Running: ${_runningItems.length}, QueueSize: ${_queue.length})');
 
-    _processNext();
+    _drainQueue();
     return completer.future;
   }
 
@@ -62,28 +63,28 @@ class RenderQueue {
     });
   }
 
-  void _processNext() async {
-    if (_isProcessing) return;
-    if (_queue.isEmpty) return;
+  void _drainQueue() {
+    while (_runningItems.length < maxConcurrentJobs && _queue.isNotEmpty) {
+      final item = _queue.removeAt(0);
+      _executeItem(item);
+    }
+  }
 
-    _isProcessing = true;
-    _currentRunningItem = _queue.removeAt(0);
-    final item = _currentRunningItem!;
+  void _executeItem(_QueuedItem item) async {
     final job = item.job;
 
     if (job.isCancelled) {
-      debugPrint('[RenderQueue] Skipping cancelled job: ${job.jobId}');
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderQueue] Skipping cancelled job: ${job.jobId}');
       job.status = RenderJobStatus.cancelled;
       item.completer.complete(false);
-      _isProcessing = false;
-      _currentRunningItem = null;
-      _processNext();
+      _drainQueue();
       return;
     }
 
+    _runningItems.add(item);
     job.status = RenderJobStatus.processing;
     onJobStarted?.call(job);
-    debugPrint('[RenderQueue] Starting job: ${job.jobId} [Type: ${job.type}, Ver: ${job.projectVersion}]');
+    debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderQueue] Starting job: ${job.jobId} [Type: ${job.type}, Ver: ${job.projectVersion}, Parallel: ${_runningItems.length}]');
 
     try {
       final success = await item.executor(job);
@@ -95,23 +96,22 @@ class RenderQueue {
         job.progress = 1.0;
         onJobCompleted?.call(job);
         item.completer.complete(true);
-        debugPrint('[RenderQueue] Completed job: ${job.jobId}');
+        debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderQueue] Completed job: ${job.jobId}');
       } else {
         job.status = RenderJobStatus.failed;
         onJobFailed?.call(job, job.error ?? 'Unknown error');
         item.completer.complete(false);
-        debugPrint('[RenderQueue] Job failed: ${job.jobId} error: ${job.error}');
+        debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderQueue] Job failed: ${job.jobId} error: ${job.error}');
       }
     } catch (e, s) {
       job.status = RenderJobStatus.failed;
       job.error = e.toString();
       onJobFailed?.call(job, e.toString());
       item.completer.complete(false);
-      debugPrint('[RenderQueue] Job exception: ${job.jobId}: $e\n$s');
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderQueue] Job exception: ${job.jobId}: $e\n$s');
     } finally {
-      _isProcessing = false;
-      _currentRunningItem = null;
-      _processNext();
+      _runningItems.remove(item);
+      _drainQueue();
     }
   }
 
@@ -124,14 +124,14 @@ class RenderQueue {
         cancelledCount++;
       }
     }
-    if (_currentRunningItem != null &&
-        _currentRunningItem!.job.projectId == projectId &&
-        _currentRunningItem!.job.projectVersion < currentVersion) {
-      _currentRunningItem!.job.cancel();
-      cancelledCount++;
+    for (final item in _runningItems) {
+      if (item.job.projectId == projectId && item.job.projectVersion < currentVersion) {
+        item.job.cancel();
+        cancelledCount++;
+      }
     }
     if (cancelledCount > 0) {
-      debugPrint('[RenderQueue] Cancelled $cancelledCount obsolete jobs for project $projectId (CurrentVer: $currentVersion)');
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderQueue] Cancelled $cancelledCount obsolete jobs for project $projectId (CurrentVer: $currentVersion)');
     }
   }
 
@@ -142,11 +142,13 @@ class RenderQueue {
         item.job.cancel();
       }
     }
-    if (_currentRunningItem != null && _currentRunningItem!.job.projectId == projectId) {
-      _currentRunningItem!.job.cancel();
+    for (final item in _runningItems) {
+      if (item.job.projectId == projectId) {
+        item.job.cancel();
+      }
     }
     _queue.clear();
-    debugPrint('[RenderQueue] Cleared and cancelled all jobs for project $projectId');
+    debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderQueue] Cleared and cancelled all jobs for project $projectId');
   }
 }
 

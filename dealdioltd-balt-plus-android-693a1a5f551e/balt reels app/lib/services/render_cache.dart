@@ -38,7 +38,7 @@ class RenderCache {
       // Perform background cleanup of stale files
       cleanOldCache();
     } catch (e) {
-      debugPrint('[RenderCache] Init error: $e');
+      debugPrint('LOGCAT_DEBUG: [RenderCache] Init error: $e');
     }
   }
 
@@ -201,7 +201,7 @@ class RenderCache {
   Future<String?> getCachedClipSegment(String clipHash) async {
     final path = await getClipCachePath(clipHash);
     if (isValidCachedFile(path)) {
-      debugPrint('[RenderCache] Clip $clipHash -> CACHE HIT ($path)');
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderCache] Clip $clipHash -> CACHE HIT ($path)');
       return path;
     }
     return null;
@@ -211,7 +211,7 @@ class RenderCache {
   Future<String?> getCachedConcatVideo(String concatHash) async {
     final path = await getConcatCachePath(concatHash);
     if (isValidCachedFile(path)) {
-      debugPrint('[RenderCache] Concat $concatHash -> CACHE HIT ($path)');
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderCache] Concat $concatHash -> CACHE HIT ($path)');
       return path;
     }
     return null;
@@ -221,7 +221,7 @@ class RenderCache {
   Future<String?> getCachedOverlayVideo(String overlayHash) async {
     final path = await getOverlayCachePath(overlayHash);
     if (isValidCachedFile(path)) {
-      debugPrint('[RenderCache] Overlay $overlayHash -> CACHE HIT ($path)');
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderCache] Overlay $overlayHash -> CACHE HIT ($path)');
       return path;
     }
     return null;
@@ -231,7 +231,7 @@ class RenderCache {
   Future<String?> getCachedAudioMixVideo(String audioMixHash) async {
     final path = await getAudioMixCachePath(audioMixHash);
     if (isValidCachedFile(path)) {
-      debugPrint('[RenderCache] AudioMix $audioMixHash -> CACHE HIT ($path)');
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderCache] AudioMix $audioMixHash -> CACHE HIT ($path)');
       return path;
     }
     return null;
@@ -241,7 +241,7 @@ class RenderCache {
   Future<String?> getCachedFinalVideo(String projectHash) async {
     final path = await getFinalCachePath(projectHash);
     if (isValidCachedFile(path)) {
-      debugPrint('[RenderCache] Final $projectHash -> CACHE HIT ($path)');
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderCache] Final $projectHash -> CACHE HIT ($path)');
       return path;
     }
     return null;
@@ -261,7 +261,7 @@ class RenderCache {
         }
       }
 
-      debugPrint('[RenderCache] Current cache size: ${(totalBytes / (1024 * 1024)).toStringAsFixed(1)} MB (${allFiles.length} files)');
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderCache] Current cache size: ${(totalBytes / (1024 * 1024)).toStringAsFixed(1)} MB (${allFiles.length} files)');
 
       if (totalBytes > maxCacheSizeBytes) {
         // Sort files by last accessed / last modified ascending (oldest first)
@@ -273,12 +273,12 @@ class RenderCache {
             final size = file.lengthSync();
             file.deleteSync();
             totalBytes -= size;
-            debugPrint('[RenderCache] Evicted stale cache file: ${file.path}');
+            debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderCache] Evicted stale cache file: ${file.path}');
           } catch (_) {}
         }
       }
     } catch (e) {
-      debugPrint('[RenderCache] cleanOldCache error: $e');
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderCache] cleanOldCache error: $e');
     }
   }
 }
