@@ -605,9 +605,9 @@ class RenderManager {
 
     final String cmd;
     if (isImageClip) {
-      cmd = '-loop 1 -framerate 30 -t $durationSec -i "$inputPath" -f lavfi -t $durationSec -i anullsrc=r=44100:cl=stereo -vf "$videoFilter" -c:v libx264 -c:a aac -ar 44100 -ac 2 -pix_fmt yuv420p -shortest -threads 4 -preset ultrafast -tune zerolatency -crf 23 -y "$outputPath"';
+      cmd = '-loop 1 -framerate 30 -t $durationSec -i "$inputPath" -f lavfi -t $durationSec -i anullsrc=r=44100:cl=stereo -vf "$videoFilter" -c:v libx264 -c:a aac -ar 44100 -ac 2 -pix_fmt yuv420p -movflags +faststart -shortest -threads 0 -preset ultrafast -tune fastdecode -crf 26 -maxrate 3500k -bufsize 7000k -y "$outputPath"';
     } else {
-      cmd = '-ss $startSec -t $durationSec -i "$inputPath" -vf "$videoFilter" -af "$audioFilter" -c:v libx264 -c:a aac -ar 44100 -ac 2 -pix_fmt yuv420p -threads 4 -preset ultrafast -tune zerolatency -crf 23 -y "$outputPath"';
+      cmd = '-ss $startSec -accurate_seek -i "$inputPath" -t $durationSec -vf "$videoFilter" -af "$audioFilter" -c:v libx264 -c:a aac -ar 44100 -ac 2 -pix_fmt yuv420p -movflags +faststart -threads 0 -preset ultrafast -tune fastdecode -crf 26 -maxrate 3500k -bufsize 7000k -y "$outputPath"';
     }
 
     final session = await FFmpegKit.execute(cmd);
@@ -621,9 +621,9 @@ class RenderManager {
     debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] Clip segment primary failed ($returnCode). Running robust fallback...');
     final String fallbackCmd;
     if (isImageClip) {
-      fallbackCmd = '-loop 1 -framerate 30 -t $durationSec -i "$inputPath" -f lavfi -t $durationSec -i anullsrc=r=44100:cl=stereo -vf "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,fps=30,settb=AVTB,format=yuv420p" -c:v libx264 -c:a aac -ar 44100 -ac 2 -pix_fmt yuv420p -shortest -threads 4 -preset ultrafast -tune zerolatency -crf 23 -y "$outputPath"';
+      fallbackCmd = '-loop 1 -framerate 30 -t $durationSec -i "$inputPath" -f lavfi -t $durationSec -i anullsrc=r=44100:cl=stereo -vf "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,fps=30,settb=AVTB,format=yuv420p" -c:v libx264 -c:a aac -ar 44100 -ac 2 -pix_fmt yuv420p -movflags +faststart -shortest -threads 0 -preset ultrafast -tune fastdecode -crf 26 -y "$outputPath"';
     } else {
-      fallbackCmd = '-ss $startSec -t $durationSec -i "$inputPath" -f lavfi -t $durationSec -i anullsrc=r=44100:cl=stereo -vf "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,fps=30,settb=AVTB,format=yuv420p" -c:v libx264 -c:a aac -ar 44100 -ac 2 -pix_fmt yuv420p -shortest -threads 4 -preset ultrafast -tune zerolatency -crf 23 -y "$outputPath"';
+      fallbackCmd = '-ss $startSec -accurate_seek -i "$inputPath" -t $durationSec -f lavfi -t $durationSec -i anullsrc=r=44100:cl=stereo -vf "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,fps=30,settb=AVTB,format=yuv420p" -c:v libx264 -c:a aac -ar 44100 -ac 2 -pix_fmt yuv420p -movflags +faststart -shortest -threads 0 -preset ultrafast -tune fastdecode -crf 26 -y "$outputPath"';
     }
     final fallbackSession = await FFmpegKit.execute(fallbackCmd);
     job.sessionId = fallbackSession.getSessionId();

@@ -1825,67 +1825,76 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
         final originalName = actualPathToUpload.split('/').last;
         final uniqueFileName = "${cleanShopName}_${timestamp}_$originalName";
 
-        try {
-          final storageRef = FirebaseStorage.instanceFor(bucket: 'thirai-tv.firebasestorage.app').ref().child('reels/$uniqueFileName');
-          final uploadTask = storageRef.putFile(
-            file,
-            SettableMetadata(contentType: isVideo ? 'video/mp4' : 'image/jpeg'),
-          );
-
-          uploadTask.snapshotEvents.listen((event) {
-            if (event.totalBytes > 0) {
-              final progress = (event.bytesTransferred / event.totalBytes * 75).round() + 10;
-              NotificationService().showUploadProgressNotification(
-                id: notifId,
-                title: 'Uploading Reel...',
-                progress: progress.clamp(10, 85),
-              );
-            }
-          });
-
-          await uploadTask;
-          uploadedMediaUrl = await storageRef.getDownloadURL();
-        } catch (fbErr) {
+        final videoUploadFuture = () async {
           try {
-            final fallbackRef = FirebaseStorage.instance.ref().child('reels/$uniqueFileName');
-            final uploadTask = fallbackRef.putFile(
+            final storageRef = FirebaseStorage.instanceFor(bucket: 'thirai-tv.firebasestorage.app').ref().child('reels/$uniqueFileName');
+            final uploadTask = storageRef.putFile(
               file,
-              SettableMetadata(contentType: isVideo ? 'video/mp4' : 'image/jpeg'),
+              SettableMetadata(contentType: isVideo ? 'video/mp4' : 'image/jpeg', cacheControl: 'public, max-age=31536000'),
             );
+
+            uploadTask.snapshotEvents.listen((event) {
+              if (event.totalBytes > 0) {
+                final progress = (event.bytesTransferred / event.totalBytes * 80).round() + 10;
+                NotificationService().showUploadProgressNotification(
+                  id: notifId,
+                  title: 'Uploading Reel...',
+                  progress: progress.clamp(10, 90),
+                );
+              }
+            });
+
             await uploadTask;
-            uploadedMediaUrl = await fallbackRef.getDownloadURL();
-          } catch (_) {}
-        }
-
-        // Upload custom cover thumbnail or auto-extract video thumbnail via FFmpeg
-        String? coverToUpload = customCoverPath;
-        if ((coverToUpload == null || !File(coverToUpload).existsSync()) && isVideo) {
-          try {
-            final tempDir = await getTemporaryDirectory();
-            final autoThumbPath = '${tempDir.path}/auto_thumb_${cleanShopName}_$timestamp.jpg';
-            final ffmpegCmd = "-y -ss 00:00:00.500 -i \"$mediaPath\" -vframes 1 -q:v 2 \"$autoThumbPath\"";
-            await FFmpegKit.execute(ffmpegCmd);
-            if (File(autoThumbPath).existsSync()) {
-              coverToUpload = autoThumbPath;
-              debugPrint("LOGCAT_DEBUG: [PublishScreen] Auto-extracted reel cover thumbnail: $autoThumbPath");
+            return await storageRef.getDownloadURL();
+          } catch (fbErr) {
+            try {
+              final fallbackRef = FirebaseStorage.instance.ref().child('reels/$uniqueFileName');
+              final uploadTask = fallbackRef.putFile(
+                file,
+                SettableMetadata(contentType: isVideo ? 'video/mp4' : 'image/jpeg', cacheControl: 'public, max-age=31536000'),
+              );
+              await uploadTask;
+              return await fallbackRef.getDownloadURL();
+            } catch (_) {
+              return null;
             }
-          } catch (e) {
-            debugPrint("LOGCAT_DEBUG: [PublishScreen] Auto thumbnail extraction error: $e");
           }
-        }
+        }();
 
-        if (coverToUpload != null && File(coverToUpload).existsSync()) {
-          try {
-            final customFile = File(coverToUpload);
-            final thumbFileName = "thumb_${cleanShopName}_$timestamp.jpg";
-            final thumbRef = FirebaseStorage.instanceFor(bucket: 'thirai-tv.firebasestorage.app').ref().child('reels_covers/$thumbFileName');
-            final thumbTask = await thumbRef.putFile(customFile, SettableMetadata(contentType: 'image/jpeg'));
-            thumbUrl = await thumbTask.ref.getDownloadURL();
-            debugPrint("LOGCAT_DEBUG: [PublishScreen] Uploaded cover thumbnail URL: $thumbUrl");
-          } catch (e) {
-            debugPrint("LOGCAT_DEBUG: [PublishScreen] Cover upload exception: $e");
+        final thumbUploadFuture = () async {
+          String? coverToUpload = customCoverPath;
+          if ((coverToUpload == null || !File(coverToUpload).existsSync()) && isVideo) {
+            try {
+              final tempDir = await getTemporaryDirectory();
+              final autoThumbPath = '${tempDir.path}/auto_thumb_${cleanShopName}_$timestamp.jpg';
+              final ffmpegCmd = "-y -ss 00:00:00.200 -i \"$actualPathToUpload\" -vframes 1 -q:v 3 \"$autoThumbPath\"";
+              await FFmpegKit.execute(ffmpegCmd);
+              if (File(autoThumbPath).existsSync()) {
+                coverToUpload = autoThumbPath;
+                debugPrint("LOGCAT_DEBUG: [PublishScreen] Auto-extracted reel cover thumbnail: $autoThumbPath");
+              }
+            } catch (e) {
+              debugPrint("LOGCAT_DEBUG: [PublishScreen] Auto thumbnail extraction error: $e");
+            }
           }
-        }
+
+          if (coverToUpload != null && File(coverToUpload).existsSync()) {
+            try {
+              final customFile = File(coverToUpload);
+              final thumbFileName = "thumb_${cleanShopName}_$timestamp.jpg";
+              final thumbRef = FirebaseStorage.instanceFor(bucket: 'thirai-tv.firebasestorage.app').ref().child('reels_covers/$thumbFileName');
+              final thumbTask = await thumbRef.putFile(customFile, SettableMetadata(contentType: 'image/jpeg', cacheControl: 'public, max-age=31536000'));
+              return await thumbTask.ref.getDownloadURL();
+            } catch (e) {
+              debugPrint("LOGCAT_DEBUG: [PublishScreen] Cover upload exception: $e");
+            }
+          }
+          return null;
+        }();
+
+        final results = await Future.wait([videoUploadFuture, thumbUploadFuture]);
+        uploadedMediaUrl = results[0] ?? actualPathToUpload;
+        thumbUrl = results[1];
       } catch (e) {
         debugPrint("Background upload exception: $e");
       }
