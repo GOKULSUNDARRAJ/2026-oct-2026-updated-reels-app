@@ -6815,6 +6815,88 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     );
   }
 
+  Widget _buildMediaContent() {
+    final bool isCurrentClipVideo = _currentPlayingVideoClip?.isVideo ?? widget.isVideo;
+
+    if (isCurrentClipVideo) {
+      if (_isInitialized && _videoController != null && !_isVideoInitializing) {
+        return FittedBox(
+          fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
+          child: SizedBox(
+            width: 1000,
+            height: 1000 / _videoController!.value.aspectRatio,
+            child: VideoPlayer(_videoController!),
+          ),
+        );
+      } else if (_preloadedVideoController != null) {
+        return FittedBox(
+          fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
+          child: SizedBox(
+            width: 1000,
+            height: 1000 / _preloadedVideoController!.value.aspectRatio,
+            child: VideoPlayer(_preloadedVideoController!),
+          ),
+        );
+      } else if (_currentPlayingVideoClip?.thumbnailBytes != null) {
+        return Image.memory(
+          _currentPlayingVideoClip!.thumbnailBytes!,
+          fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
+          width: double.infinity,
+          height: double.infinity,
+        );
+      } else {
+        return const Center(
+          child: CircularProgressIndicator(
+            valueColor: AlwaysStoppedAnimation<Color>(Colors.white38),
+          ),
+        );
+      }
+    } else {
+      // Image clip rendering
+      final String? imagePath = _currentPlayingVideoClip?.mediaPath ?? widget.mediaPath;
+      final String? mockUrl = _currentPlayingVideoClip?.mockUrl ?? widget.mockUrl;
+
+      if (imagePath != null && File(imagePath).existsSync()) {
+        return Image.file(
+          File(imagePath),
+          fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
+          width: double.infinity,
+          height: double.infinity,
+          errorBuilder: (_, __, ___) => const Center(
+            child: CircularProgressIndicator(
+              valueColor: AlwaysStoppedAnimation<Color>(Colors.white38),
+            ),
+          ),
+        );
+      } else if (mockUrl != null && mockUrl.isNotEmpty) {
+        return Image.network(
+          mockUrl,
+          fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
+          width: double.infinity,
+          height: double.infinity,
+          errorBuilder: (_, __, ___) => const Center(
+            child: CircularProgressIndicator(
+              valueColor: AlwaysStoppedAnimation<Color>(Colors.white38),
+            ),
+          ),
+        );
+      } else if (_currentPlayingVideoClip?.thumbnailBytes != null) {
+        return Image.memory(
+          _currentPlayingVideoClip!.thumbnailBytes!,
+          fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
+          width: double.infinity,
+          height: double.infinity,
+        );
+      } else {
+        return const Center(
+          child: CircularProgressIndicator(
+            valueColor: AlwaysStoppedAnimation<Color>(Colors.white38),
+          ),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final double screenWidth = MediaQuery.of(context).size.width;
@@ -7014,101 +7096,11 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                             ? ColorFiltered(
                                                 colorFilter: _effectiveColorFilter!,
                                                 child: SizedBox.expand(
-                                                  child: ((_currentPlayingVideoClip?.isVideo ?? widget.isVideo) && (_videoController != null || _preloadedVideoController != null))
-                                                      ? (_isInitialized && _videoController != null && !_isVideoInitializing
-                                                          ? FittedBox(
-                                                              fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
-                                                              child: SizedBox(
-                                                                width: 1000,
-                                                                height: 1000 / _videoController!.value.aspectRatio,
-                                                                child: VideoPlayer(_videoController!),
-                                                              ),
-                                                            )
-                                                          : (_preloadedVideoController != null
-                                                              ? FittedBox(
-                                                                  fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
-                                                                  child: SizedBox(
-                                                                    width: 1000,
-                                                                    height: 1000 / _preloadedVideoController!.value.aspectRatio,
-                                                                    child: VideoPlayer(_preloadedVideoController!),
-                                                                  ),
-                                                                )
-                                                              : (_currentPlayingVideoClip?.thumbnailBytes != null
-                                                                  ? Image.memory(
-                                                                      _currentPlayingVideoClip!.thumbnailBytes!,
-                                                                      fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
-                                                                      width: double.infinity,
-                                                                      height: double.infinity,
-                                                                    )
-                                                                  : const Center(
-                                                                      child: CircularProgressIndicator(
-                                                                        valueColor: AlwaysStoppedAnimation<Color>(Colors.white38),
-                                                                      ),
-                                                                    ))))
-                                                      : Center(
-                                                          child: (_currentPlayingVideoClip?.mediaPath ?? widget.mediaPath) != null
-                                                              ? Image.file(
-                                                                  File(_currentPlayingVideoClip?.mediaPath ?? widget.mediaPath!),
-                                                                  fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
-                                                                  width: double.infinity,
-                                                                  height: double.infinity,
-                                                                )
-                                                              : Image.network(
-                                                                  _currentPlayingVideoClip?.mockUrl ?? widget.mockUrl!,
-                                                                  fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
-                                                                  width: double.infinity,
-                                                                  height: double.infinity,
-                                                                ),
-                                                        ),
+                                                  child: _buildMediaContent(),
                                                 ),
                                               )
                                             : SizedBox.expand(
-                                                child: ((_currentPlayingVideoClip?.isVideo ?? widget.isVideo) && (_videoController != null || _preloadedVideoController != null))
-                                                    ? (_isInitialized && _videoController != null && !_isVideoInitializing
-                                                        ? FittedBox(
-                                                            fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
-                                                            child: SizedBox(
-                                                              width: 1000,
-                                                              height: 1000 / _videoController!.value.aspectRatio,
-                                                              child: VideoPlayer(_videoController!),
-                                                            ),
-                                                          )
-                                                        : (_preloadedVideoController != null
-                                                            ? FittedBox(
-                                                                fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
-                                                                child: SizedBox(
-                                                                  width: 1000,
-                                                                  height: 1000 / _preloadedVideoController!.value.aspectRatio,
-                                                                  child: VideoPlayer(_preloadedVideoController!),
-                                                                ),
-                                                              )
-                                                            : (_currentPlayingVideoClip?.thumbnailBytes != null
-                                                                ? Image.memory(
-                                                                    _currentPlayingVideoClip!.thumbnailBytes!,
-                                                                    fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
-                                                                    width: double.infinity,
-                                                                    height: double.infinity,
-                                                                  )
-                                                                : const Center(
-                                                                    child: CircularProgressIndicator(
-                                                                      valueColor: AlwaysStoppedAnimation<Color>(Colors.white38),
-                                                                    ),
-                                                                  ))))
-                                                    : Center(
-                                                        child: (_currentPlayingVideoClip?.mediaPath ?? widget.mediaPath) != null
-                                                            ? Image.file(
-                                                                File(_currentPlayingVideoClip?.mediaPath ?? widget.mediaPath!),
-                                                                fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
-                                                                width: double.infinity,
-                                                                height: double.infinity,
-                                                              )
-                                                            : Image.network(
-                                                                _currentPlayingVideoClip?.mockUrl ?? widget.mockUrl!,
-                                                                fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
-                                                                width: double.infinity,
-                                                                height: double.infinity,
-                                                              ),
-                                                      ),
+                                                child: _buildMediaContent(),
                                               ),
                                       ),
                                     ),
