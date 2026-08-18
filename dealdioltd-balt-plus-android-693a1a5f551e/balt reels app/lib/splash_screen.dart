@@ -35,37 +35,49 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
 
     _controller.forward();
 
-    // Check token after 2.8 seconds
-    Future.delayed(const Duration(milliseconds: 2800), () async {
+    // Check token after 1.5 seconds and navigate
+    Future.delayed(const Duration(milliseconds: 1500), () async {
       if (!mounted) return;
       
-      final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('auth_token');
-      final role = prefs.getString('userRole');
-      
-      if (!mounted) return;
-      
-      if (token != null && token.isNotEmpty) {
-        const Widget targetScreen = HomeScreen();
-        Navigator.of(context).pushReplacement(
-          PageRouteBuilder(
-            pageBuilder: (context, animation, secondaryAnimation) => targetScreen,
-            transitionsBuilder: (context, animation, secondaryAnimation, child) {
-              return FadeTransition(opacity: animation, child: child);
-            },
-            transitionDuration: const Duration(milliseconds: 500),
-          ),
-        );
-      } else {
-        Navigator.of(context).pushReplacement(
-          PageRouteBuilder(
-            pageBuilder: (context, animation, secondaryAnimation) => const LoginScreen(),
-            transitionsBuilder: (context, animation, secondaryAnimation, child) {
-              return FadeTransition(opacity: animation, child: child);
-            },
-            transitionDuration: const Duration(milliseconds: 500),
-          ),
-        );
+      try {
+        debugPrint("LOGCAT_DEBUG: [SplashScreen] Checking auth token in SharedPreferences...");
+        final prefs = await SharedPreferences.getInstance();
+        final token = prefs.getString('auth_token');
+        final role = prefs.getString('userRole');
+        debugPrint("LOGCAT_DEBUG: [SplashScreen] token found: ${token != null && token.isNotEmpty}, role: $role");
+        
+        if (!mounted) return;
+        
+        if (token != null && token.isNotEmpty) {
+          debugPrint("LOGCAT_DEBUG: [SplashScreen] Navigating to HomeScreen");
+          Navigator.of(context).pushReplacement(
+            PageRouteBuilder(
+              pageBuilder: (context, animation, secondaryAnimation) => const HomeScreen(),
+              transitionsBuilder: (context, animation, secondaryAnimation, child) {
+                return FadeTransition(opacity: animation, child: child);
+              },
+              transitionDuration: const Duration(milliseconds: 400),
+            ),
+          );
+        } else {
+          debugPrint("LOGCAT_DEBUG: [SplashScreen] Navigating to LoginScreen");
+          Navigator.of(context).pushReplacement(
+            PageRouteBuilder(
+              pageBuilder: (context, animation, secondaryAnimation) => const LoginScreen(),
+              transitionsBuilder: (context, animation, secondaryAnimation, child) {
+                return FadeTransition(opacity: animation, child: child);
+              },
+              transitionDuration: const Duration(milliseconds: 400),
+            ),
+          );
+        }
+      } catch (e, stack) {
+        debugPrint("LOGCAT_DEBUG: [SplashScreen] Error reading prefs / navigating: $e\n$stack");
+        if (mounted) {
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(builder: (_) => const LoginScreen()),
+          );
+        }
       }
     });
   }

@@ -76,7 +76,9 @@ Future<void> _initNoMediaDirectories() async {
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await _initNoMediaDirectories();
+  
+  // Run background initialization without blocking runApp
+  _initNoMediaDirectories().catchError((e) => debugPrint("Error in _initNoMediaDirectories: $e"));
   AudioCacheManager.instance.initAndPreloadCatalog();
   
   try {
@@ -89,8 +91,6 @@ void main() async {
   // Catch any unhandled asynchronous errors globally (e.g. from third-party plugins)
   PlatformDispatcher.instance.onError = (error, stack) {
     debugPrint('Caught global asynchronous error: $error');
-    // Returning true tells Flutter that the error has been handled,
-    // which prevents the default crash or exception reporting.
     return true;
   };
 

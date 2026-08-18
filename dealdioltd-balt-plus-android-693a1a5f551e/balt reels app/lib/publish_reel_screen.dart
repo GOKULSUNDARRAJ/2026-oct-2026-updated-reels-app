@@ -61,6 +61,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
   VideoPlayerController? _videoPlayerController;
   AudioPlayer? _previewAudioPlayer;
   bool _isVideoInitialized = false;
+  bool _isCompiledVideoLoaded = false; // Prevents raw clip loading after compiled video is ready
   bool _alsoShareToFeed = true;
   String? _customCoverPath;
 
@@ -343,11 +344,12 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
 
   Future<void> _loadVideoFromUrlOrPath(String path, Map<String, dynamic>? clipData) async {
     if (path.isEmpty) return;
+    _isCompiledVideoLoaded = (clipData == null);
     final oldController = _videoPlayerController;
     oldController?.removeListener(_videoListener);
 
     try {
-      debugPrint("LOGCAT_DEBUG: [PublishScreen] Loading video in preview player: $path");
+      debugPrint("LOGCAT_DEBUG: [PublishScreen] Loading video in preview player: $path (isCompiled: $_isCompiledVideoLoaded)");
       if (path.startsWith('http')) {
         _videoPlayerController = VideoPlayerController.networkUrl(Uri.parse(path));
       } else {
@@ -366,14 +368,14 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       }
 
       // Volume
-      final bool isLocalRender = path.contains('final_output.mp4') || path.contains('cache/');
+      final bool isLocalRender = _isCompiledVideoLoaded || path.contains('final_output') || path.contains('code_cache');
       final isMuted = widget.isMuted;
       final vol = isLocalRender ? 1.0 : (isMuted ? 0.0 : ((clipData?['volume'] as num?)?.toDouble() ?? 1.0));
       await _videoPlayerController!.setVolume(vol);
 
       // Trim start
       final trimStartMs = (clipData?['trimStartMs'] as num?)?.toInt() ?? widget.trimStartMs;
-      if (trimStartMs > 0) {
+      if (trimStartMs > 0 && !_isCompiledVideoLoaded) {
         await _videoPlayerController!.seekTo(Duration(milliseconds: trimStartMs));
       }
 
@@ -400,32 +402,43 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
         }
         _previewAudioPlayer?.pause();
       } else {
-        if (_audioPlayersList.isNotEmpty && _audioClipsData.isNotEmpty) {
-          for (int i = 0; i < _audioClipsData.length && i < _audioPlayersList.length; i++) {
-            final ac = _audioClipsData[i];
-            final p = _audioPlayersList[i];
-            final startMs = (ac['startTimeMs'] as num?)?.toInt() ?? 0;
-            final durationMs = (ac['durationMs'] as num?)?.toInt() ?? 15000;
-            final trimStartMs = (ac['trimStartMs'] as num?)?.toInt() ?? 0;
+        if (!_isCompiledVideoLoaded) {
+          if (_audioPlayersList.isNotEmpty && _audioClipsData.isNotEmpty) {
+            for (int i = 0; i < _audioClipsData.length && i < _audioPlayersList.length; i++) {
+              final ac = _audioClipsData[i];
+              final p = _audioPlayersList[i];
+              final startMs = (ac['startTimeMs'] as num?)?.toInt() ?? 0;
+              final durationMs = (ac['durationMs'] as num?)?.toInt() ?? 15000;
+              final trimStartMs = (ac['trimStartMs'] as num?)?.toInt() ?? 0;
 
-            final isWithinWindow = videoPosMs >= startMs && videoPosMs < (startMs + durationMs);
+              final isWithinWindow = videoPosMs >= startMs && videoPosMs < (startMs + durationMs);
 
-            if (isWithinWindow) {
-              if (p.state != PlayerState.playing) {
-                final offsetMs = trimStartMs + (videoPosMs - startMs);
-                p.seek(Duration(milliseconds: offsetMs.clamp(0, 300000))).then((_) {
-                  p.resume();
-                });
-              }
-            } else {
-              if (p.state == PlayerState.playing) {
-                p.pause();
+              if (isWithinWindow) {
+                if (p.state != PlayerState.playing) {
+                  final offsetMs = trimStartMs + (videoPosMs - startMs);
+                  p.seek(Duration(milliseconds: offsetMs.clamp(0, 300000))).then((_) {
+                    p.resume();
+                  });
+                }
+              } else {
+                if (p.state == PlayerState.playing) {
+                  p.pause();
+                }
               }
             }
+          } else if (_previewAudioPlayer != null && _previewAudioPlayer!.state != PlayerState.playing) {
+            _previewAudioPlayer!.resume();
           }
-        } else if (_previewAudioPlayer != null && _previewAudioPlayer!.state != PlayerState.playing) {
-          _previewAudioPlayer!.resume();
         }
+      }
+
+      if (_isCompiledVideoLoaded) {
+        if (_videoPlayerController!.value.position >= _videoPlayerController!.value.duration) {
+          _videoPlayerController!.seekTo(Duration.zero).then((_) {
+            _videoPlayerController!.play();
+          });
+        }
+        return;
       }
 
       final clipData = _videoClipsData.isNotEmpty ? _videoClipsData[_currentClipIndex] : null;

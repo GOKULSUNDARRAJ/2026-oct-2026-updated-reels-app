@@ -6223,6 +6223,10 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
               lastA = nextA;
               currentCumDur = offset + processedClipDurations[i];
             }
+            // Remove trailing semicolon - FFmpeg filter_complex must NOT end with ;
+            if (filterComplex.endsWith(';')) {
+              filterComplex = filterComplex.substring(0, filterComplex.length - 1);
+            }
 
             final xfadeCmd = '$inputArgs -filter_complex "$filterComplex" -map "[v_concat]" -map "[a_concat]" -c:v libx264 -pix_fmt yuv420p -preset superfast -y "$concatVideoPath"';
             renderLog.writeln('XFADE Concat Command: $xfadeCmd');
