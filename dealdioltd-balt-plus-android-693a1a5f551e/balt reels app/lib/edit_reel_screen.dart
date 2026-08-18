@@ -6106,9 +6106,9 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
         final String cmd;
         if (isImageClip) {
-          cmd = '-loop 1 -t $durationSec -i "$inputPath" -f lavfi -i anullsrc=r=44100:cl=stereo -filter_complex "[0:v]$filterForClip,format=yuv420p[v];[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]" -map "[v]" -map "[a]" -preset superfast -y "$outputPath"';
+          cmd = '-loop 1 -framerate 30 -i "$inputPath" -f lavfi -i anullsrc=r=44100:cl=stereo -filter_complex "[0:v]fps=30,$filterForClip,format=yuv420p[v];[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]" -map "[v]" -map "[a]" -t $durationSec -c:v libx264 -preset superfast -y "$outputPath"';
         } else {
-          cmd = '-ss $startSec -t $durationSec -i "$inputPath" -filter_complex "[0:v]$filterForClip,format=yuv420p[v];[0:a]$audioFilter[a]" -map "[v]" -map "[a]" -preset superfast -y "$outputPath"';
+          cmd = '-ss $startSec -t $durationSec -i "$inputPath" -filter_complex "[0:v]fps=30,$filterForClip,format=yuv420p[v];[0:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,$audioFilter[a]" -map "[v]" -map "[a]" -c:v libx264 -preset superfast -y "$outputPath"';
         }
 
         renderLog.writeln('Step 1 Clip #$i Primary Command: $cmd');
@@ -6126,11 +6126,11 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           processedClipPaths.add(outputPath);
           processedClipDurations.add(durationSec);
         } else {
-          renderLog.writeln('Step 1 Clip #$i Primary Failed ($returnCode). Logs: $logs. Trying fallback command...');
-          debugPrint('LOGCAT_DEBUG:   Failed with audio filter. Trying fallback command without audio...');
+          renderLog.writeln('Step 1 Clip #$i Primary Failed ($returnCode). Logs: $logs. Trying fallback command with synthesized audio...');
+          debugPrint('LOGCAT_DEBUG:   Failed primary. Trying fallback with synthesized audio...');
           final fallbackCmd = isImageClip
-              ? '-loop 1 -t $durationSec -i "$inputPath" -filter_complex "[0:v]$filterForClip,format=yuv420p[v]" -map "[v]" -an -preset superfast -y "$outputPath"'
-              : '-ss $startSec -t $durationSec -i "$inputPath" -filter_complex "[0:v]$filterForClip,format=yuv420p[v]" -map "[v]" -an -preset superfast -y "$outputPath"';
+              ? '-loop 1 -framerate 30 -i "$inputPath" -filter_complex "[0:v]fps=30,$filterForClip,format=yuv420p[v]" -map "[v]" -t $durationSec -c:v libx264 -an -preset superfast -y "$outputPath"'
+              : '-ss $startSec -t $durationSec -i "$inputPath" -f lavfi -i anullsrc=r=44100:cl=stereo -filter_complex "[0:v]fps=30,$filterForClip,format=yuv420p[v];[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]" -map "[v]" -map "[a]" -t $durationSec -c:v libx264 -preset superfast -y "$outputPath"';
           renderLog.writeln('Step 1 Clip #$i Fallback Command: $fallbackCmd');
           debugPrint('LOGCAT_DEBUG:   Fallback Command: $fallbackCmd');
           final fallbackSession = await FFmpegKit.execute(fallbackCmd);
@@ -6142,7 +6142,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
           if (ReturnCode.isSuccess(fallbackCode)) {
             renderLog.writeln('Step 1 Clip #$i Fallback Success: $outputPath');
-            print('  Clip #$i processed successfully (no audio). Output: $outputPath');
+            print('  Clip #$i processed successfully. Output: $outputPath');
             processedClipPaths.add(outputPath);
             processedClipDurations.add(durationSec);
           } else {
@@ -6264,7 +6264,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
               currentCumDur = offset + processedClipDurations[i];
             }
 
-            final xfadeCmd = '$inputArgs -filter_complex "$filterComplex" -map "[v_concat]" -map "[a_concat]" -preset superfast -y "$concatVideoPath"';
+            final xfadeCmd = '$inputArgs -filter_complex "$filterComplex" -map "[v_concat]" -map "[a_concat]" -c:v libx264 -preset superfast -y "$concatVideoPath"';
             renderLog.writeln('XFADE Concat Command: $xfadeCmd');
             debugPrint('LOGCAT_DEBUG: Executing XFADE Concat Command:\n$xfadeCmd');
 
@@ -6289,29 +6289,25 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         }
 
         if (!xfadeSucceeded) {
-          final listFile = File('${tempDir.path}/clips_list.txt');
-          final contents = processedClipPaths.map((p) => "file '$p'").join('\n');
-          await listFile.writeAsString(contents);
-
-          final concatCmd = '-f concat -safe 0 -i "${listFile.path}" -c copy -y "$concatVideoPath"';
-          print('Executing Concat Command:');
-          print('  Command: $concatCmd');
-          final concatSession = await FFmpegKit.execute(concatCmd);
-          final concatReturnCode = await concatSession.getReturnCode();
-          print('  Concat Return Code: $concatReturnCode');
-          if (!ReturnCode.isSuccess(concatReturnCode)) {
-            print('  Fast concat failed. Running fallback transcoding concatenation...');
-            String inputs = '';
-            String maps = '';
-            for (int i = 0; i < processedClipPaths.length; i++) {
-              inputs += ' -i "${processedClipPaths[i]}"';
-              maps += '[$i:v][$i:a]';
-            }
-            final fallbackConcatCmd = '$inputs -filter_complex "${maps}concat=n=${processedClipPaths.length}:v=1:a=1[v][a]" -map "[v]" -map "[a]" -y "$concatVideoPath"';
-            print('  Fallback Concat Command: $fallbackConcatCmd');
-            final fallbackConcatSession = await FFmpegKit.execute(fallbackConcatCmd);
-            final fallbackConcatCode = await fallbackConcatSession.getReturnCode();
-            print('  Fallback Concat Return Code: $fallbackConcatCode');
+          print('Running robust transcoding concatenation...');
+          String inputs = '';
+          String maps = '';
+          for (int i = 0; i < processedClipPaths.length; i++) {
+            inputs += ' -i "${processedClipPaths[i]}"';
+            maps += '[$i:v][$i:a]';
+          }
+          final fallbackConcatCmd = '$inputs -filter_complex "${maps}concat=n=${processedClipPaths.length}:v=1:a=1[v][a]" -map "[v]" -map "[a]" -c:v libx264 -preset superfast -y "$concatVideoPath"';
+          print('  Fallback Concat Command: $fallbackConcatCmd');
+          final fallbackConcatSession = await FFmpegKit.execute(fallbackConcatCmd);
+          final fallbackConcatCode = await fallbackConcatSession.getReturnCode();
+          print('  Fallback Concat Return Code: $fallbackConcatCode');
+          
+          if (!ReturnCode.isSuccess(fallbackConcatCode)) {
+            final listFile = File('${tempDir.path}/clips_list.txt');
+            final contents = processedClipPaths.map((p) => "file '$p'").join('\n');
+            await listFile.writeAsString(contents);
+            final copyConcatCmd = '-f concat -safe 0 -i "${listFile.path}" -c copy -y "$concatVideoPath"';
+            await FFmpegKit.execute(copyConcatCmd);
           }
         }
       }
