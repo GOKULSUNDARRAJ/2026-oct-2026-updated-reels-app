@@ -3178,10 +3178,44 @@ class _HomeScreenState extends State<HomeScreen> {
                     itemCount: filteredList.length,
                     itemBuilder: (context, index) {
                 final rest = filteredList[index];
+                final rName = (rest['name'] ?? '').toString().trim().toLowerCase();
                 final logoUrl = (rest['logo'] ?? '').toString();
-                final coverUrl = (rest['cover'] ?? '').toString().isNotEmpty
-                    ? rest['cover'].toString()
-                    : 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=800';
+
+                String resolvedCover = (rest['cover'] ?? '').toString();
+                if (resolvedCover.isEmpty || resolvedCover.contains('photo-1517248135467') || resolvedCover.contains('photo-1504674900247')) {
+                  final stored = _restaurantCovers[rName];
+                  if (stored != null && stored.isNotEmpty && !stored.contains('photo-1517248135467')) {
+                    resolvedCover = stored;
+                  }
+                }
+                if ((resolvedCover.isEmpty || resolvedCover.contains('photo-1517248135467') || resolvedCover.contains('photo-1504674900247')) && _shopCoverUrl.isNotEmpty) {
+                  resolvedCover = _shopCoverUrl;
+                }
+                if (resolvedCover.isEmpty || resolvedCover.contains('photo-1517248135467') || resolvedCover.contains('photo-1504674900247')) {
+                  for (final post in _homeFeedData) {
+                    final u = (post['username'] ?? '').toString().trim().toLowerCase();
+                    if (u == rName) {
+                      final pCover = (post['coverImage'] ?? post['shopCoverImage'] ?? post['imageUrl'] ?? '').toString();
+                      if (pCover.isNotEmpty && pCover.startsWith('http') && !pCover.contains('photo-1517248135467') && !pCover.contains('photo-1568901346375')) {
+                        resolvedCover = pCover;
+                        break;
+                      }
+                    }
+                  }
+                }
+                if (resolvedCover.isEmpty || resolvedCover.contains('photo-1517248135467') || resolvedCover.contains('photo-1504674900247')) {
+                  for (final val in _restaurantCovers.values) {
+                    if (val.isNotEmpty && val.startsWith('http') && !val.contains('photo-1517248135467') && !val.contains('photo-1568901346375')) {
+                      resolvedCover = val;
+                      break;
+                    }
+                  }
+                }
+                if (resolvedCover.isEmpty) {
+                  resolvedCover = 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=800';
+                }
+
+                final coverUrl = resolvedCover;
 
                 bool hasValidLogo = logoUrl.isNotEmpty && logoUrl.startsWith('http') && !logoUrl.contains('photo-1568901346375');
                 String resolvedLogo = logoUrl;
@@ -3223,7 +3257,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           phone: rest['phone'],
                           website: rest['website'],
                           email: rest['email'] ?? '',
-                          coverImage: rest['cover'] ?? '',
+                          coverImage: coverUrl,
                         ),
                       ),
                     );
