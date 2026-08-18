@@ -6021,12 +6021,12 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             inputPath.toLowerCase().endsWith('.png') ||
             inputPath.toLowerCase().endsWith('.webp');
 
-        // Build simple, robust video filter - avoid complex expressions that corrupt on mobile
+        // Build simple, robust video filter with fixed fps & timebase so xfade concat transitions work perfectly
         String videoFilter = '';
         if (!isImageClip) {
           videoFilter = 'setpts=${ptsMultiplier}*PTS,';
         }
-        videoFilter += 'scale=720:1280,format=yuv420p';
+        videoFilter += 'scale=720:1280,fps=30,settb=AVTB,format=yuv420p';
 
         // Apply color filter if set
         if (clip.filterName != null && clip.filterName != 'Normal' && clip.filterName != 'No effect') {
@@ -6071,10 +6071,10 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
         final String cmd;
         if (isImageClip) {
-          // Simple image-to-video: scale to 720x1280, generate silent audio
-          cmd = '-loop 1 -t $durationSec -i "$inputPath" -f lavfi -t $durationSec -i anullsrc=r=44100:cl=stereo -vf "$videoFilter" -c:v libx264 -c:a aac -ar 44100 -ac 2 -pix_fmt yuv420p -shortest -preset superfast -y "$outputPath"';
+          // Simple image-to-video: 30fps, scale to 720x1280, generate silent audio
+          cmd = '-loop 1 -framerate 30 -t $durationSec -i "$inputPath" -f lavfi -t $durationSec -i anullsrc=r=44100:cl=stereo -vf "$videoFilter" -c:v libx264 -c:a aac -ar 44100 -ac 2 -pix_fmt yuv420p -shortest -preset superfast -y "$outputPath"';
         } else {
-          // Simple video processing: scale to 720x1280, keep or process audio
+          // Simple video processing: 30fps, scale to 720x1280, keep or process audio
           cmd = '-ss $startSec -t $durationSec -i "$inputPath" -vf "$videoFilter" -af "$audioFilter" -c:v libx264 -c:a aac -ar 44100 -ac 2 -pix_fmt yuv420p -preset superfast -y "$outputPath"';
         }
 
