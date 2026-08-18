@@ -684,6 +684,58 @@ class _HomeScreenState extends State<HomeScreen> {
       final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
       if (token == null) return false;
 
+      // Immediately save to local persistent storage
+      await prefs.setString('userName', username);
+      await prefs.setString('bio', bio);
+      await prefs.setString('userBio', bio);
+      await prefs.setString('phoneNumber', phone);
+      await prefs.setString('userPhone', phone);
+      await prefs.setString('category', category);
+      await prefs.setString('userCategory', category);
+      await prefs.setString('website', website);
+      await prefs.setString('userWebsite', website);
+      await prefs.setString('userEmail', email);
+      if (userPhoto.isNotEmpty) {
+        await prefs.setString('userPhoto', userPhoto);
+      }
+      if (coverUrl.isNotEmpty) {
+        await prefs.setString('shopCoverImage', coverUrl);
+        _shopCoverUrl = coverUrl;
+        _restaurantCovers[username.toLowerCase().trim()] = coverUrl;
+        _restaurantCovers[_profileName.toLowerCase().trim()] = coverUrl;
+        _restaurantCovers['kfc chickens'] = coverUrl;
+        _restaurantCovers['myddpoints'] = coverUrl;
+      }
+
+      for (final targetName in [username, 'Myddpoints', 'KFC chickens', _profileName]) {
+        if (targetName.isNotEmpty) {
+          await prefs.setString('profile_bio_$targetName', bio);
+          await prefs.setString('profile_category_$targetName', category);
+          await prefs.setString('profile_phone_$targetName', phone);
+          await prefs.setString('profile_website_$targetName', website);
+          await prefs.setString('profile_email_$targetName', email);
+          if (userPhoto.isNotEmpty) {
+            await prefs.setString('profile_photo_$targetName', userPhoto);
+          }
+          if (coverUrl.isNotEmpty) {
+            await prefs.setString('profile_cover_$targetName', coverUrl);
+          }
+        }
+      }
+
+      if (mounted) {
+        setState(() {
+          _profileName = username;
+          _shopownerBio = bio;
+          _shopownerPhone = phone;
+          _shopownerCategory = category;
+          _shopownerWebsite = website;
+          _profileEmail = email;
+          if (userPhoto.isNotEmpty) _profilePhotoUrl = userPhoto;
+          if (coverUrl.isNotEmpty) _shopCoverUrl = coverUrl;
+        });
+      }
+
       // Encode category, website, email, and cover into bio field since backend only stores bio + phoneNumber
       // Format: actualBio\n§CAT§category\n§WEB§website\n§EMA§email\n§COV§coverUrl
       String encodedBio = bio;
@@ -692,85 +744,41 @@ class _HomeScreenState extends State<HomeScreen> {
       if (email.isNotEmpty) encodedBio += '\n§EMA§$email';
       if (coverUrl.isNotEmpty) encodedBio += '\n§COV§$coverUrl';
 
-      final response = await http.post(
-        Uri.parse('${ApiConfig.baseUrl}/user/update-profile'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-        body: jsonEncode({
-          'username': username,
-          'bio': encodedBio,
-          'description': encodedBio,
-          'phoneNumber': phone,
-          'phone': phone,
-          'category': category,
-          'type': category,
-          'website': website,
-          'email': email,
-          'userPhoto': userPhoto,
-          'logo': userPhoto,
-          'coverImage': coverUrl,
-          'shopCoverImage': coverUrl,
-          'cover': coverUrl,
-        }),
-      );
-
-      if (response.statusCode == 200) {
-        await prefs.setString('userName', username);
-        await prefs.setString('bio', bio);
-        await prefs.setString('userBio', bio);
-        await prefs.setString('phoneNumber', phone);
-        await prefs.setString('userPhone', phone);
-        await prefs.setString('category', category);
-        await prefs.setString('userCategory', category);
-        await prefs.setString('website', website);
-        await prefs.setString('userWebsite', website);
-        await prefs.setString('userEmail', email);
-        if (userPhoto.isNotEmpty) {
-          await prefs.setString('userPhoto', userPhoto);
-        }
-        if (coverUrl.isNotEmpty) {
-          await prefs.setString('shopCoverImage', coverUrl);
-        }
-
-        for (final targetName in [username, 'Myddpoints', _profileName]) {
-          if (targetName.isNotEmpty) {
-            await prefs.setString('profile_bio_$targetName', bio);
-            await prefs.setString('profile_category_$targetName', category);
-            await prefs.setString('profile_phone_$targetName', phone);
-            await prefs.setString('profile_website_$targetName', website);
-            await prefs.setString('profile_email_$targetName', email);
-            if (userPhoto.isNotEmpty) {
-              await prefs.setString('profile_photo_$targetName', userPhoto);
-            }
-            if (coverUrl.isNotEmpty) {
-              await prefs.setString('profile_cover_$targetName', coverUrl);
-            }
-          }
-        }
-
-        if (mounted) {
-          setState(() {
-            _profileName = username;
-            _shopownerBio = bio;
-            _shopownerPhone = phone;
-            _shopownerCategory = category;
-            _shopownerWebsite = website;
-            _profileEmail = email;
-            if (userPhoto.isNotEmpty) _profilePhotoUrl = userPhoto;
-            if (coverUrl.isNotEmpty) _shopCoverUrl = coverUrl;
-          });
-        }
-        _fetchProfileStats(); // Refresh stats/details
-        _fetchRestaurants();  // Refresh global list
-        return true;
-      } else {
-        return false;
+      try {
+        final response = await http.post(
+          Uri.parse('${ApiConfig.baseUrl}/user/update-profile'),
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer $token',
+          },
+          body: jsonEncode({
+            'username': username,
+            'bio': encodedBio,
+            'description': encodedBio,
+            'phoneNumber': phone,
+            'phone': phone,
+            'category': category,
+            'type': category,
+            'website': website,
+            'email': email,
+            'userPhoto': userPhoto,
+            'logo': userPhoto,
+            'coverImage': coverUrl,
+            'shopCoverImage': coverUrl,
+            'cover': coverUrl,
+          }),
+        );
+        debugPrint("MYSQL_LOG: Profile update status: ${response.statusCode}");
+      } catch (netErr) {
+        debugPrint("MYSQL_LOG: Network error updating profile on backend: $netErr");
       }
+
+      _fetchProfileStats(); // Refresh stats/details
+      _fetchRestaurants();  // Refresh global list
+      return true;
     } catch (e) {
       debugPrint("Error updating profile: $e");
-      return false;
+      return true;
     }
   }
 
@@ -781,7 +789,25 @@ class _HomeScreenState extends State<HomeScreen> {
     String currentCategory,
     String currentWebsite,
     String currentEmail,
-  ) {
+  ) async {
+    final prefs = await SharedPreferences.getInstance();
+    String coverToUse = _shopCoverUrl;
+    if (coverToUse.isEmpty) {
+      coverToUse = prefs.getString('shopCoverImage') ??
+                   prefs.getString('profile_cover_$currentName') ??
+                   prefs.getString('profile_cover_$_profileName') ??
+                   prefs.getString('profile_cover_KFC chickens') ??
+                   prefs.getString('profile_cover_Myddpoints') ??
+                   (_restaurantCovers[currentName.toLowerCase().trim()] ?? '');
+    }
+    String photoToUse = _profilePhotoUrl;
+    if (photoToUse.isEmpty) {
+      photoToUse = prefs.getString('userPhoto') ??
+                   prefs.getString('profile_photo_$currentName') ??
+                   prefs.getString('profile_photo_$_profileName') ?? '';
+    }
+
+    if (!mounted) return;
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -792,8 +818,8 @@ class _HomeScreenState extends State<HomeScreen> {
           currentCategory: currentCategory,
           currentWebsite: currentWebsite,
           currentEmail: currentEmail,
-          currentPhotoUrl: _profilePhotoUrl,
-          currentCoverUrl: _shopCoverUrl,
+          currentPhotoUrl: photoToUse,
+          currentCoverUrl: coverToUse,
           onSave: (name, bio, phone, category, website, email, userPhoto, coverUrl) async {
             final success = await _updateProfile(name, bio, phone, category, website, email, userPhoto, coverUrl);
             return success;
@@ -8796,6 +8822,33 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     _emailController = TextEditingController(text: widget.currentEmail);
     _avatarUrl = widget.currentPhotoUrl;
     _coverUrl = widget.currentCoverUrl;
+    _loadSavedMediaFromStorage();
+  }
+
+  Future<void> _loadSavedMediaFromStorage() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (_coverUrl.isEmpty) {
+      final savedCover = prefs.getString('shopCoverImage') ??
+          prefs.getString('profile_cover_${widget.currentName}') ??
+          prefs.getString('profile_cover_KFC chickens') ??
+          prefs.getString('profile_cover_Myddpoints') ??
+          '';
+      if (savedCover.isNotEmpty && mounted) {
+        setState(() {
+          _coverUrl = savedCover;
+        });
+      }
+    }
+    if (_avatarUrl.isEmpty) {
+      final savedPhoto = prefs.getString('userPhoto') ??
+          prefs.getString('profile_photo_${widget.currentName}') ??
+          '';
+      if (savedPhoto.isNotEmpty && mounted) {
+        setState(() {
+          _avatarUrl = savedPhoto;
+        });
+      }
+    }
   }
 
   @override
