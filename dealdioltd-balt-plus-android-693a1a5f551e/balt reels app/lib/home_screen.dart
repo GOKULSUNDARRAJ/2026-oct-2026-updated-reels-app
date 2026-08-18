@@ -454,9 +454,36 @@ class _HomeScreenState extends State<HomeScreen> {
 
       final response = await http.get(Uri.parse('${ApiConfig.baseUrl}/auth/restaurants'));
       if (response.statusCode == 200) {
+        final List<dynamic> list = jsonDecode(response.body);
         setState(() {
-          _registeredRestaurants = jsonDecode(response.body);
+          _registeredRestaurants = list;
         });
+
+        // Resolve real-time server profile from API for all restaurants
+        for (final rest in list) {
+          final name = (rest['username'] ?? rest['name'] ?? rest['restaurantName'] ?? '').toString().trim();
+          if (name.isNotEmpty) {
+            http.get(Uri.parse('${ApiConfig.baseUrl}/auth/user-by-name/${Uri.encodeComponent(name)}')).then((res) {
+              if (res.statusCode == 200) {
+                final uData = jsonDecode(res.body);
+                final uBio = (uData['bio'] ?? uData['description'] ?? '').toString();
+                final covIdx = uBio.indexOf('§COV§');
+                String uCover = (uData['coverImage'] ?? uData['shopCoverImage'] ?? uData['cover'] ?? '').toString();
+                if (covIdx >= 0 && uCover.isEmpty) {
+                  final start = covIdx + 5;
+                  int end = uBio.indexOf('\n', start);
+                  if (end < 0) end = uBio.length;
+                  uCover = uBio.substring(start, end).trim();
+                }
+                if (uCover.isNotEmpty && mounted) {
+                  setState(() {
+                    _restaurantCovers[name.toLowerCase().trim()] = uCover;
+                  });
+                }
+              }
+            }).catchError((_) {});
+          }
+        }
       }
     } catch (e) {
       debugPrint("Error fetching restaurants: $e");
