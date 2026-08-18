@@ -1897,6 +1897,8 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       'shares': '0',
       'isLiked': false,
       'userPhoto': currentUserPhoto,
+      'coverImage': prefs.getString('shopCoverImage') ?? '',
+      'shopCoverImage': prefs.getString('shopCoverImage') ?? '',
       'location': selectedLocation,
       if (isDealEnabled && selectedDeal != null) 'dealTitle': selectedDeal['title'],
       if (isDealEnabled && selectedDeal != null) 'dealDescription': selectedDeal['description'],

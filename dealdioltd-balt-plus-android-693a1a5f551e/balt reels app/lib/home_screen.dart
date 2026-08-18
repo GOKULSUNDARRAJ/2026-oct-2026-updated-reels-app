@@ -861,15 +861,30 @@ class _HomeScreenState extends State<HomeScreen> {
           if (userPhoto.isNotEmpty) {
             post['userPhoto'] = userPhoto;
           }
+          if (coverUrl.isNotEmpty) {
+            post['coverImage'] = coverUrl;
+            post['shopCoverImage'] = coverUrl;
+            post['cover'] = coverUrl;
+          }
         }
       }
       for (final reel in _profileReels) {
         reel['username'] = username;
         if (userPhoto.isNotEmpty) reel['userPhoto'] = userPhoto;
+        if (coverUrl.isNotEmpty) {
+          reel['coverImage'] = coverUrl;
+          reel['shopCoverImage'] = coverUrl;
+          reel['cover'] = coverUrl;
+        }
       }
       for (final post in _profilePosts) {
         post['username'] = username;
         if (userPhoto.isNotEmpty) post['userPhoto'] = userPhoto;
+        if (coverUrl.isNotEmpty) {
+          post['coverImage'] = coverUrl;
+          post['shopCoverImage'] = coverUrl;
+          post['cover'] = coverUrl;
+        }
       }
 
       try {
