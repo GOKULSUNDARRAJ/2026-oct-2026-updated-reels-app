@@ -744,7 +744,6 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
-      if (token == null) return false;
 
       // Immediately save to local persistent storage
       await prefs.setString('userName', username);
@@ -759,9 +758,12 @@ class _HomeScreenState extends State<HomeScreen> {
       await prefs.setString('userEmail', email);
       if (userPhoto.isNotEmpty) {
         await prefs.setString('userPhoto', userPhoto);
+        await prefs.setString('profilePhoto', userPhoto);
+        await prefs.setString('profile_photo_$username', userPhoto);
       }
       if (coverUrl.isNotEmpty) {
         await prefs.setString('shopCoverImage', coverUrl);
+        await prefs.setString('profile_cover_$username', coverUrl);
         _shopCoverUrl = coverUrl;
         _restaurantCovers[username.toLowerCase().trim()] = coverUrl;
         if (_profileName.isNotEmpty) {
@@ -2772,13 +2774,27 @@ class _HomeScreenState extends State<HomeScreen> {
       if (cover.isEmpty) {
         cover = _restaurantCovers[name.toLowerCase().trim()] ?? '';
       }
-      if (cover.isEmpty && _shopCoverUrl.isNotEmpty && name.toLowerCase().trim() == _profileName.toLowerCase().trim()) {
-        cover = _shopCoverUrl;
+      if (cover.isEmpty && _shopCoverUrl.isNotEmpty) {
+        if (_profileName.isNotEmpty && name.toLowerCase().trim() == _profileName.toLowerCase().trim()) {
+          cover = _shopCoverUrl;
+        } else if (_registeredRestaurants.length == 1) {
+          cover = _shopCoverUrl;
+        }
       }
       if (cover.isEmpty) {
-        cover = userPhoto.isNotEmpty && userPhoto.startsWith('http') && !userPhoto.contains('photo-1568901346375')
-            ? userPhoto
-            : 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=800';
+        for (final post in _homeFeedData) {
+          if ((post['username'] ?? '').toString().toLowerCase().trim() == name.toLowerCase().trim()) {
+            final pCover = (post['coverImage'] ?? post['shopCoverImage'] ?? post['cover'] ?? '').toString();
+            if (pCover.isNotEmpty && pCover.startsWith('http') && !pCover.contains('photo-1517248135467') && !pCover.contains('photo-1568901346375')) {
+              cover = pCover;
+              _restaurantCovers[name.toLowerCase().trim()] = pCover;
+              break;
+            }
+          }
+        }
+      }
+      if (cover.isEmpty) {
+        cover = 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=800';
       }
 
       // Extract and clean genuine deal text (parse || DEAL_DATA:)
@@ -2879,13 +2895,27 @@ class _HomeScreenState extends State<HomeScreen> {
       }
 
       String cover = _restaurantCovers[name.toLowerCase().trim()] ?? '';
-      if (cover.isEmpty && _shopCoverUrl.isNotEmpty && name.toLowerCase().trim() == _profileName.toLowerCase().trim()) {
-        cover = _shopCoverUrl;
+      if (cover.isEmpty && _shopCoverUrl.isNotEmpty) {
+        if (_profileName.isNotEmpty && name.toLowerCase().trim() == _profileName.toLowerCase().trim()) {
+          cover = _shopCoverUrl;
+        } else if (_registeredRestaurants.length == 1) {
+          cover = _shopCoverUrl;
+        }
       }
       if (cover.isEmpty) {
-        cover = userPhoto.isNotEmpty && userPhoto.startsWith('http') && !userPhoto.contains('photo-1568901346375')
-            ? userPhoto
-            : 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=800';
+        for (final post in _homeFeedData) {
+          if ((post['username'] ?? '').toString().toLowerCase().trim() == name.toLowerCase().trim()) {
+            final pCover = (post['coverImage'] ?? post['shopCoverImage'] ?? post['cover'] ?? '').toString();
+            if (pCover.isNotEmpty && pCover.startsWith('http') && !pCover.contains('photo-1517248135467') && !pCover.contains('photo-1568901346375')) {
+              cover = pCover;
+              _restaurantCovers[name.toLowerCase().trim()] = pCover;
+              break;
+            }
+          }
+        }
+      }
+      if (cover.isEmpty) {
+        cover = 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=800';
       }
 
       combinedList.add({
