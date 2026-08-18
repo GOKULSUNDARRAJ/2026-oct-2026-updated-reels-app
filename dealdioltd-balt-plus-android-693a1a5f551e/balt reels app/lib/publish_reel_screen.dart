@@ -305,6 +305,9 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       } else {
         debugPrint("LOGCAT_DEBUG: [PublishScreen] Compiled video file not ready yet. Waiting for background export...");
         backgroundExportNotifier.addListener(_onBackgroundExportComplete);
+        if (_videoClipsData.isNotEmpty) {
+          await _loadClipAtIndex(0);
+        }
       }
     } else if (_videoClipsData.isNotEmpty) {
       await _loadClipAtIndex(_currentClipIndex);
@@ -2085,33 +2088,49 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
         backgroundExportNotifier.value == null && 
         (widget.mediaPath.isNotEmpty && !File(widget.mediaPath).existsSync());
 
+    String? firstClipPath;
+    if (_videoClipsData.isNotEmpty) {
+      firstClipPath = _videoClipsData.first['mediaPath']?.toString() ?? _videoClipsData.first['mockUrl']?.toString();
+    }
+
+    final bool hasFirstClipImage = firstClipPath != null &&
+        (firstClipPath.endsWith('.jpg') || firstClipPath.endsWith('.jpeg') || firstClipPath.endsWith('.png') || firstClipPath.endsWith('.webp')) &&
+        File(firstClipPath).existsSync();
+
     return Container(
       color: const Color(0xFF262626),
-      child: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            if (isBackgroundProcessing) ...[
-              const SizedBox(
-                width: 24,
-                height: 24,
-                child: CircularProgressIndicator(color: Colors.white70, strokeWidth: 2),
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                'Processing...',
-                style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600),
-              ),
-            ] else ...[
-              Icon(widget.isVideo ? Icons.movie_rounded : Icons.image_rounded, color: Colors.white70, size: 36),
-              const SizedBox(height: 8),
-              Text(
-                widget.isVideo ? 'Reel Cover' : 'Post Cover',
-                style: const TextStyle(color: Colors.white54, fontSize: 13, fontWeight: FontWeight.w600),
-              ),
-            ],
-          ],
-        ),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (hasFirstClipImage)
+            Image.file(File(firstClipPath!), fit: BoxFit.cover),
+          Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (isBackgroundProcessing) ...[
+                  const SizedBox(
+                    width: 24,
+                    height: 24,
+                    child: CircularProgressIndicator(color: Colors.white70, strokeWidth: 2),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Processing...',
+                    style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                ] else ...[
+                  Icon(widget.isVideo ? Icons.movie_rounded : Icons.image_rounded, color: Colors.white70, size: 36),
+                  const SizedBox(height: 8),
+                  Text(
+                    widget.isVideo ? 'Reel Cover' : 'Post Cover',
+                    style: const TextStyle(color: Colors.white54, fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
