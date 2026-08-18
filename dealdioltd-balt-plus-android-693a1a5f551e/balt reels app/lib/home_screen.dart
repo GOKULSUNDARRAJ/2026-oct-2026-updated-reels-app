@@ -111,6 +111,8 @@ class _HomeScreenState extends State<HomeScreen> {
   String _profilePhotoUrl = '';
   String _shopCoverUrl = '';
   final Map<String, String> _restaurantCovers = {};
+  final TextEditingController _restaurantSearchController = TextEditingController();
+  String _restaurantSearchQuery = '';
   String _profileName = '';
   String _profileEmail = '';
   String _profileRole = 'user';
@@ -1408,6 +1410,7 @@ class _HomeScreenState extends State<HomeScreen> {
     HomeScreen.globalDeletedPostNotifier.removeListener(_handleGlobalDeletedPost);
     FeedPostFollowButton.globalFollowNotifier.removeListener(_handleGlobalFollowStateChange);
     _feedPageController.dispose();
+    _restaurantSearchController.dispose();
     super.dispose();
   }
 
@@ -2727,13 +2730,25 @@ class _HomeScreenState extends State<HomeScreen> {
       });
     }
 
+    final filteredList = _restaurantSearchQuery.isEmpty
+        ? combinedList
+        : combinedList.where((rest) {
+            final q = _restaurantSearchQuery.toLowerCase();
+            final name = (rest['name'] ?? '').toString().toLowerCase();
+            final cat = (rest['category'] ?? '').toString().toLowerCase();
+            final deal = (rest['deal'] ?? '').toString().toLowerCase();
+            final bio = (rest['bio'] ?? '').toString().toLowerCase();
+            final addr = (rest['address'] ?? '').toString().toLowerCase();
+            return name.contains(q) || cat.contains(q) || deal.contains(q) || bio.contains(q) || addr.contains(q);
+          }).toList();
+
     return SafeArea(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // 1. Header (Location & Chat/Notifications)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16.0, 4.0, 16.0, 8.0),
+            padding: const EdgeInsets.fromLTRB(16.0, 4.0, 16.0, 6.0),
             child: Row(
               children: [
                 GestureDetector(
@@ -2806,9 +2821,84 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
 
-          // 2. Section Title: "Restaurants" with black underline indicator
+          // 2. Modern Food Delivery Search Bar (Matching Reference Design)
+          Container(
+            margin: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 4.0),
+            padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 4.0),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14.0),
+              border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.04),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
+              ],
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.search, color: Color(0xFF64748B), size: 22),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _restaurantSearchController,
+                    onChanged: (val) {
+                      setState(() {
+                        _restaurantSearchQuery = val.trim();
+                      });
+                    },
+                    style: const TextStyle(
+                      color: Colors.black87,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                    ),
+                    decoration: const InputDecoration(
+                      hintText: "Search for 'Biryani', 'Burgers' or 'KFC'...",
+                      hintStyle: TextStyle(
+                        color: Color(0xFF94A3B8),
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.normal,
+                      ),
+                      isDense: true,
+                      contentPadding: EdgeInsets.symmetric(vertical: 8),
+                      border: InputBorder.none,
+                    ),
+                  ),
+                ),
+                if (_restaurantSearchQuery.isNotEmpty)
+                  GestureDetector(
+                    onTap: () {
+                      setState(() {
+                        _restaurantSearchController.clear();
+                        _restaurantSearchQuery = '';
+                      });
+                    },
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 4.0),
+                      child: Icon(Icons.close, color: Colors.black45, size: 18),
+                    ),
+                  ),
+                Container(
+                  height: 20,
+                  width: 1,
+                  color: const Color(0xFFCBD5E1),
+                  margin: const EdgeInsets.symmetric(horizontal: 10.0),
+                ),
+                const Icon(
+                  Icons.mic,
+                  color: Color(0xFFE9610B),
+                  size: 22,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+
+          // 3. Section Title: "Restaurants" with black underline indicator
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+            padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 6.0),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -2835,24 +2925,26 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           const SizedBox(height: 8),
 
-          // 3. Vertical Restaurants Cards List
+          // 4. Vertical Restaurants Cards List
           Expanded(
-            child: combinedList.isEmpty
+            child: filteredList.isEmpty
                 ? Center(
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 32.0),
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(Icons.storefront_outlined, size: 64, color: Colors.grey.shade400),
+                          Icon(_restaurantSearchQuery.isNotEmpty ? Icons.search_off : Icons.storefront_outlined, size: 64, color: Colors.grey.shade400),
                           const SizedBox(height: 16),
-                          const Text(
-                            'No Restaurants Available',
-                            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black87),
+                          Text(
+                            _restaurantSearchQuery.isNotEmpty ? 'No Matching Results' : 'No Restaurants Available',
+                            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black87),
                           ),
                           const SizedBox(height: 8),
                           Text(
-                            'Available shops and restaurants in $_currentCity will appear here once registered.',
+                            _restaurantSearchQuery.isNotEmpty
+                                ? 'No restaurants or dishes found for "$_restaurantSearchQuery".'
+                                : 'Available shops and restaurants in $_currentCity will appear here once registered.',
                             textAlign: TextAlign.center,
                             style: const TextStyle(fontSize: 14, color: Colors.black54),
                           ),
@@ -2863,9 +2955,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 : ListView.builder(
                     padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
                     physics: const BouncingScrollPhysics(),
-                    itemCount: combinedList.length,
+                    itemCount: filteredList.length,
                     itemBuilder: (context, index) {
-                final rest = combinedList[index];
+                final rest = filteredList[index];
                 final logoUrl = (rest['logo'] ?? '').toString();
                 final coverUrl = (rest['cover'] ?? '').toString().isNotEmpty
                     ? rest['cover'].toString()
