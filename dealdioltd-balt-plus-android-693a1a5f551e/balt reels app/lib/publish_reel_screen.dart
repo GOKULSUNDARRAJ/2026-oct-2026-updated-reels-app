@@ -2120,38 +2120,12 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
         File(firstClipPath).existsSync();
 
     return Container(
-      color: const Color(0xFF262626),
+      color: Colors.transparent,
       child: Stack(
         fit: StackFit.expand,
         children: [
           if (hasFirstClipImage)
             Image.file(File(firstClipPath!), fit: BoxFit.contain),
-          Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (isBackgroundProcessing) ...[
-                  const SizedBox(
-                    width: 24,
-                    height: 24,
-                    child: CircularProgressIndicator(color: Colors.white70, strokeWidth: 2),
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'Processing...',
-                    style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600),
-                  ),
-                ] else ...[
-                  Icon(widget.isVideo ? Icons.movie_rounded : Icons.image_rounded, color: Colors.white70, size: 36),
-                  const SizedBox(height: 8),
-                  Text(
-                    widget.isVideo ? 'Reel Cover' : 'Post Cover',
-                    style: const TextStyle(color: Colors.white54, fontSize: 13, fontWeight: FontWeight.w600),
-                  ),
-                ],
-              ],
-            ),
-          ),
         ],
       ),
     );
@@ -2214,6 +2188,9 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final bool isBackgroundProcessing = widget.isVideo && 
+        backgroundExportNotifier.value == null && 
+        (widget.mediaPath.isNotEmpty && !File(widget.mediaPath).existsSync());
     final clipData = _videoClipsData.isNotEmpty ? _videoClipsData[_currentClipIndex] : null;
     final isFitMode = clipData?['isFitMode'] == true;
     final activeFilterName = clipData?['filterName'] ?? widget.filterName;
@@ -2279,6 +2256,21 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       fit: StackFit.expand,
       children: [
         previewMedia,
+        if (!_isVideoInitialized && isBackgroundProcessing && _customCoverPath == null)
+          Center(
+            child: Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: Colors.black45,
+                shape: BoxShape.circle,
+              ),
+              child: const SizedBox(
+                width: 24,
+                height: 24,
+                child: CircularProgressIndicator(color: Colors.white70, strokeWidth: 2),
+              ),
+            ),
+          ),
         if (widget.textClips != null && widget.textClips!.isNotEmpty)
           for (final tc in widget.textClips!)
             Positioned(
