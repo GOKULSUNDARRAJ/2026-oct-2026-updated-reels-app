@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'home_screen.dart';
@@ -15,6 +16,7 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
   late AnimationController _controller;
   late Animation<double> _fadeAnimation;
   late Animation<double> _scaleAnimation;
+  bool _hasNavigated = false;
 
   @override
   void initState() {
@@ -22,7 +24,7 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
     
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1500),
+      duration: const Duration(milliseconds: 1200),
     );
 
     _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
@@ -35,51 +37,47 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
 
     _controller.forward();
 
-    // Check token after 1.5 seconds and navigate
-    Future.delayed(const Duration(milliseconds: 1500), () async {
+    // Check token after 1.2 seconds and navigate safely
+    Future.delayed(const Duration(milliseconds: 1200), _checkAuthAndNavigate);
+  }
+
+  Future<void> _checkAuthAndNavigate() async {
+    if (_hasNavigated || !mounted) return;
+    _hasNavigated = true;
+
+    try {
+      debugPrint("LOGCAT_DEBUG: [SplashScreen] Checking auth token in SharedPreferences...");
+      final prefs = await SharedPreferences.getInstance().timeout(
+        const Duration(seconds: 2),
+        onTimeout: () {
+          debugPrint("LOGCAT_DEBUG: [SplashScreen] SharedPreferences timeout, proceeding to Login");
+          throw TimeoutException('Prefs timeout');
+        },
+      );
+      final token = prefs.getString('auth_token');
+      debugPrint("LOGCAT_DEBUG: [SplashScreen] token found: ${token != null && token.isNotEmpty}");
+      
       if (!mounted) return;
       
-      try {
-        debugPrint("LOGCAT_DEBUG: [SplashScreen] Checking auth token in SharedPreferences...");
-        final prefs = await SharedPreferences.getInstance();
-        final token = prefs.getString('auth_token');
-        final role = prefs.getString('userRole');
-        debugPrint("LOGCAT_DEBUG: [SplashScreen] token found: ${token != null && token.isNotEmpty}, role: $role");
-        
-        if (!mounted) return;
-        
-        if (token != null && token.isNotEmpty) {
-          debugPrint("LOGCAT_DEBUG: [SplashScreen] Navigating to HomeScreen");
-          Navigator.of(context).pushReplacement(
-            PageRouteBuilder(
-              pageBuilder: (context, animation, secondaryAnimation) => const HomeScreen(),
-              transitionsBuilder: (context, animation, secondaryAnimation, child) {
-                return FadeTransition(opacity: animation, child: child);
-              },
-              transitionDuration: const Duration(milliseconds: 400),
-            ),
-          );
-        } else {
-          debugPrint("LOGCAT_DEBUG: [SplashScreen] Navigating to LoginScreen");
-          Navigator.of(context).pushReplacement(
-            PageRouteBuilder(
-              pageBuilder: (context, animation, secondaryAnimation) => const LoginScreen(),
-              transitionsBuilder: (context, animation, secondaryAnimation, child) {
-                return FadeTransition(opacity: animation, child: child);
-              },
-              transitionDuration: const Duration(milliseconds: 400),
-            ),
-          );
-        }
-      } catch (e, stack) {
-        debugPrint("LOGCAT_DEBUG: [SplashScreen] Error reading prefs / navigating: $e\n$stack");
-        if (mounted) {
-          Navigator.of(context).pushReplacement(
-            MaterialPageRoute(builder: (_) => const LoginScreen()),
-          );
-        }
+      if (token != null && token.isNotEmpty) {
+        debugPrint("LOGCAT_DEBUG: [SplashScreen] Navigating to HomeScreen");
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const HomeScreen()),
+        );
+      } else {
+        debugPrint("LOGCAT_DEBUG: [SplashScreen] Navigating to LoginScreen");
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const LoginScreen()),
+        );
       }
-    });
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG: [SplashScreen] Exception during auth check: $e");
+      if (mounted) {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const LoginScreen()),
+        );
+      }
+    }
   }
 
   @override

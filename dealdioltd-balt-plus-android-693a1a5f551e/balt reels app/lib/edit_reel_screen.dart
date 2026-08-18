@@ -537,6 +537,11 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
   void _onInteractionEnd() {
     _hideControlsTimer?.cancel();
+    if (_currentPlayingVideoClip != null) {
+      _currentPlayingVideoClip!.offset = _videoOffset;
+      _currentPlayingVideoClip!.scale = _videoScale;
+      _currentPlayingVideoClip!.rotation = _videoRotation;
+    }
     _hideControlsTimer = Timer(const Duration(milliseconds: 600), () {
       if (mounted) {
         setState(() {
@@ -1361,20 +1366,23 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
     if (!clip.isVideo) {
       _isVideoInitializing = false;
-      _selectedVideoClipId = clip.id;
-      _currentPlayingVideoClip = clip;
-      _isFitMode = clip.isFitMode;
+      setState(() {
+        _selectedVideoClipId = clip.id;
+        _currentPlayingVideoClip = clip;
+        _isFitMode = clip.isFitMode;
+        _videoOffset = clip.offset;
+        _videoScale = clip.scale;
+        _videoRotation = clip.rotation;
+        if (clearTransition) {
+          _transitionProgress = 0.0;
+          _activeTransitionType = null;
+        }
+      });
       if (_videoController != null) {
         _videoController!.removeListener(_videoListener);
         await _videoController!.pause();
         await _videoController!.dispose();
         _videoController = null;
-      }
-      if (clearTransition) {
-        setState(() {
-          _transitionProgress = 0.0;
-          _activeTransitionType = null;
-        });
       }
       _startPlaybackTimer();
       return;
@@ -1406,6 +1414,9 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           _selectedVideoClipId = clip.id;
           _currentPlayingVideoClip = clip;
           _isFitMode = clip.isFitMode;
+          _videoOffset = clip.offset;
+          _videoScale = clip.scale;
+          _videoRotation = clip.rotation;
           _isVideoInitializing = false;
           _isInitialized = true;
           // Keep _activeTransitionType and set progress=1.0 so overlay stays fully covering
@@ -1439,6 +1450,10 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       setState(() {
         _selectedVideoClipId = clip.id;
         _currentPlayingVideoClip = clip;
+        _isFitMode = clip.isFitMode;
+        _videoOffset = clip.offset;
+        _videoScale = clip.scale;
+        _videoRotation = clip.rotation;
         _isVideoInitializing = true;
       });
       if (_videoController != null) {
@@ -1465,6 +1480,9 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           _videoController!.setPlaybackSpeed(clip.speed);
           setState(() {
             _isFitMode = clip.isFitMode;
+            _videoOffset = clip.offset;
+            _videoScale = clip.scale;
+            _videoRotation = clip.rotation;
           });
         } catch (e) {
           print('Error switching video clip: $e');
@@ -1483,6 +1501,9 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         _selectedVideoClipId = clip.id;
         _currentPlayingVideoClip = clip;
         _isFitMode = clip.isFitMode;
+        _videoOffset = clip.offset;
+        _videoScale = clip.scale;
+        _videoRotation = clip.rotation;
       });
       if (_videoController != null) {
         _videoController!.setVolume(clip.volume * (_isMuted ? 0.0 : 1.0));
@@ -1498,22 +1519,20 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
         if (_isPlaying) {
           final int currentSourceMs = _videoController!.value.position.inMilliseconds;
-          final int diffMs = (currentSourceMs - targetSourceMs).abs();
-
-          // Skip seekTo if already within 150 ms of the target position.
-          // This is always the case at a split-point transition (clip1.end == clip2.start),
-          // avoiding the visual stutter caused by a redundant seek.
-          if (diffMs > 150) {
-            await _videoController!.seekTo(Duration(milliseconds: targetSourceMs));
-          }
-
-          if (!_videoController!.value.isPlaying && _isPlaying) {
-            await _videoController!.play();
+          if ((currentSourceMs - targetSourceMs).abs() > 250) {
+            _videoController!.seekTo(Duration(milliseconds: targetSourceMs)).then((_) {
+              if (_isPlaying && !_isDisposed) {
+                _videoController!.play().catchError((_) {});
+              }
+            });
+          } else {
+            _videoController!.play().catchError((_) {});
           }
         } else {
-          // If paused, just seek to show the correct frame on screen
-          await _videoController!.seekTo(Duration(milliseconds: targetSourceMs));
+          _videoController!.seekTo(Duration(milliseconds: targetSourceMs));
         }
+      } catch (e) {
+        print('Error seeking during playActiveVideoClip: $e');
       } finally {
         _isSeekingVideo = false;
       }
@@ -1545,6 +1564,10 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         setState(() {
           _selectedVideoClipId = clip.id;
           _currentPlayingVideoClip = clip;
+          _isFitMode = clip.isFitMode;
+          _videoOffset = clip.offset;
+          _videoScale = clip.scale;
+          _videoRotation = clip.rotation;
         });
       }
 
@@ -6970,6 +6993,11 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                             // 2. Pinch Zoom and Rotate
                                             _videoScale = (_gestureBaseScale * details.scale).clamp(0.5, 6.0);
                                             _videoRotation = _gestureBaseRotation + details.rotation;
+                                            if (_currentPlayingVideoClip != null) {
+                                              _currentPlayingVideoClip!.offset = _videoOffset;
+                                              _currentPlayingVideoClip!.scale = _videoScale;
+                                              _currentPlayingVideoClip!.rotation = _videoRotation;
+                                            }
                                           });
                                         }
                                       },

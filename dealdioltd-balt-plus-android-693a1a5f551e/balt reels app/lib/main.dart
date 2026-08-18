@@ -77,10 +77,12 @@ Future<void> _initNoMediaDirectories() async {
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   
-  // Run background initialization without blocking runApp
-  _initNoMediaDirectories().catchError((e) => debugPrint("Error in _initNoMediaDirectories: $e"));
-  AudioCacheManager.instance.initAndPreloadCatalog();
-  
+  // Catch any unhandled asynchronous errors globally (e.g. from third-party plugins)
+  PlatformDispatcher.instance.onError = (error, stack) {
+    debugPrint('Caught global asynchronous error: $error');
+    return true;
+  };
+
   try {
     await Firebase.initializeApp();
     FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
@@ -88,11 +90,11 @@ void main() async {
     debugPrint('Firebase initialization failed: $e');
   }
 
-  // Catch any unhandled asynchronous errors globally (e.g. from third-party plugins)
-  PlatformDispatcher.instance.onError = (error, stack) {
-    debugPrint('Caught global asynchronous error: $error');
-    return true;
-  };
+  // Run background directory cleanup and audio preload asynchronously
+  Future.microtask(() {
+    _initNoMediaDirectories().catchError((e) => debugPrint("Error in _initNoMediaDirectories: $e"));
+    AudioCacheManager.instance.initAndPreloadCatalog();
+  });
 
   runApp(const MyApp());
 }
