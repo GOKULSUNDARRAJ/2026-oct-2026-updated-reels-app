@@ -2729,41 +2729,42 @@ class _HomeScreenState extends State<HomeScreen> {
       String parsedWebsite = (rest['website'] ?? '').toString();
       String parsedCover = (rest['coverImage'] ?? rest['shopCoverImage'] ?? rest['cover'] ?? '').toString();
 
-      final catIdx = rawBio.indexOf('§CAT§');
-      final webIdx = rawBio.indexOf('§WEB§');
-      final emaIdx = rawBio.indexOf('§EMA§');
-      final covIdx = rawBio.indexOf('§COV§');
-
-      if (catIdx >= 0 || webIdx >= 0 || emaIdx >= 0 || covIdx >= 0) {
-        int firstDelimIdx = rawBio.length;
-        if (catIdx >= 0 && catIdx < firstDelimIdx) firstDelimIdx = catIdx;
-        if (webIdx >= 0 && webIdx < firstDelimIdx) firstDelimIdx = webIdx;
-        if (emaIdx >= 0 && emaIdx < firstDelimIdx) firstDelimIdx = emaIdx;
-        if (covIdx >= 0 && covIdx < firstDelimIdx) firstDelimIdx = covIdx;
-        parsedBioText = rawBio.substring(0, firstDelimIdx).trimRight();
-
-        if (catIdx >= 0) {
-          final catStart = catIdx + 5;
-          int catEnd = rawBio.indexOf('\n', catStart);
-          if (catEnd < 0) catEnd = rawBio.length;
-          final extractedCat = rawBio.substring(catStart, catEnd).trim();
-          if (extractedCat.isNotEmpty && parsedCategory.isEmpty) parsedCategory = extractedCat;
+      String extractMarkerVal(String text, List<String> markers) {
+        for (final m in markers) {
+          final idx = text.indexOf(m);
+          if (idx >= 0) {
+            final start = idx + m.length;
+            int end = text.indexOf('\n', start);
+            if (end < 0) end = text.length;
+            final val = text.substring(start, end).trim();
+            if (val.isNotEmpty) return val;
+          }
         }
-        if (webIdx >= 0) {
-          final webStart = webIdx + 5;
-          int webEnd = rawBio.indexOf('\n', webStart);
-          if (webEnd < 0) webEnd = rawBio.length;
-          final extractedWeb = rawBio.substring(webStart, webEnd).trim();
-          if (extractedWeb.isNotEmpty && parsedWebsite.isEmpty) parsedWebsite = extractedWeb;
-        }
-        if (covIdx >= 0) {
-          final covStart = covIdx + 5;
-          int covEnd = rawBio.indexOf('\n', covStart);
-          if (covEnd < 0) covEnd = rawBio.length;
-          final extractedCov = rawBio.substring(covStart, covEnd).trim();
-          if (extractedCov.isNotEmpty && parsedCover.isEmpty) parsedCover = extractedCov;
+        return '';
+      }
+
+      final catMarkers = ['[CAT]', '§CAT§', '||CAT||', ' CAT '];
+      final webMarkers = ['[WEB]', '§WEB§', '||WEB||', ' WEB '];
+      final emaMarkers = ['[EMA]', '§EMA§', '||EMA||', ' EMA '];
+      final covMarkers = ['[COV]', '§COV§', '||COV||', ' COV '];
+
+      int firstDelimIdx = rawBio.length;
+      for (final markers in [catMarkers, webMarkers, emaMarkers, covMarkers]) {
+        for (final m in markers) {
+          final idx = rawBio.indexOf(m);
+          if (idx >= 0 && idx < firstDelimIdx) {
+            firstDelimIdx = idx;
+          }
         }
       }
+
+      parsedBioText = rawBio.substring(0, firstDelimIdx).trimRight();
+      final extCat = extractMarkerVal(rawBio, catMarkers);
+      if (extCat.isNotEmpty && parsedCategory.isEmpty) parsedCategory = extCat;
+      final extWeb = extractMarkerVal(rawBio, webMarkers);
+      if (extWeb.isNotEmpty && parsedWebsite.isEmpty) parsedWebsite = extWeb;
+      final extCov = extractMarkerVal(rawBio, covMarkers);
+      if (extCov.isNotEmpty && parsedCover.isEmpty) parsedCover = extCov;
 
       final category = parsedCategory.isNotEmpty ? parsedCategory : 'Restaurant & Cafe';
       final address = (rest['address'] ?? rest['location'] ?? 'Location not specified').toString();
@@ -2784,7 +2785,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (cover.isEmpty) {
         for (final post in _homeFeedData) {
           if ((post['username'] ?? '').toString().toLowerCase().trim() == name.toLowerCase().trim()) {
-            final pCover = (post['coverImage'] ?? post['shopCoverImage'] ?? post['cover'] ?? '').toString();
+            final pCover = (post['coverImage'] ?? post['shopCoverImage'] ?? post['imageUrl'] ?? post['cover'] ?? '').toString();
             if (pCover.isNotEmpty && pCover.startsWith('http') && !pCover.contains('photo-1517248135467') && !pCover.contains('photo-1568901346375')) {
               cover = pCover;
               _restaurantCovers[name.toLowerCase().trim()] = pCover;
@@ -2792,6 +2793,17 @@ class _HomeScreenState extends State<HomeScreen> {
             }
           }
         }
+      }
+      if (cover.isEmpty) {
+        for (final val in _restaurantCovers.values) {
+          if (val.isNotEmpty && val.startsWith('http') && !val.contains('photo-1517248135467') && !val.contains('photo-1568901346375')) {
+            cover = val;
+            break;
+          }
+        }
+      }
+      if (cover.isEmpty && _shopCoverUrl.isNotEmpty) {
+        cover = _shopCoverUrl;
       }
       if (cover.isEmpty) {
         cover = 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=800';

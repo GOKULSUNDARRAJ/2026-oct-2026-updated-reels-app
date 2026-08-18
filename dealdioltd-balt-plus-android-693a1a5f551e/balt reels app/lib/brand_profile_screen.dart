@@ -71,64 +71,51 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
 
   /// Parse bio field that may contain encoded category, website, email, and cover.
   /// Format: actualBio\n§CAT§category\n§WEB§website\n§EMA§email\n§COV§coverUrl
-  static Map<String, String> _parseEncodedBio(String rawBio) {
+  Map<String, String> _parseEncodedBio(String rawBio) {
     String bio = rawBio;
     String category = '';
     String website = '';
     String email = '';
     String cover = '';
 
-    final catIdx = rawBio.indexOf('§CAT§');
-    final webIdx = rawBio.indexOf('§WEB§');
-    final emaIdx = rawBio.indexOf('§EMA§');
-    final covIdx = rawBio.indexOf('§COV§');
-
-    if (catIdx >= 0 || webIdx >= 0 || emaIdx >= 0 || covIdx >= 0) {
-      // Find the earliest delimiter to extract the actual bio text
-      int firstDelimIdx = rawBio.length;
-      if (catIdx >= 0 && catIdx < firstDelimIdx) firstDelimIdx = catIdx;
-      if (webIdx >= 0 && webIdx < firstDelimIdx) firstDelimIdx = webIdx;
-      if (emaIdx >= 0 && emaIdx < firstDelimIdx) firstDelimIdx = emaIdx;
-      if (covIdx >= 0 && covIdx < firstDelimIdx) firstDelimIdx = covIdx;
-
-      // Get the pure bio (everything before the first delimiter, trimmed of trailing newline)
-      bio = rawBio.substring(0, firstDelimIdx).trimRight();
-
-      // Extract category
-      if (catIdx >= 0) {
-        final catStart = catIdx + 5; // length of '§CAT§'
-        int catEnd = rawBio.indexOf('\n', catStart);
-        if (catEnd < 0) catEnd = rawBio.length;
-        category = rawBio.substring(catStart, catEnd).trim();
+    String extractMarkerVal(String text, List<String> markers) {
+      for (final m in markers) {
+        final idx = text.indexOf(m);
+        if (idx >= 0) {
+          final start = idx + m.length;
+          int end = text.indexOf('\n', start);
+          if (end < 0) end = text.length;
+          final val = text.substring(start, end).trim();
+          if (val.isNotEmpty) return val;
+        }
       }
+      return '';
+    }
 
-      // Extract website
-      if (webIdx >= 0) {
-        final webStart = webIdx + 5; // length of '§WEB§'
-        int webEnd = rawBio.indexOf('\n', webStart);
-        if (webEnd < 0) webEnd = rawBio.length;
-        website = rawBio.substring(webStart, webEnd).trim();
-      }
+    final catMarkers = ['[CAT]', '§CAT§', '||CAT||', ' CAT '];
+    final webMarkers = ['[WEB]', '§WEB§', '||WEB||', ' WEB '];
+    final emaMarkers = ['[EMA]', '§EMA§', '||EMA||', ' EMA '];
+    final covMarkers = ['[COV]', '§COV§', '||COV||', ' COV '];
 
-      // Extract email
-      if (emaIdx >= 0) {
-        final emaStart = emaIdx + 5; // length of '§EMA§'
-        int emaEnd = rawBio.indexOf('\n', emaStart);
-        if (emaEnd < 0) emaEnd = rawBio.length;
-        email = rawBio.substring(emaStart, emaEnd).trim();
-      }
-
-      // Extract cover
-      if (covIdx >= 0) {
-        final covStart = covIdx + 5; // length of '§COV§'
-        int covEnd = rawBio.indexOf('\n', covStart);
-        if (covEnd < 0) covEnd = rawBio.length;
-        cover = rawBio.substring(covStart, covEnd).trim();
+    int firstDelimIdx = rawBio.length;
+    for (final markers in [catMarkers, webMarkers, emaMarkers, covMarkers]) {
+      for (final m in markers) {
+        final idx = rawBio.indexOf(m);
+        if (idx >= 0 && idx < firstDelimIdx) {
+          firstDelimIdx = idx;
+        }
       }
     }
 
+    bio = rawBio.substring(0, firstDelimIdx).trimRight();
+    category = extractMarkerVal(rawBio, catMarkers);
+    website = extractMarkerVal(rawBio, webMarkers);
+    email = extractMarkerVal(rawBio, emaMarkers);
+    cover = extractMarkerVal(rawBio, covMarkers);
+
     return {'bio': bio, 'category': category, 'website': website, 'email': email, 'cover': cover};
   }
+
   @override
   void initState() {
     super.initState();
