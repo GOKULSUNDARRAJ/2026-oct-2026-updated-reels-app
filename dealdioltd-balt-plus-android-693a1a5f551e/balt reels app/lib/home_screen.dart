@@ -8087,9 +8087,11 @@ class _ReelPlayerState extends State<ReelPlayer> {
         ),
       );
     } else if (_isInitialized && _controller != null) {
+      final double ar = _controller!.value.aspectRatio;
+      final bool isVertical = ar <= 1.0;
       mediaContent = SizedBox.expand(
         child: FittedBox(
-          fit: isFitMode ? BoxFit.contain : BoxFit.cover,
+          fit: isFitMode ? BoxFit.contain : (isVertical ? BoxFit.contain : BoxFit.cover),
           child: SizedBox(
             width: _controller!.value.size.width > 0 ? _controller!.value.size.width : 1080,
             height: _controller!.value.size.height > 0 ? _controller!.value.size.height : 1920,

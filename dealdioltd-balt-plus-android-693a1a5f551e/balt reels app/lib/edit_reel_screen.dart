@@ -6026,7 +6026,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         if (!isImageClip) {
           videoFilter = 'setpts=${ptsMultiplier}*PTS,';
         }
-        videoFilter += 'scale=720:1280,fps=30,settb=AVTB,format=yuv420p';
+        videoFilter += 'scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,fps=30,settb=AVTB,format=yuv420p';
 
         // Apply color filter if set
         if (clip.filterName != null && clip.filterName != 'Normal' && clip.filterName != 'No effect') {
@@ -7002,13 +7002,13 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                                           child: (_currentPlayingVideoClip?.mediaPath ?? widget.mediaPath) != null
                                                               ? Image.file(
                                                                   File(_currentPlayingVideoClip?.mediaPath ?? widget.mediaPath!),
-                                                                  fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
+                                                                  fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
                                                                   width: double.infinity,
                                                                   height: double.infinity,
                                                                 )
                                                               : Image.network(
                                                                   _currentPlayingVideoClip?.mockUrl ?? widget.mockUrl!,
-                                                                  fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
+                                                                  fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
                                                                   width: double.infinity,
                                                                   height: double.infinity,
                                                                 ),

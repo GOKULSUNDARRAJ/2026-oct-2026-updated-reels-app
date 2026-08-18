@@ -2221,7 +2221,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     Widget previewMedia = widget.isVideo
         ? (_isVideoInitialized && _videoPlayerController != null
             ? FittedBox(
-                fit: isFitMode ? BoxFit.contain : BoxFit.cover,
+                fit: isFitMode ? BoxFit.contain : BoxFit.contain,
                 child: SizedBox(
                   width: _videoPlayerController!.value.size.width > 0
                       ? _videoPlayerController!.value.size.width
@@ -2236,13 +2236,13 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
         : (widget.mediaPath.startsWith('http')
             ? Image.network(
                 widget.mediaPath,
-                fit: BoxFit.cover,
+                fit: BoxFit.contain,
                 errorBuilder: (_, __, ___) => _buildFallbackThumbnail(),
               )
             : (File(widget.mediaPath).existsSync()
                 ? Image.file(
                     File(widget.mediaPath),
-                    fit: BoxFit.cover,
+                    fit: BoxFit.contain,
                     errorBuilder: (_, __, ___) => _buildFallbackThumbnail(),
                   )
                 : _buildFallbackThumbnail()));
@@ -2263,7 +2263,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
           for (final tc in widget.textClips!)
             Positioned(
               left: (tc['positionDx'] as num? ?? 0.3).toDouble() * 160,
-              top: (tc['positionDy'] as num? ?? 0.4).toDouble() * 240,
+              top: (tc['positionDy'] as num? ?? 0.4).toDouble() * 284,
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
                 decoration: BoxDecoration(
@@ -2326,7 +2326,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                   children: [
                     const SizedBox(height: 12),
 
-                    // Top Media Thumbnail Card (Playing saved video live)
+                    // Top Media Thumbnail Card (Playing saved video live in 9:16 vertical orientation)
                     Center(
                       child: GestureDetector(
                         onTap: _toggleVideoPlayback,
@@ -2335,9 +2335,9 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                           children: [
                             Container(
                               width: 160,
-                              height: 240,
+                              height: 284,
                               decoration: BoxDecoration(
-                                color: const Color(0xFF262626),
+                                color: Colors.black,
                                 borderRadius: BorderRadius.circular(20),
                                 boxShadow: [
                                   BoxShadow(
