@@ -3445,129 +3445,129 @@ class _HomeScreenState extends State<HomeScreen> {
                           ],
                         ),
 
-                        // 2. Content Info Body
+                        // 2. Real Content Info Body from Profile
                         Padding(
                           padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              // Row 1: Restaurant Name & Rating Pill
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                crossAxisAlignment: CrossAxisAlignment.center,
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      rest['name'],
-                                      style: const TextStyle(
-                                        fontSize: 20,
-                                        fontWeight: FontWeight.w800,
-                                        color: Colors.black,
-                                        letterSpacing: -0.3,
-                                      ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFE8F5E9),
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(Icons.star, color: Color(0xFF2E7D32), size: 14),
-                                        const SizedBox(width: 3),
-                                        Text(
-                                          rating,
-                                          style: const TextStyle(
-                                            color: Color(0xFF2E7D32),
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 13,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 3),
-                                        Text(
-                                          ratingCount,
-                                          style: const TextStyle(
-                                            color: Color(0xFF616161),
-                                            fontSize: 12,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-
-                              // Row 2: Cuisine / Category
+                              // Row 1: Restaurant Name
                               Text(
-                                category,
+                                rest['name'],
                                 style: const TextStyle(
-                                  fontSize: 14,
-                                  color: Color(0xFF757575),
-                                  fontWeight: FontWeight.w400,
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.black,
+                                  letterSpacing: -0.3,
                                 ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
-                              const SizedBox(height: 8),
+                              const SizedBox(height: 6),
 
-                              // Row 3: Meta Info (Time | Distance | Price)
-                              Row(
-                                children: [
-                                  const Icon(Icons.access_time_outlined, size: 14, color: Color(0xFF757575)),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    deliveryTime,
-                                    style: const TextStyle(fontSize: 13, color: Color(0xFF424242), fontWeight: FontWeight.w500),
+                              // Row 2: Category / Cuisine Pill
+                              if (category.isNotEmpty) ...[
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFFFF3E0),
+                                    borderRadius: BorderRadius.circular(6),
                                   ),
-                                  const SizedBox(width: 8),
-                                  Text('|', style: TextStyle(color: Colors.grey.shade400, fontSize: 13)),
-                                  const SizedBox(width: 8),
-                                  const Icon(Icons.location_on_outlined, size: 14, color: Color(0xFF757575)),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    distance,
-                                    style: const TextStyle(fontSize: 13, color: Color(0xFF424242), fontWeight: FontWeight.w500),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Text('|', style: TextStyle(color: Colors.grey.shade400, fontSize: 13)),
-                                  const SizedBox(width: 8),
-                                  const Icon(Icons.shopping_bag_outlined, size: 14, color: Color(0xFF757575)),
-                                  const SizedBox(width: 4),
-                                  Expanded(
-                                    child: Text(
-                                      priceInfo,
-                                      style: const TextStyle(fontSize: 13, color: Color(0xFF424242), fontWeight: FontWeight.w500),
-                                      overflow: TextOverflow.ellipsis,
+                                  child: Text(
+                                    category,
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      color: Color(0xFFE9610B),
+                                      fontWeight: FontWeight.w600,
                                     ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                   ),
+                                ),
+                                const SizedBox(height: 8),
+                              ],
+
+                              // Row 3: Bio / Description from Edit Profile
+                              if ((rest['bio'] ?? '').toString().isNotEmpty) ...[
+                                Text(
+                                  rest['bio'].toString(),
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    color: Color(0xFF424242),
+                                    fontWeight: FontWeight.w400,
+                                    height: 1.3,
+                                  ),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                const SizedBox(height: 10),
+                              ],
+
+                              // Row 4: Real Contact Details (Phone, Website, Email)
+                              Wrap(
+                                spacing: 14,
+                                runSpacing: 6,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  if ((rest['phone'] ?? '').toString().isNotEmpty)
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(Icons.phone_outlined, size: 14, color: Color(0xFF757575)),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          rest['phone'].toString(),
+                                          style: const TextStyle(fontSize: 12, color: Color(0xFF616161), fontWeight: FontWeight.w500),
+                                        ),
+                                      ],
+                                    ),
+                                  if ((rest['website'] ?? '').toString().isNotEmpty)
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(Icons.language, size: 14, color: Color(0xFF1E88E5)),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          rest['website'].toString(),
+                                          style: const TextStyle(fontSize: 12, color: Color(0xFF1E88E5), fontWeight: FontWeight.w500),
+                                        ),
+                                      ],
+                                    ),
+                                  if ((rest['email'] ?? '').toString().isNotEmpty)
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(Icons.email_outlined, size: 14, color: Color(0xFF757575)),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          rest['email'].toString(),
+                                          style: const TextStyle(fontSize: 12, color: Color(0xFF616161), fontWeight: FontWeight.w500),
+                                        ),
+                                      ],
+                                    ),
                                 ],
                               ),
-                              const SizedBox(height: 10),
 
-                              // Row 4: Deal / Offer Pill
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                                decoration: BoxDecoration(
-                                  color: isPrimaryDeal ? const Color(0xFF1E60B5) : const Color(0xFFE3F2FD),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Text(
-                                  dealText,
-                                  style: TextStyle(
-                                    color: isPrimaryDeal ? Colors.white : const Color(0xFF0D47A1),
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: 0.2,
+                              // Row 5: Real Deal / Offer (if available)
+                              if (isPrimaryDeal && dealText.isNotEmpty && !dealText.contains('FLAT 50% OFF')) ...[
+                                const SizedBox(height: 10),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF1E60B5),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    dealText,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.2,
+                                    ),
                                   ),
                                 ),
-                              ),
+                              ],
                             ],
                           ),
                         ),
