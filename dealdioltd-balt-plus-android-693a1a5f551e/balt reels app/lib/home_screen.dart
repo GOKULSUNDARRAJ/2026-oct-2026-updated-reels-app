@@ -109,6 +109,7 @@ class _HomeScreenState extends State<HomeScreen> {
   String _shopownerCategory = 'American - Chicken Burger';
   String _shopownerWebsite = 'www.mcdonalds.com';
   String _profilePhotoUrl = '';
+  String _shopCoverUrl = '';
   String _profileName = '';
   String _profileEmail = '';
   String _profileRole = 'user';
@@ -475,18 +476,23 @@ class _HomeScreenState extends State<HomeScreen> {
           followersVal = 1;
         }
 
-        // Parse encoded bio field that may contain category and website
+        // Parse encoded bio field that may contain category, website, email, and cover
         final rawBio = (data['bio'] ?? data['description'] ?? '').toString();
         String parsedBio = rawBio;
         String parsedCategory = (data['category'] ?? data['type'] ?? '').toString();
         String parsedWebsite = (data['website'] ?? '').toString();
+        String parsedCover = (data['coverImage'] ?? data['shopCoverImage'] ?? data['cover'] ?? '').toString();
 
         final catIdx = rawBio.indexOf('§CAT§');
         final webIdx = rawBio.indexOf('§WEB§');
-        if (catIdx >= 0 || webIdx >= 0) {
+        final emaIdx = rawBio.indexOf('§EMA§');
+        final covIdx = rawBio.indexOf('§COV§');
+        if (catIdx >= 0 || webIdx >= 0 || emaIdx >= 0 || covIdx >= 0) {
           int firstDelimIdx = rawBio.length;
           if (catIdx >= 0 && catIdx < firstDelimIdx) firstDelimIdx = catIdx;
           if (webIdx >= 0 && webIdx < firstDelimIdx) firstDelimIdx = webIdx;
+          if (emaIdx >= 0 && emaIdx < firstDelimIdx) firstDelimIdx = emaIdx;
+          if (covIdx >= 0 && covIdx < firstDelimIdx) firstDelimIdx = covIdx;
           parsedBio = rawBio.substring(0, firstDelimIdx).trimRight();
 
           if (catIdx >= 0) {
@@ -503,6 +509,18 @@ class _HomeScreenState extends State<HomeScreen> {
             final extractedWeb = rawBio.substring(webStart, webEnd).trim();
             if (extractedWeb.isNotEmpty && parsedWebsite.isEmpty) parsedWebsite = extractedWeb;
           }
+          if (covIdx >= 0) {
+            final covStart = covIdx + 5;
+            int covEnd = rawBio.indexOf('\n', covStart);
+            if (covEnd < 0) covEnd = rawBio.length;
+            final extractedCov = rawBio.substring(covStart, covEnd).trim();
+            if (extractedCov.isNotEmpty && parsedCover.isEmpty) parsedCover = extractedCov;
+          }
+        }
+
+        if (parsedCover.isNotEmpty) {
+          prefs.setString('shopCoverImage', parsedCover);
+          prefs.setString('profile_cover_$targetName', parsedCover);
         }
 
         setState(() {
@@ -513,6 +531,7 @@ class _HomeScreenState extends State<HomeScreen> {
           _shopownerPhone = data['phoneNumber'] ?? data['phone'] ?? '';
           _shopownerCategory = parsedCategory;
           _shopownerWebsite = parsedWebsite;
+          if (parsedCover.isNotEmpty) _shopCoverUrl = parsedCover;
           _profilePhotoUrl = data['userPhoto'] ?? '';
           _profileName = data['username'] ?? _profileName;
           _profileEmail = data['email'] ?? _profileEmail;
@@ -647,18 +666,28 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<bool> _updateProfile(String username, String bio, String phone, String category, String website, String email, String userPhoto) async {
+  Future<bool> _updateProfile(
+    String username,
+    String bio,
+    String phone,
+    String category,
+    String website,
+    String email,
+    String userPhoto,
+    String coverUrl,
+  ) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
       if (token == null) return false;
 
-      // Encode category, website, and email into bio field since backend only stores bio + phoneNumber
-      // Format: actualBio\n§CAT§category\n§WEB§website\n§EMA§email
+      // Encode category, website, email, and cover into bio field since backend only stores bio + phoneNumber
+      // Format: actualBio\n§CAT§category\n§WEB§website\n§EMA§email\n§COV§coverUrl
       String encodedBio = bio;
       if (category.isNotEmpty) encodedBio += '\n§CAT§$category';
       if (website.isNotEmpty) encodedBio += '\n§WEB§$website';
       if (email.isNotEmpty) encodedBio += '\n§EMA§$email';
+      if (coverUrl.isNotEmpty) encodedBio += '\n§COV§$coverUrl';
 
       final response = await http.post(
         Uri.parse('${ApiConfig.baseUrl}/user/update-profile'),
@@ -678,6 +707,9 @@ class _HomeScreenState extends State<HomeScreen> {
           'email': email,
           'userPhoto': userPhoto,
           'logo': userPhoto,
+          'coverImage': coverUrl,
+          'shopCoverImage': coverUrl,
+          'cover': coverUrl,
         }),
       );
 
@@ -695,6 +727,9 @@ class _HomeScreenState extends State<HomeScreen> {
         if (userPhoto.isNotEmpty) {
           await prefs.setString('userPhoto', userPhoto);
         }
+        if (coverUrl.isNotEmpty) {
+          await prefs.setString('shopCoverImage', coverUrl);
+        }
 
         for (final targetName in [username, 'Myddpoints', _profileName]) {
           if (targetName.isNotEmpty) {
@@ -705,6 +740,9 @@ class _HomeScreenState extends State<HomeScreen> {
             await prefs.setString('profile_email_$targetName', email);
             if (userPhoto.isNotEmpty) {
               await prefs.setString('profile_photo_$targetName', userPhoto);
+            }
+            if (coverUrl.isNotEmpty) {
+              await prefs.setString('profile_cover_$targetName', coverUrl);
             }
           }
         }
@@ -718,6 +756,7 @@ class _HomeScreenState extends State<HomeScreen> {
             _shopownerWebsite = website;
             _profileEmail = email;
             if (userPhoto.isNotEmpty) _profilePhotoUrl = userPhoto;
+            if (coverUrl.isNotEmpty) _shopCoverUrl = coverUrl;
           });
         }
         _fetchProfileStats(); // Refresh stats/details
@@ -751,8 +790,9 @@ class _HomeScreenState extends State<HomeScreen> {
           currentWebsite: currentWebsite,
           currentEmail: currentEmail,
           currentPhotoUrl: _profilePhotoUrl,
-          onSave: (name, bio, phone, category, website, email, userPhoto) async {
-            final success = await _updateProfile(name, bio, phone, category, website, email, userPhoto);
+          currentCoverUrl: _shopCoverUrl,
+          onSave: (name, bio, phone, category, website, email, userPhoto, coverUrl) async {
+            final success = await _updateProfile(name, bio, phone, category, website, email, userPhoto, coverUrl);
             return success;
           },
         ),
@@ -1283,6 +1323,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _profileName = prefs.getString('userName') ?? prefs.getString('username') ?? '';
       _profileEmail = prefs.getString('userEmail') ?? '';
       _profileRole = prefs.getString('userRole') ?? 'user';
+      _shopCoverUrl = prefs.getString('shopCoverImage') ?? prefs.getString('profile_cover_$_profileName') ?? '';
       if (savedCity != null && savedCity.isNotEmpty) {
         _currentCity = savedCity;
       }
@@ -2468,23 +2509,72 @@ class _HomeScreenState extends State<HomeScreen> {
       seenNames.add(name.toLowerCase());
 
       final phone = (rest['phoneNumber'] ?? rest['phone'] ?? '').toString();
-      final bio = (rest['bio'] ?? rest['description'] ?? 'Fresh deals & unique offers from $name.').toString();
-      final category = (rest['category'] ?? rest['type'] ?? 'Restaurant & Cafe').toString();
-      final address = (rest['address'] ?? rest['location'] ?? 'Location not specified').toString();
+      final rawBio = (rest['bio'] ?? rest['description'] ?? 'Fresh deals & unique offers from $name.').toString();
       final userPhoto = (rest['userPhoto'] ?? rest['logo'] ?? '').toString();
-      final website = (rest['website'] ?? 'www.${name.toLowerCase().replaceAll(' ', '')}.com').toString();
 
-      // Look for genuine cover and deals in feed
-      String cover = (rest['coverImage'] ?? rest['cover'] ?? '').toString();
+      // Parse encoded bio for category, website, email, and cover
+      String parsedBioText = rawBio;
+      String parsedCategory = (rest['category'] ?? rest['type'] ?? '').toString();
+      String parsedWebsite = (rest['website'] ?? '').toString();
+      String parsedCover = (rest['coverImage'] ?? rest['shopCoverImage'] ?? rest['cover'] ?? '').toString();
+
+      final catIdx = rawBio.indexOf('§CAT§');
+      final webIdx = rawBio.indexOf('§WEB§');
+      final emaIdx = rawBio.indexOf('§EMA§');
+      final covIdx = rawBio.indexOf('§COV§');
+
+      if (catIdx >= 0 || webIdx >= 0 || emaIdx >= 0 || covIdx >= 0) {
+        int firstDelimIdx = rawBio.length;
+        if (catIdx >= 0 && catIdx < firstDelimIdx) firstDelimIdx = catIdx;
+        if (webIdx >= 0 && webIdx < firstDelimIdx) firstDelimIdx = webIdx;
+        if (emaIdx >= 0 && emaIdx < firstDelimIdx) firstDelimIdx = emaIdx;
+        if (covIdx >= 0 && covIdx < firstDelimIdx) firstDelimIdx = covIdx;
+        parsedBioText = rawBio.substring(0, firstDelimIdx).trimRight();
+
+        if (catIdx >= 0) {
+          final catStart = catIdx + 5;
+          int catEnd = rawBio.indexOf('\n', catStart);
+          if (catEnd < 0) catEnd = rawBio.length;
+          final extractedCat = rawBio.substring(catStart, catEnd).trim();
+          if (extractedCat.isNotEmpty && parsedCategory.isEmpty) parsedCategory = extractedCat;
+        }
+        if (webIdx >= 0) {
+          final webStart = webIdx + 5;
+          int webEnd = rawBio.indexOf('\n', webStart);
+          if (webEnd < 0) webEnd = rawBio.length;
+          final extractedWeb = rawBio.substring(webStart, webEnd).trim();
+          if (extractedWeb.isNotEmpty && parsedWebsite.isEmpty) parsedWebsite = extractedWeb;
+        }
+        if (covIdx >= 0) {
+          final covStart = covIdx + 5;
+          int covEnd = rawBio.indexOf('\n', covStart);
+          if (covEnd < 0) covEnd = rawBio.length;
+          final extractedCov = rawBio.substring(covStart, covEnd).trim();
+          if (extractedCov.isNotEmpty && parsedCover.isEmpty) parsedCover = extractedCov;
+        }
+      }
+
+      final category = parsedCategory.isNotEmpty ? parsedCategory : 'Restaurant & Cafe';
+      final address = (rest['address'] ?? rest['location'] ?? 'Location not specified').toString();
+      final website = parsedWebsite.isNotEmpty ? parsedWebsite : 'www.${name.toLowerCase().replaceAll(' ', '')}.com';
+
+      // Look for genuine uploaded cover image
+      String cover = parsedCover;
+      if (cover.isEmpty && name.toLowerCase() == _profileName.toLowerCase() && _shopCoverUrl.isNotEmpty) {
+        cover = _shopCoverUrl;
+      }
+      if (cover.isEmpty) {
+        cover = userPhoto.isNotEmpty && userPhoto.startsWith('http') && !userPhoto.contains('photo-1568901346375')
+            ? userPhoto
+            : 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=800';
+      }
+
+      // Extract and clean genuine deal text (parse || DEAL_DATA:)
       String dealText = (rest['deal'] ?? rest['offer'] ?? '').toString();
       bool hasPrimaryDeal = false;
 
       for (final post in _homeFeedData) {
         if ((post['username'] ?? '').toString().toLowerCase() == name.toLowerCase()) {
-          final pImg = (post['imageUrl'] ?? post['productImage'] ?? post['dealImage'] ?? '').toString();
-          if (cover.isEmpty && pImg.isNotEmpty && pImg.startsWith('http')) {
-            cover = pImg;
-          }
           final dTitle = (post['dealTitle'] ?? post['deal_title'] ?? post['caption'] ?? '').toString();
           if (dealText.isEmpty && dTitle.isNotEmpty) {
             dealText = dTitle;
@@ -2492,10 +2582,31 @@ class _HomeScreenState extends State<HomeScreen> {
           }
         }
       }
-      if (cover.isEmpty) {
-        cover = userPhoto.isNotEmpty && userPhoto.startsWith('http')
-            ? userPhoto
-            : 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=800';
+
+      String cleanDeal = dealText;
+      if (cleanDeal.contains('|| DEAL_DATA:')) {
+        try {
+          final jsonStr = cleanDeal.split('|| DEAL_DATA:').last.trim();
+          final parsed = jsonDecode(jsonStr);
+          final t = (parsed['title'] ?? parsed['dealTitle'] ?? '').toString();
+          final p = (parsed['price'] ?? parsed['dealPrice'] ?? '').toString();
+          if (t.isNotEmpty) {
+            cleanDeal = p.isNotEmpty ? "$t • $p" : t;
+          } else {
+            cleanDeal = cleanDeal.split('|| DEAL_DATA:').first.trim();
+          }
+        } catch (_) {
+          cleanDeal = cleanDeal.split('|| DEAL_DATA:').first.trim();
+        }
+      }
+      if (cleanDeal.contains('#')) {
+        cleanDeal = cleanDeal.split('#').first.trim();
+      }
+      if (cleanDeal.length > 55) {
+        cleanDeal = cleanDeal.substring(0, 55) + '...';
+      }
+      if (cleanDeal.isEmpty) {
+        cleanDeal = 'FLAT 50% OFF up to ₹100';
       }
 
       combinedList.add({
@@ -2504,7 +2615,7 @@ class _HomeScreenState extends State<HomeScreen> {
         'cover': cover,
         'category': category,
         'address': address,
-        'bio': bio,
+        'bio': parsedBioText,
         'phone': phone,
         'website': website,
         'email': rest['email'] ?? '',
@@ -2513,7 +2624,7 @@ class _HomeScreenState extends State<HomeScreen> {
         'deliveryTime': (rest['deliveryTime'] ?? '20–30 mins').toString(),
         'distance': (rest['distance'] ?? '1.2 km').toString(),
         'priceInfo': (rest['priceInfo'] ?? '₹200 for one / Free Delivery').toString(),
-        'deal': dealText.isNotEmpty ? dealText : 'SPECIAL OFFER AVAILABLE',
+        'deal': cleanDeal,
         'isPrimaryDeal': hasPrimaryDeal || (rest['isPrimaryDeal'] == true),
       });
     }
@@ -2530,13 +2641,45 @@ class _HomeScreenState extends State<HomeScreen> {
 
       seenNames.add(name.toLowerCase());
       final userPhoto = (post['userPhoto'] ?? '').toString();
-      final cover = (post['imageUrl'] ?? post['productImage'] ?? userPhoto).toString();
       final dealTitle = (post['dealTitle'] ?? post['caption'] ?? 'Special Offer Available').toString();
+
+      String cleanDeal = dealTitle;
+      if (cleanDeal.contains('|| DEAL_DATA:')) {
+        try {
+          final jsonStr = cleanDeal.split('|| DEAL_DATA:').last.trim();
+          final parsed = jsonDecode(jsonStr);
+          final t = (parsed['title'] ?? parsed['dealTitle'] ?? '').toString();
+          final p = (parsed['price'] ?? parsed['dealPrice'] ?? '').toString();
+          if (t.isNotEmpty) {
+            cleanDeal = p.isNotEmpty ? "$t • $p" : t;
+          } else {
+            cleanDeal = cleanDeal.split('|| DEAL_DATA:').first.trim();
+          }
+        } catch (_) {
+          cleanDeal = cleanDeal.split('|| DEAL_DATA:').first.trim();
+        }
+      }
+      if (cleanDeal.contains('#')) {
+        cleanDeal = cleanDeal.split('#').first.trim();
+      }
+      if (cleanDeal.length > 55) {
+        cleanDeal = cleanDeal.substring(0, 55) + '...';
+      }
+
+      String cover = '';
+      if (name.toLowerCase() == _profileName.toLowerCase() && _shopCoverUrl.isNotEmpty) {
+        cover = _shopCoverUrl;
+      }
+      if (cover.isEmpty) {
+        cover = userPhoto.isNotEmpty && userPhoto.startsWith('http') && !userPhoto.contains('photo-1568901346375')
+            ? userPhoto
+            : 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=800';
+      }
 
       combinedList.add({
         'name': name,
         'logo': userPhoto,
-        'cover': cover.isNotEmpty ? cover : 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=800',
+        'cover': cover,
         'category': (post['category'] ?? 'Restaurant & Cafe').toString(),
         'address': (post['location'] ?? 'Nearby').toString(),
         'bio': 'Welcome to $name profile on Balt.',
@@ -2548,7 +2691,7 @@ class _HomeScreenState extends State<HomeScreen> {
         'deliveryTime': '20–30 mins',
         'distance': '1.0 km',
         'priceInfo': post['dealPrice'] != null ? '₹${post['dealPrice']} for one' : '₹200 for one',
-        'deal': dealTitle,
+        'deal': cleanDeal,
         'isPrimaryDeal': true,
       });
     }
@@ -2737,6 +2880,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           phone: rest['phone'],
                           website: rest['website'],
                           email: rest['email'] ?? '',
+                          coverImage: rest['cover'] ?? '',
                         ),
                       ),
                     );
@@ -8485,7 +8629,8 @@ class EditProfileScreen extends StatefulWidget {
   final String currentWebsite;
   final String currentEmail;
   final String currentPhotoUrl;
-  final Future<bool> Function(String name, String bio, String phone, String category, String website, String email, String userPhoto) onSave;
+  final String currentCoverUrl;
+  final Future<bool> Function(String name, String bio, String phone, String category, String website, String email, String userPhoto, String coverUrl) onSave;
 
   const EditProfileScreen({
     Key? key,
@@ -8496,6 +8641,7 @@ class EditProfileScreen extends StatefulWidget {
     required this.currentWebsite,
     required this.currentEmail,
     required this.currentPhotoUrl,
+    this.currentCoverUrl = '',
     required this.onSave,
   }) : super(key: key);
 
@@ -8511,7 +8657,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   late TextEditingController _websiteController;
   late TextEditingController _emailController;
   late String _avatarUrl;
+  late String _coverUrl;
   bool _isUploadingAvatar = false;
+  bool _isUploadingCover = false;
   bool _isSaving = false;
 
   @override
@@ -8524,6 +8672,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     _websiteController = TextEditingController(text: widget.currentWebsite);
     _emailController = TextEditingController(text: widget.currentEmail);
     _avatarUrl = widget.currentPhotoUrl;
+    _coverUrl = widget.currentCoverUrl;
   }
 
   @override
@@ -8535,6 +8684,70 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     _websiteController.dispose();
     _emailController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickAndUploadCover() async {
+    try {
+      final picker = ImagePicker();
+      final pickedFile = await picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
+      if (pickedFile == null) return;
+
+      setState(() {
+        _isUploadingCover = true;
+      });
+
+      final file = File(pickedFile.path);
+      final timestamp = DateTime.now().millisecondsSinceEpoch;
+      final fileName = "cover_${timestamp}.jpg";
+
+      FirebaseStorage storage;
+      try {
+        storage = FirebaseStorage.instanceFor(bucket: ApiConfig.storageBucket);
+      } catch (_) {
+        storage = FirebaseStorage.instance;
+      }
+
+      try {
+        final storageRef = storage.ref().child('profile_covers/$fileName');
+        debugPrint("FIREBASE_STORAGE: Uploading cover to Firebase Storage...");
+        final uploadTask = await storageRef.putFile(
+          file,
+          SettableMetadata(contentType: 'image/jpeg'),
+        );
+        final downloadUrl = await uploadTask.ref.getDownloadURL();
+        if (mounted) {
+          setState(() {
+            _coverUrl = downloadUrl;
+          });
+        }
+        debugPrint("FIREBASE_STORAGE: Cover upload successful! Permanent URL: $_coverUrl");
+      } catch (fbErr) {
+        debugPrint("FIREBASE_STORAGE: Storage bucket cover upload error: $fbErr. Retrying default bucket...");
+        try {
+          final fallbackRef = FirebaseStorage.instance.ref().child('profile_covers/$fileName');
+          final uploadTask = await fallbackRef.putFile(
+            file,
+            SettableMetadata(contentType: 'image/jpeg'),
+          );
+          final downloadUrl = await uploadTask.ref.getDownloadURL();
+          if (mounted) {
+            setState(() {
+              _coverUrl = downloadUrl;
+            });
+          }
+        } catch (e2) {
+          debugPrint("FIREBASE_STORAGE: Default bucket cover upload error: $e2");
+        }
+      }
+    } catch (e) {
+      debugPrint("Error picking/uploading cover: $e");
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isUploadingCover = false;
+        });
+      }
+    }
   }
 
   Future<void> _pickAndUploadAvatar() async {
@@ -8576,9 +8789,11 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           SettableMetadata(contentType: 'image/jpeg'),
         );
         final downloadUrl = await uploadTask.ref.getDownloadURL();
-        setState(() {
-          _avatarUrl = downloadUrl;
-        });
+        if (mounted) {
+          setState(() {
+            _avatarUrl = downloadUrl;
+          });
+        }
         debugPrint("FIREBASE_STORAGE: Avatar upload successful! Permanent URL: $_avatarUrl");
       } catch (fbErr) {
         debugPrint("FIREBASE_STORAGE: Storage bucket upload error: $fbErr. Retrying default bucket...");
@@ -8589,9 +8804,11 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             SettableMetadata(contentType: 'image/jpeg'),
           );
           final downloadUrl = await uploadTask.ref.getDownloadURL();
-          setState(() {
-            _avatarUrl = downloadUrl;
-          });
+          if (mounted) {
+            setState(() {
+              _avatarUrl = downloadUrl;
+            });
+          }
         } catch (e2) {
           debugPrint("FIREBASE_STORAGE: Default bucket avatar upload error: $e2");
         }
@@ -8599,9 +8816,11 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     } catch (e) {
       debugPrint("Error picking/uploading avatar: $e");
     } finally {
-      setState(() {
-        _isUploadingAvatar = false;
-      });
+      if (mounted) {
+        setState(() {
+          _isUploadingAvatar = false;
+        });
+      }
     }
   }
 
@@ -8645,10 +8864,13 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                   _websiteController.text.trim(),
                   _emailController.text.trim(),
                   _avatarUrl,
+                  _coverUrl,
                 );
-                setState(() => _isSaving = false);
-                if (success && mounted) {
-                  Navigator.pop(context);
+                if (mounted) {
+                  setState(() => _isSaving = false);
+                  if (success) {
+                    Navigator.pop(context);
+                  }
                 }
               },
             ),
@@ -8660,54 +8882,142 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Profile image section
-            Center(
-              child: Column(
-                children: [
-                  GestureDetector(
-                    onTap: _pickAndUploadAvatar,
-                    child: Container(
-                      width: 90,
-                      height: 90,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white24, width: 1),
-                        image: DecorationImage(
-                          image: NetworkImage(
-                            _avatarUrl.isNotEmpty
-                                ? _avatarUrl
-                                : 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=150',
-                          ),
-                          fit: BoxFit.cover,
-                        ),
-                      ),
-                      child: _isUploadingAvatar
-                          ? Container(
-                              decoration: const BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: Colors.black54,
-                              ),
-                              child: const Center(
-                                child: CircularProgressIndicator(color: Color(0xFFE9610B)),
-                              ),
+            // 1. Cover Image Banner + Overlapping Profile Avatar Section
+            Stack(
+              alignment: Alignment.topCenter,
+              clipBehavior: Clip.none,
+              children: [
+                // Cover Image Banner
+                GestureDetector(
+                  onTap: _pickAndUploadCover,
+                  child: Container(
+                    height: 140,
+                    width: double.infinity,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(16),
+                      color: const Color(0xFF1E1E1E),
+                      border: Border.all(color: Colors.white12),
+                      image: _coverUrl.isNotEmpty
+                          ? DecorationImage(
+                              image: NetworkImage(_coverUrl),
+                              fit: BoxFit.cover,
                             )
                           : null,
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  GestureDetector(
-                    onTap: _pickAndUploadAvatar,
-                    child: const Text(
-                      'Edit picture or avatar',
-                      style: TextStyle(
-                        color: Color(0xFF3897F0),
-                        fontSize: 14,
-                        fontWeight: FontWeight.bold,
-                      ),
+                    child: Stack(
+                      children: [
+                        if (_coverUrl.isEmpty)
+                          Center(
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: const [
+                                Icon(Icons.add_photo_alternate_outlined, color: Colors.white54, size: 36),
+                                SizedBox(height: 6),
+                                Text(
+                                  'Tap to add Shop Cover Image',
+                                  style: TextStyle(color: Colors.white60, fontSize: 13, fontWeight: FontWeight.w600),
+                                ),
+                              ],
+                            ),
+                          ),
+                        if (_isUploadingCover)
+                          Container(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(16),
+                              color: Colors.black54,
+                            ),
+                            child: const Center(
+                              child: CircularProgressIndicator(color: Color(0xFFE9610B)),
+                            ),
+                          ),
+                        // Top-right Cover change badge
+                        Positioned(
+                          top: 10,
+                          right: 10,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withOpacity(0.7),
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(color: Colors.white24),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: const [
+                                Icon(Icons.camera_alt, color: Colors.white, size: 14),
+                                SizedBox(width: 4),
+                                Text(
+                                  'Cover',
+                                  style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ],
-              ),
+                ),
+
+                // Overlapping Avatar and Edit Button
+                Padding(
+                  padding: const EdgeInsets.only(top: 85),
+                  child: Column(
+                    children: [
+                      GestureDetector(
+                        onTap: _pickAndUploadAvatar,
+                        child: Container(
+                          width: 86,
+                          height: 86,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: const Color(0xFF121212),
+                            border: Border.all(color: Colors.black, width: 3.5),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withOpacity(0.5),
+                                blurRadius: 8,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                            image: DecorationImage(
+                              image: NetworkImage(
+                                _avatarUrl.isNotEmpty
+                                    ? _avatarUrl
+                                    : 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=150',
+                              ),
+                              fit: BoxFit.cover,
+                            ),
+                          ),
+                          child: _isUploadingAvatar
+                              ? Container(
+                                  decoration: const BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: Colors.black54,
+                                  ),
+                                  child: const Center(
+                                    child: CircularProgressIndicator(color: Color(0xFFE9610B)),
+                                  ),
+                                )
+                              : null,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      GestureDetector(
+                        onTap: _pickAndUploadAvatar,
+                        child: const Text(
+                          'Edit picture or avatar',
+                          style: TextStyle(
+                            color: Color(0xFF3897F0),
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 24),
 

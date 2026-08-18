@@ -15,6 +15,7 @@ class BrandProfileScreen extends StatefulWidget {
   final String phone;
   final String website;
   final String email;
+  final String coverImage;
 
   const BrandProfileScreen({
     Key? key,
@@ -25,6 +26,7 @@ class BrandProfileScreen extends StatefulWidget {
     required this.phone,
     required this.website,
     this.email = '',
+    this.coverImage = '',
   }) : super(key: key);
 
   @override
@@ -49,6 +51,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
   String _website = '';
   String _email = '';
   String _logoUrl = '';
+  String _coverUrl = '';
 
   // Static list of food deal images to populate the grid
   final List<Map<String, dynamic>> _deals = [
@@ -66,24 +69,27 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
     },
   ];
 
-  /// Parse bio field that may contain encoded category, website, and email.
-  /// Format: actualBio\n§CAT§category\n§WEB§website\n§EMA§email
+  /// Parse bio field that may contain encoded category, website, email, and cover.
+  /// Format: actualBio\n§CAT§category\n§WEB§website\n§EMA§email\n§COV§coverUrl
   static Map<String, String> _parseEncodedBio(String rawBio) {
     String bio = rawBio;
     String category = '';
     String website = '';
     String email = '';
+    String cover = '';
 
     final catIdx = rawBio.indexOf('§CAT§');
     final webIdx = rawBio.indexOf('§WEB§');
     final emaIdx = rawBio.indexOf('§EMA§');
+    final covIdx = rawBio.indexOf('§COV§');
 
-    if (catIdx >= 0 || webIdx >= 0 || emaIdx >= 0) {
+    if (catIdx >= 0 || webIdx >= 0 || emaIdx >= 0 || covIdx >= 0) {
       // Find the earliest delimiter to extract the actual bio text
       int firstDelimIdx = rawBio.length;
       if (catIdx >= 0 && catIdx < firstDelimIdx) firstDelimIdx = catIdx;
       if (webIdx >= 0 && webIdx < firstDelimIdx) firstDelimIdx = webIdx;
       if (emaIdx >= 0 && emaIdx < firstDelimIdx) firstDelimIdx = emaIdx;
+      if (covIdx >= 0 && covIdx < firstDelimIdx) firstDelimIdx = covIdx;
 
       // Get the pure bio (everything before the first delimiter, trimmed of trailing newline)
       bio = rawBio.substring(0, firstDelimIdx).trimRight();
@@ -111,16 +117,24 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
         if (emaEnd < 0) emaEnd = rawBio.length;
         email = rawBio.substring(emaStart, emaEnd).trim();
       }
+
+      // Extract cover
+      if (covIdx >= 0) {
+        final covStart = covIdx + 5; // length of '§COV§'
+        int covEnd = rawBio.indexOf('\n', covStart);
+        if (covEnd < 0) covEnd = rawBio.length;
+        cover = rawBio.substring(covStart, covEnd).trim();
+      }
     }
 
-    return {'bio': bio, 'category': category, 'website': website, 'email': email};
+    return {'bio': bio, 'category': category, 'website': website, 'email': email, 'cover': cover};
   }
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
 
-    // Parse encoded bio to extract category, website, and email
+    // Parse encoded bio to extract category, website, email, and cover
     final parsed = _parseEncodedBio(widget.bio);
     _bio = parsed['bio'] ?? widget.bio;
     _category = (widget.category.isNotEmpty) ? widget.category : (parsed['category'] ?? '');
@@ -128,6 +142,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
     _website = (widget.website.isNotEmpty) ? widget.website : (parsed['website'] ?? '');
     _email = (widget.email.isNotEmpty) ? widget.email : (parsed['email'] ?? '');
     _logoUrl = widget.brandLogo;
+    _coverUrl = widget.coverImage.isNotEmpty ? widget.coverImage : (parsed['cover'] ?? '');
 
     _loadCachedBrandMedia();
     _initializeFollowStatus();
@@ -312,7 +327,9 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
           final em = (userData['email'] ?? parsed['email'] ?? '').toString();
           final l = (userData['userPhoto'] ?? userData['logo'] ?? '').toString();
 
-          debugPrint("BrandProfile API for ${widget.brandName}: bio=$b, cat=$c, phone=$p, web=$w, email=$em");
+          final cov = (userData['coverImage'] ?? userData['shopCoverImage'] ?? userData['cover'] ?? parsed['cover'] ?? '').toString();
+
+          debugPrint("BrandProfile API for ${widget.brandName}: bio=$b, cat=$c, phone=$p, web=$w, email=$em, cov=$cov");
 
           if (mounted) {
             setState(() {
@@ -322,6 +339,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
               if (w.isNotEmpty) _website = w;
               if (em.isNotEmpty) _email = em;
               if (l.isNotEmpty) _logoUrl = l;
+              if (cov.isNotEmpty) _coverUrl = cov;
             });
           }
         }
@@ -345,6 +363,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
               final rp = (r['phone'] ?? r['phoneNumber'] ?? '').toString();
               final rem = (r['email'] ?? restParsed['email'] ?? '').toString();
               final rl = (r['userPhoto'] ?? r['logo'] ?? '').toString();
+              final rcov = (r['coverImage'] ?? r['shopCoverImage'] ?? r['cover'] ?? restParsed['cover'] ?? '').toString();
               if (mounted) {
                 setState(() {
                   // Always apply parsed values — they're the source of truth from server
@@ -354,6 +373,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
                   if (rp.isNotEmpty) _phone = rp;
                   if (rem.isNotEmpty) _email = rem;
                   if (rl.isNotEmpty) _logoUrl = rl;
+                  if (rcov.isNotEmpty) _coverUrl = rcov;
                 });
               }
               break;
@@ -368,6 +388,12 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
       // Only use brand-specific keys — generic keys belong to the logged-in user, not this brand
       final savedBio = prefs.getString('profile_bio_${widget.brandName}');
       final savedCat = prefs.getString('profile_category_${widget.brandName}');
+      final savedCover = prefs.getString('profile_cover_${widget.brandName}');
+      if (savedCover != null && savedCover.isNotEmpty && mounted) {
+        setState(() {
+          _coverUrl = savedCover;
+        });
+      }
       final savedPhone = prefs.getString('profile_phone_${widget.brandName}');
       final savedWeb = prefs.getString('profile_website_${widget.brandName}');
       final savedEmail = prefs.getString('profile_email_${widget.brandName}');
@@ -761,17 +787,36 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
           final displayWeb = _website.isNotEmpty ? _website : (displayParsed['website'] ?? widget.website);
           final displayEmail = _email.isNotEmpty ? _email : (displayParsed['email'] ?? widget.email);
           final displayLogo = _logoUrl.isNotEmpty ? _logoUrl : widget.brandLogo;
+          final displayCover = _coverUrl.isNotEmpty ? _coverUrl : (displayParsed['cover'] ?? widget.coverImage);
 
           return [
             SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Brand Logo and Stats Row
-                    Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (displayCover.isNotEmpty && displayCover.startsWith('http'))
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16.0, 4.0, 16.0, 8.0),
+                      child: Container(
+                        height: 140,
+                        width: double.infinity,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(16),
+                          image: DecorationImage(
+                            image: NetworkImage(displayCover),
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                      ),
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        // Brand Logo and Stats Row
+                        Row(
+                          children: [
                         Container(
                           width: 85,
                           height: 85,
