@@ -1958,7 +1958,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     }
 
     try {
-      safeDeleteFile(mediaPath);
+      // Keep compiled mediaPath intact for immediate local playback and gallery
       safeDeleteFile(customCoverPath);
 
       if (videoClips != null) {

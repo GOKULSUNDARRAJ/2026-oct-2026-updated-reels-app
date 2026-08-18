@@ -7827,6 +7827,9 @@ class _ReelPlayerState extends State<ReelPlayer> {
         }
       }
 
+      final localPath = widget.reelData['localVideoPath'] ?? widget.reelData['localPath'];
+      final bool hasLocalCompiledFile = localPath != null && localPath.toString().isNotEmpty && File(localPath.toString()).existsSync();
+
       final clipData = _videoClipsData.isNotEmpty ? _videoClipsData[_currentClipIndex] : null;
       final trimStartMs = (clipData?['trimStartMs'] as num?)?.toInt() ?? (widget.reelData['trimStartMs'] as num?)?.toInt() ?? 0;
       final trimEndMs = (clipData?['trimEndMs'] as num?)?.toInt() ?? (widget.reelData['trimEndMs'] as num?)?.toInt() ?? 0;
@@ -7835,13 +7838,13 @@ class _ReelPlayerState extends State<ReelPlayer> {
           (_controller!.value.position >= _controller!.value.duration);
 
       if (isAtEnd) {
-        if (_videoClipsData.length > 1) {
+        if (_videoClipsData.length > 1 && !hasLocalCompiledFile) {
           // Advance to next clip in sequence
           _currentClipIndex = (_currentClipIndex + 1) % _videoClipsData.length;
           _loadClipAtIndex(_currentClipIndex);
         } else {
-          // Loop current single clip
-          _controller!.seekTo(Duration(milliseconds: trimStartMs)).then((_) {
+          // Loop current single clip / compiled full reel
+          _controller!.seekTo(Duration(milliseconds: hasLocalCompiledFile ? 0 : trimStartMs)).then((_) {
             if (widget.isFocused && !_userPaused && mounted && _controller != null) {
               _controller!.play();
             }
