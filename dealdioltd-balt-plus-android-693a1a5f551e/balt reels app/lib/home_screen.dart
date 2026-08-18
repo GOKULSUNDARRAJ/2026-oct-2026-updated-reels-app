@@ -463,6 +463,8 @@ class _HomeScreenState extends State<HomeScreen> {
               if (res.statusCode == 200) {
                 final uData = jsonDecode(res.body);
                 final uBio = (uData['bio'] ?? uData['description'] ?? '').toString();
+                final uPhoto = (uData['userPhoto'] ?? uData['logo'] ?? '').toString();
+                final uPhone = (uData['phoneNumber'] ?? uData['phone'] ?? '').toString();
                 final covIdx = uBio.indexOf('§COV§');
                 String uCover = (uData['coverImage'] ?? uData['shopCoverImage'] ?? uData['cover'] ?? '').toString();
                 if (covIdx >= 0 && uCover.isEmpty) {
@@ -471,9 +473,25 @@ class _HomeScreenState extends State<HomeScreen> {
                   if (end < 0) end = uBio.length;
                   uCover = uBio.substring(start, end).trim();
                 }
-                if (uCover.isNotEmpty && mounted) {
+                if (mounted) {
                   setState(() {
-                    _restaurantCovers[name.toLowerCase().trim()] = uCover;
+                    if (uCover.isNotEmpty) {
+                      _restaurantCovers[name.toLowerCase().trim()] = uCover;
+                      rest['coverImage'] = uCover;
+                      rest['shopCoverImage'] = uCover;
+                      rest['cover'] = uCover;
+                    }
+                    if (uPhoto.isNotEmpty && !uPhoto.contains('photo-1568901346375')) {
+                      rest['userPhoto'] = uPhoto;
+                      rest['logo'] = uPhoto;
+                    }
+                    if (uBio.isNotEmpty) {
+                      rest['bio'] = uBio;
+                    }
+                    if (uPhone.isNotEmpty) {
+                      rest['phoneNumber'] = uPhone;
+                      rest['phone'] = uPhone;
+                    }
                   });
                 }
               }
@@ -836,30 +854,43 @@ class _HomeScreenState extends State<HomeScreen> {
       }
 
       try {
+        final headers = <String, String>{
+          'Content-Type': 'application/json',
+        };
+        if (token != null && token.isNotEmpty) {
+          headers['Authorization'] = 'Bearer $token';
+        }
+        final bodyPayload = jsonEncode({
+          'username': username,
+          'bio': encodedBio,
+          'description': encodedBio,
+          'phoneNumber': phone,
+          'phone': phone,
+          'category': category,
+          'type': category,
+          'website': website,
+          'email': email,
+          'userPhoto': userPhoto,
+          'logo': userPhoto,
+          'coverImage': coverUrl,
+          'shopCoverImage': coverUrl,
+          'cover': coverUrl,
+        });
+
         final response = await http.post(
           Uri.parse('${ApiConfig.baseUrl}/user/update-profile'),
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer $token',
-          },
-          body: jsonEncode({
-            'username': username,
-            'bio': encodedBio,
-            'description': encodedBio,
-            'phoneNumber': phone,
-            'phone': phone,
-            'category': category,
-            'type': category,
-            'website': website,
-            'email': email,
-            'userPhoto': userPhoto,
-            'logo': userPhoto,
-            'coverImage': coverUrl,
-            'shopCoverImage': coverUrl,
-            'cover': coverUrl,
-          }),
+          headers: headers,
+          body: bodyPayload,
         );
-        debugPrint("MYSQL_LOG: Profile update status: ${response.statusCode}");
+        debugPrint("MYSQL_LOG: Profile update status: ${response.statusCode}, body: ${response.body}");
+
+        if (response.statusCode != 200) {
+          await http.post(
+            Uri.parse('${ApiConfig.baseUrl}/auth/update-profile'),
+            headers: headers,
+            body: bodyPayload,
+          ).catchError((_) => http.Response('', 500));
+        }
       } catch (netErr) {
         debugPrint("MYSQL_LOG: Network error updating profile on backend: $netErr");
       }
