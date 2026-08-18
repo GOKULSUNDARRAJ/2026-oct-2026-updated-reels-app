@@ -796,22 +796,6 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (displayCover.isNotEmpty && displayCover.startsWith('http'))
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12.0),
-                        child: Container(
-                          height: 140,
-                          width: double.infinity,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(16),
-                            image: DecorationImage(
-                              image: NetworkImage(displayCover),
-                              fit: BoxFit.cover,
-                            ),
-                          ),
-                        ),
-                      ),
-
                     // Brand Logo and Stats Row
                     Row(
                       children: [
