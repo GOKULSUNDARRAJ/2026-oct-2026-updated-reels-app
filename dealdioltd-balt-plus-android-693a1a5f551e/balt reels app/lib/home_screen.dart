@@ -61,7 +61,11 @@ class _HomeScreenState extends State<HomeScreen> {
   final List<int> _tabHistory = [0];
 
   void _switchTab(int index) {
-    if (_activeNavIndex == index) return;
+    if (_activeNavIndex == index) {
+      if (index == 3) _fetchRestaurants();
+      if (index == 0) _fetchFeedFromApi(loadMore: false);
+      return;
+    }
     ReelAudioManager.stopAll();
     FeedVideoManager.stopAll();
     setState(() {
@@ -76,6 +80,12 @@ class _HomeScreenState extends State<HomeScreen> {
         }
       }
     });
+    if (index == 0) {
+      _fetchRestaurants();
+    }
+    if (index == 3) {
+      _fetchRestaurants();
+    }
     if (index == 4) {
       _fetchProfileStats();
       _fetchUserReelsAndPosts();
@@ -3222,35 +3232,52 @@ class _HomeScreenState extends State<HomeScreen> {
           // 4. Vertical Restaurants Cards List
           Expanded(
             child: filteredList.isEmpty
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 32.0),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(_restaurantSearchQuery.isNotEmpty ? Icons.search_off : Icons.storefront_outlined, size: 64, color: Colors.grey.shade400),
-                          const SizedBox(height: 16),
-                          Text(
-                            _restaurantSearchQuery.isNotEmpty ? 'No Matching Results' : 'No Restaurants Available',
-                            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black87),
+                ? RefreshIndicator(
+                    color: const Color(0xFFE9610B),
+                    onRefresh: () async {
+                      await _fetchRestaurants();
+                    },
+                    child: ListView(
+                      physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+                      children: [
+                        const SizedBox(height: 80),
+                        Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(32.0),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(_restaurantSearchQuery.isNotEmpty ? Icons.search_off : Icons.storefront_outlined, size: 64, color: Colors.grey.shade400),
+                                const SizedBox(height: 16),
+                                Text(
+                                  _restaurantSearchQuery.isNotEmpty ? 'No Matching Results' : 'No Restaurants Available',
+                                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black87),
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  _restaurantSearchQuery.isNotEmpty
+                                      ? 'No restaurants or dishes found for "$_restaurantSearchQuery".'
+                                      : 'Available shops and restaurants in $_currentCity will appear here once registered.',
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(fontSize: 14, color: Colors.black54),
+                                ),
+                              ],
+                            ),
                           ),
-                          const SizedBox(height: 8),
-                          Text(
-                            _restaurantSearchQuery.isNotEmpty
-                                ? 'No restaurants or dishes found for "$_restaurantSearchQuery".'
-                                : 'Available shops and restaurants in $_currentCity will appear here once registered.',
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(fontSize: 14, color: Colors.black54),
-                          ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   )
-                : ListView.builder(
-                    padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
-                    physics: const BouncingScrollPhysics(),
-                    itemCount: filteredList.length,
-                    itemBuilder: (context, index) {
+                : RefreshIndicator(
+                    color: const Color(0xFFE9610B),
+                    onRefresh: () async {
+                      await _fetchRestaurants();
+                    },
+                    child: ListView.builder(
+                      padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+                      physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+                      itemCount: filteredList.length,
+                      itemBuilder: (context, index) {
                 final rest = filteredList[index];
                 final rName = (rest['name'] ?? '').toString().trim().toLowerCase();
                 final logoUrl = (rest['logo'] ?? '').toString();
@@ -3548,9 +3575,10 @@ class _HomeScreenState extends State<HomeScreen> {
               },
             ),
           ),
-        ],
-      ),
-    );
+        ),
+      ],
+    ),
+  );
   }
 
   Widget _buildProfileTab() {
