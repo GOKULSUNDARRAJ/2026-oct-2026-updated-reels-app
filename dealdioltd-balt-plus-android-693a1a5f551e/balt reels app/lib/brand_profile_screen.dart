@@ -286,7 +286,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
       final userName = prefs.getString('userName') ?? prefs.getString('username') ?? '';
       final myUserPhoto = prefs.getString('userPhoto') ?? prefs.getString('profilePhoto') ?? '';
 
-      if (userName.isNotEmpty && (userName.trim().toLowerCase() == widget.brandName.trim().toLowerCase() || widget.brandName.toLowerCase() == 'myddpoints' || widget.brandName.toLowerCase() == 'kfc chickens')) {
+      if (userName.isNotEmpty && userName.trim().toLowerCase() == widget.brandName.trim().toLowerCase()) {
         final savedBio = prefs.getString('userBio') ?? prefs.getString('bio') ?? '';
         final savedCat = prefs.getString('userCategory') ?? prefs.getString('category') ?? '';
         final savedPhone = prefs.getString('userPhone') ?? prefs.getString('phoneNumber') ?? '';

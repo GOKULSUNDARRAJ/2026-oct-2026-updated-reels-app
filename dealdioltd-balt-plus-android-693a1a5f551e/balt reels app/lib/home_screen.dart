@@ -433,13 +433,9 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final savedCover = prefs.getString('shopCoverImage') ?? '';
-      if (savedCover.isNotEmpty) {
+      if (savedCover.isNotEmpty && _profileName.isNotEmpty) {
         _shopCoverUrl = savedCover;
-        _restaurantCovers['kfc chickens'] = savedCover;
-        _restaurantCovers['myddpoints'] = savedCover;
-        if (_profileName.isNotEmpty) {
-          _restaurantCovers[_profileName.toLowerCase().trim()] = savedCover;
-        }
+        _restaurantCovers[_profileName.toLowerCase().trim()] = savedCover;
       }
       final allKeys = prefs.getKeys();
       for (final key in allKeys) {
@@ -750,12 +746,12 @@ class _HomeScreenState extends State<HomeScreen> {
         await prefs.setString('shopCoverImage', coverUrl);
         _shopCoverUrl = coverUrl;
         _restaurantCovers[username.toLowerCase().trim()] = coverUrl;
-        _restaurantCovers[_profileName.toLowerCase().trim()] = coverUrl;
-        _restaurantCovers['kfc chickens'] = coverUrl;
-        _restaurantCovers['myddpoints'] = coverUrl;
+        if (_profileName.isNotEmpty) {
+          _restaurantCovers[_profileName.toLowerCase().trim()] = coverUrl;
+        }
       }
 
-      for (final targetName in [username, 'Myddpoints', 'KFC chickens', _profileName]) {
+      for (final targetName in [username, _profileName]) {
         if (targetName.isNotEmpty) {
           await prefs.setString('profile_bio_$targetName', bio);
           await prefs.setString('profile_category_$targetName', category);
@@ -795,7 +791,7 @@ class _HomeScreenState extends State<HomeScreen> {
       bool foundInRest = false;
       for (int i = 0; i < _registeredRestaurants.length; i++) {
         final rName = (_registeredRestaurants[i]['username'] ?? _registeredRestaurants[i]['name'] ?? '').toString().toLowerCase().trim();
-        if (rName == username.toLowerCase().trim() || rName == _profileName.toLowerCase().trim() || rName == 'myddpoints' || rName == 'kfc chickens') {
+        if (rName == username.toLowerCase().trim() || (_profileName.isNotEmpty && rName == _profileName.toLowerCase().trim())) {
           _registeredRestaurants[i]['username'] = username;
           _registeredRestaurants[i]['name'] = username;
           _registeredRestaurants[i]['bio'] = encodedBio;
@@ -891,8 +887,6 @@ class _HomeScreenState extends State<HomeScreen> {
       coverToUse = prefs.getString('shopCoverImage') ??
                    prefs.getString('profile_cover_$currentName') ??
                    prefs.getString('profile_cover_$_profileName') ??
-                   prefs.getString('profile_cover_KFC chickens') ??
-                   prefs.getString('profile_cover_Myddpoints') ??
                    (_restaurantCovers[currentName.toLowerCase().trim()] ?? '');
     }
     String photoToUse = _profilePhotoUrl;
@@ -928,8 +922,6 @@ class _HomeScreenState extends State<HomeScreen> {
       setState(() {
         _shopCoverUrl = latestCover;
         _restaurantCovers[currentName.toLowerCase().trim()] = latestCover;
-        _restaurantCovers['kfc chickens'] = latestCover;
-        _restaurantCovers['myddpoints'] = latestCover;
         if (_profileName.isNotEmpty) {
           _restaurantCovers[_profileName.toLowerCase().trim()] = latestCover;
         }
@@ -1472,10 +1464,8 @@ class _HomeScreenState extends State<HomeScreen> {
           }
         }
       }
-      if (_shopCoverUrl.isNotEmpty) {
+      if (_shopCoverUrl.isNotEmpty && _profileName.isNotEmpty) {
         _restaurantCovers[_profileName.toLowerCase().trim()] = _shopCoverUrl;
-        _restaurantCovers['myddpoints'] = _shopCoverUrl;
-        _restaurantCovers['kfc chickens'] = _shopCoverUrl;
       }
       if (savedCity != null && savedCity.isNotEmpty) {
         _currentCity = savedCity;
@@ -2717,16 +2707,8 @@ class _HomeScreenState extends State<HomeScreen> {
       if (cover.isEmpty) {
         cover = _restaurantCovers[name.toLowerCase().trim()] ?? '';
       }
-      if (cover.isEmpty && _shopCoverUrl.isNotEmpty) {
+      if (cover.isEmpty && _shopCoverUrl.isNotEmpty && name.toLowerCase().trim() == _profileName.toLowerCase().trim()) {
         cover = _shopCoverUrl;
-      }
-      if (cover.isEmpty) {
-        for (final val in _restaurantCovers.values) {
-          if (val.isNotEmpty && val.startsWith('http') && !val.contains('photo-1517248135467') && !val.contains('photo-1568901346375')) {
-            cover = val;
-            break;
-          }
-        }
       }
       if (cover.isEmpty) {
         cover = userPhoto.isNotEmpty && userPhoto.startsWith('http') && !userPhoto.contains('photo-1568901346375')
@@ -2832,16 +2814,8 @@ class _HomeScreenState extends State<HomeScreen> {
       }
 
       String cover = _restaurantCovers[name.toLowerCase().trim()] ?? '';
-      if (cover.isEmpty && _shopCoverUrl.isNotEmpty) {
+      if (cover.isEmpty && _shopCoverUrl.isNotEmpty && name.toLowerCase().trim() == _profileName.toLowerCase().trim()) {
         cover = _shopCoverUrl;
-      }
-      if (cover.isEmpty) {
-        for (final val in _restaurantCovers.values) {
-          if (val.isNotEmpty && val.startsWith('http') && !val.contains('photo-1517248135467') && !val.contains('photo-1568901346375')) {
-            cover = val;
-            break;
-          }
-        }
       }
       if (cover.isEmpty) {
         cover = userPhoto.isNotEmpty && userPhoto.startsWith('http') && !userPhoto.contains('photo-1568901346375')
@@ -8943,8 +8917,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     if (_coverUrl.isEmpty) {
       final savedCover = prefs.getString('shopCoverImage') ??
           prefs.getString('profile_cover_${widget.currentName}') ??
-          prefs.getString('profile_cover_KFC chickens') ??
-          prefs.getString('profile_cover_Myddpoints') ??
+          prefs.getString('profile_cover_${_nameController.text.trim()}') ??
           '';
       if (savedCover.isNotEmpty && mounted) {
         setState(() {
@@ -8955,6 +8928,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     if (_avatarUrl.isEmpty) {
       final savedPhoto = prefs.getString('userPhoto') ??
           prefs.getString('profile_photo_${widget.currentName}') ??
+          prefs.getString('profile_photo_${_nameController.text.trim()}') ??
           '';
       if (savedPhoto.isNotEmpty && mounted) {
         setState(() {
@@ -9013,8 +8987,6 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         await prefs.setString('shopCoverImage', downloadUrl);
         await prefs.setString('profile_cover_${widget.currentName}', downloadUrl);
         await prefs.setString('profile_cover_${_nameController.text.trim()}', downloadUrl);
-        await prefs.setString('profile_cover_KFC chickens', downloadUrl);
-        await prefs.setString('profile_cover_Myddpoints', downloadUrl);
         debugPrint("FIREBASE_STORAGE: Cover upload successful! Permanent URL: $_coverUrl");
       } catch (fbErr) {
         debugPrint("FIREBASE_STORAGE: Storage bucket cover upload error: $fbErr. Retrying default bucket...");
@@ -9034,8 +9006,6 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           await prefs.setString('shopCoverImage', downloadUrl);
           await prefs.setString('profile_cover_${widget.currentName}', downloadUrl);
           await prefs.setString('profile_cover_${_nameController.text.trim()}', downloadUrl);
-          await prefs.setString('profile_cover_KFC chickens', downloadUrl);
-          await prefs.setString('profile_cover_Myddpoints', downloadUrl);
         } catch (e2) {
           debugPrint("FIREBASE_STORAGE: Default bucket cover upload error: $e2");
         }
@@ -9170,8 +9140,6 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                   await prefs.setString('shopCoverImage', _coverUrl);
                   await prefs.setString('profile_cover_${_nameController.text.trim()}', _coverUrl);
                   await prefs.setString('profile_cover_${widget.currentName}', _coverUrl);
-                  await prefs.setString('profile_cover_KFC chickens', _coverUrl);
-                  await prefs.setString('profile_cover_Myddpoints', _coverUrl);
                 }
                 if (_avatarUrl.isNotEmpty) {
                   await prefs.setString('userPhoto', _avatarUrl);
