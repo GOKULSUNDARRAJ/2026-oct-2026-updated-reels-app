@@ -305,12 +305,15 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       } else {
         debugPrint("LOGCAT_DEBUG: [PublishScreen] Compiled video file not ready yet. Waiting for background export...");
         backgroundExportNotifier.addListener(_onBackgroundExportComplete);
-        if (_videoClipsData.isNotEmpty) {
-          await _loadClipAtIndex(0);
-        }
+        // Don't try to load raw clips here — image files played in VideoPlayer cause garbled output
       }
     } else if (_videoClipsData.isNotEmpty) {
-      await _loadClipAtIndex(_currentClipIndex);
+      // Only load if the first clip is actually a video file, not an image
+      final firstClip = _videoClipsData[_currentClipIndex];
+      final isVideo = firstClip['isVideo'] == true;
+      if (isVideo) {
+        await _loadClipAtIndex(_currentClipIndex);
+      }
     }
   }
 
@@ -328,8 +331,14 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
   Future<void> _loadClipAtIndex(int index) async {
     if (index < 0 || index >= _videoClipsData.length) return;
     final clip = _videoClipsData[index];
-    final path = clip['mediaPath'] ?? clip['mockUrl'] ?? widget.mediaPath;
-    await _loadVideoFromUrlOrPath(path.toString(), clip);
+    // Skip image files — VideoPlayer cannot decode them and shows garbled output
+    final clipPath = (clip['mediaPath'] ?? clip['mockUrl'] ?? '').toString();
+    final lowerPath = clipPath.toLowerCase();
+    if (lowerPath.endsWith('.jpg') || lowerPath.endsWith('.jpeg') || lowerPath.endsWith('.png') || lowerPath.endsWith('.webp')) {
+      debugPrint("LOGCAT_DEBUG: [PublishScreen] Skipping image clip at index $index — not playable in VideoPlayer");
+      return;
+    }
+    await _loadVideoFromUrlOrPath(clipPath, clip);
   }
 
   Future<void> _loadVideoFromUrlOrPath(String path, Map<String, dynamic>? clipData) async {
