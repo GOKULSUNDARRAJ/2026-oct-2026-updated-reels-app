@@ -431,6 +431,27 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _fetchRestaurants() async {
     try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedCover = prefs.getString('shopCoverImage') ?? '';
+      if (savedCover.isNotEmpty) {
+        _shopCoverUrl = savedCover;
+        _restaurantCovers['kfc chickens'] = savedCover;
+        _restaurantCovers['myddpoints'] = savedCover;
+        if (_profileName.isNotEmpty) {
+          _restaurantCovers[_profileName.toLowerCase().trim()] = savedCover;
+        }
+      }
+      final allKeys = prefs.getKeys();
+      for (final key in allKeys) {
+        if (key.startsWith('profile_cover_')) {
+          final target = key.replaceFirst('profile_cover_', '').toLowerCase().trim();
+          final val = prefs.getString(key);
+          if (val != null && val.isNotEmpty) {
+            _restaurantCovers[target] = val;
+          }
+        }
+      }
+
       final response = await http.get(Uri.parse('${ApiConfig.baseUrl}/auth/restaurants'));
       if (response.statusCode == 200) {
         setState(() {
@@ -808,7 +829,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     if (!mounted) return;
-    Navigator.push(
+    final updatedCover = await Navigator.push<String>(
       context,
       MaterialPageRoute(
         builder: (context) => EditProfileScreen(
@@ -827,6 +848,19 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ),
     );
+
+    final latestCover = updatedCover ?? prefs.getString('shopCoverImage') ?? '';
+    if (latestCover.isNotEmpty && mounted) {
+      setState(() {
+        _shopCoverUrl = latestCover;
+        _restaurantCovers[currentName.toLowerCase().trim()] = latestCover;
+        _restaurantCovers['kfc chickens'] = latestCover;
+        _restaurantCovers['myddpoints'] = latestCover;
+        if (_profileName.isNotEmpty) {
+          _restaurantCovers[_profileName.toLowerCase().trim()] = latestCover;
+        }
+      });
+    }
   }
   void _showCreateShopAdminModal() {
     String shopName = '';
@@ -2610,15 +2644,15 @@ class _HomeScreenState extends State<HomeScreen> {
         cover = _restaurantCovers[name.toLowerCase().trim()] ?? '';
       }
       if (cover.isEmpty && _shopCoverUrl.isNotEmpty) {
-        if (name.toLowerCase().trim() == _profileName.toLowerCase().trim() ||
-            name.toLowerCase().trim() == 'myddpoints' ||
-            name.toLowerCase().trim() == 'kfc chickens' ||
-            _registeredRestaurants.length == 1) {
-          cover = _shopCoverUrl;
-        }
+        cover = _shopCoverUrl;
       }
-      if (cover.isEmpty && _restaurantCovers.isNotEmpty) {
-        cover = _restaurantCovers.values.first;
+      if (cover.isEmpty) {
+        for (final val in _restaurantCovers.values) {
+          if (val.isNotEmpty && val.startsWith('http') && !val.contains('photo-1517248135467') && !val.contains('photo-1568901346375')) {
+            cover = val;
+            break;
+          }
+        }
       }
       if (cover.isEmpty) {
         cover = userPhoto.isNotEmpty && userPhoto.startsWith('http') && !userPhoto.contains('photo-1568901346375')
@@ -2727,8 +2761,13 @@ class _HomeScreenState extends State<HomeScreen> {
       if (cover.isEmpty && _shopCoverUrl.isNotEmpty) {
         cover = _shopCoverUrl;
       }
-      if (cover.isEmpty && _restaurantCovers.isNotEmpty) {
-        cover = _restaurantCovers.values.first;
+      if (cover.isEmpty) {
+        for (final val in _restaurantCovers.values) {
+          if (val.isNotEmpty && val.startsWith('http') && !val.contains('photo-1517248135467') && !val.contains('photo-1568901346375')) {
+            cover = val;
+            break;
+          }
+        }
       }
       if (cover.isEmpty) {
         cover = userPhoto.isNotEmpty && userPhoto.startsWith('http') && !userPhoto.contains('photo-1568901346375')
@@ -8896,6 +8935,12 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             _coverUrl = downloadUrl;
           });
         }
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('shopCoverImage', downloadUrl);
+        await prefs.setString('profile_cover_${widget.currentName}', downloadUrl);
+        await prefs.setString('profile_cover_${_nameController.text.trim()}', downloadUrl);
+        await prefs.setString('profile_cover_KFC chickens', downloadUrl);
+        await prefs.setString('profile_cover_Myddpoints', downloadUrl);
         debugPrint("FIREBASE_STORAGE: Cover upload successful! Permanent URL: $_coverUrl");
       } catch (fbErr) {
         debugPrint("FIREBASE_STORAGE: Storage bucket cover upload error: $fbErr. Retrying default bucket...");
@@ -8911,6 +8956,12 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               _coverUrl = downloadUrl;
             });
           }
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('shopCoverImage', downloadUrl);
+          await prefs.setString('profile_cover_${widget.currentName}', downloadUrl);
+          await prefs.setString('profile_cover_${_nameController.text.trim()}', downloadUrl);
+          await prefs.setString('profile_cover_KFC chickens', downloadUrl);
+          await prefs.setString('profile_cover_Myddpoints', downloadUrl);
         } catch (e2) {
           debugPrint("FIREBASE_STORAGE: Default bucket cover upload error: $e2");
         }
@@ -8970,6 +9021,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             _avatarUrl = downloadUrl;
           });
         }
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('userPhoto', downloadUrl);
+        await prefs.setString('profile_photo_${widget.currentName}', downloadUrl);
+        await prefs.setString('profile_photo_${_nameController.text.trim()}', downloadUrl);
         debugPrint("FIREBASE_STORAGE: Avatar upload successful! Permanent URL: $_avatarUrl");
       } catch (fbErr) {
         debugPrint("FIREBASE_STORAGE: Storage bucket upload error: $fbErr. Retrying default bucket...");
@@ -8985,6 +9040,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               _avatarUrl = downloadUrl;
             });
           }
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('userPhoto', downloadUrl);
+          await prefs.setString('profile_photo_${widget.currentName}', downloadUrl);
+          await prefs.setString('profile_photo_${_nameController.text.trim()}', downloadUrl);
         } catch (e2) {
           debugPrint("FIREBASE_STORAGE: Default bucket avatar upload error: $e2");
         }
@@ -9032,6 +9091,19 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               icon: const Icon(Icons.check, color: Color(0xFFE9610B), size: 28),
               onPressed: () async {
                 setState(() => _isSaving = true);
+                final prefs = await SharedPreferences.getInstance();
+                if (_coverUrl.isNotEmpty) {
+                  await prefs.setString('shopCoverImage', _coverUrl);
+                  await prefs.setString('profile_cover_${_nameController.text.trim()}', _coverUrl);
+                  await prefs.setString('profile_cover_${widget.currentName}', _coverUrl);
+                  await prefs.setString('profile_cover_KFC chickens', _coverUrl);
+                  await prefs.setString('profile_cover_Myddpoints', _coverUrl);
+                }
+                if (_avatarUrl.isNotEmpty) {
+                  await prefs.setString('userPhoto', _avatarUrl);
+                  await prefs.setString('profile_photo_${_nameController.text.trim()}', _avatarUrl);
+                  await prefs.setString('profile_photo_${widget.currentName}', _avatarUrl);
+                }
                 final success = await widget.onSave(
                   _nameController.text.trim(),
                   _bioController.text.trim(),
@@ -9045,7 +9117,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                 if (mounted) {
                   setState(() => _isSaving = false);
                   if (success) {
-                    Navigator.pop(context);
+                    Navigator.pop(context, _coverUrl);
                   }
                 }
               },
