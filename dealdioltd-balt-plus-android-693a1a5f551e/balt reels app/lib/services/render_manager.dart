@@ -1,0 +1,896 @@
+import 'dart:async';
+import 'dart:io';
+import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_new/return_code.dart';
+import 'package:flutter/material.dart';
+import 'render_cache.dart';
+import 'render_job.dart';
+import 'render_queue.dart';
+
+/// Represents a lightweight snapshot of a Video/Image clip for deterministic hashing & rendering
+class VideoClipSnapshot {
+  final String id;
+  final String mediaPath;
+  final Duration trimStart;
+  final Duration trimEnd;
+  final Duration sourceDuration;
+  final double speed;
+  final double volume;
+  final bool isFitMode;
+  final bool isVideo;
+  final double scale;
+  final double rotation;
+  final Offset offset;
+  final String? filterName;
+  final int? transitionType;
+  final double? transitionDuration;
+
+  VideoClipSnapshot({
+    required this.id,
+    required this.mediaPath,
+    required this.trimStart,
+    required this.trimEnd,
+    required this.sourceDuration,
+    this.speed = 1.0,
+    this.volume = 1.0,
+    this.isFitMode = false,
+    this.isVideo = true,
+    this.scale = 1.0,
+    this.rotation = 0.0,
+    this.offset = Offset.zero,
+    this.filterName,
+    this.transitionType,
+    this.transitionDuration,
+  });
+
+  Duration get timelineDuration => Duration(milliseconds: ((trimEnd - trimStart).inMilliseconds / (speed > 0 ? speed : 1.0)).round());
+}
+
+/// Represents a lightweight snapshot of an Audio track for deterministic hashing & rendering
+class AudioClipSnapshot {
+  final String id;
+  final String path;
+  final Duration startTime;
+  final Duration duration;
+  final Duration trimStart;
+  final double volume;
+  final bool isVoiceover;
+
+  AudioClipSnapshot({
+    required this.id,
+    required this.path,
+    required this.startTime,
+    required this.duration,
+    required this.trimStart,
+    this.volume = 1.0,
+    this.isVoiceover = false,
+  });
+}
+
+/// Represents a snapshot of a Text overlay
+class TextClipSnapshot {
+  final String id;
+  final String text;
+  final Duration startTime;
+  final Duration duration;
+  final int colorValue;
+  final Offset position;
+  final double rotation;
+  final double scale;
+  final bool hasBackground;
+  final String fontFamily;
+  final String animation;
+  final String effect;
+  final List<dynamic>? styledRanges;
+
+  TextClipSnapshot({
+    required this.id,
+    required this.text,
+    required this.startTime,
+    required this.duration,
+    required this.colorValue,
+    required this.position,
+    this.rotation = 0.0,
+    this.scale = 1.0,
+    this.hasBackground = false,
+    this.fontFamily = 'Roboto',
+    this.animation = 'None',
+    this.effect = 'None',
+    this.styledRanges,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'text': text,
+    'startTimeMs': startTime.inMilliseconds,
+    'durationMs': duration.inMilliseconds,
+    'color': colorValue,
+    'dx': position.dx,
+    'dy': position.dy,
+    'rotation': rotation,
+    'scale': scale,
+    'hasBackground': hasBackground,
+    'fontFamily': fontFamily,
+    'animation': animation,
+    'effect': effect,
+    'styledRanges': styledRanges,
+  };
+}
+
+/// Represents a snapshot of a Sticker overlay
+class StickerSnapshot {
+  final String emoji;
+  final Offset position;
+  final double scale;
+  final double rotation;
+
+  StickerSnapshot({
+    required this.emoji,
+    required this.position,
+    this.scale = 1.0,
+    this.rotation = 0.0,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'emoji': emoji,
+    'dx': position.dx,
+    'dy': position.dy,
+    'scale': scale,
+    'rotation': rotation,
+  };
+}
+
+/// Snapshot of the complete editor project at a specific version
+class EditorProjectSnapshot {
+  final String projectId;
+  final int version;
+  final List<VideoClipSnapshot> videoClips;
+  final List<AudioClipSnapshot> audioClips;
+  final List<TextClipSnapshot> textClips;
+  final List<StickerSnapshot> stickers;
+  final bool isMuted;
+  final String? globalFilter;
+  final double globalScale;
+  final double globalRotation;
+  final Offset globalOffset;
+
+  EditorProjectSnapshot({
+    required this.projectId,
+    required this.version,
+    required this.videoClips,
+    this.audioClips = const [],
+    this.textClips = const [],
+    this.stickers = const [],
+    this.isMuted = false,
+    this.globalFilter,
+    this.globalScale = 1.0,
+    this.globalRotation = 0.0,
+    this.globalOffset = Offset.zero,
+  });
+}
+
+/// Current status of the background render pipeline
+class RenderStatus {
+  final double overallProgress;
+  final String currentStage;
+  final bool isProcessing;
+  final bool isReady;
+  final String? finalPreparedPath;
+  final String? error;
+
+  const RenderStatus({
+    this.overallProgress = 0.0,
+    this.currentStage = 'Idle',
+    this.isProcessing = false,
+    this.isReady = false,
+    this.finalPreparedPath,
+    this.error,
+  });
+
+  RenderStatus copyWith({
+    double? overallProgress,
+    String? currentStage,
+    bool? isProcessing,
+    bool? isReady,
+    String? finalPreparedPath,
+    String? error,
+  }) {
+    return RenderStatus(
+      overallProgress: overallProgress ?? this.overallProgress,
+      currentStage: currentStage ?? this.currentStage,
+      isProcessing: isProcessing ?? this.isProcessing,
+      isReady: isReady ?? this.isReady,
+      finalPreparedPath: finalPreparedPath ?? this.finalPreparedPath,
+      error: error,
+    );
+  }
+}
+
+/// Central RenderManager responsible for background video processing and caching
+class RenderManager {
+  static final RenderManager instance = RenderManager._internal();
+  RenderManager._internal() {
+    _initQueue();
+  }
+
+  late final RenderQueue _queue;
+  final RenderCache _cache = RenderCache.instance;
+
+  EditorProjectSnapshot? _activeProject;
+  int _currentVersion = 0;
+  Timer? _debounceTimer;
+  Completer<String?>? _finalRenderCompleter;
+
+  // Rasterization hooks supplied by EditReelScreen for text/emoji PNG generation
+  Future<File> Function(TextClipSnapshot clip, double width, double height)? rasterizeTextHook;
+  Future<File> Function(StickerSnapshot sticker, int index, double width, double height)? rasterizeEmojiHook;
+
+  final ValueNotifier<RenderStatus> statusNotifier = ValueNotifier(const RenderStatus());
+
+  RenderStatus get status => statusNotifier.value;
+  bool get isFinalReady => status.isReady && _cache.isValidCachedFile(status.finalPreparedPath);
+  String? get preparedFinalPath => isFinalReady ? status.finalPreparedPath : null;
+
+  void _initQueue() {
+    _queue = RenderQueue(
+      onJobStarted: (job) {
+        statusNotifier.value = statusNotifier.value.copyWith(
+          isProcessing: true,
+          currentStage: _stageNameForJob(job.type),
+        );
+      },
+      onJobCompleted: (job) {
+        _updateProgress();
+      },
+      onJobFailed: (job, err) {
+        debugPrint('[RenderManager] Job ${job.jobId} failed: $err');
+      },
+    );
+  }
+
+  String _stageNameForJob(RenderJobType type) {
+    switch (type) {
+      case RenderJobType.clipSegment:
+        return 'Preparing Clips';
+      case RenderJobType.concatVideo:
+        return 'Joining Timeline';
+      case RenderJobType.overlay:
+        return 'Applying Overlays';
+      case RenderJobType.audioMix:
+        return 'Mixing Audio';
+      case RenderJobType.finalize:
+        return 'Finalizing';
+    }
+  }
+
+  /// Initialize / reset project in the manager
+  void initialize(EditorProjectSnapshot project) {
+    _currentVersion = 1;
+    _activeProject = project;
+    _cache.init();
+    notifyProjectChanged(project, immediate: true);
+  }
+
+  /// Notify the manager that something in the project has changed.
+  /// Debounced by default (350ms) to avoid queue thrashing during active gestures.
+  void notifyProjectChanged(EditorProjectSnapshot project, {bool immediate = false}) {
+    _debounceTimer?.cancel();
+    _currentVersion++;
+    _activeProject = project;
+
+    // Reset ready state if project changed
+    if (statusNotifier.value.isReady) {
+      statusNotifier.value = statusNotifier.value.copyWith(
+        isReady: false,
+        overallProgress: 0.0,
+        currentStage: 'Pending Changes',
+      );
+    }
+
+    if (immediate) {
+      _startBackgroundPipeline();
+    } else {
+      _debounceTimer = Timer(const Duration(milliseconds: 350), () {
+        _startBackgroundPipeline();
+      });
+    }
+  }
+
+  /// Starts the multi-stage background rendering pipeline
+  Future<void> _startBackgroundPipeline() async {
+    final project = _activeProject;
+    if (project == null || project.videoClips.isEmpty) return;
+
+    final version = _currentVersion;
+    debugPrint('[RenderManager] Starting background pipeline for Project: ${project.projectId} (Ver: $version)');
+
+    // Cancel obsolete jobs from older versions
+    _queue.cancelObsoleteJobs(project.projectId, version);
+
+    statusNotifier.value = statusNotifier.value.copyWith(
+      isProcessing: true,
+      currentStage: 'Validating Cache',
+      overallProgress: 0.05,
+    );
+
+    try {
+      // --- STAGE 1: Individual Clip Segments ---
+      final List<String> clipHashes = [];
+      final List<String> segmentPaths = [];
+      final List<String> transitionInfo = [];
+
+      for (int i = 0; i < project.videoClips.length; i++) {
+        final clip = project.videoClips[i];
+        final double clipRot = clip.rotation != 0.0 ? clip.rotation : (i == 0 ? project.globalRotation : 0.0);
+        final double clipSc = clip.scale != 1.0 ? clip.scale : (i == 0 ? project.globalScale : 1.0);
+        final Offset clipOff = clip.offset != Offset.zero ? clip.offset : (i == 0 ? project.globalOffset : Offset.zero);
+
+        final clipHash = _cache.getClipHash(
+          sourcePath: clip.mediaPath,
+          trimStart: clip.trimStart,
+          trimEnd: clip.trimEnd,
+          sourceDuration: clip.sourceDuration,
+          speed: clip.speed,
+          volume: clip.volume,
+          isFitMode: clip.isFitMode,
+          isVideo: clip.isVideo,
+          scale: clipSc,
+          rotation: clipRot,
+          offsetX: clipOff.dx,
+          offsetY: clipOff.dy,
+          filterName: clip.filterName ?? project.globalFilter,
+        );
+        clipHashes.add(clipHash);
+        transitionInfo.add('${clip.transitionType ?? 0}_${clip.transitionDuration ?? 0.0}');
+
+        final cachedSegment = await _cache.getCachedClipSegment(clipHash);
+        if (cachedSegment != null) {
+          segmentPaths.add(cachedSegment);
+        } else {
+          // Enqueue segment render job
+          final outputPath = await _cache.getClipCachePath(clipHash);
+          final job = RenderJob(
+            jobId: 'clip_${clip.id}_$clipHash',
+            projectId: project.projectId,
+            projectVersion: version,
+            type: RenderJobType.clipSegment,
+            cacheKey: clipHash,
+            outputPath: outputPath,
+            priority: 10, // Clips have highest priority
+          );
+
+          final success = await _queue.enqueue(job, (j) => _executeClipSegmentJob(clip, j, clipRot, clipSc, clipOff, project.globalFilter));
+          if (!success || version != _currentVersion) {
+            debugPrint('[RenderManager] Segment job aborted or obsolete (Ver: $version vs $_currentVersion)');
+            return;
+          }
+          segmentPaths.add(outputPath);
+        }
+      }
+
+      if (version != _currentVersion) return;
+
+      // --- STAGE 2: Concat Video ---
+      final concatHash = _cache.getConcatHash(clipHashes: clipHashes, transitionInfo: transitionInfo);
+      String concatVideoPath;
+      final cachedConcat = await _cache.getCachedConcatVideo(concatHash);
+
+      if (cachedConcat != null) {
+        concatVideoPath = cachedConcat;
+      } else {
+        final concatOutputPath = await _cache.getConcatCachePath(concatHash);
+        final concatJob = RenderJob(
+          jobId: 'concat_$concatHash',
+          projectId: project.projectId,
+          projectVersion: version,
+          type: RenderJobType.concatVideo,
+          cacheKey: concatHash,
+          outputPath: concatOutputPath,
+          priority: 8,
+        );
+
+        final success = await _queue.enqueue(concatJob, (j) => _executeConcatJob(project.videoClips, segmentPaths, j));
+        if (!success || version != _currentVersion) return;
+        concatVideoPath = concatOutputPath;
+      }
+
+      if (version != _currentVersion) return;
+
+      // --- STAGE 3: Text & Sticker Overlays ---
+      String overlayVideoPath = concatVideoPath;
+      final bool hasOverlays = project.textClips.isNotEmpty || project.stickers.isNotEmpty;
+
+      if (hasOverlays) {
+        final overlayHash = _cache.getOverlayHash(
+          baseVideoHash: concatHash,
+          textOverlays: project.textClips.map((t) => t.toJson()).toList(),
+          stickerOverlays: project.stickers.map((s) => s.toJson()).toList(),
+        );
+
+        final cachedOverlay = await _cache.getCachedOverlayVideo(overlayHash);
+        if (cachedOverlay != null) {
+          overlayVideoPath = cachedOverlay;
+        } else {
+          final overlayOutputPath = await _cache.getOverlayCachePath(overlayHash);
+          final overlayJob = RenderJob(
+            jobId: 'overlay_$overlayHash',
+            projectId: project.projectId,
+            projectVersion: version,
+            type: RenderJobType.overlay,
+            cacheKey: overlayHash,
+            outputPath: overlayOutputPath,
+            priority: 6,
+          );
+
+          final success = await _queue.enqueue(overlayJob, (j) => _executeOverlayJob(concatVideoPath, project.textClips, project.stickers, j));
+          if (!success || version != _currentVersion) return;
+          overlayVideoPath = overlayOutputPath;
+        }
+      }
+
+      if (version != _currentVersion) return;
+
+      // --- STAGE 4: Audio Mixing ---
+      String finalAudioVideoPath = overlayVideoPath;
+      final bool hasAudio = project.audioClips.isNotEmpty;
+
+      final audioMixHash = _cache.getAudioMixHash(
+        baseVideoHash: concatHash,
+        audioTracks: project.audioClips.map((a) => {
+          'path': a.path,
+          'startTimeMs': a.startTime.inMilliseconds,
+          'durationMs': a.duration.inMilliseconds,
+          'trimStartMs': a.trimStart.inMilliseconds,
+          'volume': a.volume,
+          'isVoiceover': a.isVoiceover,
+        }).toList(),
+        isMuted: project.isMuted,
+      );
+
+      if (hasAudio || project.isMuted) {
+        final cachedAudio = await _cache.getCachedAudioMixVideo(audioMixHash);
+        if (cachedAudio != null) {
+          finalAudioVideoPath = cachedAudio;
+        } else {
+          final audioOutputPath = await _cache.getAudioMixCachePath(audioMixHash);
+          final audioJob = RenderJob(
+            jobId: 'audio_$audioMixHash',
+            projectId: project.projectId,
+            projectVersion: version,
+            type: RenderJobType.audioMix,
+            cacheKey: audioMixHash,
+            outputPath: audioOutputPath,
+            priority: 4,
+          );
+
+          final success = await _queue.enqueue(audioJob, (j) => _executeAudioMixJob(overlayVideoPath, project.videoClips, project.audioClips, project.isMuted, j));
+          if (!success || version != _currentVersion) return;
+          finalAudioVideoPath = audioOutputPath;
+        }
+      }
+
+      if (version != _currentVersion) return;
+
+      // --- STAGE 5: Final Output Ready ---
+      final projectHash = _cache.getProjectHash(
+        concatHash: concatHash,
+        overlayHash: hasOverlays ? overlayVideoPath : 'none',
+        audioMixHash: audioMixHash,
+      );
+
+      final finalPath = await _cache.getFinalCachePath(projectHash);
+      if (finalAudioVideoPath != finalPath) {
+        await File(finalAudioVideoPath).copy(finalPath);
+      }
+
+      statusNotifier.value = statusNotifier.value.copyWith(
+        isProcessing: false,
+        isReady: true,
+        overallProgress: 1.0,
+        currentStage: 'Ready',
+        finalPreparedPath: finalPath,
+      );
+
+      debugPrint('[RenderManager] ✅ Final video ready at: $finalPath');
+
+      if (_finalRenderCompleter != null && !_finalRenderCompleter!.isCompleted) {
+        _finalRenderCompleter!.complete(finalPath);
+        _finalRenderCompleter = null;
+      }
+    } catch (e, s) {
+      debugPrint('[RenderManager] Pipeline Error: $e\n$s');
+      statusNotifier.value = statusNotifier.value.copyWith(
+        isProcessing: false,
+        isReady: false,
+        error: e.toString(),
+        currentStage: 'Failed',
+      );
+      if (_finalRenderCompleter != null && !_finalRenderCompleter!.isCompleted) {
+        _finalRenderCompleter!.complete(null);
+        _finalRenderCompleter = null;
+      }
+    }
+  }
+
+  void _updateProgress() {
+    // Dynamically calculate progress
+    if (statusNotifier.value.isReady) {
+      statusNotifier.value = statusNotifier.value.copyWith(overallProgress: 1.0);
+    }
+  }
+
+  // --- JOB EXECUTORS (Real FFmpeg Execution) ---
+
+  Future<bool> _executeClipSegmentJob(
+    VideoClipSnapshot clip,
+    RenderJob job,
+    double clipRot,
+    double clipSc,
+    Offset clipOff,
+    String? globalFilter,
+  ) async {
+    final inputPath = clip.mediaPath;
+    final outputPath = job.outputPath;
+    final isImageClip = !clip.isVideo ||
+        inputPath.toLowerCase().endsWith('.jpg') ||
+        inputPath.toLowerCase().endsWith('.jpeg') ||
+        inputPath.toLowerCase().endsWith('.png') ||
+        inputPath.toLowerCase().endsWith('.webp');
+
+    final double startSec = clip.trimStart.inMilliseconds / 1000.0;
+    final double durationSec = (clip.timelineDuration.inMilliseconds / 1000.0) / (clip.speed > 0 ? clip.speed : 1.0);
+
+    final double ptsMultiplier = 1.0 / (clip.speed > 0 ? clip.speed : 1.0);
+    final double atempo = clip.speed > 0 ? clip.speed : 1.0;
+    final double exportDx = clipOff.dx * 2.0;
+    final double exportDy = clipOff.dy * 2.0;
+
+    String videoFilter = '';
+    if (!isImageClip) {
+      videoFilter = 'setpts=${ptsMultiplier}*PTS,';
+    }
+
+    if (clipRot != 0.0 || clipSc != 1.0 || clipOff != Offset.zero) {
+      videoFilter += 'scale=720:1280:force_original_aspect_ratio=decrease';
+      if (clipSc != 1.0) {
+        videoFilter += ',scale=w=trunc(iw*${clipSc.toStringAsFixed(3)}/2)*2:h=trunc(ih*${clipSc.toStringAsFixed(3)}/2)*2';
+      }
+      if (clipRot != 0.0) {
+        videoFilter += ',rotate=${clipRot.toStringAsFixed(4)}:ow=\'rotw(${clipRot.toStringAsFixed(4)})\':oh=\'roth(${clipRot.toStringAsFixed(4)})\':fillcolor=black';
+      }
+      videoFilter += ',pad=720:1280:\'max(0,min(720-iw,(720-iw)/2+${exportDx.round()}))\':\'max(0,min(1280-ih,(1280-ih)/2+${exportDy.round()}))\':color=black,fps=30,settb=AVTB,format=yuv420p';
+    } else {
+      videoFilter += 'scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,fps=30,settb=AVTB,format=yuv420p';
+    }
+
+    // Color filter
+    final filterName = clip.filterName ?? globalFilter;
+    if (filterName != null && filterName != 'Normal' && filterName != 'No effect') {
+      final n = filterName.toLowerCase();
+      if (n.contains('grayscale') || n.contains('gray') || n.contains('black') || n.contains('mono') || n.contains('bw')) {
+        videoFilter += ',hue=s=0';
+      } else if (n.contains('sepia')) {
+        videoFilter += ',colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131';
+      } else if (n.contains('warm') || n.contains('dazzling') || n.contains('gold')) {
+        videoFilter += ',eq=saturation=1.3:gamma_r=1.1';
+      } else if (n.contains('cool') || n.contains('aqua')) {
+        videoFilter += ',eq=saturation=1.2:gamma_b=1.2';
+      } else if (n.contains('vintage')) {
+        videoFilter += ',eq=saturation=0.8:contrast=1.1';
+      }
+    }
+
+    String audioFilter = 'volume=${clip.volume}';
+    if (atempo != 1.0) {
+      if (atempo >= 0.5 && atempo <= 2.0) {
+        audioFilter += ',atempo=$atempo';
+      } else if (atempo < 0.5) {
+        audioFilter += ',atempo=0.5';
+      } else {
+        audioFilter += ',atempo=2.0';
+      }
+    }
+
+    final String cmd;
+    if (isImageClip) {
+      cmd = '-loop 1 -framerate 30 -t $durationSec -i "$inputPath" -f lavfi -t $durationSec -i anullsrc=r=44100:cl=stereo -vf "$videoFilter" -c:v libx264 -c:a aac -ar 44100 -ac 2 -pix_fmt yuv420p -shortest -preset superfast -y "$outputPath"';
+    } else {
+      cmd = '-ss $startSec -t $durationSec -i "$inputPath" -vf "$videoFilter" -af "$audioFilter" -c:v libx264 -c:a aac -ar 44100 -ac 2 -pix_fmt yuv420p -preset superfast -y "$outputPath"';
+    }
+
+    final session = await FFmpegKit.execute(cmd);
+    final returnCode = await session.getReturnCode();
+    return ReturnCode.isSuccess(returnCode) && _cache.isValidCachedFile(outputPath);
+  }
+
+  Future<bool> _executeConcatJob(
+    List<VideoClipSnapshot> clips,
+    List<String> segmentPaths,
+    RenderJob job,
+  ) async {
+    final outputPath = job.outputPath;
+    if (segmentPaths.length == 1) {
+      await File(segmentPaths.first).copy(outputPath);
+      return _cache.isValidCachedFile(outputPath);
+    }
+
+    bool hasTransitions = clips.any((c) => (c.transitionType ?? 0) != 0);
+
+    if (hasTransitions) {
+      try {
+        String inputArgs = '';
+        for (int i = 0; i < segmentPaths.length; i++) {
+          inputArgs += ' -i "${segmentPaths[i]}"';
+        }
+
+        String filterComplex = '';
+        String lastV = '[0:v]';
+        String lastA = '[0:a]';
+        double currentCumDur = clips[0].timelineDuration.inMilliseconds / 1000.0;
+
+        for (int i = 1; i < segmentPaths.length; i++) {
+          final clip = clips[i];
+          final bool isTrans = (clip.transitionType ?? 0) != 0;
+          final double transDur = isTrans ? (clip.transitionDuration ?? 0.5).clamp(0.1, 2.0) : 0.001;
+          final String transName = _getTransitionName(clip.transitionType ?? 0);
+
+          double offset = currentCumDur - transDur;
+          if (offset < 0) offset = 0;
+
+          final String nextV = (i == segmentPaths.length - 1) ? '[v_concat]' : '[v$i]';
+          final String nextA = (i == segmentPaths.length - 1) ? '[a_concat]' : '[a$i]';
+
+          filterComplex += '$lastV[$i:v]xfade=transition=$transName:duration=${transDur.toStringAsFixed(3)}:offset=${offset.toStringAsFixed(3)},format=yuv420p$nextV;';
+          filterComplex += '$lastA[$i:a]acrossfade=d=${transDur.toStringAsFixed(3)}$nextA;';
+
+          lastV = nextV;
+          lastA = nextA;
+          currentCumDur = offset + (clip.timelineDuration.inMilliseconds / 1000.0);
+        }
+
+        if (filterComplex.endsWith(';')) {
+          filterComplex = filterComplex.substring(0, filterComplex.length - 1);
+        }
+
+        final xfadeCmd = '$inputArgs -filter_complex "$filterComplex" -map "[v_concat]" -map "[a_concat]" -c:v libx264 -pix_fmt yuv420p -preset superfast -y "$outputPath"';
+        final session = await FFmpegKit.execute(xfadeCmd);
+        final code = await session.getReturnCode();
+        if (ReturnCode.isSuccess(code) && _cache.isValidCachedFile(outputPath)) {
+          return true;
+        }
+      } catch (e) {
+        debugPrint('[RenderManager] XFADE Concat failed, trying fallback: $e');
+      }
+    }
+
+    // Standard fallback concatenation
+    String inputs = '';
+    String maps = '';
+    for (int i = 0; i < segmentPaths.length; i++) {
+      inputs += ' -i "${segmentPaths[i]}"';
+      maps += '[$i:v][$i:a]';
+    }
+    final concatCmd = '$inputs -filter_complex "${maps}concat=n=${segmentPaths.length}:v=1:a=1[v][a]" -map "[v]" -map "[a]" -c:v libx264 -pix_fmt yuv420p -preset superfast -y "$outputPath"';
+    final session = await FFmpegKit.execute(concatCmd);
+    final code = await session.getReturnCode();
+    return ReturnCode.isSuccess(code) && _cache.isValidCachedFile(outputPath);
+  }
+
+  Future<bool> _executeOverlayJob(
+    String baseVideoPath,
+    List<TextClipSnapshot> textClips,
+    List<StickerSnapshot> stickers,
+    RenderJob job,
+  ) async {
+    final outputPath = job.outputPath;
+    String overlayInputs = '';
+    String filterGraph = '';
+    String currentStream = '[0:v]';
+    int inputIdx = 1;
+
+    // Rasterize and attach text clips
+    for (int i = 0; i < textClips.length; i++) {
+      final clip = textClips[i];
+      if (rasterizeTextHook == null) continue;
+      final file = await rasterizeTextHook!(clip, 720.0, 1280.0);
+      if (!file.existsSync()) continue;
+
+      final startSec = clip.startTime.inMilliseconds / 1000.0;
+      final endSec = (clip.startTime + clip.duration).inMilliseconds / 1000.0;
+
+      overlayInputs += ' -i "${file.path}"';
+      final nextStream = '[v$inputIdx]';
+      if (filterGraph.isNotEmpty) filterGraph += '; ';
+
+      final anim = clip.animation;
+      String streamToOverlay = '[$inputIdx:v]';
+
+      if (anim == 'Typewriter') {
+        final prepStream = '[tw$inputIdx]';
+        filterGraph += '[$inputIdx:v]crop=w=\'min(iw, max(1, iw*(t-$startSec)/1.5))\':h=ih$prepStream; ';
+        streamToOverlay = prepStream;
+      } else if (anim == 'Step By Step') {
+        final prepStream = '[step$inputIdx]';
+        filterGraph += '[$inputIdx:v]crop=w=\'min(iw, max(1, iw*(t-$startSec)/2.5))\':h=ih$prepStream; ';
+        streamToOverlay = prepStream;
+      } else if (anim == 'Fade') {
+        final prepStream = '[fade$inputIdx]';
+        filterGraph += '[$inputIdx:v]format=rgba,colorchannelmixer=aa=\'min(1, (t-$startSec)*2.0)\'$prepStream; ';
+        streamToOverlay = prepStream;
+      }
+
+      String overlayPos = 'x=0:y=0';
+      if (anim == 'Jump') {
+        overlayPos = "x=0:y='-abs(sin((t-$startSec)*6.0))*35'";
+      } else if (anim == 'Slide') {
+        overlayPos = "x='min(0, -250 + (t-$startSec)*750)':y=0";
+      } else if (anim == 'Pop') {
+        overlayPos = "x='sin((t-$startSec)*10.0)*12':y='cos((t-$startSec)*10.0)*12'";
+      } else if (anim == 'Zoom') {
+        overlayPos = "x='-abs(sin((t-$startSec)*3.0))*25':y='-abs(sin((t-$startSec)*3.0))*25'";
+      }
+
+      filterGraph += '${currentStream}${streamToOverlay}overlay=$overlayPos:eof_action=repeat:enable=\'between(t,$startSec,$endSec)\'$nextStream';
+      currentStream = nextStream;
+      inputIdx++;
+    }
+
+    // Rasterize and attach stickers
+    for (int i = 0; i < stickers.length; i++) {
+      final sticker = stickers[i];
+      if (rasterizeEmojiHook == null) continue;
+      final file = await rasterizeEmojiHook!(sticker, i, 720.0, 1280.0);
+      if (!file.existsSync()) continue;
+
+      overlayInputs += ' -i "${file.path}"';
+      final nextStream = '[v$inputIdx]';
+      if (filterGraph.isNotEmpty) filterGraph += '; ';
+      filterGraph += '${currentStream}[$inputIdx:v]overlay=x=0:y=0$nextStream';
+      currentStream = nextStream;
+      inputIdx++;
+    }
+
+    if (filterGraph.isEmpty) {
+      await File(baseVideoPath).copy(outputPath);
+      return _cache.isValidCachedFile(outputPath);
+    }
+
+    final overlayCmd = '-i "$baseVideoPath" $overlayInputs -filter_complex "$filterGraph" -map "$currentStream" -map 0:a? -c:a copy -c:v libx264 -pix_fmt yuv420p -preset superfast -y "$outputPath"';
+    final session = await FFmpegKit.execute(overlayCmd);
+    final code = await session.getReturnCode();
+    return ReturnCode.isSuccess(code) && _cache.isValidCachedFile(outputPath);
+  }
+
+  Future<bool> _executeAudioMixJob(
+    String baseVideoPath,
+    List<VideoClipSnapshot> videoClips,
+    List<AudioClipSnapshot> audioClips,
+    bool isMuted,
+    RenderJob job,
+  ) async {
+    final outputPath = job.outputPath;
+    if (audioClips.isEmpty && !isMuted) {
+      await File(baseVideoPath).copy(outputPath);
+      return _cache.isValidCachedFile(outputPath);
+    }
+
+    String inputs = '-i "$baseVideoPath"';
+    String filterGraph = '';
+    String mixInputs = '';
+    int totalMixInputs = 0;
+
+    final bool hasOriginalAudio = !isMuted && videoClips.any((c) => c.isVideo && c.volume > 0.0);
+    if (hasOriginalAudio) {
+      filterGraph = '[0:a]volume=1.0[a0]';
+      mixInputs = '[a0]';
+      totalMixInputs = 1;
+    }
+
+    int validTrackCount = 0;
+    for (int i = 0; i < audioClips.length; i++) {
+      final clip = audioClips[i];
+      if (clip.path.isEmpty || !File(clip.path).existsSync()) continue;
+
+      final double trimStartSec = clip.trimStart.inMilliseconds / 1000.0;
+      final double durationSec = clip.duration.inMilliseconds / 1000.0;
+      final double vol = clip.volume;
+      final int delayMs = clip.startTime.inMilliseconds;
+
+      inputs += ' -ss $trimStartSec -t $durationSec -i "${clip.path}"';
+      final int inputIndex = validTrackCount + 1;
+      final String delayFilter = delayMs > 0 ? 'adelay=$delayMs|$delayMs,' : '';
+
+      if (filterGraph.isNotEmpty) filterGraph += ';';
+      filterGraph += '[$inputIndex:a]${delayFilter}volume=$vol[a$inputIndex]';
+      mixInputs += '[a$inputIndex]';
+      validTrackCount++;
+      totalMixInputs++;
+    }
+
+    if (validTrackCount == 0 && isMuted) {
+      // Completely silent video
+      final muteCmd = '-i "$baseVideoPath" -an -c:v copy -y "$outputPath"';
+      final session = await FFmpegKit.execute(muteCmd);
+      return ReturnCode.isSuccess(await session.getReturnCode()) && _cache.isValidCachedFile(outputPath);
+    }
+
+    final String finalFilterGraph = totalMixInputs > 1
+        ? '$filterGraph;$mixInputs amix=inputs=$totalMixInputs:duration=first[a]'
+        : (filterGraph.isNotEmpty ? '$filterGraph;[a0]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]' : '[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]');
+
+    final mixCmd = '$inputs -filter_complex "$finalFilterGraph" -map 0:v -map "[a]" -c:v copy -c:a aac -preset superfast -y "$outputPath"';
+    final session = await FFmpegKit.execute(mixCmd);
+    final code = await session.getReturnCode();
+    return ReturnCode.isSuccess(code) && _cache.isValidCachedFile(outputPath);
+  }
+
+  String _getTransitionName(int index) {
+    switch (index) {
+      case 1:
+        return 'fade';
+      case 2:
+        return 'fadeblack';
+      case 3:
+        return 'fadewhite';
+      case 4:
+        return 'slideleft';
+      case 5:
+        return 'slideright';
+      case 6:
+        return 'slideup';
+      case 7:
+        return 'slidedown';
+      case 8:
+        return 'smoothleft';
+      case 9:
+        return 'zoomin';
+      case 10:
+        return 'zoomout';
+      case 11:
+        return 'hblur';
+      case 12:
+        return 'radial';
+      case 13:
+        return 'wipeleft';
+      case 14:
+        return 'circleopen';
+      default:
+        return 'fade';
+    }
+  }
+
+  /// Called when User taps Next:
+  /// - If already prepared, returns the cached file path immediately (<50ms).
+  /// - If processing is in progress, flushes and awaits completion.
+  /// - If not started, starts immediately and awaits completion.
+  Future<String?> getOrAwaitFinalRender({
+    Duration timeout = const Duration(minutes: 3),
+  }) async {
+    _debounceTimer?.cancel();
+
+    // 1. Fast path: Already ready
+    if (isFinalReady) {
+      debugPrint('[Next] 🚀 Using instant pre-rendered output: ${status.finalPreparedPath}');
+      return status.finalPreparedPath;
+    }
+
+    // 2. Await in-progress or start if idle
+    _finalRenderCompleter = Completer<String?>();
+    _startBackgroundPipeline();
+
+    return _finalRenderCompleter!.future.timeout(timeout, onTimeout: () {
+      debugPrint('[RenderManager] getOrAwaitFinalRender timed out');
+      return null;
+    });
+  }
+
+  /// Cancel all jobs when closing editor
+  void dispose() {
+    _debounceTimer?.cancel();
+    if (_activeProject != null) {
+      _queue.cancelAll(_activeProject!.projectId);
+    }
+    _activeProject = null;
+    statusNotifier.value = const RenderStatus();
+  }
+}

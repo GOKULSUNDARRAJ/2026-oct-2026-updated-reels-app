@@ -18,6 +18,9 @@ import 'publish_reel_screen.dart';
 import 'ai_chat_editor_screen.dart';
 import 'ai_generation_screen.dart';
 import 'audio_cache_manager.dart';
+import 'services/render_manager.dart';
+import 'services/render_cache.dart';
+import 'services/render_job.dart';
 
 class VoiceoverProgressPainter extends CustomPainter {
   final double progress;
@@ -542,6 +545,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       _currentPlayingVideoClip!.scale = _videoScale;
       _currentPlayingVideoClip!.rotation = _videoRotation;
     }
+    _notifyRenderManager();
     _hideControlsTimer = Timer(const Duration(milliseconds: 600), () {
       if (mounted) {
         setState(() {
@@ -961,8 +965,140 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       }
       _isInitialized = true;
       _totalTime = _formatDuration(_totalDuration);
+      _notifyRenderManager(immediate: true);
     } else {
       _initializeVideo();
+    }
+
+    _setupRenderManagerHooks();
+  }
+
+  void _setupRenderManagerHooks() {
+    RenderManager.instance.rasterizeTextHook = (snap, w, h) {
+      final clip = TextClip(
+        id: snap.id,
+        text: snap.text,
+        startTime: snap.startTime,
+        duration: snap.duration,
+        color: Color(snap.colorValue),
+        position: snap.position,
+        rotation: snap.rotation,
+        scale: snap.scale,
+        hasBackground: snap.hasBackground,
+        fontFamily: snap.fontFamily,
+        animation: snap.animation,
+        effect: snap.effect,
+        styledRanges: (snap.styledRanges is List<StyledTextRange>) ? (snap.styledRanges as List<StyledTextRange>) : [],
+      );
+      return _rasterizeTextClipToPng(clip, w, h);
+    };
+
+    RenderManager.instance.rasterizeEmojiHook = (snap, idx, w, h) {
+      double parentWidth = 360.0;
+      double parentHeight = 640.0;
+      final RenderBox? renderBox = _previewContainerKey.currentContext?.findRenderObject() as RenderBox?;
+      if (renderBox != null) {
+        parentWidth = renderBox.size.width;
+        parentHeight = renderBox.size.height;
+      }
+      return _rasterizeEmojiToPng(
+        emoji: snap.emoji,
+        videoWidth: w,
+        videoHeight: h,
+        parentWidth: parentWidth,
+        parentHeight: parentHeight,
+        position: snap.position,
+        scale: snap.scale,
+        rotation: snap.rotation,
+        index: idx,
+      );
+    };
+  }
+
+  void _notifyRenderManager({bool immediate = false}) {
+    if (_isDisposed) return;
+    try {
+      final List<VideoClipSnapshot> videoSnapshots = _videoClips.map((c) {
+        return VideoClipSnapshot(
+          id: c.id,
+          mediaPath: c.mediaPath ?? widget.mediaPath ?? '',
+          trimStart: c.trimStart,
+          trimEnd: c.trimEnd,
+          sourceDuration: c.sourceDuration,
+          speed: c.speed,
+          volume: c.volume,
+          isFitMode: c.isFitMode,
+          isVideo: c.isVideo,
+          scale: c.scale != 1.0 ? c.scale : _videoScale,
+          rotation: c.rotation != 0.0 ? c.rotation : _videoRotation,
+          offset: c.offset != Offset.zero ? c.offset : _videoOffset,
+          filterName: c.filterName ?? _selectedFilterName,
+          transitionType: c.transition?.type.index,
+          transitionDuration: c.transition?.durationSec,
+        );
+      }).toList();
+
+      final List<AudioClipSnapshot> audioSnapshots = _audioClips.map((a) {
+        return AudioClipSnapshot(
+          id: a.id,
+          path: a.localPath ?? a.audioUrl,
+          startTime: a.startTime,
+          duration: a.duration,
+          trimStart: a.trimStart,
+          volume: a.volume,
+          isVoiceover: a.isVoiceover,
+        );
+      }).toList();
+
+      final List<TextClipSnapshot> textSnapshots = _textClips.map((t) {
+        return TextClipSnapshot(
+          id: t.id,
+          text: t.text,
+          startTime: t.startTime,
+          duration: t.duration,
+          colorValue: t.color.value,
+          position: t.position,
+          rotation: t.rotation,
+          scale: t.scale,
+          hasBackground: t.hasBackground,
+          fontFamily: t.fontFamily,
+          animation: t.animation,
+          effect: t.effect,
+          styledRanges: t.styledRanges,
+        );
+      }).toList();
+
+      final List<StickerSnapshot> stickerSnapshots = [];
+      for (int i = 0; i < _selectedStickers.length; i++) {
+        final emoji = _selectedStickers[i];
+        final pos = i < _stickerPositions.length ? _stickerPositions[i] : Offset.zero;
+        final scale = i < _stickerScales.length ? _stickerScales[i] : 1.0;
+        final rot = i < _stickerRotations.length ? _stickerRotations[i] : 0.0;
+        stickerSnapshots.add(StickerSnapshot(
+          emoji: emoji,
+          position: pos,
+          scale: scale,
+          rotation: rot,
+        ));
+      }
+
+      final snapshot = EditorProjectSnapshot(
+        projectId: 'reel_${widget.mediaPath?.hashCode ?? DateTime.now().millisecondsSinceEpoch}',
+        version: 0,
+        videoClips: videoSnapshots,
+        audioClips: audioSnapshots,
+        textClips: textSnapshots,
+        stickers: stickerSnapshots,
+        isMuted: _isMuted,
+        globalFilter: _selectedFilterName,
+        globalScale: _videoScale,
+        globalRotation: _videoRotation,
+        globalOffset: _videoOffset,
+      );
+
+      RenderManager.instance.notifyProjectChanged(snapshot, immediate: immediate);
+    } catch (e) {
+      debugPrint('[EditReelScreen] Error notifying RenderManager: $e');
     }
   }
 
@@ -1046,6 +1182,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         });
         await _videoController!.play();
         _syncAudioTracks();
+        _notifyRenderManager(immediate: true);
       } catch (e) {
         print('Error initializing edit video: $e');
       } finally {
@@ -1918,6 +2055,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       }
       _totalTime = _formatDuration(_totalDuration);
     });
+    _notifyRenderManager(immediate: true);
   }
 
   void _cutSelectedItem() {
@@ -2171,6 +2309,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         });
       }
     }
+    _notifyRenderManager(immediate: true);
   }
 
   void _showVolumeSlider() {
@@ -2196,6 +2335,9 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
               const SizedBox(height: 16),
               Slider(
                 value: currentVol,
+                onChangeEnd: (_) {
+                  _notifyRenderManager();
+                },
                 onChanged: (val) {
                   setModalState(() {
                     currentVol = val;
@@ -2253,6 +2395,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                       if (_selectedVideoClipId == clip.id) {
                         _videoController?.setPlaybackSpeed(s);
                       }
+                      _notifyRenderManager(immediate: true);
                       Navigator.pop(context);
                     },
                     style: ElevatedButton.styleFrom(
@@ -2399,6 +2542,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         _isPlaying = !wasPaused;
       });
       _playActiveVideoClip();
+      _notifyRenderManager(immediate: true);
     } catch (e) {
       debugPrint('_insertVideoClipAt error: $e');
     }
@@ -2443,6 +2587,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         _isPlaying = !wasPaused;
       });
       _playActiveVideoClip();
+      _notifyRenderManager(immediate: true);
     } catch (e) {
       debugPrint('_insertImageClipAt error: $e');
     }
@@ -2451,6 +2596,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   @override
   void dispose() {
     _isDisposed = true;
+    RenderManager.instance.dispose();
     _slideController.dispose();
     _playbackTimer?.cancel();
     _transitionSmoothTimer?.cancel();
@@ -4689,6 +4835,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                           }
                         }
                       });
+                      _notifyRenderManager();
                       Navigator.pop(context);
                     },
                     child: Container(
@@ -4986,6 +5133,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             _selectedStickers.add(sticker);
             _stickerPositions.add(const Offset(150, 200));
           });
+          _notifyRenderManager();
           Navigator.pop(context);
         },
       ),
@@ -5798,12 +5946,8 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   bool _isExportingVideo = false;
   double _exportProgress = 0.0;
 
-  void _finishEditing() {
-    if (_isExportingVideo) return;
+  void _finishEditing() async {
     _pausePlayback();
-    
-    // Reset notifier
-    backgroundExportNotifier.value = null;
 
     // Serialize audio clips
     String? audioTitle;
@@ -5838,64 +5982,129 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       trimStartMs = firstAudio.trimStart.inMilliseconds;
       trimEndMs = (firstAudio.trimStart + firstAudio.duration).inMilliseconds;
     }
-    
-    final tempDir = Directory.systemTemp.path;
-    final privateDir = Directory('$tempDir/.balt_private_reels');
-    if (!privateDir.existsSync()) {
-      privateDir.createSync(recursive: true);
-      File('${privateDir.path}/.nomedia').createSync();
+
+    void navigateToPublish(String finalOutputPath) {
+      if (!mounted) return;
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (context) => PublishReelScreen(
+            mediaPath: finalOutputPath,
+            isVideo: true,
+            isMuted: _isMuted,
+            filterName: _selectedFilterName,
+            audioTitle: audioTitle,
+            audioUrl: audioUrl,
+            audioPath: audioPath,
+            videoClips: _videoClips.map((c) => {
+              'id': c.id,
+              'mediaPath': c.mediaPath,
+              'mockUrl': c.mockUrl,
+              'sourceDurationMs': c.sourceDuration.inMilliseconds,
+              'trimStartMs': c.trimStart.inMilliseconds,
+              'trimEndMs': c.trimEnd.inMilliseconds,
+              'speed': c.speed,
+              'isFitMode': c.isFitMode,
+              'volume': c.volume,
+              'scale': c.scale != 1.0 ? c.scale : _videoScale,
+              'rotation': c.rotation != 0.0 ? c.rotation : _videoRotation,
+              'offsetX': c.offset != Offset.zero ? c.offset.dx : _videoOffset.dx,
+              'offsetY': c.offset != Offset.zero ? c.offset.dy : _videoOffset.dy,
+              'filterName': c.filterName,
+              'isVideo': c.isVideo,
+              'transitionType': c.transition?.type.index,
+              'transitionDuration': c.transition?.durationSec,
+            }).toList(),
+            textClips: _textClips.map((c) => {
+              'id': c.id,
+              'text': c.text,
+              'startTimeMs': c.startTime.inMilliseconds,
+              'durationMs': c.duration.inMilliseconds,
+              'color': c.color.value,
+              'positionDx': c.position.dx,
+              'positionDy': c.position.dy,
+              'hasBackground': c.hasBackground,
+            }).toList(),
+            stickers: _selectedStickers,
+            audioClips: serializedAudioClips.isNotEmpty ? serializedAudioClips : null,
+            trimStartMs: trimStartMs,
+            trimEndMs: trimEndMs,
+          ),
+        ),
+      );
     }
-    final sessionOutputPath = '${privateDir.path}/final_output_${DateTime.now().millisecondsSinceEpoch}.mp4';
-    
-    // Trigger render thread in background
-    _renderVideoWithFFmpeg(targetOutputPath: sessionOutputPath);
-    
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (context) => PublishReelScreen(
-          mediaPath: sessionOutputPath,
-          isVideo: true,
-          isMuted: _isMuted,
-          filterName: _selectedFilterName,
-          audioTitle: audioTitle,
-          audioUrl: audioUrl,
-          audioPath: audioPath,
-          videoClips: _videoClips.map((c) => {
-            'id': c.id,
-            'mediaPath': c.mediaPath,
-            'mockUrl': c.mockUrl,
-            'sourceDurationMs': c.sourceDuration.inMilliseconds,
-            'trimStartMs': c.trimStart.inMilliseconds,
-            'trimEndMs': c.trimEnd.inMilliseconds,
-            'speed': c.speed,
-            'isFitMode': c.isFitMode,
-            'volume': c.volume,
-            'scale': c.scale != 1.0 ? c.scale : _videoScale,
-            'rotation': c.rotation != 0.0 ? c.rotation : _videoRotation,
-            'offsetX': c.offset != Offset.zero ? c.offset.dx : _videoOffset.dx,
-            'offsetY': c.offset != Offset.zero ? c.offset.dy : _videoOffset.dy,
-            'filterName': c.filterName,
-            'isVideo': c.isVideo,
-            'transitionType': c.transition?.type.index,
-            'transitionDuration': c.transition?.durationSec,
-          }).toList(),
-          textClips: _textClips.map((c) => {
-            'id': c.id,
-            'text': c.text,
-            'startTimeMs': c.startTime.inMilliseconds,
-            'durationMs': c.duration.inMilliseconds,
-            'color': c.color.value,
-            'positionDx': c.position.dx,
-            'positionDy': c.position.dy,
-            'hasBackground': c.hasBackground,
-          }).toList(),
-          stickers: _selectedStickers,
-          audioClips: serializedAudioClips.isNotEmpty ? serializedAudioClips : null,
-          trimStartMs: trimStartMs,
-          trimEndMs: trimEndMs,
+
+    // 1. FAST PATH: Already prepared in background!
+    if (RenderManager.instance.isFinalReady) {
+      final preparedPath = RenderManager.instance.preparedFinalPath!;
+      debugPrint('[Next] 🚀 Using instant pre-rendered output: $preparedPath');
+      navigateToPublish(preparedPath);
+      return;
+    }
+
+    // 2. SLOW/IN-PROGRESS PATH: Show progress modal and await the remaining fraction
+    bool dialogDismissed = false;
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogCtx) => PopScope(
+        canPop: false,
+        child: Dialog(
+          backgroundColor: const Color(0xFF1A1A1A),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+            child: ValueListenableBuilder<RenderStatus>(
+              valueListenable: RenderManager.instance.statusNotifier,
+              builder: (context, status, _) {
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const SizedBox(
+                      width: 44,
+                      height: 44,
+                      child: CircularProgressIndicator(
+                        valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF0095F6)),
+                        strokeWidth: 3,
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    Text(
+                      status.currentStage,
+                      style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Preparing your video...',
+                      style: TextStyle(color: Colors.white70, fontSize: 13),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
         ),
       ),
-    );
+    ).then((_) {
+      dialogDismissed = true;
+    });
+
+    final finalPath = await RenderManager.instance.getOrAwaitFinalRender();
+    if (mounted && !dialogDismissed) {
+      Navigator.of(context, rootNavigator: true).pop();
+    }
+
+    if (finalPath != null && File(finalPath).existsSync()) {
+      navigateToPublish(finalPath);
+    } else {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Failed to prepare reel. Please try again.'),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
+    }
   }
 
   void _showLogDialog(BuildContext context, String logText) {
@@ -7714,6 +7923,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                                               _isMuted = !_isMuted;
                                                               _videoController?.setVolume(_isMuted ? 0.0 : 1.0);
                                                             });
+                                                            _notifyRenderManager();
                                                           },
                                                           child: Container(
                                                             width: 38,
@@ -9321,6 +9531,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       }
       _isVideoSelected = false;
     });
+    _notifyRenderManager();
   }
 
   Widget _buildInstagramVerticalTextSizeSlider() {
