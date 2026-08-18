@@ -1863,15 +1863,15 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
 
         final thumbUploadFuture = () async {
           String? coverToUpload = customCoverPath;
-          if ((coverToUpload == null || !File(coverToUpload).existsSync()) && isVideo) {
+          if ((coverToUpload == null || !File(coverToUpload).existsSync()) && isVideo && actualPathToUpload.isNotEmpty && File(actualPathToUpload).existsSync()) {
             try {
               final tempDir = await getTemporaryDirectory();
               final autoThumbPath = '${tempDir.path}/auto_thumb_${cleanShopName}_$timestamp.jpg';
-              final ffmpegCmd = "-y -ss 00:00:00.200 -i \"$actualPathToUpload\" -vframes 1 -q:v 3 \"$autoThumbPath\"";
+              final ffmpegCmd = "-y -ss 00:00:00.100 -i \"$actualPathToUpload\" -vframes 1 -q:v 2 \"$autoThumbPath\"";
               await FFmpegKit.execute(ffmpegCmd);
-              if (File(autoThumbPath).existsSync()) {
+              if (File(autoThumbPath).existsSync() && File(autoThumbPath).lengthSync() > 100) {
                 coverToUpload = autoThumbPath;
-                debugPrint("LOGCAT_DEBUG: [PublishScreen] Auto-extracted reel cover thumbnail: $autoThumbPath");
+                debugPrint("LOGCAT_DEBUG: [PublishScreen] Auto-extracted real reel cover thumbnail: $autoThumbPath");
               }
             } catch (e) {
               debugPrint("LOGCAT_DEBUG: [PublishScreen] Auto thumbnail extraction error: $e");
@@ -1879,14 +1879,20 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
           }
 
           if (coverToUpload != null && File(coverToUpload).existsSync()) {
+            final thumbFileName = "thumb_${cleanShopName}_$timestamp.jpg";
             try {
               final customFile = File(coverToUpload);
-              final thumbFileName = "thumb_${cleanShopName}_$timestamp.jpg";
               final thumbRef = FirebaseStorage.instanceFor(bucket: 'thirai-tv.firebasestorage.app').ref().child('reels_covers/$thumbFileName');
               final thumbTask = await thumbRef.putFile(customFile, SettableMetadata(contentType: 'image/jpeg', cacheControl: 'public, max-age=31536000'));
               return await thumbTask.ref.getDownloadURL();
             } catch (e) {
-              debugPrint("LOGCAT_DEBUG: [PublishScreen] Cover upload exception: $e");
+              try {
+                final fallbackRef = FirebaseStorage.instance.ref().child('reels_covers/$thumbFileName');
+                final thumbTask = await fallbackRef.putFile(File(coverToUpload), SettableMetadata(contentType: 'image/jpeg', cacheControl: 'public, max-age=31536000'));
+                return await thumbTask.ref.getDownloadURL();
+              } catch (_) {
+                return null;
+              }
             }
           }
           return null;
@@ -1927,9 +1933,9 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       'id': DateTime.now().millisecondsSinceEpoch,
       'type': isVideo ? 'REEL' : 'POST',
       'videoUrl': isVideo ? uploadedMediaUrl : null,
-      'localVideoPath': isVideo ? mediaPath : null,
-      'localImagePath': isVideo ? null : mediaPath,
-      'imageUrl': isVideo ? (thumbUrl ?? 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=500') : uploadedMediaUrl,
+      'localVideoPath': isVideo ? (actualPathToUpload.isNotEmpty ? actualPathToUpload : uploadedMediaUrl) : null,
+      'localImagePath': isVideo ? null : actualPathToUpload,
+      'imageUrl': isVideo ? (thumbUrl ?? uploadedMediaUrl) : uploadedMediaUrl,
       'username': currentShopName,
       'caption': finalCaption,
       'musicName': effectiveMusicName,
