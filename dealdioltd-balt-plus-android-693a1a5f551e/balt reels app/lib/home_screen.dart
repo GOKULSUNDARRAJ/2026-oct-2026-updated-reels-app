@@ -448,7 +448,9 @@ class _HomeScreenState extends State<HomeScreen> {
         }
       }
 
+      debugPrint("LOGCAT_DEBUG: [_fetchRestaurants] Fetching from ${ApiConfig.baseUrl}/auth/restaurants...");
       final response = await http.get(Uri.parse('${ApiConfig.baseUrl}/auth/restaurants'));
+      debugPrint("LOGCAT_DEBUG: [_fetchRestaurants] /auth/restaurants status: ${response.statusCode}, response: ${response.body}");
       if (response.statusCode == 200) {
         final List<dynamic> list = jsonDecode(response.body);
 
@@ -478,6 +480,8 @@ class _HomeScreenState extends State<HomeScreen> {
           final extractedCat = extractMarker(rawBio, catMarkers);
           final extractedWeb = extractMarker(rawBio, webMarkers);
           final extractedEma = extractMarker(rawBio, emaMarkers);
+
+          debugPrint("LOGCAT_DEBUG: [_fetchRestaurants] Shop '$name' parsed rawBio='$rawBio' -> cover='$extractedCover', cat='$extractedCat'");
 
           if (extractedCover.isNotEmpty) {
             _restaurantCovers[name.toLowerCase().trim()] = extractedCover;
@@ -782,6 +786,7 @@ class _HomeScreenState extends State<HomeScreen> {
     String userPhoto,
     String coverUrl,
   ) async {
+    debugPrint("LOGCAT_DEBUG: [_updateProfile] Starting profile update for '$username'. Phone='$phone', Photo='$userPhoto', Cover='$coverUrl'");
     try {
       final prefs = await SharedPreferences.getInstance();
       final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
@@ -841,7 +846,6 @@ class _HomeScreenState extends State<HomeScreen> {
         });
       }
 
-      // Encode category, website, email, and cover into bio field since backend only stores bio + phoneNumber
       // Encode category, website, email, and cover into bio field since backend only stores bio + phoneNumber
       // Format: actualBio\n[CAT]category\n[WEB]website\n[EMA]email\n[COV]coverUrl
       String encodedBio = bio;
@@ -955,29 +959,31 @@ class _HomeScreenState extends State<HomeScreen> {
           'cover': coverUrl,
         });
 
+        debugPrint("LOGCAT_DEBUG: [_updateProfile] Sending POST to ${ApiConfig.baseUrl}/user/update-profile (hasToken: ${token != null && token.isNotEmpty})");
         final response = await http.post(
           Uri.parse('${ApiConfig.baseUrl}/user/update-profile'),
           headers: headers,
           body: bodyPayload,
         );
-        debugPrint("MYSQL_LOG: Profile update status: ${response.statusCode}, body: ${response.body}");
+        debugPrint("LOGCAT_DEBUG: [_updateProfile] /user/update-profile status: ${response.statusCode}, body: ${response.body}");
 
         if (response.statusCode != 200) {
-          await http.post(
+          final fallbackRes = await http.post(
             Uri.parse('${ApiConfig.baseUrl}/auth/update-profile'),
             headers: headers,
             body: bodyPayload,
           ).catchError((_) => http.Response('', 500));
+          debugPrint("LOGCAT_DEBUG: [_updateProfile] /auth/update-profile fallback status: ${fallbackRes.statusCode}, body: ${fallbackRes.body}");
         }
       } catch (netErr) {
-        debugPrint("MYSQL_LOG: Network error updating profile on backend: $netErr");
+        debugPrint("LOGCAT_DEBUG: [_updateProfile] Network error updating profile on backend: $netErr");
       }
 
       _fetchProfileStats(); // Refresh stats/details
       _fetchRestaurants();  // Refresh global list
       return true;
     } catch (e) {
-      debugPrint("Error updating profile: $e");
+      debugPrint("LOGCAT_DEBUG: [_updateProfile] Error updating profile: $e");
       return true;
     }
   }
@@ -9317,6 +9323,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             IconButton(
               icon: const Icon(Icons.check, color: Color(0xFFE9610B), size: 28),
               onPressed: () async {
+                debugPrint("LOGCAT_DEBUG: [EditProfileScreen] Save checkmark pressed. Name='${_nameController.text.trim()}', Bio='${_bioController.text.trim()}', Phone='${_phoneController.text.trim()}', Category='${_categoryController.text.trim()}', Cover='$_coverUrl', Avatar='$_avatarUrl'");
                 setState(() => _isSaving = true);
                 final prefs = await SharedPreferences.getInstance();
                 if (_coverUrl.isNotEmpty) {
@@ -9339,6 +9346,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                   _avatarUrl,
                   _coverUrl,
                 );
+                debugPrint("LOGCAT_DEBUG: [EditProfileScreen] widget.onSave completed with success=$success");
                 if (mounted) {
                   setState(() => _isSaving = false);
                   if (success) {
