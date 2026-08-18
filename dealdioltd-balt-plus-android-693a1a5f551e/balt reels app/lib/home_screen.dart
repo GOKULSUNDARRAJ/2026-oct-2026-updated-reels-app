@@ -451,6 +451,51 @@ class _HomeScreenState extends State<HomeScreen> {
       final response = await http.get(Uri.parse('${ApiConfig.baseUrl}/auth/restaurants'));
       if (response.statusCode == 200) {
         final List<dynamic> list = jsonDecode(response.body);
+
+        String extractMarker(String text, List<String> markers) {
+          for (final m in markers) {
+            final idx = text.indexOf(m);
+            if (idx >= 0) {
+              final start = idx + m.length;
+              int end = text.indexOf('\n', start);
+              if (end < 0) end = text.length;
+              final val = text.substring(start, end).trim();
+              if (val.isNotEmpty) return val;
+            }
+          }
+          return '';
+        }
+
+        final covMarkers = ['[COV]', '§COV§', '||COV||', ' COV ', 'COV:'];
+        final catMarkers = ['[CAT]', '§CAT§', '||CAT||', ' CAT ', 'CAT:'];
+        final webMarkers = ['[WEB]', '§WEB§', '||WEB||', ' WEB ', 'WEB:'];
+        final emaMarkers = ['[EMA]', '§EMA§', '||EMA||', ' EMA ', 'EMA:'];
+
+        for (final rest in list) {
+          final name = (rest['username'] ?? rest['name'] ?? rest['restaurantName'] ?? '').toString().trim();
+          final rawBio = (rest['bio'] ?? rest['description'] ?? '').toString();
+          final extractedCover = extractMarker(rawBio, covMarkers);
+          final extractedCat = extractMarker(rawBio, catMarkers);
+          final extractedWeb = extractMarker(rawBio, webMarkers);
+          final extractedEma = extractMarker(rawBio, emaMarkers);
+
+          if (extractedCover.isNotEmpty) {
+            _restaurantCovers[name.toLowerCase().trim()] = extractedCover;
+            rest['coverImage'] = extractedCover;
+            rest['shopCoverImage'] = extractedCover;
+            rest['cover'] = extractedCover;
+          }
+          if (extractedCat.isNotEmpty && (rest['category'] == null || rest['category'].toString().isEmpty)) {
+            rest['category'] = extractedCat;
+          }
+          if (extractedWeb.isNotEmpty && (rest['website'] == null || rest['website'].toString().isEmpty)) {
+            rest['website'] = extractedWeb;
+          }
+          if (extractedEma.isNotEmpty && (rest['email'] == null || rest['email'].toString().isEmpty)) {
+            rest['email'] = extractedEma;
+          }
+        }
+
         setState(() {
           _registeredRestaurants = list;
         });
@@ -465,13 +510,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 final uBio = (uData['bio'] ?? uData['description'] ?? '').toString();
                 final uPhoto = (uData['userPhoto'] ?? uData['logo'] ?? '').toString();
                 final uPhone = (uData['phoneNumber'] ?? uData['phone'] ?? '').toString();
-                final covIdx = uBio.indexOf('§COV§');
                 String uCover = (uData['coverImage'] ?? uData['shopCoverImage'] ?? uData['cover'] ?? '').toString();
-                if (covIdx >= 0 && uCover.isEmpty) {
-                  final start = covIdx + 5;
-                  int end = uBio.indexOf('\n', start);
-                  if (end < 0) end = uBio.length;
-                  uCover = uBio.substring(start, end).trim();
+                if (uCover.isEmpty) {
+                  uCover = extractMarker(uBio, covMarkers);
                 }
                 if (mounted) {
                   setState(() {
@@ -801,12 +842,13 @@ class _HomeScreenState extends State<HomeScreen> {
       }
 
       // Encode category, website, email, and cover into bio field since backend only stores bio + phoneNumber
-      // Format: actualBio\n§CAT§category\n§WEB§website\n§EMA§email\n§COV§coverUrl
+      // Encode category, website, email, and cover into bio field since backend only stores bio + phoneNumber
+      // Format: actualBio\n[CAT]category\n[WEB]website\n[EMA]email\n[COV]coverUrl
       String encodedBio = bio;
-      if (category.isNotEmpty) encodedBio += '\n§CAT§$category';
-      if (website.isNotEmpty) encodedBio += '\n§WEB§$website';
-      if (email.isNotEmpty) encodedBio += '\n§EMA§$email';
-      if (coverUrl.isNotEmpty) encodedBio += '\n§COV§$coverUrl';
+      if (category.isNotEmpty) encodedBio += '\n[CAT]$category\n§CAT§$category\nCAT:$category';
+      if (website.isNotEmpty) encodedBio += '\n[WEB]$website\n§WEB§$website\nWEB:$website';
+      if (email.isNotEmpty) encodedBio += '\n[EMA]$email\n§EMA§$email\nEMA:$email';
+      if (coverUrl.isNotEmpty) encodedBio += '\n[COV]$coverUrl\n§COV§$coverUrl\nCOV:$coverUrl';
 
       bool foundInRest = false;
       for (int i = 0; i < _registeredRestaurants.length; i++) {
