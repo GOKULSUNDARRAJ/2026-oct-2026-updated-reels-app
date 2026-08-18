@@ -6079,9 +6079,9 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
         final String cmd;
         if (isImageClip) {
-          cmd = '-loop 1 -r 30 -i "$inputPath" -f lavfi -r 30 -i anullsrc=r=44100:cl=stereo -filter_complex "[0:v]fps=30,settb=AVTB,$filterForClip,format=yuv420p[v];[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]" -map "[v]" -map "[a]" -t $durationSec -preset superfast -y "$outputPath"';
+          cmd = '-loop 1 -t $durationSec -i "$inputPath" -f lavfi -i anullsrc=r=44100:cl=stereo -filter_complex "[0:v]$filterForClip,format=yuv420p[v];[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]" -map "[v]" -map "[a]" -preset superfast -y "$outputPath"';
         } else {
-          cmd = '-ss $startSec -t $durationSec -r 30 -i "$inputPath" -filter_complex "[0:v]fps=30,settb=AVTB,$filterForClip,format=yuv420p[v];[0:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,$audioFilter[a]" -map "[v]" -map "[a]" -preset superfast -y "$outputPath"';
+          cmd = '-ss $startSec -t $durationSec -i "$inputPath" -filter_complex "[0:v]$filterForClip,format=yuv420p[v];[0:a]$audioFilter[a]" -map "[v]" -map "[a]" -preset superfast -y "$outputPath"';
         }
 
         renderLog.writeln('Step 1 Clip #$i Primary Command: $cmd');
@@ -6102,8 +6102,8 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           renderLog.writeln('Step 1 Clip #$i Primary Failed ($returnCode). Logs: $logs. Trying fallback command...');
           debugPrint('LOGCAT_DEBUG:   Failed with audio filter. Trying fallback command without audio...');
           final fallbackCmd = isImageClip
-              ? '-loop 1 -r 30 -i "$inputPath" -filter_complex "[0:v]fps=30,settb=AVTB,$filterForClip,format=yuv420p[v]" -map "[v]" -t $durationSec -an -preset superfast -y "$outputPath"'
-              : '-ss $startSec -t $durationSec -r 30 -i "$inputPath" -filter_complex "[0:v]fps=30,settb=AVTB,$filterForClip,format=yuv420p[v]" -map "[v]" -an -preset superfast -y "$outputPath"';
+              ? '-loop 1 -t $durationSec -i "$inputPath" -filter_complex "[0:v]$filterForClip,format=yuv420p[v]" -map "[v]" -an -preset superfast -y "$outputPath"'
+              : '-ss $startSec -t $durationSec -i "$inputPath" -filter_complex "[0:v]$filterForClip,format=yuv420p[v]" -map "[v]" -an -preset superfast -y "$outputPath"';
           renderLog.writeln('Step 1 Clip #$i Fallback Command: $fallbackCmd');
           debugPrint('LOGCAT_DEBUG:   Fallback Command: $fallbackCmd');
           final fallbackSession = await FFmpegKit.execute(fallbackCmd);
@@ -6119,8 +6119,17 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             processedClipPaths.add(outputPath);
             processedClipDurations.add(durationSec);
           } else {
-            renderLog.writeln('Step 1 Clip #$i FAILED BOTH PRIMARY AND FALLBACK COMMANDS!');
-            print('  ERROR: Fallback command also failed for Clip #$i.');
+            renderLog.writeln('Step 1 Clip #$i Fallback Failed. Trying emergency copy...');
+            final emergencyCmd = '-ss $startSec -t $durationSec -i "$inputPath" -c:v libx264 -preset ultrafast -y "$outputPath"';
+            final emergencySession = await FFmpegKit.execute(emergencyCmd);
+            final emergencyCode = await emergencySession.getReturnCode();
+            if (ReturnCode.isSuccess(emergencyCode)) {
+              processedClipPaths.add(outputPath);
+              processedClipDurations.add(durationSec);
+              renderLog.writeln('Step 1 Clip #$i Emergency Success: $outputPath');
+            } else {
+              renderLog.writeln('Step 1 Clip #$i FAILED ALL COMMANDS!');
+            }
           }
         }
 
