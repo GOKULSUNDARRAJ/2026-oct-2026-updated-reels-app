@@ -6015,70 +6015,32 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         final double ptsMultiplier = 1.0 / clip.speed;
         final double atempo = clip.speed;
 
-        String videoFilter = 'setpts=$ptsMultiplier*PTS';
-        
-        // Apply Instagram-style scale, pan/offset, and rotation transformations
-        double parentWidth = 360.0;
-        double parentHeight = 640.0;
-        final RenderBox? renderBox = _previewContainerKey.currentContext?.findRenderObject() as RenderBox?;
-        if (renderBox != null) {
-          parentWidth = renderBox.size.width;
-          parentHeight = renderBox.size.height;
+        final bool isImageClip = !clip.isVideo ||
+            inputPath.toLowerCase().endsWith('.jpg') ||
+            inputPath.toLowerCase().endsWith('.jpeg') ||
+            inputPath.toLowerCase().endsWith('.png') ||
+            inputPath.toLowerCase().endsWith('.webp');
+
+        // Build simple, robust video filter - avoid complex expressions that corrupt on mobile
+        String videoFilter = '';
+        if (!isImageClip) {
+          videoFilter = 'setpts=${ptsMultiplier}*PTS,';
         }
+        videoFilter += 'scale=720:1280,format=yuv420p';
 
-        if (_videoScale == 1.0 && _videoOffset == Offset.zero && _videoRotation == 0.0) {
-          if (clip.isFitMode) {
-            videoFilter += ',scale=w=720:h=1280:force_original_aspect_ratio=decrease,pad=w=720:h=1280:x=(ow-iw)/2:y=(oh-ih)/2:color=black,setsar=1';
-          } else {
-            videoFilter += ',scale=w=720:h=1280:force_original_aspect_ratio=increase,crop=720:1280,setsar=1';
-          }
-        } else {
-          final double dx = _videoOffset.dx * (720.0 / parentWidth);
-          final double dy = _videoOffset.dy * (1280.0 / parentHeight);
-          final int targetW = (((720 * _videoScale).round() ~/ 2) * 2).clamp(2, 4000);
-          final int targetH = (((1280 * _videoScale).round() ~/ 2) * 2).clamp(2, 4000);
-          final int intDx = dx.round();
-          final int intDy = dy.round();
-
-          videoFilter += ',scale=w=$targetW:h=$targetH:force_original_aspect_ratio=increase';
-          videoFilter += ',crop=w=\'min(iw,$targetW)\':h=\'min(ih,$targetH)\'';
-          videoFilter += ',pad=w=720:h=1280:x=\'max(0,min(720-iw,(720-iw)/2+$intDx))\':y=\'max(0,min(1280-ih,(1280-ih)/2+$intDy))\':color=black,setsar=1';
-        }
-
-        if (_videoRotation != 0.0) {
-          videoFilter += ',rotate=a=$_videoRotation:ow=720:oh=1280:fillcolor=black';
-        }
-
+        // Apply color filter if set
         if (clip.filterName != null && clip.filterName != 'Normal' && clip.filterName != 'No effect') {
           final n = clip.filterName!.toLowerCase();
           if (n.contains('grayscale') || n.contains('gray') || n.contains('black') || n.contains('mono') || n.contains('bw')) {
-            videoFilter += ',hue=s=0,eq=contrast=1.2:brightness=-0.05';
-          } else if (n.contains('dazzling') || n.contains('gold')) {
-            videoFilter += ',colorchannelmixer=1.1:0:0:0:0:1.0:0:0:0:0:.7,eq=gamma_r=1.2:gamma_g=1.1:gamma_b=0.8:saturation=1.2';
-          } else if (n.contains('aqua') || n.contains('glitter') || n.contains('neon')) {
-            videoFilter += ',colorchannelmixer=.7:0:0:0:0:1.1:0:0:0:0:1.2,eq=saturation=1.3';
-          } else if (n.contains('tiny') || n.contains('army') || n.contains('blue')) {
-            videoFilter += ',colorchannelmixer=.6:0:0:0:0:.8:0:0:0:0:1.3,eq=saturation=1.2';
-          } else if (n.contains('fisheye')) {
-            videoFilter += ',lenscorrection=cx=0.5:cy=0.5:k1=-0.25:k2=0.0,colorchannelmixer=.8:0:0:0:0:1.1:0:0:0:0:1.2';
-          } else if (n.contains('bloom') || n.contains('idyllic')) {
-            videoFilter += ',colorchannelmixer=1.2:0:0:0:0:.9:0:0:0:0:1.1,eq=brightness=0.08:contrast=1.1:saturation=1.2';
-          } else if (n.contains('summer')) {
-            videoFilter += ',colorchannelmixer=1.2:0:0:0:0:1.0:0:0:0:0:.6,eq=saturation=1.25';
-          } else if (n.contains('twilight') || n.contains('cyberpunk')) {
-            videoFilter += ',colorchannelmixer=1.0:0:0:0:0:.6:0:0:0:0:1.3,eq=saturation=1.3:contrast=1.15';
-          } else if (n.contains('flame') || n.contains('fire')) {
-            videoFilter += ',colorchannelmixer=1.3:0:0:0:0:.8:0:0:0:0:.5,eq=saturation=1.3:contrast=1.1';
-          } else if (n.contains('indonesia') || n.contains('red')) {
-            videoFilter += ',colorchannelmixer=1.3:0:0:0:0:.8:0:0:0:0:.8,eq=saturation=1.3';
+            videoFilter += ',hue=s=0';
           } else if (n.contains('sepia')) {
             videoFilter += ',colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131';
-          } else if (n.contains('warm')) {
-            videoFilter += ',colorchannelmixer=1.1:0:0:0:0:1.0:0:0:0:0:.8';
-          } else if (n.contains('cool')) {
-            videoFilter += ',colorchannelmixer=.8:0:0:0:0:.9:0:0:0:0:1.2';
+          } else if (n.contains('warm') || n.contains('dazzling') || n.contains('gold')) {
+            videoFilter += ',eq=saturation=1.3:gamma_r=1.1';
+          } else if (n.contains('cool') || n.contains('aqua')) {
+            videoFilter += ',eq=saturation=1.2:gamma_b=1.2';
           } else if (n.contains('vintage')) {
-            videoFilter += ',colorchannelmixer=.9:0:0:0:0:.8:0:0:0:0:.5';
+            videoFilter += ',eq=saturation=0.8:contrast=1.1';
           }
         }
 
@@ -6094,28 +6056,15 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           }
         }
 
-        final bool isImageClip = !clip.isVideo ||
-            inputPath.toLowerCase().endsWith('.jpg') ||
-            inputPath.toLowerCase().endsWith('.jpeg') ||
-            inputPath.toLowerCase().endsWith('.png') ||
-            inputPath.toLowerCase().endsWith('.webp');
-
-        String filterForClip = videoFilter;
-        if (isImageClip) {
-          filterForClip = filterForClip.replaceAll(RegExp(r'setpts=[^,]+,?'), '');
-          if (filterForClip.startsWith(',')) {
-            filterForClip = filterForClip.substring(1);
-          }
-        }
-        if (filterForClip.trim().isEmpty) {
-          filterForClip = 'null';
-        }
+        renderLog.writeln('Step 1 Clip #$i: isImage=$isImageClip, inputPath=$inputPath, duration=$durationSec');
 
         final String cmd;
         if (isImageClip) {
-          cmd = '-loop 1 -framerate 30 -i "$inputPath" -f lavfi -i anullsrc=r=44100:cl=stereo -filter_complex "[0:v]fps=30,$filterForClip,format=yuv420p[v];[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]" -map "[v]" -map "[a]" -t $durationSec -c:v libx264 -pix_fmt yuv420p -preset superfast -y "$outputPath"';
+          // Simple image-to-video: scale to 720x1280, generate silent audio
+          cmd = '-loop 1 -t $durationSec -i "$inputPath" -f lavfi -t $durationSec -i anullsrc=r=44100:cl=stereo -vf "$videoFilter" -c:v libx264 -c:a aac -ar 44100 -ac 2 -pix_fmt yuv420p -shortest -preset superfast -y "$outputPath"';
         } else {
-          cmd = '-ss $startSec -t $durationSec -i "$inputPath" -filter_complex "[0:v]fps=30,$filterForClip,format=yuv420p[v];[0:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,$audioFilter[a]" -map "[v]" -map "[a]" -c:v libx264 -pix_fmt yuv420p -preset superfast -y "$outputPath"';
+          // Simple video processing: scale to 720x1280, keep or process audio
+          cmd = '-ss $startSec -t $durationSec -i "$inputPath" -vf "$videoFilter" -af "$audioFilter" -c:v libx264 -c:a aac -ar 44100 -ac 2 -pix_fmt yuv420p -preset superfast -y "$outputPath"';
         }
 
         renderLog.writeln('Step 1 Clip #$i Primary Command: $cmd');
@@ -6129,41 +6078,32 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
  
         if (ReturnCode.isSuccess(returnCode)) {
           renderLog.writeln('Step 1 Clip #$i Primary Success: $outputPath');
-          debugPrint('LOGCAT_DEBUG:   Clip #$i processed successfully. Output: $outputPath');
+          debugPrint('LOGCAT_DEBUG:   Clip #$i processed successfully.');
           processedClipPaths.add(outputPath);
           processedClipDurations.add(durationSec);
         } else {
-          renderLog.writeln('Step 1 Clip #$i Primary Failed ($returnCode). Logs: $logs. Trying fallback command with synthesized audio...');
-          debugPrint('LOGCAT_DEBUG:   Failed primary. Trying fallback with synthesized audio...');
-          final fallbackCmd = isImageClip
-              ? '-loop 1 -framerate 30 -i "$inputPath" -filter_complex "[0:v]fps=30,$filterForClip,format=yuv420p[v]" -map "[v]" -t $durationSec -c:v libx264 -pix_fmt yuv420p -an -preset superfast -y "$outputPath"'
-              : '-ss $startSec -t $durationSec -i "$inputPath" -f lavfi -i anullsrc=r=44100:cl=stereo -filter_complex "[0:v]fps=30,$filterForClip,format=yuv420p[v];[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]" -map "[v]" -map "[a]" -t $durationSec -c:v libx264 -pix_fmt yuv420p -preset superfast -y "$outputPath"';
+          renderLog.writeln('Step 1 Clip #$i Primary Failed. Trying simple fallback...');
+          debugPrint('LOGCAT_DEBUG:   Primary failed. Trying simple fallback...');
+          // Simplest possible fallback - just scale, no audio processing
+          final String fallbackCmd;
+          if (isImageClip) {
+            fallbackCmd = '-loop 1 -t $durationSec -i "$inputPath" -vf "scale=720:1280,format=yuv420p" -c:v libx264 -an -pix_fmt yuv420p -preset superfast -y "$outputPath"';
+          } else {
+            fallbackCmd = '-ss $startSec -t $durationSec -i "$inputPath" -vf "scale=720:1280,format=yuv420p" -c:v libx264 -an -pix_fmt yuv420p -preset superfast -y "$outputPath"';
+          }
           renderLog.writeln('Step 1 Clip #$i Fallback Command: $fallbackCmd');
-          debugPrint('LOGCAT_DEBUG:   Fallback Command: $fallbackCmd');
           final fallbackSession = await FFmpegKit.execute(fallbackCmd);
           final fallbackCode = await fallbackSession.getReturnCode();
           final fallbackLogs = await fallbackSession.getOutput();
-          renderLog.writeln('Step 1 Clip #$i Fallback Return Code: $fallbackCode');
-          renderLog.writeln('Step 1 Clip #$i Fallback Logs:\n$fallbackLogs');
-          debugPrint('LOGCAT_DEBUG:   Fallback Return Code: $fallbackCode | Logs: $fallbackLogs');
+          renderLog.writeln('Step 1 Clip #$i Fallback Return Code: $fallbackCode | Logs: $fallbackLogs');
 
           if (ReturnCode.isSuccess(fallbackCode)) {
             renderLog.writeln('Step 1 Clip #$i Fallback Success: $outputPath');
-            print('  Clip #$i processed successfully. Output: $outputPath');
             processedClipPaths.add(outputPath);
             processedClipDurations.add(durationSec);
           } else {
-            renderLog.writeln('Step 1 Clip #$i Fallback Failed. Trying emergency copy...');
-            final emergencyCmd = '-ss $startSec -t $durationSec -i "$inputPath" -c:v libx264 -pix_fmt yuv420p -preset ultrafast -y "$outputPath"';
-            final emergencySession = await FFmpegKit.execute(emergencyCmd);
-            final emergencyCode = await emergencySession.getReturnCode();
-            if (ReturnCode.isSuccess(emergencyCode)) {
-              processedClipPaths.add(outputPath);
-              processedClipDurations.add(durationSec);
-              renderLog.writeln('Step 1 Clip #$i Emergency Success: $outputPath');
-            } else {
-              renderLog.writeln('Step 1 Clip #$i FAILED ALL COMMANDS!');
-            }
+            renderLog.writeln('Step 1 Clip #$i FAILED ALL COMMANDS!');
+            debugPrint('LOGCAT_DEBUG:   Clip #$i FAILED ALL COMMANDS. Logs: $fallbackLogs');
           }
         }
 
