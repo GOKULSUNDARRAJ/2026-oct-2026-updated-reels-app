@@ -792,6 +792,53 @@ class _HomeScreenState extends State<HomeScreen> {
       if (email.isNotEmpty) encodedBio += '\n§EMA§$email';
       if (coverUrl.isNotEmpty) encodedBio += '\n§COV§$coverUrl';
 
+      bool foundInRest = false;
+      for (int i = 0; i < _registeredRestaurants.length; i++) {
+        final rName = (_registeredRestaurants[i]['username'] ?? _registeredRestaurants[i]['name'] ?? '').toString().toLowerCase().trim();
+        if (rName == username.toLowerCase().trim() || rName == _profileName.toLowerCase().trim() || rName == 'myddpoints' || rName == 'kfc chickens') {
+          _registeredRestaurants[i]['username'] = username;
+          _registeredRestaurants[i]['name'] = username;
+          _registeredRestaurants[i]['bio'] = encodedBio;
+          _registeredRestaurants[i]['description'] = encodedBio;
+          _registeredRestaurants[i]['phoneNumber'] = phone;
+          _registeredRestaurants[i]['phone'] = phone;
+          _registeredRestaurants[i]['category'] = category;
+          _registeredRestaurants[i]['type'] = category;
+          _registeredRestaurants[i]['website'] = website;
+          _registeredRestaurants[i]['email'] = email;
+          if (userPhoto.isNotEmpty) {
+            _registeredRestaurants[i]['userPhoto'] = userPhoto;
+            _registeredRestaurants[i]['logo'] = userPhoto;
+          }
+          if (coverUrl.isNotEmpty) {
+            _registeredRestaurants[i]['coverImage'] = coverUrl;
+            _registeredRestaurants[i]['shopCoverImage'] = coverUrl;
+            _registeredRestaurants[i]['cover'] = coverUrl;
+          }
+          foundInRest = true;
+          break;
+        }
+      }
+      if (!foundInRest) {
+        _registeredRestaurants.insert(0, {
+          'username': username,
+          'name': username,
+          'bio': encodedBio,
+          'description': encodedBio,
+          'phoneNumber': phone,
+          'phone': phone,
+          'category': category,
+          'type': category,
+          'website': website,
+          'email': email,
+          'userPhoto': userPhoto,
+          'logo': userPhoto,
+          'coverImage': coverUrl,
+          'shopCoverImage': coverUrl,
+          'cover': coverUrl,
+        });
+      }
+
       try {
         final response = await http.post(
           Uri.parse('${ApiConfig.baseUrl}/user/update-profile'),

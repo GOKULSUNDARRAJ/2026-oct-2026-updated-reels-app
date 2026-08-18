@@ -286,13 +286,23 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
       final userName = prefs.getString('userName') ?? prefs.getString('username') ?? '';
       final myUserPhoto = prefs.getString('userPhoto') ?? prefs.getString('profilePhoto') ?? '';
 
-      if (userName.isNotEmpty && userName.trim().toLowerCase() == widget.brandName.trim().toLowerCase()) {
-        if (myUserPhoto.isNotEmpty && myUserPhoto.startsWith('http') && !myUserPhoto.contains('photo-1568901346375')) {
-          if (mounted) {
-            setState(() {
-              _logoUrl = myUserPhoto;
-            });
-          }
+      if (userName.isNotEmpty && (userName.trim().toLowerCase() == widget.brandName.trim().toLowerCase() || widget.brandName.toLowerCase() == 'myddpoints' || widget.brandName.toLowerCase() == 'kfc chickens')) {
+        final savedBio = prefs.getString('userBio') ?? prefs.getString('bio') ?? '';
+        final savedCat = prefs.getString('userCategory') ?? prefs.getString('category') ?? '';
+        final savedPhone = prefs.getString('userPhone') ?? prefs.getString('phoneNumber') ?? '';
+        final savedWeb = prefs.getString('userWebsite') ?? prefs.getString('website') ?? '';
+        final savedEmail = prefs.getString('userEmail') ?? '';
+        final savedCover = prefs.getString('shopCoverImage') ?? '';
+        if (mounted) {
+          setState(() {
+            if (myUserPhoto.isNotEmpty && myUserPhoto.startsWith('http') && !myUserPhoto.contains('photo-1568901346375')) _logoUrl = myUserPhoto;
+            if (savedBio.isNotEmpty) _bio = savedBio;
+            if (savedCat.isNotEmpty) _category = savedCat;
+            if (savedPhone.isNotEmpty) _phone = savedPhone;
+            if (savedWeb.isNotEmpty) _website = savedWeb;
+            if (savedEmail.isNotEmpty) _email = savedEmail;
+            if (savedCover.isNotEmpty) _coverUrl = savedCover;
+          });
         }
       }
 
