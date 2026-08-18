@@ -8331,8 +8331,22 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
 
   void _openTransitionSelectorSheet(int targetClipIndex) {
-    if (targetClipIndex <= 0 || targetClipIndex >= _videoClips.length) return;
-    final clip = _videoClips[targetClipIndex];
+    if (_videoClips.length < 2) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Transitions require at least 2 clips. Use Split or Insert to add another clip.'),
+          backgroundColor: Color(0xFF2C2C2E),
+          duration: Duration(seconds: 3),
+        ),
+      );
+      return;
+    }
+    
+    int clipIndex = targetClipIndex;
+    if (clipIndex <= 0) clipIndex = 1;
+    if (clipIndex >= _videoClips.length) clipIndex = _videoClips.length - 1;
+
+    final clip = _videoClips[clipIndex];
     
     // Initialize default transition state
     TransitionType selectedType = clip.transition?.type ?? TransitionType.none;
