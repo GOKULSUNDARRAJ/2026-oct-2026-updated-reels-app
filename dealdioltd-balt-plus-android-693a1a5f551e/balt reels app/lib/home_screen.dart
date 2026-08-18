@@ -1037,6 +1037,9 @@ class _HomeScreenState extends State<HomeScreen> {
                    prefs.getString('profile_cover_$_profileName') ??
                    (_restaurantCovers[currentName.toLowerCase().trim()] ?? '');
     }
+    if (coverToUse.isNotEmpty && !coverToUse.startsWith('http')) {
+      coverToUse = 'https://firebasestorage.googleapis.com/v0/b/${ApiConfig.storageBucket}/o/profile_covers%2F$coverToUse';
+    }
     String photoToUse = _profilePhotoUrl;
     if (photoToUse.isEmpty) {
       photoToUse = prefs.getString('userPhoto') ??
@@ -9151,21 +9154,30 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     _websiteController = TextEditingController(text: widget.currentWebsite);
     _emailController = TextEditingController(text: widget.currentEmail);
     _avatarUrl = widget.currentPhotoUrl;
-    _coverUrl = widget.currentCoverUrl;
+    String initialCover = widget.currentCoverUrl;
+    if (initialCover.isNotEmpty && !initialCover.startsWith('http')) {
+      initialCover = 'https://firebasestorage.googleapis.com/v0/b/${ApiConfig.storageBucket}/o/profile_covers%2F$initialCover';
+    }
+    _coverUrl = initialCover;
     _loadSavedMediaFromStorage();
   }
 
   Future<void> _loadSavedMediaFromStorage() async {
     final prefs = await SharedPreferences.getInstance();
     if (_coverUrl.isEmpty) {
-      final savedCover = prefs.getString('shopCoverImage') ??
+      String savedCover = prefs.getString('shopCoverImage') ??
           prefs.getString('profile_cover_${widget.currentName}') ??
           prefs.getString('profile_cover_${_nameController.text.trim()}') ??
           '';
-      if (savedCover.isNotEmpty && mounted) {
-        setState(() {
-          _coverUrl = savedCover;
-        });
+      if (savedCover.isNotEmpty) {
+        if (!savedCover.startsWith('http')) {
+          savedCover = 'https://firebasestorage.googleapis.com/v0/b/${ApiConfig.storageBucket}/o/profile_covers%2F$savedCover';
+        }
+        if (mounted) {
+          setState(() {
+            _coverUrl = savedCover;
+          });
+        }
       }
     }
     if (_avatarUrl.isEmpty) {
