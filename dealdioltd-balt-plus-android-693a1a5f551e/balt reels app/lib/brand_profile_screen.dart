@@ -791,32 +791,30 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
 
           return [
             SliverToBoxAdapter(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (displayCover.isNotEmpty && displayCover.startsWith('http'))
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16.0, 4.0, 16.0, 8.0),
-                      child: Container(
-                        height: 140,
-                        width: double.infinity,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(16),
-                          image: DecorationImage(
-                            image: NetworkImage(displayCover),
-                            fit: BoxFit.cover,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (displayCover.isNotEmpty && displayCover.startsWith('http'))
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12.0),
+                        child: Container(
+                          height: 140,
+                          width: double.infinity,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(16),
+                            image: DecorationImage(
+                              image: NetworkImage(displayCover),
+                              fit: BoxFit.cover,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+
+                    // Brand Logo and Stats Row
+                    Row(
                       children: [
-                        // Brand Logo and Stats Row
-                        Row(
-                          children: [
                         Container(
                           width: 85,
                           height: 85,
