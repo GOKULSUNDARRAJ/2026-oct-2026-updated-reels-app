@@ -3547,27 +3547,6 @@ class _HomeScreenState extends State<HomeScreen> {
                                     ),
                                 ],
                               ),
-
-                              // Row 5: Real Deal / Offer (if available)
-                              if (isPrimaryDeal && dealText.isNotEmpty && !dealText.contains('FLAT 50% OFF')) ...[
-                                const SizedBox(height: 10),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF1E60B5),
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: Text(
-                                    dealText,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                      letterSpacing: 0.2,
-                                    ),
-                                  ),
-                                ),
-                              ],
                             ],
                           ),
                         ),
