@@ -6057,6 +6057,17 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         }
 
         renderLog.writeln('Step 1 Clip #$i: isImage=$isImageClip, inputPath=$inputPath, duration=$durationSec');
+        // Log input file info
+        final inputFile = File(inputPath);
+        if (inputFile.existsSync()) {
+          renderLog.writeln('  Input file exists, size: ${inputFile.lengthSync()} bytes');
+          debugPrint('LOGCAT_DEBUG: [Clip#$i] Input: $inputPath (${inputFile.lengthSync()} bytes, isImage=$isImageClip)');
+        } else {
+          renderLog.writeln('  WARNING: Input file does NOT exist!');
+          debugPrint('LOGCAT_DEBUG: [Clip#$i] WARNING: Input file MISSING: $inputPath');
+        }
+        debugPrint('LOGCAT_DEBUG: [Clip#$i] videoFilter: $videoFilter');
+        debugPrint('LOGCAT_DEBUG: [Clip#$i] audioFilter: $audioFilter');
 
         final String cmd;
         if (isImageClip) {
@@ -6077,8 +6088,10 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         debugPrint('LOGCAT_DEBUG:   Return Code: $returnCode | Logs: $logs');
  
         if (ReturnCode.isSuccess(returnCode)) {
-          renderLog.writeln('Step 1 Clip #$i Primary Success: $outputPath');
-          debugPrint('LOGCAT_DEBUG:   Clip #$i processed successfully.');
+          final outFile = File(outputPath);
+          final outSize = outFile.existsSync() ? outFile.lengthSync() : 0;
+          renderLog.writeln('Step 1 Clip #$i Primary Success: $outputPath ($outSize bytes)');
+          debugPrint('LOGCAT_DEBUG:   Clip #$i SUCCESS. Output: $outSize bytes');
           processedClipPaths.add(outputPath);
           processedClipDurations.add(durationSec);
         } else {
@@ -6203,7 +6216,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
               final String nextV = (i == processedClipPaths.length - 1) ? '[v_concat]' : '[v$i]';
               final String nextA = (i == processedClipPaths.length - 1) ? '[a_concat]' : '[a$i]';
 
-              filterComplex += '$lastV[$i:v]xfade=transition=$transName:duration=${transDur.toStringAsFixed(3)}:offset=${offset.toStringAsFixed(3)}$nextV;';
+              filterComplex += '$lastV[$i:v]xfade=transition=$transName:duration=${transDur.toStringAsFixed(3)}:offset=${offset.toStringAsFixed(3)},format=yuv420p$nextV;';
               filterComplex += '$lastA[$i:a]acrossfade=d=${transDur.toStringAsFixed(3)}$nextA;';
 
               lastV = nextV;
@@ -6211,7 +6224,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
               currentCumDur = offset + processedClipDurations[i];
             }
 
-            final xfadeCmd = '$inputArgs -filter_complex "$filterComplex" -map "[v_concat]" -map "[a_concat]" -c:v libx264 -preset superfast -y "$concatVideoPath"';
+            final xfadeCmd = '$inputArgs -filter_complex "$filterComplex" -map "[v_concat]" -map "[a_concat]" -c:v libx264 -pix_fmt yuv420p -preset superfast -y "$concatVideoPath"';
             renderLog.writeln('XFADE Concat Command: $xfadeCmd');
             debugPrint('LOGCAT_DEBUG: Executing XFADE Concat Command:\n$xfadeCmd');
 
@@ -6243,7 +6256,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             inputs += ' -i "${processedClipPaths[i]}"';
             maps += '[$i:v][$i:a]';
           }
-          final fallbackConcatCmd = '$inputs -filter_complex "${maps}concat=n=${processedClipPaths.length}:v=1:a=1[v][a]" -map "[v]" -map "[a]" -c:v libx264 -preset superfast -y "$concatVideoPath"';
+          final fallbackConcatCmd = '$inputs -filter_complex "${maps}concat=n=${processedClipPaths.length}:v=1:a=1[v][a]" -map "[v]" -map "[a]" -c:v libx264 -pix_fmt yuv420p -preset superfast -y "$concatVideoPath"';
           print('  Fallback Concat Command: $fallbackConcatCmd');
           final fallbackConcatSession = await FFmpegKit.execute(fallbackConcatCmd);
           final fallbackConcatCode = await fallbackConcatSession.getReturnCode();
@@ -6585,17 +6598,47 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       }
 
       // 4. Video is kept only in private temp storage (invisible to Gallery)
-      debugPrint("LOGCAT_DEBUG: Video compiled to private path: $finalOutputPath");
+      final finalFile = File(finalOutputPath);
+      final finalExists = finalFile.existsSync();
+      final finalSize = finalExists ? finalFile.lengthSync() : 0;
+      debugPrint("LOGCAT_DEBUG: ===== RENDER COMPLETE =====");
+      debugPrint("LOGCAT_DEBUG: Final video: $finalOutputPath");
+      debugPrint("LOGCAT_DEBUG: Final file exists: $finalExists, size: $finalSize bytes");
+      renderLog.writeln('===== RENDER COMPLETE =====');
+      renderLog.writeln('Final video: $finalOutputPath');
+      renderLog.writeln('Final file exists: $finalExists, size: $finalSize bytes');
 
-      // Write diagnostic logs to application documents directory
+      // Write diagnostic logs to multiple locations for easy access
       try {
         final String fullLog = renderLog.toString();
+        
+        // Save to app documents
         final docDir = await getApplicationDocumentsDirectory();
         final logsFile = File('${docDir.path}/ffmpeg_logs.txt');
         await logsFile.writeAsString(fullLog);
-        debugPrint('Saved compilation diagnostics to: ${logsFile.path}');
+        debugPrint('LOGCAT_DEBUG: Saved logs to: ${logsFile.path}');
+        
+        // Also save to external storage for easy access
+        try {
+          final extDir = Directory('/storage/emulated/0/Download');
+          if (extDir.existsSync()) {
+            final extLogFile = File('${extDir.path}/balt_ffmpeg_logs.txt');
+            await extLogFile.writeAsString(fullLog);
+            debugPrint('LOGCAT_DEBUG: Saved logs to Download folder: ${extLogFile.path}');
+          }
+        } catch (e2) {
+          debugPrint('LOGCAT_DEBUG: Could not save to Downloads: $e2');
+        }
+        
+        // Print full log to logcat for debugging
+        debugPrint('LOGCAT_DEBUG: ===== FULL RENDER LOG START =====');
+        final logLines = fullLog.split('\n');
+        for (final line in logLines) {
+          debugPrint('LOGCAT_DEBUG: LOG> $line');
+        }
+        debugPrint('LOGCAT_DEBUG: ===== FULL RENDER LOG END =====');
       } catch (e) {
-        debugPrint('Could not write log file: $e');
+        debugPrint('LOGCAT_DEBUG: Could not write log file: $e');
       }
 
       debugPrint("LOGCAT_DEBUG: [FFmpeg] Export successfully completed! Path: $finalOutputPath");
