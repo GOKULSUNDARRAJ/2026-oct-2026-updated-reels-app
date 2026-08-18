@@ -2125,7 +2125,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
         fit: StackFit.expand,
         children: [
           if (hasFirstClipImage)
-            Image.file(File(firstClipPath!), fit: BoxFit.cover),
+            Image.file(File(firstClipPath!), fit: BoxFit.contain),
           Center(
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -2218,34 +2218,38 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     final isFitMode = clipData?['isFitMode'] == true;
     final activeFilterName = clipData?['filterName'] ?? widget.filterName;
 
-    Widget previewMedia = widget.isVideo
-        ? (_isVideoInitialized && _videoPlayerController != null
-            ? FittedBox(
-                fit: isFitMode ? BoxFit.contain : BoxFit.contain,
-                child: SizedBox(
-                  width: _videoPlayerController!.value.size.width > 0
-                      ? _videoPlayerController!.value.size.width
-                      : 1080,
-                  height: _videoPlayerController!.value.size.height > 0
-                      ? _videoPlayerController!.value.size.height
-                      : 1920,
-                  child: VideoPlayer(_videoPlayerController!),
-                ),
-              )
-            : _buildFallbackThumbnail())
-        : (widget.mediaPath.startsWith('http')
-            ? Image.network(
-                widget.mediaPath,
-                fit: BoxFit.contain,
-                errorBuilder: (_, __, ___) => _buildFallbackThumbnail(),
-              )
-            : (File(widget.mediaPath).existsSync()
-                ? Image.file(
-                    File(widget.mediaPath),
+    Widget previewMedia = _customCoverPath != null && _customCoverPath!.isNotEmpty
+        ? (_customCoverPath!.startsWith('http')
+            ? Image.network(_customCoverPath!, fit: BoxFit.contain)
+            : Image.file(File(_customCoverPath!), fit: BoxFit.contain))
+        : (widget.isVideo
+            ? (_isVideoInitialized && _videoPlayerController != null
+                ? FittedBox(
+                    fit: isFitMode ? BoxFit.contain : BoxFit.contain,
+                    child: SizedBox(
+                      width: _videoPlayerController!.value.size.width > 0
+                          ? _videoPlayerController!.value.size.width
+                          : 1080,
+                      height: _videoPlayerController!.value.size.height > 0
+                          ? _videoPlayerController!.value.size.height
+                          : 1920,
+                      child: VideoPlayer(_videoPlayerController!),
+                    ),
+                  )
+                : _buildFallbackThumbnail())
+            : (widget.mediaPath.startsWith('http')
+                ? Image.network(
+                    widget.mediaPath,
                     fit: BoxFit.contain,
                     errorBuilder: (_, __, ___) => _buildFallbackThumbnail(),
                   )
-                : _buildFallbackThumbnail()));
+                : (File(widget.mediaPath).existsSync()
+                    ? Image.file(
+                        File(widget.mediaPath),
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) => _buildFallbackThumbnail(),
+                      )
+                    : _buildFallbackThumbnail())));
 
     final filter = _getFilterByName(activeFilterName);
     if (filter != null) {
@@ -2925,8 +2929,8 @@ class _EditCoverScreenState extends State<EditCoverScreen> {
                   ),
                   child: _selectedCoverPath != null && _selectedCoverPath!.isNotEmpty
                       ? (_selectedCoverPath!.startsWith('http')
-                          ? Image.network(_selectedCoverPath!, fit: BoxFit.cover)
-                          : Image.file(File(_selectedCoverPath!), fit: BoxFit.cover))
+                          ? Image.network(_selectedCoverPath!, fit: BoxFit.contain)
+                          : Image.file(File(_selectedCoverPath!), fit: BoxFit.contain))
                       : (_videoController != null && _videoController!.value.isInitialized
                           ? AspectRatio(
                               aspectRatio: _videoController!.value.aspectRatio,
