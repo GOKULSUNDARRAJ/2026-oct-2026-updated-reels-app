@@ -1681,30 +1681,38 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             _activeTransitionType = null;
             _transitionProgress = 0.0;
           }
-        } else {
-          if (clip != null) {
-            final activeIndex = _videoClips.indexOf(clip);
-            if (activeIndex != -1 && activeIndex < _videoClips.length - 1) {
-              final nextClip = _videoClips[activeIndex + 1];
-              if (nextClip.transition != null && nextClip.transition!.type != TransitionType.none) {
-                final double transDurMs = nextClip.transition!.durationSec * 1000.0;
-                final double elapsedInClipMs = (_playheadTime - clipStart).inMilliseconds.toDouble();
-                final double msRemaining = clip.timelineDuration.inMilliseconds - elapsedInClipMs;
-                if (msRemaining <= transDurMs && msRemaining > 0) {
-                  _activeTransitionType = nextClip.transition!.type;
-                  _transitionProgress = (1.0 - (msRemaining / transDurMs)).clamp(0.0, 1.0);
-                  if (nextClip.isVideo) {
-                    _preloadNextVideoClip(nextClip);
-                  }
-                } else if (msRemaining <= 0 && nextClip.isVideo) {
-                  // Image clip ended with a transition to a video.
-                  // Keep overlay fully opaque and retain the transition type.
-                  _activeTransitionType = nextClip.transition!.type;
-                  _transitionProgress = 1.0;
-                } else {
-                  _activeTransitionType = null;
-                  _transitionProgress = 0.0;
+        }
+
+        final currentActive = _getActiveClipAt(_playheadTime);
+        final VideoClip? activeClipNow = currentActive['clip'];
+        if (activeClipNow != null && activeClipNow.id != _currentPlayingVideoClip?.id) {
+          _currentPlayingVideoClip = activeClipNow;
+          _selectedVideoClipId = activeClipNow.id;
+          _isFitMode = activeClipNow.isFitMode;
+          _videoOffset = activeClipNow.offset;
+          _videoScale = activeClipNow.scale;
+          _videoRotation = activeClipNow.rotation;
+        }
+
+        if (clip != null) {
+          final activeIndex = _videoClips.indexOf(clip);
+          if (activeIndex != -1 && activeIndex < _videoClips.length - 1) {
+            final nextClip = _videoClips[activeIndex + 1];
+            if (nextClip.transition != null && nextClip.transition!.type != TransitionType.none) {
+              final double transDurMs = nextClip.transition!.durationSec * 1000.0;
+              final double elapsedInClipMs = (_playheadTime - clipStart).inMilliseconds.toDouble();
+              final double msRemaining = clip.timelineDuration.inMilliseconds - elapsedInClipMs;
+              if (msRemaining <= transDurMs && msRemaining > 0) {
+                _activeTransitionType = nextClip.transition!.type;
+                _transitionProgress = (1.0 - (msRemaining / transDurMs)).clamp(0.0, 1.0);
+                if (nextClip.isVideo) {
+                  _preloadNextVideoClip(nextClip);
                 }
+              } else if (msRemaining <= 0 && nextClip.isVideo) {
+                // Image clip ended with a transition to a video.
+                // Keep overlay fully opaque and retain the transition type.
+                _activeTransitionType = nextClip.transition!.type;
+                _transitionProgress = 1.0;
               } else {
                 _activeTransitionType = null;
                 _transitionProgress = 0.0;
@@ -1713,6 +1721,9 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
               _activeTransitionType = null;
               _transitionProgress = 0.0;
             }
+          } else {
+            _activeTransitionType = null;
+            _transitionProgress = 0.0;
           }
         }
         _currentTime = _formatDuration(_playheadTime);
@@ -6975,10 +6986,10 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                             ? ColorFiltered(
                                                 colorFilter: _effectiveColorFilter!,
                                                 child: SizedBox.expand(
-                                                  child: ((_videoController != null && _isInitialized) || (_currentPlayingVideoClip?.isVideo == true) || widget.isVideo)
+                                                  child: ((_currentPlayingVideoClip?.isVideo ?? widget.isVideo) && (_videoController != null || _preloadedVideoController != null))
                                                       ? (_isInitialized && _videoController != null && !_isVideoInitializing
                                                           ? FittedBox(
-                                                              fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
+                                                              fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
                                                               child: SizedBox(
                                                                 width: 1000,
                                                                 height: 1000 / _videoController!.value.aspectRatio,
@@ -6987,7 +6998,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                                             )
                                                           : (_preloadedVideoController != null
                                                               ? FittedBox(
-                                                                  fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
+                                                                  fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
                                                                   child: SizedBox(
                                                                     width: 1000,
                                                                     height: 1000 / _preloadedVideoController!.value.aspectRatio,
@@ -6997,7 +7008,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                                               : (_currentPlayingVideoClip?.thumbnailBytes != null
                                                                   ? Image.memory(
                                                                       _currentPlayingVideoClip!.thumbnailBytes!,
-                                                                      fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
+                                                                      fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
                                                                       width: double.infinity,
                                                                       height: double.infinity,
                                                                     )
@@ -7024,10 +7035,10 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                                 ),
                                               )
                                             : SizedBox.expand(
-                                                child: ((_videoController != null && _isInitialized) || (_currentPlayingVideoClip?.isVideo == true) || widget.isVideo)
+                                                child: ((_currentPlayingVideoClip?.isVideo ?? widget.isVideo) && (_videoController != null || _preloadedVideoController != null))
                                                     ? (_isInitialized && _videoController != null && !_isVideoInitializing
                                                         ? FittedBox(
-                                                            fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
+                                                            fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
                                                             child: SizedBox(
                                                               width: 1000,
                                                               height: 1000 / _videoController!.value.aspectRatio,
@@ -7036,7 +7047,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                                           )
                                                         : (_preloadedVideoController != null
                                                             ? FittedBox(
-                                                                fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
+                                                                fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
                                                                 child: SizedBox(
                                                                   width: 1000,
                                                                   height: 1000 / _preloadedVideoController!.value.aspectRatio,
@@ -7046,7 +7057,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                                             : (_currentPlayingVideoClip?.thumbnailBytes != null
                                                                 ? Image.memory(
                                                                     _currentPlayingVideoClip!.thumbnailBytes!,
-                                                                    fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
+                                                                    fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
                                                                     width: double.infinity,
                                                                     height: double.infinity,
                                                                   )
@@ -7059,13 +7070,13 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                                         child: (_currentPlayingVideoClip?.mediaPath ?? widget.mediaPath) != null
                                                             ? Image.file(
                                                                 File(_currentPlayingVideoClip?.mediaPath ?? widget.mediaPath!),
-                                                                fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
+                                                                fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
                                                                 width: double.infinity,
                                                                 height: double.infinity,
                                                               )
                                                             : Image.network(
                                                                 _currentPlayingVideoClip?.mockUrl ?? widget.mockUrl!,
-                                                                fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
+                                                                fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
                                                                 width: double.infinity,
                                                                 height: double.infinity,
                                                               ),
