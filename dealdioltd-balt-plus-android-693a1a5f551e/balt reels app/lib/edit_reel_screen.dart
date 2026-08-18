@@ -6026,17 +6026,24 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           parentHeight = renderBox.size.height;
         }
 
-        final double dx = _videoOffset.dx * (720.0 / parentWidth);
-        final double dy = _videoOffset.dy * (1280.0 / parentHeight);
+        if (_videoScale == 1.0 && _videoOffset == Offset.zero && _videoRotation == 0.0) {
+          if (clip.isFitMode) {
+            videoFilter += ',scale=w=720:h=1280:force_original_aspect_ratio=decrease,pad=w=720:h=1280:x=(ow-iw)/2:y=(oh-ih)/2:color=black,setsar=1';
+          } else {
+            videoFilter += ',scale=w=720:h=1280:force_original_aspect_ratio=increase,crop=720:1280,setsar=1';
+          }
+        } else {
+          final double dx = _videoOffset.dx * (720.0 / parentWidth);
+          final double dy = _videoOffset.dy * (1280.0 / parentHeight);
+          final int targetW = (((720 * _videoScale).round() ~/ 2) * 2).clamp(2, 4000);
+          final int targetH = (((1280 * _videoScale).round() ~/ 2) * 2).clamp(2, 4000);
+          final int intDx = dx.round();
+          final int intDy = dy.round();
 
-        final int targetW = (720 * _videoScale).round();
-        final int targetH = (1280 * _videoScale).round();
-        final int intDx = dx.round();
-        final int intDy = dy.round();
-
-        videoFilter += ',scale=w=$targetW:h=$targetH:force_original_aspect_ratio=increase';
-        videoFilter += ',crop=w=\'min(iw,$targetW)\':h=\'min(ih,$targetH)\'';
-        videoFilter += ',pad=w=720:h=1280:x=\'(720-iw)/2+$intDx\':y=\'(1280-ih)/2+$intDy\':color=black';
+          videoFilter += ',scale=w=$targetW:h=$targetH:force_original_aspect_ratio=increase';
+          videoFilter += ',crop=w=\'min(iw,$targetW)\':h=\'min(ih,$targetH)\'';
+          videoFilter += ',pad=w=720:h=1280:x=\'max(0,min(720-iw,(720-iw)/2+$intDx))\':y=\'max(0,min(1280-ih,(1280-ih)/2+$intDy))\':color=black,setsar=1';
+        }
 
         if (_videoRotation != 0.0) {
           videoFilter += ',rotate=a=$_videoRotation:ow=720:oh=1280:fillcolor=black';
@@ -6106,9 +6113,9 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
         final String cmd;
         if (isImageClip) {
-          cmd = '-loop 1 -framerate 30 -i "$inputPath" -f lavfi -i anullsrc=r=44100:cl=stereo -filter_complex "[0:v]fps=30,$filterForClip,format=yuv420p[v];[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]" -map "[v]" -map "[a]" -t $durationSec -c:v libx264 -preset superfast -y "$outputPath"';
+          cmd = '-loop 1 -framerate 30 -i "$inputPath" -f lavfi -i anullsrc=r=44100:cl=stereo -filter_complex "[0:v]fps=30,$filterForClip,format=yuv420p[v];[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]" -map "[v]" -map "[a]" -t $durationSec -c:v libx264 -pix_fmt yuv420p -preset superfast -y "$outputPath"';
         } else {
-          cmd = '-ss $startSec -t $durationSec -i "$inputPath" -filter_complex "[0:v]fps=30,$filterForClip,format=yuv420p[v];[0:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,$audioFilter[a]" -map "[v]" -map "[a]" -c:v libx264 -preset superfast -y "$outputPath"';
+          cmd = '-ss $startSec -t $durationSec -i "$inputPath" -filter_complex "[0:v]fps=30,$filterForClip,format=yuv420p[v];[0:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,$audioFilter[a]" -map "[v]" -map "[a]" -c:v libx264 -pix_fmt yuv420p -preset superfast -y "$outputPath"';
         }
 
         renderLog.writeln('Step 1 Clip #$i Primary Command: $cmd');
@@ -6129,8 +6136,8 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           renderLog.writeln('Step 1 Clip #$i Primary Failed ($returnCode). Logs: $logs. Trying fallback command with synthesized audio...');
           debugPrint('LOGCAT_DEBUG:   Failed primary. Trying fallback with synthesized audio...');
           final fallbackCmd = isImageClip
-              ? '-loop 1 -framerate 30 -i "$inputPath" -filter_complex "[0:v]fps=30,$filterForClip,format=yuv420p[v]" -map "[v]" -t $durationSec -c:v libx264 -an -preset superfast -y "$outputPath"'
-              : '-ss $startSec -t $durationSec -i "$inputPath" -f lavfi -i anullsrc=r=44100:cl=stereo -filter_complex "[0:v]fps=30,$filterForClip,format=yuv420p[v];[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]" -map "[v]" -map "[a]" -t $durationSec -c:v libx264 -preset superfast -y "$outputPath"';
+              ? '-loop 1 -framerate 30 -i "$inputPath" -filter_complex "[0:v]fps=30,$filterForClip,format=yuv420p[v]" -map "[v]" -t $durationSec -c:v libx264 -pix_fmt yuv420p -an -preset superfast -y "$outputPath"'
+              : '-ss $startSec -t $durationSec -i "$inputPath" -f lavfi -i anullsrc=r=44100:cl=stereo -filter_complex "[0:v]fps=30,$filterForClip,format=yuv420p[v];[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]" -map "[v]" -map "[a]" -t $durationSec -c:v libx264 -pix_fmt yuv420p -preset superfast -y "$outputPath"';
           renderLog.writeln('Step 1 Clip #$i Fallback Command: $fallbackCmd');
           debugPrint('LOGCAT_DEBUG:   Fallback Command: $fallbackCmd');
           final fallbackSession = await FFmpegKit.execute(fallbackCmd);
@@ -6147,7 +6154,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             processedClipDurations.add(durationSec);
           } else {
             renderLog.writeln('Step 1 Clip #$i Fallback Failed. Trying emergency copy...');
-            final emergencyCmd = '-ss $startSec -t $durationSec -i "$inputPath" -c:v libx264 -preset ultrafast -y "$outputPath"';
+            final emergencyCmd = '-ss $startSec -t $durationSec -i "$inputPath" -c:v libx264 -pix_fmt yuv420p -preset ultrafast -y "$outputPath"';
             final emergencySession = await FFmpegKit.execute(emergencyCmd);
             final emergencyCode = await emergencySession.getReturnCode();
             if (ReturnCode.isSuccess(emergencyCode)) {
