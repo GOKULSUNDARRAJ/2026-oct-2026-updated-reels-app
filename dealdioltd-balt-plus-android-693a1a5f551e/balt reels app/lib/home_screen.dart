@@ -853,6 +853,25 @@ class _HomeScreenState extends State<HomeScreen> {
         });
       }
 
+      // Update feed posts and profile reels/posts across all views
+      for (final post in _homeFeedData) {
+        final pName = (post['username'] ?? '').toString().toLowerCase().trim();
+        if (pName == username.toLowerCase().trim() || (_profileName.isNotEmpty && pName == _profileName.toLowerCase().trim())) {
+          post['username'] = username;
+          if (userPhoto.isNotEmpty) {
+            post['userPhoto'] = userPhoto;
+          }
+        }
+      }
+      for (final reel in _profileReels) {
+        reel['username'] = username;
+        if (userPhoto.isNotEmpty) reel['userPhoto'] = userPhoto;
+      }
+      for (final post in _profilePosts) {
+        post['username'] = username;
+        if (userPhoto.isNotEmpty) post['userPhoto'] = userPhoto;
+      }
+
       try {
         final headers = <String, String>{
           'Content-Type': 'application/json',
