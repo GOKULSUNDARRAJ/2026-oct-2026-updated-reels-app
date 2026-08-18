@@ -2255,6 +2255,22 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       );
     }
 
+    final double clipScale = (clipData?['scale'] as num?)?.toDouble() ?? 1.0;
+    final double clipRotation = (clipData?['rotation'] as num?)?.toDouble() ?? 0.0;
+    final double clipOffsetX = (clipData?['offsetX'] as num?)?.toDouble() ?? 0.0;
+    final double clipOffsetY = (clipData?['offsetY'] as num?)?.toDouble() ?? 0.0;
+
+    if (!_isCompiledVideoLoaded && (clipScale != 1.0 || clipRotation != 0.0 || clipOffsetX != 0.0 || clipOffsetY != 0.0)) {
+      previewMedia = Transform(
+        alignment: Alignment.center,
+        transform: Matrix4.identity()
+          ..translate(clipOffsetX * (160.0 / 360.0), clipOffsetY * (284.0 / 640.0))
+          ..scale(clipScale)
+          ..rotateZ(clipRotation),
+        child: previewMedia,
+      );
+    }
+
     Widget thumbnailWidget = Stack(
       fit: StackFit.expand,
       children: [

@@ -107,6 +107,9 @@ class VideoClip {
   double speed;
   bool isFitMode;
   double volume;
+  Offset offset;
+  double scale;
+  double rotation;
   String? filterName;
   ColorFilter? colorFilter;
   TransitionInfo? transition; // Transition from previous clip to this clip
@@ -120,8 +123,11 @@ class VideoClip {
     required this.trimStart,
     required this.trimEnd,
     this.speed = 1.0,
-    this.isFitMode = false,
+    this.isFitMode = true,
     this.volume = 1.0,
+    this.offset = Offset.zero,
+    this.scale = 1.0,
+    this.rotation = 0.0,
     this.filterName,
     this.colorFilter,
     this.transition,
@@ -238,7 +244,10 @@ class EditReelScreen extends StatefulWidget {
   final String? mediaPath;
   final String? mockUrl;
   final Uint8List? thumbnailBytes;
-  final String? initialFilterName;
+  final String? audioPath;
+  final String? audioName;
+  final String? artistName;
+  final String initialFilterName;
   final Map<String, dynamic>? initialAudio;
   final Map<String, dynamic>? initialDraft;
 
@@ -248,7 +257,10 @@ class EditReelScreen extends StatefulWidget {
     this.mediaPath,
     this.mockUrl,
     this.thumbnailBytes,
-    this.initialFilterName,
+    this.audioPath,
+    this.audioName,
+    this.artistName,
+    this.initialFilterName = 'Normal',
     this.initialAudio,
     this.initialDraft,
   });
@@ -270,7 +282,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   bool _isHoldingTransitionOverlay = false;
   bool _isInitialized = false;
   bool _isPlaying = false;
-  bool _isFitMode = false;
+  bool _isFitMode = true;
   bool _isTimelineMode = false;
   late AnimationController _slideController;
   bool _isVideoSelected = false;
@@ -5830,6 +5842,10 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
               'speed': c.speed,
               'isFitMode': c.isFitMode,
               'volume': c.volume,
+              'scale': c.scale != 1.0 ? c.scale : _videoScale,
+              'rotation': c.rotation != 0.0 ? c.rotation : _videoRotation,
+              'offsetX': c.offset != Offset.zero ? c.offset.dx : _videoOffset.dx,
+              'offsetY': c.offset != Offset.zero ? c.offset.dy : _videoOffset.dy,
               'filterName': c.filterName,
               'isVideo': c.isVideo,
               'transitionType': c.transition?.type.index,
@@ -6021,12 +6037,30 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             inputPath.toLowerCase().endsWith('.png') ||
             inputPath.toLowerCase().endsWith('.webp');
 
+        final double clipRot = clip.rotation != 0.0 ? clip.rotation : (i == 0 ? _videoRotation : 0.0);
+        final double clipSc = clip.scale != 1.0 ? clip.scale : (i == 0 ? _videoScale : 1.0);
+        final Offset clipOff = clip.offset != Offset.zero ? clip.offset : (i == 0 ? _videoOffset : Offset.zero);
+        final double exportDx = clipOff.dx * 2.0;
+        final double exportDy = clipOff.dy * 2.0;
+
         // Build simple, robust video filter with fixed fps & timebase so xfade concat transitions work perfectly
         String videoFilter = '';
         if (!isImageClip) {
           videoFilter = 'setpts=${ptsMultiplier}*PTS,';
         }
-        videoFilter += 'scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,fps=30,settb=AVTB,format=yuv420p';
+
+        if (clipRot != 0.0 || clipSc != 1.0 || clipOff != Offset.zero) {
+          videoFilter += 'scale=720:1280:force_original_aspect_ratio=decrease';
+          if (clipSc != 1.0) {
+            videoFilter += ',scale=w=trunc(iw*${clipSc.toStringAsFixed(3)}/2)*2:h=trunc(ih*${clipSc.toStringAsFixed(3)}/2)*2';
+          }
+          if (clipRot != 0.0) {
+            videoFilter += ',rotate=${clipRot.toStringAsFixed(4)}:ow=\'rotw(${clipRot.toStringAsFixed(4)})\':oh=\'roth(${clipRot.toStringAsFixed(4)})\':fillcolor=black';
+          }
+          videoFilter += ',pad=720:1280:\'max(0,min(720-iw,(720-iw)/2+${exportDx.round()}))\':\'max(0,min(1280-ih,(1280-ih)/2+${exportDy.round()}))\':color=black,fps=30,settb=AVTB,format=yuv420p';
+        } else {
+          videoFilter += 'scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,fps=30,settb=AVTB,format=yuv420p';
+        }
 
         // Apply color filter if set
         if (clip.filterName != null && clip.filterName != 'Normal' && clip.filterName != 'No effect') {
