@@ -5805,89 +5805,63 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       trimEndMs = (firstAudio.trimStart + firstAudio.duration).inMilliseconds;
     }
     
-    final bool hasVideoClips = widget.isVideo ||
-        _videoClips.any((c) => c.isVideo) ||
-        _videoClips.length > 1 ||
-        _audioClips.isNotEmpty;
-
-    if (hasVideoClips) {
-      final tempDir = Directory.systemTemp.path;
-      final privateDir = Directory('$tempDir/.balt_private_reels');
-      if (!privateDir.existsSync()) {
-        privateDir.createSync(recursive: true);
-        File('${privateDir.path}/.nomedia').createSync();
-      }
-      final sessionOutputPath = '${privateDir.path}/final_output_${DateTime.now().millisecondsSinceEpoch}.mp4';
-      
-      // Trigger render thread in background for video reels
-      _renderVideoWithFFmpeg(targetOutputPath: sessionOutputPath);
-      
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (context) => PublishReelScreen(
-            mediaPath: sessionOutputPath,
-            isVideo: true,
-            isMuted: _isMuted,
-            filterName: _selectedFilterName,
-            audioTitle: audioTitle,
-            audioUrl: audioUrl,
-            audioPath: audioPath,
-            videoClips: _videoClips.map((c) => {
-              'id': c.id,
-              'mediaPath': c.mediaPath,
-              'mockUrl': c.mockUrl,
-              'sourceDurationMs': c.sourceDuration.inMilliseconds,
-              'trimStartMs': c.trimStart.inMilliseconds,
-              'trimEndMs': c.trimEnd.inMilliseconds,
-              'speed': c.speed,
-              'isFitMode': c.isFitMode,
-              'volume': c.volume,
-              'scale': c.scale != 1.0 ? c.scale : _videoScale,
-              'rotation': c.rotation != 0.0 ? c.rotation : _videoRotation,
-              'offsetX': c.offset != Offset.zero ? c.offset.dx : _videoOffset.dx,
-              'offsetY': c.offset != Offset.zero ? c.offset.dy : _videoOffset.dy,
-              'filterName': c.filterName,
-              'isVideo': c.isVideo,
-              'transitionType': c.transition?.type.index,
-              'transitionDuration': c.transition?.durationSec,
-            }).toList(),
-            textClips: _textClips.map((c) => {
-              'id': c.id,
-              'text': c.text,
-              'startTimeMs': c.startTime.inMilliseconds,
-              'durationMs': c.duration.inMilliseconds,
-              'color': c.color.value,
-              'positionDx': c.position.dx,
-              'positionDy': c.position.dy,
-              'hasBackground': c.hasBackground,
-            }).toList(),
-            stickers: _selectedStickers,
-            audioClips: serializedAudioClips.isNotEmpty ? serializedAudioClips : null,
-            trimStartMs: trimStartMs,
-            trimEndMs: trimEndMs,
-          ),
-        ),
-      );
-    } else {
-      // Image Post mode: pass original image path and set isVideo to false
-      final imagePath = widget.mediaPath ?? widget.mockUrl ?? '';
-      
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (context) => PublishReelScreen(
-            mediaPath: imagePath,
-            isVideo: false,
-            isMuted: _isMuted,
-            audioTitle: audioTitle,
-            audioUrl: audioUrl,
-            audioPath: audioPath,
-            audioClips: serializedAudioClips.isNotEmpty ? serializedAudioClips : null,
-            trimStartMs: trimStartMs,
-            trimEndMs: trimEndMs,
-          ),
-        ),
-      );
+    final tempDir = Directory.systemTemp.path;
+    final privateDir = Directory('$tempDir/.balt_private_reels');
+    if (!privateDir.existsSync()) {
+      privateDir.createSync(recursive: true);
+      File('${privateDir.path}/.nomedia').createSync();
     }
+    final sessionOutputPath = '${privateDir.path}/final_output_${DateTime.now().millisecondsSinceEpoch}.mp4';
+    
+    // Trigger render thread in background
+    _renderVideoWithFFmpeg(targetOutputPath: sessionOutputPath);
+    
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => PublishReelScreen(
+          mediaPath: sessionOutputPath,
+          isVideo: true,
+          isMuted: _isMuted,
+          filterName: _selectedFilterName,
+          audioTitle: audioTitle,
+          audioUrl: audioUrl,
+          audioPath: audioPath,
+          videoClips: _videoClips.map((c) => {
+            'id': c.id,
+            'mediaPath': c.mediaPath,
+            'mockUrl': c.mockUrl,
+            'sourceDurationMs': c.sourceDuration.inMilliseconds,
+            'trimStartMs': c.trimStart.inMilliseconds,
+            'trimEndMs': c.trimEnd.inMilliseconds,
+            'speed': c.speed,
+            'isFitMode': c.isFitMode,
+            'volume': c.volume,
+            'scale': c.scale != 1.0 ? c.scale : _videoScale,
+            'rotation': c.rotation != 0.0 ? c.rotation : _videoRotation,
+            'offsetX': c.offset != Offset.zero ? c.offset.dx : _videoOffset.dx,
+            'offsetY': c.offset != Offset.zero ? c.offset.dy : _videoOffset.dy,
+            'filterName': c.filterName,
+            'isVideo': c.isVideo,
+            'transitionType': c.transition?.type.index,
+            'transitionDuration': c.transition?.durationSec,
+          }).toList(),
+          textClips: _textClips.map((c) => {
+            'id': c.id,
+            'text': c.text,
+            'startTimeMs': c.startTime.inMilliseconds,
+            'durationMs': c.duration.inMilliseconds,
+            'color': c.color.value,
+            'positionDx': c.position.dx,
+            'positionDy': c.position.dy,
+            'hasBackground': c.hasBackground,
+          }).toList(),
+          stickers: _selectedStickers,
+          audioClips: serializedAudioClips.isNotEmpty ? serializedAudioClips : null,
+          trimStartMs: trimStartMs,
+          trimEndMs: trimEndMs,
+        ),
+      ),
+    );
   }
 
   void _showLogDialog(BuildContext context, String logText) {
