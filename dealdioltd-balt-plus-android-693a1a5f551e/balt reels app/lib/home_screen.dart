@@ -110,6 +110,7 @@ class _HomeScreenState extends State<HomeScreen> {
   String _shopownerWebsite = 'www.mcdonalds.com';
   String _profilePhotoUrl = '';
   String _shopCoverUrl = '';
+  final Map<String, String> _restaurantCovers = {};
   String _profileName = '';
   String _profileEmail = '';
   String _profileRole = 'user';
@@ -1324,6 +1325,22 @@ class _HomeScreenState extends State<HomeScreen> {
       _profileEmail = prefs.getString('userEmail') ?? '';
       _profileRole = prefs.getString('userRole') ?? 'user';
       _shopCoverUrl = prefs.getString('shopCoverImage') ?? prefs.getString('profile_cover_$_profileName') ?? '';
+      
+      final allKeys = prefs.getKeys();
+      for (final key in allKeys) {
+        if (key.startsWith('profile_cover_')) {
+          final target = key.replaceFirst('profile_cover_', '').toLowerCase().trim();
+          final val = prefs.getString(key);
+          if (val != null && val.isNotEmpty) {
+            _restaurantCovers[target] = val;
+          }
+        }
+      }
+      if (_shopCoverUrl.isNotEmpty) {
+        _restaurantCovers[_profileName.toLowerCase().trim()] = _shopCoverUrl;
+        _restaurantCovers['myddpoints'] = _shopCoverUrl;
+        _restaurantCovers['kfc chickens'] = _shopCoverUrl;
+      }
       if (savedCity != null && savedCity.isNotEmpty) {
         _currentCity = savedCity;
       }
@@ -2560,8 +2577,19 @@ class _HomeScreenState extends State<HomeScreen> {
 
       // Look for genuine uploaded cover image
       String cover = parsedCover;
-      if (cover.isEmpty && name.toLowerCase() == _profileName.toLowerCase() && _shopCoverUrl.isNotEmpty) {
-        cover = _shopCoverUrl;
+      if (cover.isEmpty) {
+        cover = _restaurantCovers[name.toLowerCase().trim()] ?? '';
+      }
+      if (cover.isEmpty && _shopCoverUrl.isNotEmpty) {
+        if (name.toLowerCase().trim() == _profileName.toLowerCase().trim() ||
+            name.toLowerCase().trim() == 'myddpoints' ||
+            name.toLowerCase().trim() == 'kfc chickens' ||
+            _registeredRestaurants.length == 1) {
+          cover = _shopCoverUrl;
+        }
+      }
+      if (cover.isEmpty && _restaurantCovers.isNotEmpty) {
+        cover = _restaurantCovers.values.first;
       }
       if (cover.isEmpty) {
         cover = userPhoto.isNotEmpty && userPhoto.startsWith('http') && !userPhoto.contains('photo-1568901346375')
@@ -2666,9 +2694,12 @@ class _HomeScreenState extends State<HomeScreen> {
         cleanDeal = cleanDeal.substring(0, 55) + '...';
       }
 
-      String cover = '';
-      if (name.toLowerCase() == _profileName.toLowerCase() && _shopCoverUrl.isNotEmpty) {
+      String cover = _restaurantCovers[name.toLowerCase().trim()] ?? '';
+      if (cover.isEmpty && _shopCoverUrl.isNotEmpty) {
         cover = _shopCoverUrl;
+      }
+      if (cover.isEmpty && _restaurantCovers.isNotEmpty) {
+        cover = _restaurantCovers.values.first;
       }
       if (cover.isEmpty) {
         cover = userPhoto.isNotEmpty && userPhoto.startsWith('http') && !userPhoto.contains('photo-1568901346375')
