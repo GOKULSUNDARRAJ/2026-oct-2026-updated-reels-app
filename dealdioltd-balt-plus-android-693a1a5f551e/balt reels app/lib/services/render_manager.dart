@@ -954,9 +954,9 @@ class RenderManager {
     });
   }
 
-  /// Called when User taps Next:
+  /// Called when User taps Publish/Next:
   /// - If already prepared, returns the cached file path immediately (<50ms).
-  /// - If processing is in progress, flushes and awaits completion.
+  /// - If processing is in progress, attaches to in-flight pipeline and awaits completion.
   /// - If not started, starts immediately and awaits completion.
   Future<String?> getOrAwaitFinalRender({
     Duration timeout = const Duration(minutes: 3),
@@ -965,17 +965,21 @@ class RenderManager {
 
     // 1. Fast path: Already ready
     if (isFinalReady) {
-      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [Next] 🚀 Using instant pre-rendered output: ${status.finalPreparedPath}');
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] 🚀 Using instant pre-rendered output: ${status.finalPreparedPath}');
       return status.finalPreparedPath;
     }
 
-    // 2. Await in-progress or start if idle
-    _finalRenderCompleter = Completer<String?>();
-    _startBackgroundPipeline();
+    // 2. Attach to existing in-flight pipeline if running, or start if idle
+    if (_finalRenderCompleter == null || _finalRenderCompleter!.isCompleted) {
+      _finalRenderCompleter = Completer<String?>();
+      if (!statusNotifier.value.isProcessing) {
+        _startBackgroundPipeline();
+      }
+    }
 
     return _finalRenderCompleter!.future.timeout(timeout, onTimeout: () {
       debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] getOrAwaitFinalRender timed out');
-      return null;
+      return status.finalPreparedPath;
     });
   }
 

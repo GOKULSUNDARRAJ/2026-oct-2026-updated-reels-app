@@ -1808,9 +1808,36 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       } else {
         debugPrint('LOGCAT_DEBUG_FOR_EDIT: [PublishScreen] Awaiting final master video render for upload...');
         final master = await RenderManager.instance.getOrAwaitFinalRender();
-        if (master != null && File(master).existsSync()) {
+        if (master != null && File(master).existsSync() && File(master).lengthSync() > 1000) {
           actualPathToUpload = master;
+        } else {
+          // Emergency Fallback: If RenderManager has ready segments, stitch them immediately
+          final readySegs = RenderManager.instance.readySegments.where((s) => File(s).existsSync() && File(s).lengthSync() > 1000).toList();
+          if (readySegs.isNotEmpty) {
+            final tempDir = await getTemporaryDirectory();
+            final fallbackPath = '${tempDir.path}/stitched_full_${DateTime.now().millisecondsSinceEpoch}.mp4';
+            if (readySegs.length == 1) {
+              await File(readySegs.first).copy(fallbackPath);
+            } else {
+              final listFile = File('${fallbackPath}_list.txt');
+              await listFile.writeAsString(readySegs.map((p) => "file '${p.replaceAll("'", "'\\''")}'").join('\n'));
+              await FFmpegKit.execute('-f concat -safe 0 -i "${listFile.path}" -c copy -y "$fallbackPath"');
+              try { if (listFile.existsSync()) listFile.deleteSync(); } catch (_) {}
+            }
+            if (File(fallbackPath).existsSync() && File(fallbackPath).lengthSync() > 1000) {
+              actualPathToUpload = fallbackPath;
+              debugPrint('LOGCAT_DEBUG_FOR_EDIT: [PublishScreen] Emergency stitched ${readySegs.length} segments into: $fallbackPath');
+            }
+          }
         }
+      }
+    }
+
+    // Safety validation: Ensure file exists and is not empty
+    if (actualPathToUpload.isEmpty || !File(actualPathToUpload).existsSync() || File(actualPathToUpload).lengthSync() <= 1000) {
+      if (mediaPath.isNotEmpty && File(mediaPath).existsSync() && File(mediaPath).lengthSync() > 1000) {
+        actualPathToUpload = mediaPath;
+        debugPrint('LOGCAT_DEBUG_FOR_EDIT: [PublishScreen] Fallback to original mediaPath: $mediaPath');
       }
     }
 
@@ -2001,6 +2028,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       if (pathStr == null || pathStr.trim().isEmpty) return;
       final trimmed = pathStr.trim();
       if (trimmed.startsWith('http')) return;
+      if (trimmed == actualPathToUpload || trimmed == mediaPath) return; // Never delete active upload media
       try {
         final f = File(trimmed);
         if (f.existsSync()) {
