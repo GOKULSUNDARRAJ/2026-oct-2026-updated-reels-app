@@ -651,7 +651,7 @@ class RenderManager {
         final lines = segmentPaths.map((p) => "file '${p.replaceAll("'", "'\\''")}'").join('\n');
         await listFile.writeAsString(lines);
 
-        final demuxerCmd = '-f concat -safe 0 -i "${listFile.path}" -c copy -y "$outputPath"';
+        final demuxerCmd = '-f concat -safe 0 -i "${listFile.path}" -c copy -movflags +faststart -y "$outputPath"';
         final session = await FFmpegKit.execute(demuxerCmd);
         final code = await session.getReturnCode();
         try {
@@ -704,7 +704,7 @@ class RenderManager {
           filterComplex = filterComplex.substring(0, filterComplex.length - 1);
         }
 
-        final xfadeCmd = '$inputArgs -filter_complex "$filterComplex" -map "[v_concat]" -map "[a_concat]" -c:v libx264 -pix_fmt yuv420p -preset ultrafast -crf 23 -y "$outputPath"';
+        final xfadeCmd = '$inputArgs -filter_complex "$filterComplex" -map "[v_concat]" -map "[a_concat]" -c:v libx264 -c:a aac -pix_fmt yuv420p -movflags +faststart -preset ultrafast -crf 23 -y "$outputPath"';
         final session = await FFmpegKit.execute(xfadeCmd);
         final code = await session.getReturnCode();
         if (ReturnCode.isSuccess(code) && _cache.isValidCachedFile(outputPath)) {
@@ -722,7 +722,7 @@ class RenderManager {
       inputs += ' -i "${segmentPaths[i]}"';
       maps += '[$i:v][$i:a]';
     }
-    final concatCmd = '$inputs -filter_complex "${maps}concat=n=${segmentPaths.length}:v=1:a=1[v][a]" -map "[v]" -map "[a]" -c:v libx264 -pix_fmt yuv420p -preset ultrafast -crf 23 -y "$outputPath"';
+    final concatCmd = '$inputs -filter_complex "${maps}concat=n=${segmentPaths.length}:v=1:a=1[v][a]" -map "[v]" -map "[a]" -c:v libx264 -c:a aac -pix_fmt yuv420p -movflags +faststart -preset ultrafast -crf 23 -y "$outputPath"';
     final session = await FFmpegKit.execute(concatCmd);
     final code = await session.getReturnCode();
     if (ReturnCode.isSuccess(code) && _cache.isValidCachedFile(outputPath)) {
@@ -734,7 +734,7 @@ class RenderManager {
     for (int i = 0; i < segmentPaths.length; i++) {
       vmaps += '[$i:v]';
     }
-    final vconcatCmd = '$inputs -filter_complex "${vmaps}concat=n=${segmentPaths.length}:v=1:a=0[v]" -map "[v]" -c:v libx264 -pix_fmt yuv420p -preset ultrafast -crf 23 -y "$outputPath"';
+    final vconcatCmd = '$inputs -filter_complex "${vmaps}concat=n=${segmentPaths.length}:v=1:a=0[v]" -map "[v]" -c:v libx264 -pix_fmt yuv420p -movflags +faststart -preset ultrafast -crf 23 -y "$outputPath"';
     final vSession = await FFmpegKit.execute(vconcatCmd);
     final vCode = await vSession.getReturnCode();
     return ReturnCode.isSuccess(vCode) && _cache.isValidCachedFile(outputPath);
@@ -819,7 +819,7 @@ class RenderManager {
       return _cache.isValidCachedFile(outputPath);
     }
 
-    final overlayCmd = '-i "$baseVideoPath" $overlayInputs -filter_complex "$filterGraph" -map "$currentStream" -map 0:a? -c:a copy -c:v libx264 -pix_fmt yuv420p -preset superfast -y "$outputPath"';
+    final overlayCmd = '-i "$baseVideoPath" $overlayInputs -filter_complex "$filterGraph" -map "$currentStream" -map 0:a? -c:a aac -c:v libx264 -pix_fmt yuv420p -movflags +faststart -preset superfast -y "$outputPath"';
     final session = await FFmpegKit.execute(overlayCmd);
     final code = await session.getReturnCode();
     return ReturnCode.isSuccess(code) && _cache.isValidCachedFile(outputPath);
@@ -873,7 +873,7 @@ class RenderManager {
 
     if (validTrackCount == 0 && isMuted) {
       // Completely silent video
-      final muteCmd = '-i "$baseVideoPath" -an -c:v copy -y "$outputPath"';
+      final muteCmd = '-i "$baseVideoPath" -an -c:v copy -movflags +faststart -y "$outputPath"';
       final session = await FFmpegKit.execute(muteCmd);
       return ReturnCode.isSuccess(await session.getReturnCode()) && _cache.isValidCachedFile(outputPath);
     }
@@ -882,7 +882,7 @@ class RenderManager {
         ? '$filterGraph;$mixInputs amix=inputs=$totalMixInputs:duration=first[a]'
         : (filterGraph.isNotEmpty ? '$filterGraph;[a0]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]' : '[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]');
 
-    final mixCmd = '$inputs -filter_complex "$finalFilterGraph" -map 0:v -map "[a]" -c:v copy -c:a aac -preset superfast -y "$outputPath"';
+    final mixCmd = '$inputs -filter_complex "$finalFilterGraph" -map 0:v -map "[a]" -c:v copy -c:a aac -movflags +faststart -preset superfast -y "$outputPath"';
     final session = await FFmpegKit.execute(mixCmd);
     final code = await session.getReturnCode();
     return ReturnCode.isSuccess(code) && _cache.isValidCachedFile(outputPath);

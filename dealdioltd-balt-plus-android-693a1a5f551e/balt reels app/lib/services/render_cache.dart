@@ -12,7 +12,7 @@ class RenderCache {
 
   Directory? _cacheBaseDir;
   static const int maxCacheSizeBytes = 500 * 1024 * 1024; // 500 MB max cache limit
-  static const String renderProfileVersion = 'v1_720x1280_30fps';
+  static const String renderProfileVersion = 'v2_faststart_720x1280_30fps';
 
   /// Initialize the cache directories
   Future<void> init() async {

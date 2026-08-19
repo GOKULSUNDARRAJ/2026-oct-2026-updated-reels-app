@@ -1965,11 +1965,18 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
             try {
               final tempDir = await getTemporaryDirectory();
               final autoThumbPath = '${tempDir.path}/auto_thumb_${cleanShopName}_$timestamp.jpg';
-              final ffmpegCmd = "-y -ss 00:00:00.100 -i \"$actualPathToUpload\" -vframes 1 -q:v 2 \"$autoThumbPath\"";
+              final ffmpegCmd = '-y -i "$actualPathToUpload" -ss 00:00:00.100 -vframes 1 -q:v 2 "$autoThumbPath"';
               await FFmpegKit.execute(ffmpegCmd);
               if (File(autoThumbPath).existsSync() && File(autoThumbPath).lengthSync() > 100) {
                 coverToUpload = autoThumbPath;
                 debugPrint("LOGCAT_DEBUG: [PublishScreen] Auto-extracted real reel cover thumbnail: $autoThumbPath");
+              } else {
+                // Fallback to frame 0
+                final fallbackCmd = '-y -i "$actualPathToUpload" -vframes 1 -q:v 2 "$autoThumbPath"';
+                await FFmpegKit.execute(fallbackCmd);
+                if (File(autoThumbPath).existsSync() && File(autoThumbPath).lengthSync() > 100) {
+                  coverToUpload = autoThumbPath;
+                }
               }
             } catch (e) {
               debugPrint("LOGCAT_DEBUG: [PublishScreen] Auto thumbnail extraction error: $e");
@@ -2033,7 +2040,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       'videoUrl': isVideo ? uploadedMediaUrl : null,
       'localVideoPath': isVideo ? (actualPathToUpload.isNotEmpty ? actualPathToUpload : uploadedMediaUrl) : null,
       'localImagePath': isVideo ? null : actualPathToUpload,
-      'imageUrl': isVideo ? (thumbUrl ?? uploadedMediaUrl) : uploadedMediaUrl,
+      'imageUrl': isVideo ? (thumbUrl ?? '') : uploadedMediaUrl,
       'username': currentShopName,
       'caption': finalCaption,
       'musicName': effectiveMusicName,
