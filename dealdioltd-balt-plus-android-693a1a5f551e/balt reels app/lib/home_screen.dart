@@ -6902,8 +6902,8 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
     final videoUrl = (localVid.isNotEmpty && File(localVid).existsSync() && File(localVid).lengthSync() > 1000)
         ? localVid
         : (post['videoUrl']?.toString() ?? post['dealVideo']?.toString() ?? post['mediaUrl']?.toString() ?? '');
-    final imageUrl = post['imageUrl']?.toString() ?? '';
-    debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPost] Building feed item id: ${post['id']}, user: $username, videoUrl: $videoUrl, localVid: $localVid (Exists: ${File(localVid).existsSync()})");
+    final imageUrl = post['imageUrl']?.toString() ?? post['thumbnailUrl']?.toString() ?? post['thumbnail']?.toString() ?? post['coverUrl']?.toString() ?? post['localImagePath']?.toString() ?? '';
+    debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPost] Building feed item id: ${post['id']}, user: $username, videoUrl: $videoUrl, localVid: $localVid (Exists: ${File(localVid).existsSync()}), imageUrl: $imageUrl");
     final displayUserPhoto = userPhoto.isNotEmpty ? userPhoto : 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png';
 
     return Column(
@@ -8676,12 +8676,13 @@ class FeedVideoPlayerCard extends StatefulWidget {
 class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
   VideoPlayerController? _controller;
   bool _isInitialized = false;
+  bool _isInitializing = false;
   bool _isVisible = false;
 
   @override
   void initState() {
     super.initState();
-    _initController();
+    // Lazy: Initialization is triggered when the card becomes visible to prevent Android MediaCodec exhaustion
   }
 
   @override
@@ -8692,117 +8693,161 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       if (FeedVideoManager.isActive(widget.videoUrl)) {
         FeedVideoManager.stopAll();
       }
-    } else if (widget.isTabActive && _isVisible && _isInitialized && _controller != null) {
-      FeedVideoManager.setActive(widget.videoUrl, _controller!);
-      _controller!.play();
+    } else if (widget.isTabActive && _isVisible) {
+      if (_isInitialized && _controller != null) {
+        FeedVideoManager.setActive(widget.videoUrl, _controller!);
+        _controller!.play();
+      } else if (!_isInitializing && _controller == null) {
+        _initController();
+      }
     }
   }
 
-  void _initController() async {
+  Future<void> _initController() async {
+    if (_isInitializing || _controller != null || !mounted) return;
+    _isInitializing = true;
+
     final path = widget.videoUrl;
-    debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] 🎬 _initController started for path: '$path', isTabActive: ${widget.isTabActive}");
+    debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] 🎬 _initController started for path: '$path', isTabActive: ${widget.isTabActive}, isVisible: $_isVisible");
     if (path.isEmpty) {
       debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] ⚠️ path is empty! Cannot initialize player.");
+      _isInitializing = false;
       return;
     }
 
-    if (path.startsWith('http')) {
-      try {
-        final fileInfo = await ReelsCacheManager.instance.getFileFromCache(path);
-        if (fileInfo != null && fileInfo.file.existsSync() && fileInfo.file.lengthSync() > 1000) {
-          _controller = VideoPlayerController.file(fileInfo.file);
-          debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] Loaded instantly from cache file: ${fileInfo.file.path} (${fileInfo.file.lengthSync()} bytes)");
-        } else {
-          // Stream instantly via networkUrl - 0ms delay!
-          _controller = VideoPlayerController.networkUrl(Uri.parse(path));
-          debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] Streaming from networkUrl: $path");
-          ReelsCacheManager.instance.getSingleFile(path).then((file) {
-            debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] Background cache completed for: ${file.path}");
-          }).catchError((e) {
-            debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] Background cache error: $e");
-            return null as dynamic;
-          });
-        }
-      } catch (e) {
-        debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] Cache check failed, playing from network: $e");
-        _controller = VideoPlayerController.networkUrl(Uri.parse(path));
-      }
-    } else {
-      final localFile = File(path);
-      if (localFile.existsSync() && localFile.lengthSync() > 1000) {
-        _controller = VideoPlayerController.file(localFile);
-        debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] Loaded from local file: $path (Size: ${localFile.lengthSync()} bytes)");
-      } else {
-        debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] ⚠️ Local file missing/empty: $path (Exists: ${localFile.existsSync()}), fallbacking to network");
-        _controller = VideoPlayerController.networkUrl(Uri.parse('https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4'));
-      }
-    }
-
     try {
-      await _controller!.initialize();
-      await _controller!.setVolume(1.0);
-      _controller!.setLooping(true);
+      VideoPlayerController controller;
+      if (path.startsWith('http')) {
+        try {
+          final fileInfo = await ReelsCacheManager.instance.getFileFromCache(path);
+          if (fileInfo != null && fileInfo.file.existsSync() && fileInfo.file.lengthSync() > 1000) {
+            controller = VideoPlayerController.file(fileInfo.file);
+            debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] Loaded from cache file: ${fileInfo.file.path} (${fileInfo.file.lengthSync()} bytes)");
+          } else {
+            controller = VideoPlayerController.networkUrl(Uri.parse(path));
+            debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] Streaming from networkUrl: $path");
+            ReelsCacheManager.instance.getSingleFile(path).catchError((_) => null as dynamic);
+          }
+        } catch (e) {
+          controller = VideoPlayerController.networkUrl(Uri.parse(path));
+        }
+      } else {
+        final localFile = File(path);
+        if (localFile.existsSync() && localFile.lengthSync() > 1000) {
+          controller = VideoPlayerController.file(localFile);
+          debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] Loaded from local file: $path (Size: ${localFile.lengthSync()} bytes)");
+        } else {
+          debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] ⚠️ Local file missing: $path, using network fallback");
+          controller = VideoPlayerController.networkUrl(Uri.parse('https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4'));
+        }
+      }
+
+      await controller.initialize();
+      await controller.setVolume(1.0);
+      await controller.setLooping(true);
+
+      if (!mounted) {
+        controller.dispose();
+        _isInitializing = false;
+        return;
+      }
+
+      _controller = controller;
+      _isInitialized = true;
+      _isInitializing = false;
       debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] ✅ Video initialized! Duration: ${_controller!.value.duration}, Size: ${_controller!.value.size}");
+
       if (mounted) {
-        setState(() {
-          _isInitialized = true;
-        });
-        // Auto-play if Home Tab is active
-        if (widget.isTabActive) {
+        setState(() {});
+        if (widget.isTabActive && _isVisible) {
           FeedVideoManager.setActive(widget.videoUrl, _controller!);
           await _controller!.play();
           debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] ▶️ Playback started successfully!");
+          if (mounted) setState(() {});
         }
       }
     } catch (e, stack) {
-      debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] ❌ Init error for '$path': $e\n$stack");
+      debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] ❌ Init error for '$path': $e");
+      _isInitializing = false;
+      _isInitialized = false;
+      _controller?.dispose();
+      _controller = null;
+      if (mounted) setState(() {});
     }
   }
 
-  @override
-  void dispose() {
+  void _disposeController() {
     if (FeedVideoManager.isActive(widget.videoUrl)) {
       FeedVideoManager.stopAll();
     }
     _controller?.dispose();
+    _controller = null;
+    _isInitialized = false;
+    _isInitializing = false;
+  }
+
+  @override
+  void dispose() {
+    _disposeController();
     super.dispose();
+  }
+
+  Widget _buildPlaceholder() {
+    final imgUrl = widget.imageUrl ?? '';
+    Widget imageWidget;
+    if (imgUrl.isNotEmpty) {
+      if (imgUrl.startsWith('/') || imgUrl.startsWith('file:')) {
+        final filePath = imgUrl.startsWith('file:') ? imgUrl.replaceFirst('file://', '') : imgUrl;
+        imageWidget = File(filePath).existsSync()
+            ? Image.file(File(filePath), fit: BoxFit.cover, errorBuilder: (_, __, ___) => Container(color: const Color(0xFF2C2C2E)))
+            : Container(color: const Color(0xFF2C2C2E));
+      } else {
+        imageWidget = CachedNetworkImage(
+          imageUrl: imgUrl,
+          fit: BoxFit.cover,
+          memCacheWidth: 1080,
+          placeholder: (context, url) => Container(color: const Color(0xFF2C2C2E)),
+          errorWidget: (context, url, error) => Container(color: const Color(0xFF2C2C2E)),
+        );
+      }
+    } else {
+      imageWidget = Container(color: const Color(0xFF2C2C2E));
+    }
+
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        Positioned.fill(child: imageWidget),
+        Container(color: Colors.black26),
+        if (_isInitializing)
+          const Center(
+            child: SizedBox(
+              width: 28,
+              height: 28,
+              child: CircularProgressIndicator(color: Color(0xFFFFD60A), strokeWidth: 2.5),
+            ),
+          )
+        else
+          Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              color: Colors.black.withOpacity(0.5),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(Icons.play_arrow, color: Colors.white, size: 28),
+          ),
+      ],
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!_isInitialized || _controller == null) {
-      return Container(
-        color: const Color(0xFF2C2C2E),
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            if (widget.imageUrl != null && widget.imageUrl!.isNotEmpty)
-              Positioned.fill(
-                child: CachedNetworkImage(
-                  imageUrl: widget.imageUrl!,
-                  fit: BoxFit.cover,
-                  memCacheWidth: 1080,
-                  placeholder: (context, url) => Container(color: const Color(0xFF2C2C2E)),
-                  errorWidget: (context, url, error) => Container(color: const Color(0xFF2C2C2E)),
-                ),
-              ),
-            const Center(
-              child: SizedBox(
-                width: 24,
-                height: 24,
-                child: CircularProgressIndicator(color: Color(0xFFFFD60A), strokeWidth: 2),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
     return VisibilityDetector(
       key: ValueKey('feed_vis_${widget.videoUrl}_${identityHashCode(this)}'),
       onVisibilityChanged: (visibilityInfo) {
         final visiblePercentage = visibilityInfo.visibleFraction * 100;
-        if (visiblePercentage >= 65 && widget.isTabActive) {
+        if (visiblePercentage >= 50 && widget.isTabActive) {
           _isVisible = true;
           if (_isInitialized && _controller != null) {
             FeedVideoManager.setActive(widget.videoUrl, _controller!);
@@ -8810,8 +8855,10 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
               _controller!.play();
               if (mounted) setState(() {});
             }
+          } else if (!_isInitializing && _controller == null) {
+            _initController();
           }
-        } else if (visiblePercentage < 40 || !widget.isTabActive) {
+        } else if (visiblePercentage < 20 || !widget.isTabActive) {
           _isVisible = false;
           if (_isInitialized && _controller != null && _controller!.value.isPlaying) {
             _controller!.pause();
@@ -8819,6 +8866,12 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
           }
           if (FeedVideoManager.isActive(widget.videoUrl)) {
             FeedVideoManager.stopAll();
+          }
+          // Scrolled off-screen: release MediaCodec decoders immediately
+          if (visiblePercentage < 5 && _controller != null) {
+            debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] ♻️ Releasing off-screen controller: ${widget.videoUrl}");
+            _disposeController();
+            if (mounted) setState(() {});
           }
         }
       },
@@ -8848,55 +8901,60 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
             if (mounted) setState(() {});
           }
         },
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            AspectRatio(
-              aspectRatio: _controller!.value.aspectRatio > 0 ? _controller!.value.aspectRatio : 9 / 16,
-              child: VideoPlayer(_controller!),
-            ),
-            if (!_controller!.value.isPlaying)
-              Container(
-                width: 50,
-                height: 50,
-                decoration: BoxDecoration(
-                  color: Colors.black.withOpacity(0.5),
-                  shape: BoxShape.circle,
+        child: Container(
+          color: const Color(0xFF2C2C2E),
+          child: (!_isInitialized || _controller == null)
+              ? _buildPlaceholder()
+              : Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    AspectRatio(
+                      aspectRatio: _controller!.value.aspectRatio > 0 ? _controller!.value.aspectRatio : 9 / 16,
+                      child: VideoPlayer(_controller!),
+                    ),
+                    if (!_controller!.value.isPlaying)
+                      Container(
+                        width: 50,
+                        height: 50,
+                        decoration: BoxDecoration(
+                          color: Colors.black.withOpacity(0.5),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(Icons.play_arrow, color: Colors.white, size: 30),
+                      ),
+                    // Floating Volume controller (Mute/Unmute speaker icon) at bottom right of feed card
+                    Positioned(
+                      bottom: 12,
+                      right: 12,
+                      child: GestureDetector(
+                        onTap: () {
+                          if (_controller != null) {
+                            setState(() {
+                              final currentVol = _controller!.value.volume;
+                              if (currentVol > 0.0) {
+                                _controller!.setVolume(0.0);
+                              } else {
+                                _controller!.setVolume(1.0);
+                              }
+                            });
+                          }
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withOpacity(0.6),
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            _controller!.value.volume > 0.0 ? Icons.volume_up : Icons.volume_off,
+                            color: Colors.white,
+                            size: 20,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                child: const Icon(Icons.play_arrow, color: Colors.white, size: 30),
-              ),
-            // Floating Volume controller (Mute/Unmute speaker icon) at bottom right of feed card
-            Positioned(
-              bottom: 12,
-              right: 12,
-              child: GestureDetector(
-                onTap: () {
-                  if (_controller != null) {
-                    setState(() {
-                      final currentVol = _controller!.value.volume;
-                      if (currentVol > 0.0) {
-                        _controller!.setVolume(0.0);
-                      } else {
-                        _controller!.setVolume(1.0);
-                      }
-                    });
-                  }
-                },
-                child: Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withOpacity(0.6),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    _controller!.value.volume > 0.0 ? Icons.volume_up : Icons.volume_off,
-                    color: Colors.white,
-                    size: 20,
-                  ),
-                ),
-              ),
-            ),
-          ],
         ),
       ),
     );
