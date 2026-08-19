@@ -7637,9 +7637,11 @@ class _ReelPlayerState extends State<ReelPlayer> {
   }
 
   Future<void> _initializeVideo() async {
-    final rawPath = widget.reelData['videoUrl'] ??
+    final rawPath = widget.reelData['localVideoPath'] ??
+        widget.reelData['videoUrl'] ??
         widget.reelData['video_url'] ??
         widget.reelData['mediaUrl'] ??
+        widget.reelData['localPath'] ??
         widget.reelData['video'];
 
     if (rawPath != null && rawPath.toString().isNotEmpty) {

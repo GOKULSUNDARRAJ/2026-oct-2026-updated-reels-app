@@ -1742,11 +1742,81 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     final alsoShareToFeed = _alsoShareToFeed;
     final selectedLocation = _selectedLocation;
 
+    final String initialRenderedPath = RenderManager.instance.preparedFinalPath ??
+        (RenderManager.instance.readySegments.isNotEmpty ? RenderManager.instance.readySegments.first : mediaPath);
+
+    final prefs = await SharedPreferences.getInstance();
+    final currentShopName = prefs.getString('userName') ?? 'balt.user';
+    final currentUserPhoto = prefs.getString('userPhoto') ?? '';
+
+    String finalCaption = captionText.isNotEmpty
+        ? captionText
+        : (isVideo ? 'My new Reel 🔥 #balt' : 'My new Post 📸 #balt');
+
+    if (isDealEnabled && selectedDeal != null) {
+      final dealJsonStr = jsonEncode(selectedDeal);
+      finalCaption += ' ||DEAL_DATA:$dealJsonStr||';
+    }
+
+    final bool hasAudio = (audioUrl != null && audioUrl.isNotEmpty) ||
+        (audioPath != null && audioPath.isNotEmpty) ||
+        (audioClips != null && audioClips.isNotEmpty);
+
+    final String? effectiveMusicName = !isVideo
+        ? (hasAudio ? (audioTitle ?? 'Original Audio') : null)
+        : (audioTitle ?? (hasAudio ? 'Original Audio' : 'Original Sound - $currentShopName'));
+
+    final int feedItemId = DateTime.now().millisecondsSinceEpoch;
+    final initialFeedItem = {
+      'id': feedItemId,
+      'type': isVideo ? 'REEL' : 'POST',
+      'videoUrl': isVideo ? (initialRenderedPath.startsWith('http') ? initialRenderedPath : null) : null,
+      'localVideoPath': isVideo ? initialRenderedPath : null,
+      'localImagePath': isVideo ? null : initialRenderedPath,
+      'imageUrl': isVideo ? (customCoverPath ?? '') : initialRenderedPath,
+      'username': currentShopName,
+      'caption': finalCaption,
+      'musicName': effectiveMusicName,
+      'audioUrl': audioUrl ?? audioPath,
+      'audioPath': audioPath ?? audioUrl,
+      'filterName': filterName,
+      'videoClips': videoClips,
+      'textClips': textClips,
+      'audioClips': audioClips,
+      'stickers': stickers,
+      'trimStartMs': trimStartMs,
+      'trimEndMs': trimEndMs,
+      'isMuted': isMuted,
+      'alsoShareToFeed': alsoShareToFeed,
+      'likes': '0',
+      'comments': '0',
+      'shares': '0',
+      'isLiked': false,
+      'userPhoto': currentUserPhoto,
+      'coverImage': prefs.getString('shopCoverImage') ?? '',
+      'shopCoverImage': prefs.getString('shopCoverImage') ?? '',
+      'location': selectedLocation,
+      if (isDealEnabled && selectedDeal != null) 'dealTitle': selectedDeal['title'],
+      if (isDealEnabled && selectedDeal != null) 'dealDescription': selectedDeal['description'],
+      if (isDealEnabled && selectedDeal != null) 'dealPrice': selectedDeal['price'],
+      if (isDealEnabled && selectedDeal != null) 'dealExpiry': selectedDeal['dealExpiry'],
+      if (isDealEnabled && selectedDeal != null) 'buyProduct': selectedDeal['buyProduct'],
+      if (isDealEnabled && selectedDeal != null) 'getProduct': selectedDeal['getProduct'],
+    };
+
+    // Pre-insert into local_shared_reels immediately so Home/Reels screen has it on arrival
+    try {
+      final savedReels = prefs.getStringList('local_shared_reels') ?? [];
+      savedReels.insert(0, jsonEncode(initialFeedItem));
+      await prefs.setStringList('local_shared_reels', savedReels);
+    } catch (_) {}
+
     // 1. Immediately return to Home Screen like Instagram silently!
     Navigator.of(context).popUntil((route) => route.isFirst);
 
     // 2. Launch background upload & notification task
     _startBackgroundUploadAndCleanup(
+      feedItemId: feedItemId,
       mediaPath: mediaPath,
       isVideo: isVideo,
       customCoverPath: customCoverPath,
@@ -1770,6 +1840,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
   }
 
   static Future<void> _startBackgroundUploadAndCleanup({
+    required int feedItemId,
     required String mediaPath,
     required bool isVideo,
     required String? customCoverPath,
@@ -1957,7 +2028,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
         : (audioTitle ?? (hasAudio ? 'Original Audio' : 'Original Sound - $currentShopName'));
 
     final newFeedItem = {
-      'id': DateTime.now().millisecondsSinceEpoch,
+      'id': feedItemId,
       'type': isVideo ? 'REEL' : 'POST',
       'videoUrl': isVideo ? uploadedMediaUrl : null,
       'localVideoPath': isVideo ? (actualPathToUpload.isNotEmpty ? actualPathToUpload : uploadedMediaUrl) : null,
@@ -2016,11 +2087,28 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       debugPrint("API share error: $e");
     }
 
-    // Save to SharedPreferences local persistence
+    // Save/update to SharedPreferences local persistence
     try {
       final savedReels = prefs.getStringList('local_shared_reels') ?? [];
-      savedReels.insert(0, jsonEncode(newFeedItem));
-      await prefs.setStringList('local_shared_reels', savedReels);
+      final List<String> updated = [];
+      bool replaced = false;
+      for (final s in savedReels) {
+        try {
+          final decoded = jsonDecode(s);
+          if (decoded is Map && decoded['id'] == feedItemId) {
+            updated.add(jsonEncode(newFeedItem));
+            replaced = true;
+          } else {
+            updated.add(s);
+          }
+        } catch (_) {
+          updated.add(s);
+        }
+      }
+      if (!replaced) {
+        updated.insert(0, jsonEncode(newFeedItem));
+      }
+      await prefs.setStringList('local_shared_reels', updated);
     } catch (_) {}
 
     // CLEANUP ALL LOCAL VIDEO FILES, CAMERA RECORDINGS & CLIPS AFTER PUBLISHING
