@@ -6897,8 +6897,13 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
     if (_isDealExpired(dealData)) {
       dealData['dealTitle'] = null;
     }
-    final videoUrl = post['videoUrl']?.toString() ?? '';
+
+    final localVid = post['localVideoPath']?.toString() ?? '';
+    final videoUrl = (localVid.isNotEmpty && File(localVid).existsSync() && File(localVid).lengthSync() > 1000)
+        ? localVid
+        : (post['videoUrl']?.toString() ?? post['dealVideo']?.toString() ?? post['mediaUrl']?.toString() ?? '');
     final imageUrl = post['imageUrl']?.toString() ?? '';
+    debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPost] Building feed item id: ${post['id']}, user: $username, videoUrl: $videoUrl, localVid: $localVid (Exists: ${File(localVid).existsSync()})");
     final displayUserPhoto = userPhoto.isNotEmpty ? userPhoto : 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png';
 
     return Column(
@@ -7644,6 +7649,8 @@ class _ReelPlayerState extends State<ReelPlayer> {
         widget.reelData['localPath'] ??
         widget.reelData['video'];
 
+    debugPrint("LOGCAT_DEBUG_FOR_EDIT: [ReelsPlayer] 🎬 _initializeVideo for reelId: ${widget.reelData['id']}, rawPath: '$rawPath', localVideoPath: '${widget.reelData['localVideoPath']}'");
+
     if (rawPath != null && rawPath.toString().isNotEmpty) {
       await _loadVideoFromUrlOrPath(rawPath.toString(), null);
     } else if (_videoClipsData.isNotEmpty) {
@@ -7660,6 +7667,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
         widget.reelData['video_url'] ??
         widget.reelData['mediaUrl'] ??
         '';
+    debugPrint("LOGCAT_DEBUG_FOR_EDIT: [ReelsPlayer] _loadClipAtIndex $index: $path");
     await _loadVideoFromUrlOrPath(path.toString(), clip);
   }
 
@@ -7669,10 +7677,12 @@ class _ReelPlayerState extends State<ReelPlayer> {
     final localPath = widget.reelData['localVideoPath'] ?? widget.reelData['localPath'];
     if (localPath != null && localPath.toString().isNotEmpty) {
       final localFile = File(localPath.toString());
-      if (localFile.existsSync()) {
+      if (localFile.existsSync() && localFile.lengthSync() > 1000) {
         path = localFile.path;
       }
     }
+
+    debugPrint("LOGCAT_DEBUG_FOR_EDIT: [ReelsPlayer] Loading video from resolved path: '$path'");
 
     final oldController = _controller;
     oldController?.removeListener(_videoListener);
@@ -7686,31 +7696,32 @@ class _ReelPlayerState extends State<ReelPlayer> {
               widget.reelData['localVideoPath'] = fileInfo.file.path;
             }
             _controller = VideoPlayerController.file(fileInfo.file);
-            debugPrint("LOGCAT_DEBUG: [VideoPlayer] Loaded reel from local cache file: ${fileInfo.file.path}");
+            debugPrint("LOGCAT_DEBUG_FOR_EDIT: [ReelsPlayer] Loaded reel from local cache file: ${fileInfo.file.path}");
           } else {
             // Immediate network streaming - 0ms delay while background cache downloads
             _controller = VideoPlayerController.networkUrl(Uri.parse(path));
-            debugPrint("LOGCAT_DEBUG: [VideoPlayer] Streaming reel from networkUrl immediately while background caching...");
+            debugPrint("LOGCAT_DEBUG_FOR_EDIT: [ReelsPlayer] Streaming reel from networkUrl immediately: $path");
             ReelsCacheManager.instance.getSingleFile(path).then((file) {
               if (mounted && file.existsSync()) {
                 widget.reelData['localVideoPath'] = file.path;
-                debugPrint("LOGCAT_DEBUG: [VideoPlayer] Background cache download finished: ${file.path}");
+                debugPrint("LOGCAT_DEBUG_FOR_EDIT: [ReelsPlayer] Background cache download finished: ${file.path}");
               }
             }).catchError((e) {
-              debugPrint("LOGCAT_DEBUG: [VideoPlayer] Background cache error: $e");
+              debugPrint("LOGCAT_DEBUG_FOR_EDIT: [ReelsPlayer] Background cache error: $e");
               return null;
             });
           }
         } catch (e) {
-          debugPrint("Cache check failed, playing from networkUrl directly: $e");
+          debugPrint("LOGCAT_DEBUG_FOR_EDIT: [ReelsPlayer] Cache check failed, playing from networkUrl directly: $e");
           _controller = VideoPlayerController.networkUrl(Uri.parse(path));
         }
       } else {
         final localFile = File(path);
-        if (localFile.existsSync()) {
+        if (localFile.existsSync() && localFile.lengthSync() > 1000) {
           _controller = VideoPlayerController.file(localFile);
+          debugPrint("LOGCAT_DEBUG_FOR_EDIT: [ReelsPlayer] Loaded from local file: $path (${localFile.lengthSync()} bytes)");
         } else {
-          debugPrint("Local reel file missing: $path, using network fallback");
+          debugPrint("LOGCAT_DEBUG_FOR_EDIT: [ReelsPlayer] ⚠️ Local reel file missing: $path, using network fallback");
           _controller = VideoPlayerController.networkUrl(Uri.parse('https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4'));
         }
       }
@@ -7718,6 +7729,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
       await _controller!.initialize();
       _controller!.setLooping(true);
       _controller!.addListener(_videoListener);
+      debugPrint("LOGCAT_DEBUG_FOR_EDIT: [ReelsPlayer] ✅ Video initialized! Duration: ${_controller!.value.duration}, isFocused: ${widget.isFocused}");
 
       // Apply Speed multiplier
       final speed = (clipData?['speed'] as num?)?.toDouble() ?? 1.0;
@@ -7739,6 +7751,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
       if (widget.isFocused && mounted && !_userPaused) {
         await _controller!.play();
+        debugPrint("LOGCAT_DEBUG_FOR_EDIT: [ReelsPlayer] ▶️ Video playback started!");
       }
 
       if (mounted) {
@@ -8687,31 +8700,40 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
 
   void _initController() async {
     final path = widget.videoUrl;
+    debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] 🎬 _initController started for path: '$path', isTabActive: ${widget.isTabActive}");
+    if (path.isEmpty) {
+      debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] ⚠️ path is empty! Cannot initialize player.");
+      return;
+    }
+
     if (path.startsWith('http')) {
       try {
         final fileInfo = await ReelsCacheManager.instance.getFileFromCache(path);
-        if (fileInfo != null && fileInfo.file.existsSync()) {
+        if (fileInfo != null && fileInfo.file.existsSync() && fileInfo.file.lengthSync() > 1000) {
           _controller = VideoPlayerController.file(fileInfo.file);
-          debugPrint("Feed card loaded instantly from cache file: ${fileInfo.file.path}");
+          debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] Loaded instantly from cache file: ${fileInfo.file.path} (${fileInfo.file.lengthSync()} bytes)");
         } else {
           // Stream instantly via networkUrl - 0ms delay!
           _controller = VideoPlayerController.networkUrl(Uri.parse(path));
-          // Background cache download without blocking playback
-          ReelsCacheManager.instance.getSingleFile(path).catchError((e) {
-            debugPrint("Background cache error for feed card: $e");
+          debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] Streaming from networkUrl: $path");
+          ReelsCacheManager.instance.getSingleFile(path).then((file) {
+            debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] Background cache completed for: ${file.path}");
+          }).catchError((e) {
+            debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] Background cache error: $e");
             return null as dynamic;
           });
         }
       } catch (e) {
-        debugPrint("Cache check failed for Feed card, playing from network: $e");
+        debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] Cache check failed, playing from network: $e");
         _controller = VideoPlayerController.networkUrl(Uri.parse(path));
       }
     } else {
       final localFile = File(path);
-      if (localFile.existsSync()) {
+      if (localFile.existsSync() && localFile.lengthSync() > 1000) {
         _controller = VideoPlayerController.file(localFile);
+        debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] Loaded from local file: $path (Size: ${localFile.lengthSync()} bytes)");
       } else {
-        debugPrint("Local feed video file missing: $path, using network fallback");
+        debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] ⚠️ Local file missing/empty: $path (Exists: ${localFile.existsSync()}), fallbacking to network");
         _controller = VideoPlayerController.networkUrl(Uri.parse('https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4'));
       }
     }
@@ -8720,18 +8742,20 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       await _controller!.initialize();
       await _controller!.setVolume(1.0);
       _controller!.setLooping(true);
+      debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] ✅ Video initialized! Duration: ${_controller!.value.duration}, Size: ${_controller!.value.size}");
       if (mounted) {
         setState(() {
           _isInitialized = true;
         });
-        // NEVER auto-play on init. Only play when visible!
-        if (widget.isTabActive && _isVisible) {
+        // Auto-play if Home Tab is active
+        if (widget.isTabActive) {
           FeedVideoManager.setActive(widget.videoUrl, _controller!);
-          _controller!.play();
+          await _controller!.play();
+          debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] ▶️ Playback started successfully!");
         }
       }
-    } catch (e) {
-      print('FeedVideoPlayerCard init error: $e');
+    } catch (e, stack) {
+      debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] ❌ Init error for '$path': $e\n$stack");
     }
   }
 
