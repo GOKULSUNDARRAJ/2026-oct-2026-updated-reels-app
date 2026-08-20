@@ -12,6 +12,7 @@ import 'edit_reel_screen.dart'; // Import VideoClip & TextClip
 import 'package:photo_manager/photo_manager.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'audio_cache_manager.dart';
+import 'music_picker_bottom_sheet.dart';
 
 class AIChatEditorScreen extends StatefulWidget {
   final List<VideoClip> videoClips;
@@ -375,6 +376,22 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
         });
       }
     });
+
+    _clampAllTracksToReelDuration();
+  }
+
+  void _clampAllTracksToReelDuration() {
+    final totalDuration = _getTotalReelDuration();
+    if (totalDuration <= Duration.zero) return;
+    for (final clip in _texts) {
+      if (clip.startTime >= totalDuration) {
+        clip.startTime = Duration.zero;
+      }
+      final maxDur = totalDuration - clip.startTime;
+      if (clip.duration > maxDur && maxDur > Duration.zero) {
+        clip.duration = maxDur;
+      }
+    }
   }
 
   void _onSheetSizeChanged() {
@@ -1502,11 +1519,13 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
 
     // --- NEW: Custom Text Input & Styling Workflows ---
     if (_waitingForTextInput) {
+      final totalReelMs = _getTotalReelDuration().inMilliseconds;
+      final defaultDurMs = totalReelMs > 500 ? totalReelMs.clamp(500, 4000) : 4000;
       final newText = TextClip(
         id: 'text_${DateTime.now().millisecondsSinceEpoch}',
         text: query,
         startTime: Duration.zero,
-        duration: const Duration(seconds: 4),
+        duration: Duration(milliseconds: defaultDurMs),
         color: Colors.white,
         fontSize: 30.0,
         fontFamily: 'Modern',
@@ -2208,11 +2227,13 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
       else if (q.contains('bold')) font = 'Bold';
       else if (q.contains('handwritten')) font = 'Handwritten';
 
+      final totalReelMs = _getTotalReelDuration().inMilliseconds;
+      final defaultDurMs = totalReelMs > 500 ? totalReelMs.clamp(500, 4000) : 4000;
       final newClip = TextClip(
         id: 'text_${DateTime.now().millisecondsSinceEpoch}',
         text: txt,
         startTime: Duration.zero,
-        duration: const Duration(seconds: 4),
+        duration: Duration(milliseconds: defaultDurMs),
         color: color,
         fontSize: size,
         fontFamily: font,
@@ -3149,25 +3170,19 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
     }
 
     final double offset = _timelineScrollController.offset;
-    final double targetSeconds = offset / _pixelsPerSecond;
-    final int targetMs = (targetSeconds * 1000.0).round().clamp(0, _getTotalReelDuration().inMilliseconds);
+    final double maxSec = _getTotalReelDuration().inMilliseconds / 1000.0;
+    final double targetSeconds = (offset / _pixelsPerSecond).clamp(0.0, maxSec);
+    final int targetMs = (targetSeconds * 1000.0).round();
     _seekTimeline(Duration(milliseconds: targetMs));
   }
 
   void _seekTimeline(Duration targetTime) {
     final Duration totalDuration = _getTotalReelDuration();
-    if (targetTime >= totalDuration) {
-      targetTime = Duration.zero;
-      if (_timelineScrollController.hasClients) {
-        _isProgrammaticScroll = true;
-        _timelineScrollController.jumpTo(0.0);
-        _isProgrammaticScroll = false;
-      }
-    }
+    final int clampedMs = targetTime.inMilliseconds.clamp(0, totalDuration.inMilliseconds);
+    targetTime = Duration(milliseconds: clampedMs);
 
     setState(() {
-      final int ms = targetTime.inMilliseconds.clamp(0, totalDuration.inMilliseconds);
-      _playheadTime = Duration(milliseconds: ms);
+      _playheadTime = targetTime;
     });
 
     int clipIndex = 0;
@@ -3179,6 +3194,11 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
         break;
       }
       accumulated += clip.timelineDuration;
+    }
+
+    if (targetTime >= totalDuration && _clips.isNotEmpty) {
+      clipIndex = _clips.length - 1;
+      accumulated = totalDuration - _clips.last.timelineDuration;
     }
 
     final clip = _clips.isNotEmpty && clipIndex < _clips.length ? _clips[clipIndex] : null;
@@ -3198,7 +3218,8 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
           pathStr.endsWith('.webp') || pathStr.endsWith('.gif') || pathStr.endsWith('.heic') || pathStr.endsWith('.heif');
 
       if (!isPhoto) {
-        final targetSourceMs = clip.trimStart.inMilliseconds + elapsedInClip.inMilliseconds;
+        final targetSourceMs = (clip.trimStart.inMilliseconds + elapsedInClip.inMilliseconds)
+            .clamp(clip.trimStart.inMilliseconds, clip.trimEnd.inMilliseconds);
         if (isSameSource && _videoController != null && _videoController!.value.isInitialized) {
           _videoController!.seekTo(Duration(milliseconds: targetSourceMs));
           setState(() {
@@ -3442,14 +3463,17 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
                         Container(
                           height: 36,
                           alignment: Alignment.center,
-                          child: Container(
-                            width: 38,
-                            height: 28,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF202126),
-                              borderRadius: BorderRadius.circular(8),
+                          child: GestureDetector(
+                            onTap: () => _openMusicSelectorSheet(),
+                            child: Container(
+                              width: 38,
+                              height: 28,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF202126),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: const Icon(Icons.music_note_rounded, color: Colors.white, size: 16),
                             ),
-                            child: const Icon(Icons.music_note_rounded, color: Colors.white, size: 16),
                           ),
                         ),
                       ] else ...[
@@ -3486,66 +3510,71 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
                   ),
                 ),
                 Expanded(
-                  child: Stack(
-                    children: [
-                      NotificationListener<ScrollNotification>(
-                        onNotification: (ScrollNotification notification) {
-                          if (notification is ScrollStartNotification) {
-                            setState(() {
-                              _isScrubbing = true;
-                            });
-                          } else if (notification is ScrollEndNotification) {
-                            setState(() {
-                              _isScrubbing = false;
-                            });
-                          }
-                          return true;
-                        },
-                        child: SingleChildScrollView(
-                          controller: _timelineScrollController,
-                          scrollDirection: Axis.horizontal,
-                          padding: EdgeInsets.only(
-                            left: ((MediaQuery.of(context).size.width - 50) / 2) - 60.0,
-                            right: (MediaQuery.of(context).size.width - 50) / 2,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final double viewportWidth = constraints.maxWidth;
+                      final double halfViewport = viewportWidth / 2;
+                      return Stack(
+                        children: [
+                          NotificationListener<ScrollNotification>(
+                            onNotification: (ScrollNotification notification) {
+                              if (notification is ScrollStartNotification) {
+                                setState(() {
+                                  _isScrubbing = true;
+                                });
+                              } else if (notification is ScrollEndNotification) {
+                                setState(() {
+                                  _isScrubbing = false;
+                                });
+                              }
+                              return true;
+                            },
+                            child: SingleChildScrollView(
+                              controller: _timelineScrollController,
+                              scrollDirection: Axis.horizontal,
+                              padding: EdgeInsets.symmetric(
+                                horizontal: halfViewport,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  _buildTimelineRuler(),
+                                  const SizedBox(height: 4),
+                                  _buildVideoTrackRow(),
+                                  const SizedBox(height: 4),
+                                  if (_texts.isEmpty)
+                                    _buildAddTextPlaceholder()
+                                  else
+                                    ..._texts.asMap().entries.map((e) => Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        _buildTextTrackLayer(e.value, e.key),
+                                        const SizedBox(height: 4),
+                                      ],
+                                    )),
+                                  if (audioClips.isEmpty)
+                                    _buildAddAudioPlaceholder()
+                                  else
+                                    ...audioClips.asMap().entries.map((e) => Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        _buildAudioTrackLayer(e.value, e.key),
+                                        const SizedBox(height: 4),
+                                      ],
+                                    )),
+                                ],
+                              ),
+                            ),
                           ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              _buildTimelineRuler(),
-                              const SizedBox(height: 4),
-                              _buildVideoTrackRow(),
-                              const SizedBox(height: 4),
-                              if (_texts.isEmpty)
-                                _buildAddTextPlaceholder()
-                              else
-                                ..._texts.asMap().entries.map((e) => Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    _buildTextTrackLayer(e.value, e.key),
-                                    const SizedBox(height: 4),
-                                  ],
-                                )),
-                              if (audioClips.isEmpty)
-                                _buildAddAudioPlaceholder()
-                              else
-                                ...audioClips.asMap().entries.map((e) => Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    _buildAudioTrackLayer(e.value, e.key),
-                                    const SizedBox(height: 4),
-                                  ],
-                                )),
-                            ],
+                          Positioned(
+                            left: halfViewport - 1.0,
+                            top: 0,
+                            bottom: 0,
+                            child: Container(width: 2, color: Colors.white),
                           ),
-                        ),
-                      ),
-                      Positioned(
-                        left: (MediaQuery.of(context).size.width - 50) / 2,
-                        top: 0,
-                        bottom: 0,
-                        child: Container(width: 2, color: Colors.white),
-                      ),
-                    ],
+                        ],
+                      );
+                    },
                   ),
                 ),
               ],
@@ -3561,12 +3590,12 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
     final double trackWidth = durationSeconds * _pixelsPerSecond;
     return SizedBox(
       height: 28,
-      width: trackWidth + 116.0,
+      width: trackWidth,
       child: Stack(
         clipBehavior: Clip.none,
         children: List.generate(durationSeconds.ceil() + 1, (s) {
           return Positioned(
-            left: (s * _pixelsPerSecond) + 60.0 - 20.0,
+            left: (s * _pixelsPerSecond) - 20.0,
             width: 40,
             top: 0,
             bottom: 0,
@@ -3591,10 +3620,9 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
 
   Widget _buildVideoTrackRow() {
     final List<Widget> rowItems = [];
-    rowItems.add(const SizedBox(width: 60.0));
     final int clipCount = _clips.length;
-    double clipAccumulatedLeft = 60.0;
-    double selectedClipLeft = 60.0;
+    double clipAccumulatedLeft = 0.0;
+    double selectedClipLeft = 0.0;
     double selectedClipWidth = 0.0;
     VideoClip? selectedClip;
     double selectedClipHandleWidth = 16.0;
@@ -3667,7 +3695,7 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
             children: [
               clipCard,
               Positioned(
-                left: 6.0,
+                left: isSelected ? 18.0 : 6.0,
                 top: 4,
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2.5),
@@ -3687,39 +3715,46 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
       );
       clipAccumulatedLeft += width;
     }
-    rowItems.add(const SizedBox(width: 56.0));
 
     final List<Widget> overlayWidgets = [];
     final bool isPlayingVideo = _videoController != null && _videoController!.value.isPlaying;
 
     if (selectedClip != null && !isPlayingVideo) {
+      const double handleWidth = 14.0;
+
       overlayWidgets.add(
         Positioned(
-          left: selectedClipLeft - selectedClipHandleWidth,
-          width: selectedClipWidth + 2 * selectedClipHandleWidth,
+          left: selectedClipLeft,
+          width: selectedClipWidth,
           top: 0,
           bottom: 0,
           child: Container(
             decoration: BoxDecoration(
-              border: Border.all(
-                color: const Color(0xFFFFD60A),
-                width: 2.5,
-              ),
-              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: const Color(0xFFFFD60A), width: 2.5),
+              borderRadius: BorderRadius.circular(6),
             ),
-            child: Stack(
+            child: Row(
               children: [
-                Positioned(
-                  left: 0,
-                  top: 0,
-                  bottom: 0,
-                  width: selectedClipHandleWidth - 2.5,
+                // Left drag handle
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onHorizontalDragUpdate: (details) {
+                    final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0 * selectedClip!.speed;
+                    final double maxTrimStart = selectedClip!.trimEnd.inMilliseconds - 500.0;
+                    final double newTrimStart = (selectedClip!.trimStart.inMilliseconds + deltaMs).clamp(0.0, maxTrimStart);
+                    setState(() {
+                      selectedClip!.trimStart = Duration(milliseconds: newTrimStart.round());
+                    });
+                    _seekTimeline(_playheadTime);
+                  },
                   child: Container(
+                    width: handleWidth,
+                    height: double.infinity,
                     decoration: const BoxDecoration(
                       color: Color(0xFFFFD60A),
                       borderRadius: BorderRadius.only(
-                        topLeft: Radius.circular(5.5),
-                        bottomLeft: Radius.circular(5.5),
+                        topLeft: Radius.circular(3.5),
+                        bottomLeft: Radius.circular(3.5),
                       ),
                     ),
                     child: Center(
@@ -3734,17 +3769,31 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
                     ),
                   ),
                 ),
-                Positioned(
-                  right: 0,
-                  top: 0,
-                  bottom: 0,
-                  width: selectedClipHandleWidth - 2.5,
+                // Middle cutout where video shows through
+                const Expanded(
+                  child: SizedBox.expand(),
+                ),
+                // Right drag handle
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onHorizontalDragUpdate: (details) {
+                    final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0 * selectedClip!.speed;
+                    final double minTrimEnd = selectedClip!.trimStart.inMilliseconds + 500.0;
+                    final double maxTrimEnd = selectedClip!.sourceDuration.inMilliseconds.toDouble();
+                    final double newTrimEnd = (selectedClip!.trimEnd.inMilliseconds + deltaMs).clamp(minTrimEnd, maxTrimEnd);
+                    setState(() {
+                      selectedClip!.trimEnd = Duration(milliseconds: newTrimEnd.round());
+                    });
+                    _seekTimeline(_playheadTime);
+                  },
                   child: Container(
+                    width: handleWidth,
+                    height: double.infinity,
                     decoration: const BoxDecoration(
                       color: Color(0xFFFFD60A),
                       borderRadius: BorderRadius.only(
-                        topRight: Radius.circular(5.5),
-                        bottomRight: Radius.circular(5.5),
+                        topRight: Radius.circular(3.5),
+                        bottomRight: Radius.circular(3.5),
                       ),
                     ),
                     child: const Center(
@@ -3759,7 +3808,7 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
       );
     }
 
-    double currentLeft = 60.0;
+    double currentLeft = 0.0;
     for (int i = 0; i <= clipCount; i++) {
       bool shouldShow = true;
       double separatorLeft = currentLeft - 16.0;
@@ -3770,7 +3819,7 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
         }
       }
 
-      if (shouldShow && !isPlayingVideo) {
+      if (i > 0 && i < clipCount && shouldShow && !isPlayingVideo) {
         overlayWidgets.add(
           Positioned(
             left: separatorLeft,
@@ -3846,14 +3895,44 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
   }
 
   Widget _buildAudioTrackLayer(AudioClip clip, int index) {
-    final bool isSelected = _selectedAudioClipId == clip.id && !(_videoController != null && _videoController!.value.isPlaying);
+    final bool isPlayingVideo = _videoController != null && _videoController!.value.isPlaying;
+    final bool isSelected = _selectedAudioClipId == clip.id && !isPlayingVideo;
     final double timelineWidth = (_getTotalReelDuration().inMilliseconds / 1000.0) * _pixelsPerSecond;
     final double left = (clip.startTime.inMilliseconds / 1000.0) * _pixelsPerSecond;
-    final double width = (clip.duration.inMilliseconds / 1000.0) * _pixelsPerSecond;
+    final double maxAvailSec = ((_getTotalReelDuration() - clip.startTime).inMilliseconds / 1000.0).clamp(0.0, double.infinity);
+    final double clipDurSec = (clip.duration.inMilliseconds / 1000.0).clamp(0.0, maxAvailSec);
+    final double width = clipDurSec * _pixelsPerSecond;
+    const double handleWidth = 14.0;
+
+    final Color trackBgColor = (clip.isVoiceover || clip.audioName.startsWith('Voiceover'))
+        ? const Color(0xFFD000C5)
+        : const Color(0xFF5E17EB);
+
+    final Widget innerAudioContent = Container(
+      height: 32,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      alignment: Alignment.centerLeft,
+      child: Row(
+        children: [
+          Icon(
+            clip.isDownloading ? Icons.cloud_download_outlined : Icons.music_note_rounded,
+            color: Colors.white,
+            size: 14,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              clip.audioName,
+              style: const TextStyle(color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.bold, overflow: TextOverflow.ellipsis),
+            ),
+          ),
+        ],
+      ),
+    );
 
     return Container(
       height: 32,
-      width: timelineWidth + 116.0,
+      width: timelineWidth,
       decoration: BoxDecoration(
         color: const Color(0xFF202126),
         borderRadius: BorderRadius.circular(6),
@@ -3861,69 +3940,180 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          Positioned(
-            left: left + 60.0,
-            width: width,
-            height: 32,
-            child: GestureDetector(
-              onTap: () {
-                setState(() {
-                  _selectedAudioClipId = clip.id;
-                  _selectedVideoClipId = null;
-                  _selectedTextClipId = null;
-                });
-              },
+          if (!isSelected)
+            Positioned(
+              left: left,
+              width: width,
+              height: 32,
+              child: GestureDetector(
+                onTap: () {
+                  setState(() {
+                    _selectedAudioClipId = clip.id;
+                    _selectedVideoClipId = null;
+                    _selectedTextClipId = null;
+                  });
+                },
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: trackBgColor.withOpacity(0.4),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: trackBgColor.withOpacity(0.7), width: 1.0),
+                  ),
+                  child: innerAudioContent,
+                ),
+              ),
+            )
+          else
+            Positioned(
+              left: left,
+              width: width,
+              height: 32,
               child: Container(
                 decoration: BoxDecoration(
-                  color: const Color(0xFFC000FF).withOpacity(isSelected ? 0.3 : 0.15),
+                  color: trackBgColor.withOpacity(0.85),
                   borderRadius: BorderRadius.circular(6),
-                  border: Border.all(
-                    color: isSelected ? const Color(0xFFFFD60A) : const Color(0xFFC000FF).withOpacity(0.4),
-                    width: isSelected ? 2.0 : 1.0,
-                  ),
+                  border: Border.all(color: const Color(0xFFFFD60A), width: 2.5),
                 ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(5),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      Row(
-                        children: [
-                          const SizedBox(width: 8),
-                          const Icon(
-                            Icons.music_note_rounded,
-                            color: Color(0xFFE4A0FF),
-                            size: 14,
+                child: Row(
+                  children: [
+                    // Left Handle
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onHorizontalDragUpdate: (details) {
+                        final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0;
+                        final double maxShiftRight = clip.duration.inMilliseconds - 1000.0;
+                        final double maxShiftLeft = clip.startTime.inMilliseconds.toDouble();
+                        final double effectiveDelta = deltaMs.clamp(-maxShiftLeft, maxShiftRight);
+                        
+                        final double newStartTimeMs = (clip.startTime.inMilliseconds + effectiveDelta).clamp(0.0, _getTotalReelDuration().inMilliseconds.toDouble());
+                        final double newDurationMs = (clip.duration.inMilliseconds - effectiveDelta).clamp(1000.0, clip.sourceDuration.inMilliseconds.toDouble());
+                        final double newTrimStartMs = (clip.trimStart.inMilliseconds + effectiveDelta).clamp(0.0, clip.sourceDuration.inMilliseconds - 1000.0);
+
+                        setState(() {
+                          clip.startTime = Duration(milliseconds: newStartTimeMs.round());
+                          clip.duration = Duration(milliseconds: newDurationMs.round());
+                          clip.trimStart = Duration(milliseconds: newTrimStartMs.round());
+                        });
+                      },
+                      child: Container(
+                        width: handleWidth,
+                        height: double.infinity,
+                        decoration: const BoxDecoration(
+                          color: Color(0xFFFFD60A),
+                          borderRadius: BorderRadius.only(
+                            topLeft: Radius.circular(3.5),
+                            bottomLeft: Radius.circular(3.5),
                           ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              clip.audioName,
-                              style: const TextStyle(color: Color(0xFFE4A0FF), fontSize: 9, fontWeight: FontWeight.bold, overflow: TextOverflow.ellipsis),
-                            ),
-                          ),
-                        ],
+                        ),
+                        child: const Center(
+                          child: Icon(Icons.chevron_left_rounded, color: Colors.black, size: 14),
+                        ),
                       ),
-                    ],
-                  ),
+                    ),
+                    // Middle Content
+                    Expanded(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onHorizontalDragUpdate: (details) {
+                          final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0;
+                          final double maxStart = (_getTotalReelDuration().inMilliseconds - clip.duration.inMilliseconds).toDouble().clamp(0.0, double.infinity);
+                          final newStartMs = (clip.startTime.inMilliseconds + deltaMs).clamp(0.0, maxStart);
+                          setState(() {
+                            clip.startTime = Duration(milliseconds: newStartMs.round());
+                          });
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          alignment: Alignment.centerLeft,
+                          child: Row(
+                            children: [
+                              Icon(
+                                clip.isDownloading ? Icons.cloud_download_outlined : Icons.music_note_rounded,
+                                color: Colors.white,
+                                size: 14,
+                              ),
+                              const SizedBox(width: 4),
+                              Expanded(
+                                child: Text(
+                                  clip.audioName,
+                                  style: const TextStyle(color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.bold, overflow: TextOverflow.ellipsis),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    // Right Handle
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onHorizontalDragUpdate: (details) {
+                        final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0;
+                        final double maxEndMs = (_getTotalReelDuration() - clip.startTime).inMilliseconds.toDouble();
+                        final double maxSourceMs = (clip.sourceDuration - clip.trimStart).inMilliseconds.toDouble();
+                        final limitMs = maxEndMs < maxSourceMs ? maxEndMs : maxSourceMs;
+                        final newDurationMs = (clip.duration.inMilliseconds + deltaMs).clamp(1000.0, limitMs > 1000.0 ? limitMs : 1000.0);
+                        setState(() {
+                          clip.duration = Duration(milliseconds: newDurationMs.round());
+                        });
+                      },
+                      child: Container(
+                        width: handleWidth,
+                        height: double.infinity,
+                        decoration: const BoxDecoration(
+                          color: Color(0xFFFFD60A),
+                          borderRadius: BorderRadius.only(
+                            topRight: Radius.circular(3.5),
+                            bottomRight: Radius.circular(3.5),
+                          ),
+                        ),
+                        child: const Center(
+                          child: Icon(Icons.chevron_right_rounded, color: Colors.black, size: 14),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
-          ),
         ],
       ),
     );
   }
 
   Widget _buildTextTrackLayer(TextClip clip, int index) {
-    final bool isSelected = _selectedTextClipId == clip.id && !(_videoController != null && _videoController!.value.isPlaying);
+    final bool isPlayingVideo = _videoController != null && _videoController!.value.isPlaying;
+    final bool isSelected = _selectedTextClipId == clip.id && !isPlayingVideo;
     final double timelineWidth = (_getTotalReelDuration().inMilliseconds / 1000.0) * _pixelsPerSecond;
     final double left = (clip.startTime.inMilliseconds / 1000.0) * _pixelsPerSecond;
-    final double width = (clip.duration.inMilliseconds / 1000.0) * _pixelsPerSecond;
+    final double maxAvailSec = ((_getTotalReelDuration() - clip.startTime).inMilliseconds / 1000.0).clamp(0.0, double.infinity);
+    final double clipDurSec = (clip.duration.inMilliseconds / 1000.0).clamp(0.0, maxAvailSec);
+    final double width = clipDurSec * _pixelsPerSecond;
+    const double handleWidth = 14.0;
+
+    const Color trackBgColor = Color(0xFF007AFF);
+
+    final Widget innerTextContent = Container(
+      height: 32,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      alignment: Alignment.centerLeft,
+      child: Row(
+        children: [
+          const Icon(Icons.text_fields_rounded, color: Color(0xFF90CAFF), size: 14),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              'Text: "${clip.text}"',
+              style: const TextStyle(color: Color(0xFF90CAFF), fontSize: 9.5, fontWeight: FontWeight.bold, overflow: TextOverflow.ellipsis),
+            ),
+          ),
+        ],
+      ),
+    );
 
     return Container(
       height: 32,
-      width: timelineWidth + 116.0,
+      width: timelineWidth,
       decoration: BoxDecoration(
         color: const Color(0xFF202126),
         borderRadius: BorderRadius.circular(6),
@@ -3931,52 +4121,134 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          Positioned(
-            left: left + 60.0,
-            width: width,
-            height: 32,
-            child: GestureDetector(
-              onTap: () {
-                setState(() {
-                  _selectedTextClipId = clip.id;
-                  _selectedVideoClipId = null;
-                  _selectedAudioClipId = null;
-                });
-              },
+          if (!isSelected)
+            Positioned(
+              left: left,
+              width: width,
+              height: 32,
+              child: GestureDetector(
+                onTap: () {
+                  setState(() {
+                    _selectedTextClipId = clip.id;
+                    _selectedVideoClipId = null;
+                    _selectedAudioClipId = null;
+                  });
+                },
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: trackBgColor.withOpacity(0.2),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: trackBgColor.withOpacity(0.5), width: 1.0),
+                  ),
+                  child: innerTextContent,
+                ),
+              ),
+            )
+          else
+            Positioned(
+              left: left,
+              width: width,
+              height: 32,
               child: Container(
                 decoration: BoxDecoration(
-                  color: const Color(0xFF007AFF).withOpacity(isSelected ? 0.3 : 0.15),
+                  color: trackBgColor.withOpacity(0.35),
                   borderRadius: BorderRadius.circular(6),
-                  border: Border.all(
-                    color: isSelected ? const Color(0xFFFFD60A) : const Color(0xFF007AFF).withOpacity(0.4),
-                    width: isSelected ? 2.0 : 1.0,
-                  ),
+                  border: Border.all(color: const Color(0xFFFFD60A), width: 2.5),
                 ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(5),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      Row(
-                        children: [
-                          const SizedBox(width: 8),
-                          const Icon(Icons.text_fields_rounded, color: Color(0xFF90CAFF), size: 14),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              'Text: "${clip.text}"',
-                              style: const TextStyle(color: Color(0xFF90CAFF), fontSize: 9, fontWeight: FontWeight.bold, overflow: TextOverflow.ellipsis),
-                            ),
+                child: Row(
+                  children: [
+                    // Left Handle
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onHorizontalDragUpdate: (details) {
+                        final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0;
+                        final double maxShiftRight = clip.duration.inMilliseconds - 500.0;
+                        final double maxShiftLeft = clip.startTime.inMilliseconds.toDouble();
+                        final double effectiveDelta = deltaMs.clamp(-maxShiftLeft, maxShiftRight);
+
+                        final double newStartTimeMs = (clip.startTime.inMilliseconds + effectiveDelta).clamp(0.0, _getTotalReelDuration().inMilliseconds.toDouble());
+                        final double newDurationMs = (clip.duration.inMilliseconds - effectiveDelta).clamp(500.0, _getTotalReelDuration().inMilliseconds.toDouble());
+
+                        setState(() {
+                          clip.startTime = Duration(milliseconds: newStartTimeMs.round());
+                          clip.duration = Duration(milliseconds: newDurationMs.round());
+                        });
+                      },
+                      child: Container(
+                        width: handleWidth,
+                        height: double.infinity,
+                        decoration: const BoxDecoration(
+                          color: Color(0xFFFFD60A),
+                          borderRadius: BorderRadius.only(
+                            topLeft: Radius.circular(3.5),
+                            bottomLeft: Radius.circular(3.5),
                           ),
-                          const SizedBox(width: 14),
-                        ],
+                        ),
+                        child: const Center(
+                          child: Icon(Icons.chevron_left_rounded, color: Colors.black, size: 14),
+                        ),
                       ),
-                    ],
-                  ),
+                    ),
+                    // Middle Content
+                    Expanded(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onHorizontalDragUpdate: (details) {
+                          final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0;
+                          final double maxStart = (_getTotalReelDuration().inMilliseconds - clip.duration.inMilliseconds).toDouble().clamp(0.0, double.infinity);
+                          final newStartMs = (clip.startTime.inMilliseconds + deltaMs).clamp(0.0, maxStart);
+                          setState(() {
+                            clip.startTime = Duration(milliseconds: newStartMs.round());
+                          });
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          alignment: Alignment.centerLeft,
+                          child: Row(
+                            children: [
+                              const Icon(Icons.text_fields_rounded, color: Color(0xFF90CAFF), size: 14),
+                              const SizedBox(width: 4),
+                              Expanded(
+                                child: Text(
+                                  'Text: "${clip.text}"',
+                                  style: const TextStyle(color: Color(0xFF90CAFF), fontSize: 9.5, fontWeight: FontWeight.bold, overflow: TextOverflow.ellipsis),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    // Right Handle
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onHorizontalDragUpdate: (details) {
+                        final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0;
+                        final double maxEndMs = (_getTotalReelDuration() - clip.startTime).inMilliseconds.toDouble();
+                        final double newDurationMs = (clip.duration.inMilliseconds + deltaMs).clamp(500.0, maxEndMs > 500.0 ? maxEndMs : 500.0);
+                        setState(() {
+                          clip.duration = Duration(milliseconds: newDurationMs.round());
+                        });
+                      },
+                      child: Container(
+                        width: handleWidth,
+                        height: double.infinity,
+                        decoration: const BoxDecoration(
+                          color: Color(0xFFFFD60A),
+                          borderRadius: BorderRadius.only(
+                            topRight: Radius.circular(3.5),
+                            bottomRight: Radius.circular(3.5),
+                          ),
+                        ),
+                        child: const Center(
+                          child: Icon(Icons.chevron_right_rounded, color: Colors.black, size: 14),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
-          ),
         ],
       ),
     );
@@ -3986,8 +4258,8 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
     final double timelineWidth = (_getTotalReelDuration().inMilliseconds / 1000.0) * _pixelsPerSecond;
     return Container(
       height: 32,
-      width: timelineWidth + 116.0,
-      padding: const EdgeInsets.only(left: 8.0),
+      width: timelineWidth,
+      padding: const EdgeInsets.symmetric(horizontal: 12.0),
       decoration: BoxDecoration(
         color: const Color(0xFF202126),
         borderRadius: BorderRadius.circular(6),
@@ -3995,7 +4267,6 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
       child: const Row(
         mainAxisAlignment: MainAxisAlignment.start,
         children: [
-          SizedBox(width: 60.0),
           Icon(Icons.add, color: Colors.white54, size: 16),
           SizedBox(width: 4),
           Text('Add text', style: TextStyle(color: Colors.white54, fontSize: 11)),
@@ -4006,25 +4277,29 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
 
   Widget _buildAddAudioPlaceholder() {
     final double timelineWidth = (_getTotalReelDuration().inMilliseconds / 1000.0) * _pixelsPerSecond;
-    return Container(
-      height: 32,
-      width: timelineWidth + 116.0,
-      padding: const EdgeInsets.only(left: 8.0),
-      decoration: BoxDecoration(
-        color: const Color(0xFF202126),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: const Row(
-        mainAxisAlignment: MainAxisAlignment.start,
-        children: [
-          SizedBox(width: 60.0),
-          Icon(Icons.add, color: Colors.white54, size: 16),
-          SizedBox(width: 4),
-          Text('Add audio', style: TextStyle(color: Colors.white54, fontSize: 11)),
-        ],
+    return GestureDetector(
+      onTap: () => _openMusicSelectorSheet(),
+      child: Container(
+        height: 32,
+        width: timelineWidth,
+        padding: const EdgeInsets.symmetric(horizontal: 12.0),
+        decoration: BoxDecoration(
+          color: const Color(0xFF202126),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: const Row(
+          mainAxisAlignment: MainAxisAlignment.start,
+          children: [
+            Icon(Icons.add, color: Colors.white54, size: 16),
+            SizedBox(width: 4),
+            Text('Add audio', style: TextStyle(color: Colors.white54, fontSize: 11)),
+          ],
+        ),
       ),
     );
-  }Future<void> _pickAndInsertClip(int index, bool isVideo) async {
+  }
+
+  Future<void> _pickAndInsertClip(int index, bool isVideo) async {
     try {
       final picker = ImagePicker();
       String? path;
@@ -5179,420 +5454,16 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
   }
 
   void _openMusicSelectorSheet() {
-    String searchQuery = '';
-    List<Map<String, dynamic>> apiSongs = [];
-    List<Map<String, dynamic>> localSongs = [];
-    String sheetSourceMode = 'Online'; // 'Online' or 'Media'
-    bool isLoading = false;
-    bool isLoadingLocal = false;
-
-    Future<void> fetchSongs(String query, StateSetter setModalState) async {
-      setModalState(() {
-        isLoading = true;
-      });
-      try {
-        final term = query.trim().isEmpty ? 'anirudh' : query.trim();
-        final url = Uri.parse('http://aruvi.thirai.net/api/search?q=${Uri.encodeComponent(term)}&page=1&limit=30');
-        final response = await http.get(url).timeout(const Duration(seconds: 4));
-        if (response.statusCode == 200) {
-          final decoded = jsonDecode(response.body);
-          if (decoded['status'] == true && decoded['songs'] != null) {
-            final List<dynamic> rawSongs = decoded['songs'];
-            final List<Map<String, dynamic>> fetchedList = [];
-            for (final item in rawSongs) {
-              final title = item['audioName'] ?? item['name'] ?? item['title'] ?? 'Unknown Track';
-              final artist = item['categoryName'] ?? item['artist'] ?? item['artistName'] ?? 'Original Audio';
-              final imageUrl = item['imageUrl'] ?? item['image'] ?? item['cover'] ?? '';
-              final audioUrl = item['audioUrl'] ?? item['url'] ?? item['mp3'] ?? '';
-              if (audioUrl.toString().isNotEmpty) {
-                fetchedList.add({
-                  'audioName': title,
-                  'artistName': artist,
-                  'imageUrl': imageUrl.isNotEmpty ? imageUrl : 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300',
-                  'audioUrl': audioUrl,
-                });
-              }
-            }
-            setModalState(() {
-              apiSongs = fetchedList;
-              isLoading = false;
-            });
-            return;
-          }
-        }
-      } catch (e) {
-        debugPrint('Error searching Aruvi music: $e');
-      }
-      setModalState(() {
-        isLoading = false;
-      });
-    }
-
-    Future<void> fetchLocalSongs(StateSetter setModalState) async {
-      setModalState(() {
-        isLoadingLocal = true;
-      });
-      final List<Map<String, dynamic>> tempLocalList = [];
-      
-      // Request proper storage permissions using permission_handler
-      try {
-        if (Platform.isAndroid) {
-          final statusAudio = await Permission.audio.request();
-          final statusStorage = await Permission.storage.request();
-          debugPrint('Audio permission: $statusAudio, Storage permission: $statusStorage');
-        }
-      } catch (e) {
-        debugPrint('Error requesting permissions: $e');
-      }
-
-      try {
-        final PermissionState ps = await PhotoManager.requestPermissionExtend(
-          requestOption: const PermissionRequestOption(
-            androidPermission: AndroidPermission(
-              type: RequestType.audio,
-              mediaLocation: false,
-            ),
-          ),
-        );
-        if (ps.isAuth) {
-          final List<AssetPathEntity> paths = await PhotoManager.getAssetPathList(
-            type: RequestType.audio,
-          );
-          for (var path in paths) {
-            try {
-              final List<AssetEntity> list = await path.getAssetListRange(start: 0, end: 100);
-              for (final asset in list) {
-                final file = await asset.file;
-                if (file != null) {
-                  final title = (asset.title != null && asset.title!.isNotEmpty) ? asset.title! : 'Local Audio Track';
-                  final minutes = (asset.duration / 60).floor();
-                  final seconds = (asset.duration % 60).toString().padLeft(2, '0');
-                  tempLocalList.add({
-                    'audioName': title,
-                    'artistName': 'Local Storage • $minutes:$seconds',
-                    'imageUrl': '',
-                    'audioUrl': file.path,
-                  });
-                }
-              }
-            } catch (e) {
-              debugPrint('Error getting local audio: $e');
-            }
-          }
-        }
-      } catch (e) {
-        debugPrint('Error fetching photo manager audio: $e');
-      }
-
-      // Direct directory scanning fallback for Android
-      try {
-        if (Platform.isAndroid) {
-          final List<String> foldersToScan = [
-            '/storage/emulated/0/Download',
-            '/storage/emulated/0/Music',
-            '/storage/emulated/0/Ringtones',
-            '/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Audio',
-            '/storage/emulated/0/WhatsApp/Media/WhatsApp Audio',
-          ];
-          for (final folderPath in foldersToScan) {
-            final dir = Directory(folderPath);
-            if (dir.existsSync()) {
-              try {
-                final List<FileSystemEntity> entities = dir.listSync(recursive: true);
-                for (final entity in entities) {
-                  if (entity is File) {
-                    final name = entity.path.split('/').last;
-                    final ext = name.split('.').last.toLowerCase();
-                    if (['mp3', 'm4a', 'wav', 'aac', 'ogg'].contains(ext)) {
-                      // Avoid duplicates
-                      if (!tempLocalList.any((s) => s['audioUrl'] == entity.path)) {
-                        tempLocalList.add({
-                          'audioName': name,
-                          'artistName': 'Local File • ${folderPath.split('/').last}',
-                          'imageUrl': '',
-                          'audioUrl': entity.path,
-                        });
-                      }
-                    }
-                  }
-                }
-              } catch (e) {
-                debugPrint('Error scanning folder $folderPath: $e');
-              }
-            }
-          }
-        }
-      } catch (e) {
-        debugPrint('Error during fallback file scan: $e');
-      }
-
-      setModalState(() {
-        localSongs = tempLocalList;
-        isLoadingLocal = false;
-      });
-    }
-
-    showModalBottomSheet(
+    showCommonMusicPickerBottomSheet(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF141518),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (modalContext) {
-        return StatefulBuilder(
-          builder: (context, setModalState) {
-            final displaySongs = apiSongs;
-            return Container(
-              padding: EdgeInsets.only(
-                top: 16,
-                left: 16,
-                right: 16,
-                bottom: MediaQuery.of(context).viewInsets.bottom + 16,
-              ),
-              height: MediaQuery.of(context).size.height * 0.75,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 38,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: Colors.white24,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'Background Music 🎵',
-                    style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Source Toggles Row
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      GestureDetector(
-                        onTap: () {
-                          setModalState(() {
-                            sheetSourceMode = 'Online';
-                          });
-                        },
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 200),
-                          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: sheetSourceMode == 'Online' ? const Color(0xFFFFD60A) : const Color(0xFF24252A),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(Icons.cloud_outlined, size: 16, color: sheetSourceMode == 'Online' ? Colors.black : Colors.white70),
-                              const SizedBox(width: 6),
-                              Text(
-                                'Online',
-                                style: TextStyle(
-                                  color: sheetSourceMode == 'Online' ? Colors.black : Colors.white70,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 16),
-                      GestureDetector(
-                        onTap: () {
-                          setModalState(() {
-                            sheetSourceMode = 'Media';
-                          });
-                          if (localSongs.isEmpty) {
-                            fetchLocalSongs(setModalState);
-                          }
-                        },
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 200),
-                          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: sheetSourceMode == 'Media' ? const Color(0xFFFFD60A) : const Color(0xFF24252A),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(Icons.phone_android_outlined, size: 16, color: sheetSourceMode == 'Media' ? Colors.black : Colors.white70),
-                              const SizedBox(width: 6),
-                              Text(
-                                'Media',
-                                style: TextStyle(
-                                  color: sheetSourceMode == 'Media' ? Colors.black : Colors.white70,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-
-                  if (sheetSourceMode == 'Online') ...[
-                    Container(
-                      height: 44,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF24252A),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: TextField(
-                        style: const TextStyle(color: Colors.white, fontSize: 14),
-                        onChanged: (val) {
-                          searchQuery = val;
-                        },
-                        onSubmitted: (val) {
-                          fetchSongs(val, setModalState);
-                        },
-                        decoration: InputDecoration(
-                          hintText: 'Search songs on Aruvi API...',
-                          hintStyle: const TextStyle(color: Colors.white38, fontSize: 14),
-                          prefixIcon: const Icon(Icons.search, color: Colors.white54, size: 20),
-                          suffixIcon: IconButton(
-                            icon: const Icon(Icons.arrow_forward, color: Colors.white70, size: 18),
-                            onPressed: () {
-                              fetchSongs(searchQuery, setModalState);
-                            },
-                          ),
-                          border: InputBorder.none,
-                          contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    if (isLoading)
-                      const Expanded(
-                        child: Center(
-                          child: CircularProgressIndicator(color: Colors.white38),
-                        ),
-                      )
-                    else
-                      Expanded(
-                        child: ListView.builder(
-                          itemCount: displaySongs.length,
-                          itemBuilder: (context, index) {
-                            final song = displaySongs[index];
-                            return ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              leading: ClipRRect(
-                                borderRadius: BorderRadius.circular(8),
-                                child: Image.network(
-                                  song['imageUrl'] ?? '',
-                                  width: 48,
-                                  height: 48,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) => Container(
-                                    width: 48,
-                                    height: 48,
-                                    color: Colors.white12,
-                                    child: const Icon(Icons.music_note, color: Colors.white54, size: 20),
-                                  ),
-                                ),
-                              ),
-                              title: Text(
-                                song['audioName'] ?? '',
-                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14),
-                              ),
-                              subtitle: Text(
-                                song['artistName'] ?? '',
-                                style: const TextStyle(color: Colors.white54, fontSize: 12),
-                              ),
-                              trailing: const Icon(Icons.add_circle_outline, color: Colors.white54),
-                              onTap: () {
-                                Navigator.pop(modalContext);
-                                _selectMusicTrack(song);
-                              },
-                            );
-                          },
-                        ),
-                      ),
-                  ] else ...[
-                    if (isLoadingLocal)
-                      const Expanded(
-                        child: Center(
-                          child: CircularProgressIndicator(color: Colors.white38),
-                        ),
-                      )
-                    else if (localSongs.isEmpty)
-                      Expanded(
-                        child: Center(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              const Icon(Icons.music_off_outlined, color: Colors.white38, size: 40),
-                              const SizedBox(height: 12),
-                              const Text(
-                                'No local audio files found',
-                                style: TextStyle(color: Colors.white54, fontSize: 14),
-                              ),
-                              const SizedBox(height: 12),
-                              ElevatedButton.icon(
-                                onPressed: () => fetchLocalSongs(setModalState),
-                                icon: const Icon(Icons.refresh, size: 16),
-                                label: const Text('Scan Storage'),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: const Color(0xFFFFD60A),
-                                  foregroundColor: Colors.black,
-                                ),
-                              )
-                            ],
-                          ),
-                        ),
-                      )
-                    else
-                      Expanded(
-                        child: ListView.builder(
-                          itemCount: localSongs.length,
-                          itemBuilder: (context, index) {
-                            final song = localSongs[index];
-                            return ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              leading: Container(
-                                width: 48,
-                                height: 48,
-                                decoration: BoxDecoration(
-                                  color: Colors.white12,
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: const Icon(Icons.music_note, color: Colors.white70, size: 20),
-                              ),
-                              title: Text(
-                                song['audioName'] ?? '',
-                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              subtitle: Text(
-                                song['artistName'] ?? '',
-                                style: const TextStyle(color: Colors.white54, fontSize: 12),
-                              ),
-                              trailing: const Icon(Icons.add_circle_outline, color: Colors.white54),
-                              onTap: () {
-                                Navigator.pop(modalContext);
-                                _selectMusicTrack(song);
-                              },
-                            );
-                          },
-                        ),
-                      ),
-                  ],
-                ],
-              ),
-            );
-          },
-        );
+      initialSelectedSong: _selectedAudioName != null ? {
+        'audioName': _selectedAudioName,
+        'artistName': _selectedAudioArtist ?? 'Original Audio',
+        'imageUrl': _selectedAudioImageUrl ?? '',
+        'audioUrl': _selectedAudioUrl ?? '',
+      } : null,
+      onAudioSelected: (song) {
+        _selectMusicTrack(song);
       },
     );
   }

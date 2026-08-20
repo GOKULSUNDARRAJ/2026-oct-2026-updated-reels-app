@@ -44,10 +44,11 @@ class ReelsCacheManager {
 }
 
 class HomeScreen extends StatefulWidget {
+  final int initialNavIndex;
   static final ValueNotifier<Map<String, dynamic>?> newPostNotifier = ValueNotifier(null);
   static final ValueNotifier<String?> globalDeletedPostNotifier = ValueNotifier(null);
 
-  const HomeScreen({super.key});
+  const HomeScreen({super.key, this.initialNavIndex = 0});
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -256,6 +257,9 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    _activeNavIndex = widget.initialNavIndex;
+    _tabHistory.clear();
+    _tabHistory.add(widget.initialNavIndex);
     _loadUserRole();
     _feedPageController = PageController();
     HomeScreen.newPostNotifier.addListener(_handleNewPost);
@@ -351,21 +355,48 @@ class _HomeScreenState extends State<HomeScreen> {
     final prefs = await SharedPreferences.getInstance();
     final name = _profileName.isNotEmpty ? _profileName : (prefs.getString('userName') ?? '');
 
+    final deletedIds = (prefs.getStringList('deleted_reel_ids') ?? []).toSet();
+    final deletedUrls = (prefs.getStringList('deleted_reel_urls') ?? []).toSet();
+    final deletedSigs = (prefs.getStringList('deleted_reel_signatures') ?? []).toSet();
+
+    bool isDeletedItem(Map<String, dynamic> item) {
+      final id = item['id']?.toString();
+      if (id != null && deletedIds.contains(id)) return true;
+      final vUrl = item['videoUrl']?.toString();
+      if (vUrl != null && vUrl.isNotEmpty && deletedUrls.contains(vUrl)) return true;
+      final lPath = item['localVideoPath']?.toString();
+      if (lPath != null && lPath.isNotEmpty && deletedUrls.contains(lPath)) return true;
+      final iUrl = item['imageUrl']?.toString();
+      if (iUrl != null && iUrl.isNotEmpty && deletedUrls.contains(iUrl)) return true;
+      final sig = "${item['username'] ?? item['userName']}_${item['caption']}";
+      if (deletedSigs.contains(sig)) return true;
+      return false;
+    }
+
     // Load cached profile reels & posts instantly
     try {
       final cachedProfileReels = prefs.getString('cached_profile_reels_$name');
       final cachedProfilePosts = prefs.getString('cached_profile_posts_$name');
       if (cachedProfileReels != null) {
-        _profileReels = List<Map<String, dynamic>>.from(jsonDecode(cachedProfileReels));
+        final List<dynamic> dec = jsonDecode(cachedProfileReels);
+        _profileReels = dec
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .where((item) => !isDeletedItem(item))
+            .toList();
       }
       if (cachedProfilePosts != null) {
-        _profilePosts = List<Map<String, dynamic>>.from(jsonDecode(cachedProfilePosts));
+        final List<dynamic> dec = jsonDecode(cachedProfilePosts);
+        _profilePosts = dec
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .where((item) => !isDeletedItem(item))
+            .toList();
       }
       if (_profileReels.isEmpty && _profilePosts.isEmpty) {
         final List<String> localSaved = prefs.getStringList('local_shared_reels') ?? [];
         if (localSaved.isNotEmpty) {
           final List<Map<String, dynamic>> localItems = localSaved
               .map((s) => jsonDecode(s) as Map<String, dynamic>)
+              .where((item) => !isDeletedItem(item))
               .toList();
           _profileReels = localItems.where((i) => i['type'] == 'REEL').toList();
           _profilePosts = localItems.where((i) => i['type'] == 'POST').toList();
@@ -387,11 +418,19 @@ class _HomeScreenState extends State<HomeScreen> {
         final List<Map<String, dynamic>> parsedPosts = [];
 
         for (final item in rawMedia) {
+          final itemId = item['id']?.toString();
+          final videoUrl = item['videoUrl'] ?? item['dealVideo'] ?? item['mediaUrl'] ?? '';
+          final imageUrl = item['imageUrl'] ?? item['productImage'] ?? item['dealImage'] ?? '';
+          final sig = "${item['userName'] ?? item['username']}_${item['caption']}";
+
+          if (itemId != null && deletedIds.contains(itemId)) continue;
+          if (videoUrl.isNotEmpty && deletedUrls.contains(videoUrl)) continue;
+          if (imageUrl.isNotEmpty && deletedUrls.contains(imageUrl)) continue;
+          if (deletedSigs.contains(sig)) continue;
+
           final rawType = (item['type'] ?? 'REEL').toString().toUpperCase();
           final isPost = rawType == 'POST' || rawType == 'POSE' || rawType == 'PHOTO';
           final id = item['id'];
-          final videoUrl = item['videoUrl'] ?? item['dealVideo'] ?? item['mediaUrl'] ?? '';
-          final imageUrl = item['imageUrl'] ?? item['productImage'] ?? item['dealImage'] ?? '';
           final isLocallyLiked = id != null && prefs.getBool('liked_reel_$id') == true;
           
           final mediaItem = {
@@ -1634,6 +1673,11 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _syncUserWithBackend() async {
     try {
+      if (_userRole == 'shopowner') {
+        debugPrint("MYSQL_LOG: [HomeScreen] User is shopowner, skipping customer sync");
+        _fetchProfileStats();
+        return;
+      }
       final user = FirebaseAuth.instance.currentUser;
       if (user != null) {
         debugPrint("MYSQL_LOG: [HomeScreen] Auto-syncing user to MySQL backend...");
@@ -2009,6 +2053,22 @@ class _HomeScreenState extends State<HomeScreen> {
       final feedJson = prefs.getString('cached_home_feed_json');
       final followingJson = prefs.getString('cached_following_restaurants');
       final deletedIds = (prefs.getStringList('deleted_reel_ids') ?? []).toSet();
+      final deletedUrls = (prefs.getStringList('deleted_reel_urls') ?? []).toSet();
+      final deletedSigs = (prefs.getStringList('deleted_reel_signatures') ?? []).toSet();
+
+      bool isDeletedItem(Map<String, dynamic> item) {
+        final id = item['id']?.toString();
+        if (id != null && deletedIds.contains(id)) return true;
+        final vUrl = item['videoUrl']?.toString();
+        if (vUrl != null && vUrl.isNotEmpty && deletedUrls.contains(vUrl)) return true;
+        final lPath = item['localVideoPath']?.toString();
+        if (lPath != null && lPath.isNotEmpty && deletedUrls.contains(lPath)) return true;
+        final iUrl = item['imageUrl']?.toString();
+        if (iUrl != null && iUrl.isNotEmpty && deletedUrls.contains(iUrl)) return true;
+        final sig = "${item['username'] ?? item['userName']}_${item['caption']}";
+        if (deletedSigs.contains(sig)) return true;
+        return false;
+      }
 
       final localReelsStrings = prefs.getStringList('local_shared_reels') ?? [];
       final List<Map<String, dynamic>> localReels = [];
@@ -2017,11 +2077,28 @@ class _HomeScreenState extends State<HomeScreen> {
         try {
           final map = Map<String, dynamic>.from(jsonDecode(str));
           final idStr = map['id']?.toString();
-          if (idStr != null && !seenLocalIds.contains(idStr) && !deletedIds.contains(idStr)) {
-            seenLocalIds.add(idStr);
+          if (!isDeletedItem(map)) {
+            if (idStr != null) seenLocalIds.add(idStr);
             localReels.add(map);
           }
         } catch (_) {}
+      }
+
+      final currentRole = (_userRole.isNotEmpty ? _userRole : (prefs.getString('userRole') ?? 'user')).trim().toLowerCase();
+      final isShop = currentRole == 'shopowner' || currentRole == 'shop' || currentRole == 'vendor';
+      final myShopName = _profileName.isNotEmpty
+          ? _profileName
+          : (prefs.getString('userName') ?? prefs.getString('username') ?? prefs.getString('userEmail')?.split('@').first ?? '');
+      final myShopEmail = _profileEmail.isNotEmpty
+          ? _profileEmail
+          : (prefs.getString('userEmail') ?? '');
+
+      bool matchesShop(Map<String, dynamic> item) {
+        final uname = (item['username'] ?? item['userName'] ?? '').toString().trim().toLowerCase();
+        final uemail = (item['email'] ?? '').toString().trim().toLowerCase();
+        final uagent = (item['productAgentName'] ?? '').toString().trim().toLowerCase();
+        return (myShopName.isNotEmpty && (uname == myShopName.toLowerCase() || uagent == myShopName.toLowerCase())) ||
+            (myShopEmail.isNotEmpty && uemail == myShopEmail.toLowerCase());
       }
 
       if (reelsJson != null && reelsJson.isNotEmpty) {
@@ -2031,24 +2108,32 @@ class _HomeScreenState extends State<HomeScreen> {
 
         for (final l in localReels) {
           final id = l['id']?.toString();
-          if (id != null && !seen.contains(id) && !deletedIds.contains(id)) {
-            seen.add(id);
-            reelsList.add(l);
+          if (!isDeletedItem(l)) {
+            if (id == null || !seen.contains(id)) {
+              if (id != null) seen.add(id);
+              if (!isShop || matchesShop(l)) reelsList.add(l);
+            }
           }
         }
         for (final d in decoded) {
           final item = Map<String, dynamic>.from(d);
           final id = item['id']?.toString();
-          if (id != null && !seen.contains(id) && !deletedIds.contains(id)) {
-            seen.add(id);
-            reelsList.add(item);
+          if (!isDeletedItem(item)) {
+            if (id == null || !seen.contains(id)) {
+              if (id != null) seen.add(id);
+              if (!isShop || matchesShop(item)) reelsList.add(item);
+            }
           }
         }
         _reelsData.clear();
         _reelsData.addAll(reelsList);
       } else if (localReels.isNotEmpty) {
         _reelsData.clear();
-        _reelsData.addAll(localReels);
+        if (isShop) {
+          _reelsData.addAll(localReels.where((r) => matchesShop(r) && !isDeletedItem(r)));
+        } else {
+          _reelsData.addAll(localReels.where((r) => !isDeletedItem(r)));
+        }
       }
 
       if (feedJson != null && feedJson.isNotEmpty) {
@@ -2058,24 +2143,32 @@ class _HomeScreenState extends State<HomeScreen> {
 
         for (final l in localReels) {
           final id = l['id']?.toString();
-          if (id != null && !seen.contains(id) && !deletedIds.contains(id)) {
-            seen.add(id);
-            feedList.add(l);
+          if (!isDeletedItem(l)) {
+            if (id == null || !seen.contains(id)) {
+              if (id != null) seen.add(id);
+              if (!isShop || matchesShop(l)) feedList.add(l);
+            }
           }
         }
         for (final d in decoded) {
           final item = Map<String, dynamic>.from(d);
           final id = item['id']?.toString();
-          if (id != null && !seen.contains(id) && !deletedIds.contains(id)) {
-            seen.add(id);
-            feedList.add(item);
+          if (!isDeletedItem(item)) {
+            if (id == null || !seen.contains(id)) {
+              if (id != null) seen.add(id);
+              if (!isShop || matchesShop(item)) feedList.add(item);
+            }
           }
         }
         _homeFeedData.clear();
         _homeFeedData.addAll(feedList);
       } else if (localReels.isNotEmpty) {
         _homeFeedData.clear();
-        _homeFeedData.addAll(localReels);
+        if (isShop) {
+          _homeFeedData.addAll(localReels.where((r) => matchesShop(r) && !isDeletedItem(r)));
+        } else {
+          _homeFeedData.addAll(localReels.where((r) => !isDeletedItem(r)));
+        }
       }
 
       if (followingJson != null && followingJson.isNotEmpty) {
@@ -2095,16 +2188,36 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  void removePostFromFeed(String id) {
+  void removePostFromFeed(String id, [Map<String, dynamic>? postMap]) {
+    final vUrl = postMap?['videoUrl']?.toString();
+    final iUrl = postMap?['imageUrl']?.toString();
+    final lPath = postMap?['localVideoPath']?.toString();
+    final sig = postMap != null ? "${postMap['username'] ?? postMap['userName']}_${postMap['caption']}" : '';
+
+    bool isTarget(Map<String, dynamic> item) {
+      if (item['id']?.toString() == id) return true;
+      if (vUrl != null && vUrl.isNotEmpty && item['videoUrl']?.toString() == vUrl) return true;
+      if (lPath != null && lPath.isNotEmpty && item['localVideoPath']?.toString() == lPath) return true;
+      if (iUrl != null && iUrl.isNotEmpty && item['imageUrl']?.toString() == iUrl) return true;
+      if (sig.isNotEmpty && "${item['username'] ?? item['userName']}_${item['caption']}" == sig) return true;
+      return false;
+    }
+
     setState(() {
-      _reelsData.removeWhere((item) => item['id']?.toString() == id);
-      _homeFeedData.removeWhere((item) => item['id']?.toString() == id);
-      _savedReelsData.removeWhere((item) => item['id']?.toString() == id);
+      _reelsData.removeWhere(isTarget);
+      _homeFeedData.removeWhere(isTarget);
+      _savedReelsData.removeWhere(isTarget);
+      _profileReels.removeWhere(isTarget);
+      _profilePosts.removeWhere(isTarget);
     });
     try {
       SharedPreferences.getInstance().then((prefs) {
         prefs.setString('cached_reels_json', jsonEncode(_reelsData));
         prefs.setString('cached_home_feed_json', jsonEncode(_homeFeedData));
+        if (_profileName.isNotEmpty) {
+          prefs.setString('cached_profile_reels_$_profileName', jsonEncode(_profileReels));
+          prefs.setString('cached_profile_posts_$_profileName', jsonEncode(_profilePosts));
+        }
       });
     } catch (_) {}
   }
@@ -2202,17 +2315,37 @@ class _HomeScreenState extends State<HomeScreen> {
       
       final prefs = await SharedPreferences.getInstance();
       final deletedIds = (prefs.getStringList('deleted_reel_ids') ?? []).toSet();
+      final deletedUrls = (prefs.getStringList('deleted_reel_urls') ?? []).toSet();
+      final deletedSigs = (prefs.getStringList('deleted_reel_signatures') ?? []).toSet();
+
+      bool isDeletedItem(Map<String, dynamic> item) {
+        final id = item['id']?.toString();
+        if (id != null && deletedIds.contains(id)) return true;
+        final vUrl = item['videoUrl']?.toString();
+        if (vUrl != null && vUrl.isNotEmpty && deletedUrls.contains(vUrl)) return true;
+        final lPath = item['localVideoPath']?.toString();
+        if (lPath != null && lPath.isNotEmpty && deletedUrls.contains(lPath)) return true;
+        final iUrl = item['imageUrl']?.toString();
+        if (iUrl != null && iUrl.isNotEmpty && deletedUrls.contains(iUrl)) return true;
+        final sig = "${item['username'] ?? item['userName']}_${item['caption']}";
+        if (deletedSigs.contains(sig)) return true;
+        return false;
+      }
+
       final List<Map<String, dynamic>> apiItems = [];
       for (final item in rawFeed) {
         final itemId = item['id']?.toString();
-        if (itemId != null && deletedIds.contains(itemId)) {
-          continue;
-        }
-        final rawType = (item['type'] ?? item['productType'] ?? 'REEL').toString().toUpperCase();
-        final isPost = rawType == 'POST' || rawType == 'POSE' || rawType == 'PHOTO';
-        
         final videoUrl = item['videoUrl'] ?? item['dealVideo'] ?? item['mediaUrl'];
         final imageUrl = item['imageUrl'] ?? item['productImage'] ?? item['dealImage'];
+        final sig = "${item['userName'] ?? item['username']}_${item['caption']}";
+
+        if (itemId != null && deletedIds.contains(itemId)) continue;
+        if (videoUrl != null && deletedUrls.contains(videoUrl.toString())) continue;
+        if (imageUrl != null && deletedUrls.contains(imageUrl.toString())) continue;
+        if (deletedSigs.contains(sig)) continue;
+
+        final rawType = (item['type'] ?? item['productType'] ?? 'REEL').toString().toUpperCase();
+        final isPost = rawType == 'POST' || rawType == 'POSE' || rawType == 'PHOTO';
         final isLocallyLiked = itemId != null && prefs.getBool('liked_reel_$itemId') == true;
 
         final audioUrl = item['audioUrl'] ?? item['audioPath'] ?? item['audio'] ?? item['musicUrl'];
@@ -2261,8 +2394,8 @@ class _HomeScreenState extends State<HomeScreen> {
         try {
           final map = Map<String, dynamic>.from(jsonDecode(str));
           final idStr = map['id']?.toString();
-          if (idStr != null && !seenLocalIds.contains(idStr) && !deletedIds.contains(idStr)) {
-            seenLocalIds.add(idStr);
+          if (!isDeletedItem(map)) {
+            if (idStr != null) seenLocalIds.add(idStr);
             localReels.add(map);
           }
         } catch (_) {}
@@ -2275,10 +2408,30 @@ class _HomeScreenState extends State<HomeScreen> {
 
       if (apiItems.isNotEmpty || localReels.isNotEmpty) {
         setState(() {
+          final roleLower = (_userRole.isNotEmpty ? _userRole : (prefs.getString('userRole') ?? 'user')).trim().toLowerCase();
+          final isShop = roleLower == 'shopowner' || roleLower == 'shop' || roleLower == 'vendor';
+          final myShopName = _profileName.isNotEmpty
+              ? _profileName
+              : (prefs.getString('userName') ?? prefs.getString('username') ?? prefs.getString('userEmail')?.split('@').first ?? '');
+          final myShopEmail = _profileEmail.isNotEmpty
+              ? _profileEmail
+              : (prefs.getString('userEmail') ?? '');
+
+          bool matchesShop(Map<String, dynamic> item) {
+            final uname = (item['username'] ?? item['userName'] ?? '').toString().trim().toLowerCase();
+            final uemail = (item['email'] ?? '').toString().trim().toLowerCase();
+            final uagent = (item['productAgentName'] ?? '').toString().trim().toLowerCase();
+            return (myShopName.isNotEmpty && (uname == myShopName.toLowerCase() || uagent == myShopName.toLowerCase())) ||
+                (myShopEmail.isNotEmpty && uemail == myShopEmail.toLowerCase());
+          }
+
           if (loadMore) {
             final Set<String> existingIds = _reelsData.map((e) => e['id']?.toString() ?? '').toSet();
             for (final item in apiItems) {
               final id = item['id']?.toString();
+              if (isShop && !matchesShop(item)) {
+                continue; // Do not add reels from other shops
+              }
               if (id != null && !existingIds.contains(id)) {
                 existingIds.add(id);
                 _reelsData.add(item);
@@ -2324,29 +2477,18 @@ class _HomeScreenState extends State<HomeScreen> {
               }
             }
 
-            List<Map<String, dynamic>> finalFeed = mergedReels;
+            List<Map<String, dynamic>> finalFeed;
 
-            // Role-based Home Feed filtering:
-            // 1) Shop owner login (_userRole == 'shopowner'): show ONLY that shop's reels on the home page!
-            // 2) User/customer login (_userRole == 'user'): show ALL shops' reels on the home page!
-            final roleLower = _userRole.trim().toLowerCase();
-            if (roleLower == 'shopowner' || roleLower == 'shop' || roleLower == 'vendor') {
-              final myShopName = _profileName.isNotEmpty
-                  ? _profileName
-                  : (prefs.getString('userName') ?? prefs.getString('username') ?? '');
-              if (myShopName.isNotEmpty) {
-                final shopOnlyReels = mergedReels.where((item) {
-                  final uname = (item['username'] ?? item['userName'] ?? '').toString().trim().toLowerCase();
-                  return uname == myShopName.trim().toLowerCase();
-                }).toList();
-
-                if (shopOnlyReels.isNotEmpty) {
-                  finalFeed = shopOnlyReels;
-                  debugPrint("LOGCAT_DEBUG: [HomeFeed] Filtered home feed for shop owner '$myShopName': ${finalFeed.length} reels");
-                }
-              }
+            // Role-based Feed filtering:
+            // 1) Shop owner login: show ONLY that shop's own reels. If none posted, show empty state.
+            // 2) Customer user login: show ALL shops' reels.
+            if (isShop) {
+              final shopOnlyReels = mergedReels.where(matchesShop).toList();
+              finalFeed = shopOnlyReels;
+              debugPrint("LOGCAT_DEBUG: [HomeFeed] Shop owner '$myShopName' exclusive feed: ${finalFeed.length} reels");
             } else {
-              debugPrint("LOGCAT_DEBUG: [HomeFeed] Showing all ${finalFeed.length} reels for user role '$roleLower'");
+              finalFeed = mergedReels;
+              debugPrint("LOGCAT_DEBUG: [HomeFeed] Customer user feed: ${finalFeed.length} reels");
             }
 
             _reelsData.clear();
@@ -2547,21 +2689,23 @@ class _HomeScreenState extends State<HomeScreen> {
 
           if (_homeFeedData.isEmpty)
             Container(
-              height: 300,
+              height: 320,
               alignment: Alignment.center,
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Icon(Icons.video_library_outlined, size: 64, color: Colors.grey[400]),
                   const SizedBox(height: 16),
-                  const Text(
-                    'No posts available yet.',
-                    style: TextStyle(color: Colors.black54, fontSize: 16, fontWeight: FontWeight.bold),
+                  Text(
+                    _userRole == 'shopowner' ? 'No Posts or Reels Yet' : 'No posts available yet.',
+                    style: const TextStyle(color: Colors.black54, fontSize: 16, fontWeight: FontWeight.bold),
                   ),
-                  const SizedBox(height: 4),
-                  const Text(
-                    'Be the first to share a post!',
-                    style: TextStyle(color: Colors.black38, fontSize: 13),
+                  const SizedBox(height: 6),
+                  Text(
+                    _userRole == 'shopowner'
+                        ? 'Posts & Reels you create will appear here.'
+                        : 'Be the first to share a post!',
+                    style: const TextStyle(color: Colors.black38, fontSize: 13),
                   ),
                 ],
               ),
@@ -2684,14 +2828,16 @@ class _HomeScreenState extends State<HomeScreen> {
                   children: [
                     Icon(Icons.movie_creation_outlined, size: 64, color: Colors.grey[800]),
                     const SizedBox(height: 16),
-                    const Text(
-                      'No Reels available.',
-                      style: TextStyle(color: Colors.white70, fontSize: 16, fontWeight: FontWeight.bold),
+                    Text(
+                      _userRole == 'shopowner' ? 'No Reels Posted Yet' : 'No Reels available.',
+                      style: const TextStyle(color: Colors.white70, fontSize: 16, fontWeight: FontWeight.bold),
                     ),
-                    const SizedBox(height: 4),
-                    const Text(
-                      'Tap + to record and share a new reel!',
-                      style: TextStyle(color: Colors.white38, fontSize: 13),
+                    const SizedBox(height: 6),
+                    Text(
+                      _userRole == 'shopowner'
+                          ? 'Tap + to record and share your first reel!'
+                          : 'Tap + to record and share a new reel!',
+                      style: const TextStyle(color: Colors.white38, fontSize: 13),
                     ),
                   ],
                 ),
@@ -3601,11 +3747,16 @@ class _HomeScreenState extends State<HomeScreen> {
                 IconButton(
                   icon: const Icon(Icons.logout, color: Colors.redAccent),
                   onPressed: () async {
-                    await prefs.clear();
+                    try {
+                      final prefs = await SharedPreferences.getInstance();
+                      await prefs.clear();
+                      await ReelsCacheManager.instance.emptyCache();
+                      await FirebaseAuth.instance.signOut();
+                    } catch (_) {}
                     if (!mounted) return;
                     Navigator.pushAndRemoveUntil(
                       context,
-                      MaterialPageRoute(builder: (_) => const LoginScreen()),
+                      MaterialPageRoute(builder: (_) => const LoginScreen(initialIsSignUp: false)),
                       (route) => false,
                     );
                   },
@@ -4107,7 +4258,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       if (!mounted) return;
                       Navigator.pushAndRemoveUntil(
                         context,
-                        MaterialPageRoute(builder: (_) => const LoginScreen()),
+                        MaterialPageRoute(builder: (_) => const LoginScreen(initialIsSignUp: false)),
                         (route) => false,
                       );
                     }),
@@ -4921,10 +5072,13 @@ void showGlobalPostOptionsSheet(BuildContext context, Map<String, dynamic> post,
               onTap: () async {
                 Navigator.pop(ctx);
                 final id = post['id'];
-                if (id == null) return;
-                final idStr = id.toString();
+                final idStr = id?.toString() ?? '';
+                final videoUrl = post['videoUrl']?.toString();
+                final imageUrl = post['imageUrl']?.toString();
+                final localVideoPath = post['localVideoPath']?.toString();
+                final signature = "${post['username'] ?? post['userName'] ?? ''}_${post['caption'] ?? ''}";
 
-                HomeScreen.globalDeletedPostNotifier.value = idStr;
+                HomeScreen.globalDeletedPostNotifier.value = idStr.isNotEmpty ? idStr : signature;
 
                 if (onDeleteCallback != null) {
                   onDeleteCallback();
@@ -4934,64 +5088,122 @@ void showGlobalPostOptionsSheet(BuildContext context, Map<String, dynamic> post,
                 try {
                   final homeState = context.findAncestorStateOfType<_HomeScreenState>();
                   if (homeState != null) {
-                    homeState.removePostFromFeed(idStr);
+                    homeState.removePostFromFeed(idStr, post);
                   }
                 } catch (_) {}
 
-                // Remove from SharedPreferences local cache and mark as deleted
+                // Remove from SharedPreferences local cache and permanently mark as deleted
                 try {
                   final prefs = await SharedPreferences.getInstance();
-                  final deleted = prefs.getStringList('deleted_reel_ids') ?? [];
-                  if (!deleted.contains(idStr)) {
-                    deleted.add(idStr);
-                    await prefs.setStringList('deleted_reel_ids', deleted);
+
+                  // 1. Deleted IDs
+                  final deletedIds = prefs.getStringList('deleted_reel_ids') ?? [];
+                  if (idStr.isNotEmpty && !deletedIds.contains(idStr)) {
+                    deletedIds.add(idStr);
+                    await prefs.setStringList('deleted_reel_ids', deletedIds);
                   }
 
+                  // 2. Deleted URLs (video, image, local path)
+                  final deletedUrls = prefs.getStringList('deleted_reel_urls') ?? [];
+                  if (videoUrl != null && videoUrl.isNotEmpty && !deletedUrls.contains(videoUrl)) {
+                    deletedUrls.add(videoUrl);
+                  }
+                  if (imageUrl != null && imageUrl.isNotEmpty && !deletedUrls.contains(imageUrl)) {
+                    deletedUrls.add(imageUrl);
+                  }
+                  if (localVideoPath != null && localVideoPath.isNotEmpty && !deletedUrls.contains(localVideoPath)) {
+                    deletedUrls.add(localVideoPath);
+                  }
+                  await prefs.setStringList('deleted_reel_urls', deletedUrls);
+
+                  // 3. Deleted Signatures (username + caption)
+                  if (signature.isNotEmpty) {
+                    final deletedSigs = prefs.getStringList('deleted_reel_signatures') ?? [];
+                    if (!deletedSigs.contains(signature)) {
+                      deletedSigs.add(signature);
+                      await prefs.setStringList('deleted_reel_signatures', deletedSigs);
+                    }
+                  }
+
+                  bool isThisTarget(Map<String, dynamic> item) {
+                    if (idStr.isNotEmpty && item['id']?.toString() == idStr) return true;
+                    if (videoUrl != null && videoUrl.isNotEmpty && item['videoUrl']?.toString() == videoUrl) return true;
+                    if (localVideoPath != null && localVideoPath.isNotEmpty && item['localVideoPath']?.toString() == localVideoPath) return true;
+                    if (imageUrl != null && imageUrl.isNotEmpty && item['imageUrl']?.toString() == imageUrl) return true;
+                    if (signature.isNotEmpty && "${item['username'] ?? item['userName']}_${item['caption']}" == signature) return true;
+                    return false;
+                  }
+
+                  // 4. Clean local_shared_reels
                   final localReelsStrings = prefs.getStringList('local_shared_reels') ?? [];
                   final updatedLocal = localReelsStrings.where((str) {
                     try {
                       final decoded = jsonDecode(str);
-                      return decoded['id']?.toString() != idStr;
+                      return !isThisTarget(decoded);
                     } catch (_) {
                       return true;
                     }
                   }).toList();
                   await prefs.setStringList('local_shared_reels', updatedLocal);
 
+                  // 5. Clean cached_reels_json
                   final cachedReels = prefs.getString('cached_reels_json');
                   if (cachedReels != null && cachedReels.isNotEmpty) {
                     final List<dynamic> decoded = jsonDecode(cachedReels);
-                    final filtered = decoded.where((item) => item['id']?.toString() != idStr).toList();
+                    final filtered = decoded.where((item) => !isThisTarget(Map<String, dynamic>.from(item))).toList();
                     await prefs.setString('cached_reels_json', jsonEncode(filtered));
                   }
 
+                  // 6. Clean cached_home_feed_json
                   final cachedFeed = prefs.getString('cached_home_feed_json');
                   if (cachedFeed != null && cachedFeed.isNotEmpty) {
                     final List<dynamic> decoded = jsonDecode(cachedFeed);
-                    final filtered = decoded.where((item) => item['id']?.toString() != idStr).toList();
+                    final filtered = decoded.where((item) => !isThisTarget(Map<String, dynamic>.from(item))).toList();
                     await prefs.setString('cached_home_feed_json', jsonEncode(filtered));
                   }
-                  debugPrint("Post $idStr deleted from SharedPreferences cache successfully!");
+
+                  // 7. Clean all cached profile feeds
+                  final allKeys = prefs.getKeys();
+                  for (final k in allKeys) {
+                    if (k.startsWith('cached_profile_reels_') || k.startsWith('cached_profile_posts_')) {
+                      final strVal = prefs.getString(k);
+                      if (strVal != null && strVal.isNotEmpty) {
+                        try {
+                          final List<dynamic> dec = jsonDecode(strVal);
+                          final fil = dec.where((item) => !isThisTarget(Map<String, dynamic>.from(item))).toList();
+                          await prefs.setString(k, jsonEncode(fil));
+                        } catch (_) {}
+                      }
+                    }
+                  }
+
+                  debugPrint("Post $idStr permanently deleted and purged from all cache!");
                 } catch (e) {
                   debugPrint("Error clearing post from SharedPreferences: $e");
                 }
 
-                // Remove cached video file if available
-                final videoUrl = post['videoUrl']?.toString();
+                // Remove cached video file from disk
                 if (videoUrl != null && videoUrl.startsWith('http')) {
                   try {
                     await ReelsCacheManager.instance.removeFile(videoUrl);
                   } catch (_) {}
                 }
 
-                // Send API DELETE request to database
-                try {
-                  final response = await http.delete(
-                    Uri.parse('${ApiConfig.baseUrl}/user/reels/$id'),
-                  );
-                  debugPrint("Delete API response for post $id: ${response.statusCode}");
-                } catch (e) {
-                  debugPrint("API delete error: $e");
+                // Send API DELETE requests to backend
+                if (id != null) {
+                  try {
+                    final prefs = await SharedPreferences.getInstance();
+                    final token = prefs.getString('auth_token') ?? prefs.getString('jwtToken');
+                    final headers = {
+                      if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+                    };
+
+                    http.delete(Uri.parse('${ApiConfig.baseUrl}/user/reels/$id'), headers: headers).catchError((_) => http.Response('', 500));
+                    http.delete(Uri.parse('${ApiConfig.baseUrl}/reels/$id'), headers: headers).catchError((_) => http.Response('', 500));
+                    http.delete(Uri.parse('${ApiConfig.baseUrl}/user/delete-reel/$id'), headers: headers).catchError((_) => http.Response('', 500));
+                  } catch (e) {
+                    debugPrint("API delete error: $e");
+                  }
                 }
 
                 ScaffoldMessenger.of(context).showSnackBar(
@@ -6897,13 +7109,11 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
     if (_isDealExpired(dealData)) {
       dealData['dealTitle'] = null;
     }
-
-    final localVid = post['localVideoPath']?.toString() ?? '';
-    final videoUrl = (localVid.isNotEmpty && File(localVid).existsSync() && File(localVid).lengthSync() > 1000)
+    final localVid = post['localVideoPath']?.toString() ?? post['localPath']?.toString() ?? '';
+    final videoUrl = (localVid.isNotEmpty && File(localVid).existsSync())
         ? localVid
-        : (post['videoUrl']?.toString() ?? post['dealVideo']?.toString() ?? post['mediaUrl']?.toString() ?? '');
+        : (post['videoUrl']?.toString() ?? post['dealVideo']?.toString() ?? post['mediaUrl']?.toString() ?? post['video_url']?.toString() ?? '');
     final imageUrl = post['imageUrl']?.toString() ?? post['thumbnailUrl']?.toString() ?? post['thumbnail']?.toString() ?? post['coverUrl']?.toString() ?? post['localImagePath']?.toString() ?? '';
-    debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPost] Building feed item id: ${post['id']}, user: $username, videoUrl: $videoUrl, localVid: $localVid (Exists: ${File(localVid).existsSync()}), imageUrl: $imageUrl");
     final displayUserPhoto = userPhoto.isNotEmpty ? userPhoto : 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png';
 
     return Column(
@@ -7642,14 +7852,10 @@ class _ReelPlayerState extends State<ReelPlayer> {
   }
 
   Future<void> _initializeVideo() async {
-    final rawPath = widget.reelData['localVideoPath'] ??
-        widget.reelData['videoUrl'] ??
+    final rawPath = widget.reelData['videoUrl'] ??
         widget.reelData['video_url'] ??
         widget.reelData['mediaUrl'] ??
-        widget.reelData['localPath'] ??
         widget.reelData['video'];
-
-    debugPrint("LOGCAT_DEBUG_FOR_EDIT: [ReelsPlayer] 🎬 _initializeVideo for reelId: ${widget.reelData['id']}, rawPath: '$rawPath', localVideoPath: '${widget.reelData['localVideoPath']}'");
 
     if (rawPath != null && rawPath.toString().isNotEmpty) {
       await _loadVideoFromUrlOrPath(rawPath.toString(), null);
@@ -7667,7 +7873,6 @@ class _ReelPlayerState extends State<ReelPlayer> {
         widget.reelData['video_url'] ??
         widget.reelData['mediaUrl'] ??
         '';
-    debugPrint("LOGCAT_DEBUG_FOR_EDIT: [ReelsPlayer] _loadClipAtIndex $index: $path");
     await _loadVideoFromUrlOrPath(path.toString(), clip);
   }
 
@@ -7677,12 +7882,10 @@ class _ReelPlayerState extends State<ReelPlayer> {
     final localPath = widget.reelData['localVideoPath'] ?? widget.reelData['localPath'];
     if (localPath != null && localPath.toString().isNotEmpty) {
       final localFile = File(localPath.toString());
-      if (localFile.existsSync() && localFile.lengthSync() > 1000) {
+      if (localFile.existsSync()) {
         path = localFile.path;
       }
     }
-
-    debugPrint("LOGCAT_DEBUG_FOR_EDIT: [ReelsPlayer] Loading video from resolved path: '$path'");
 
     final oldController = _controller;
     oldController?.removeListener(_videoListener);
@@ -7696,32 +7899,31 @@ class _ReelPlayerState extends State<ReelPlayer> {
               widget.reelData['localVideoPath'] = fileInfo.file.path;
             }
             _controller = VideoPlayerController.file(fileInfo.file);
-            debugPrint("LOGCAT_DEBUG_FOR_EDIT: [ReelsPlayer] Loaded reel from local cache file: ${fileInfo.file.path}");
+            debugPrint("LOGCAT_DEBUG: [VideoPlayer] Loaded reel from local cache file: ${fileInfo.file.path}");
           } else {
             // Immediate network streaming - 0ms delay while background cache downloads
             _controller = VideoPlayerController.networkUrl(Uri.parse(path));
-            debugPrint("LOGCAT_DEBUG_FOR_EDIT: [ReelsPlayer] Streaming reel from networkUrl immediately: $path");
+            debugPrint("LOGCAT_DEBUG: [VideoPlayer] Streaming reel from networkUrl immediately while background caching...");
             ReelsCacheManager.instance.getSingleFile(path).then((file) {
               if (mounted && file.existsSync()) {
                 widget.reelData['localVideoPath'] = file.path;
-                debugPrint("LOGCAT_DEBUG_FOR_EDIT: [ReelsPlayer] Background cache download finished: ${file.path}");
+                debugPrint("LOGCAT_DEBUG: [VideoPlayer] Background cache download finished: ${file.path}");
               }
             }).catchError((e) {
-              debugPrint("LOGCAT_DEBUG_FOR_EDIT: [ReelsPlayer] Background cache error: $e");
+              debugPrint("LOGCAT_DEBUG: [VideoPlayer] Background cache error: $e");
               return null;
             });
           }
         } catch (e) {
-          debugPrint("LOGCAT_DEBUG_FOR_EDIT: [ReelsPlayer] Cache check failed, playing from networkUrl directly: $e");
+          debugPrint("Cache check failed, playing from networkUrl directly: $e");
           _controller = VideoPlayerController.networkUrl(Uri.parse(path));
         }
       } else {
         final localFile = File(path);
-        if (localFile.existsSync() && localFile.lengthSync() > 1000) {
+        if (localFile.existsSync()) {
           _controller = VideoPlayerController.file(localFile);
-          debugPrint("LOGCAT_DEBUG_FOR_EDIT: [ReelsPlayer] Loaded from local file: $path (${localFile.lengthSync()} bytes)");
         } else {
-          debugPrint("LOGCAT_DEBUG_FOR_EDIT: [ReelsPlayer] ⚠️ Local reel file missing: $path, using network fallback");
+          debugPrint("Local reel file missing: $path, using network fallback");
           _controller = VideoPlayerController.networkUrl(Uri.parse('https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4'));
         }
       }
@@ -7729,7 +7931,6 @@ class _ReelPlayerState extends State<ReelPlayer> {
       await _controller!.initialize();
       _controller!.setLooping(true);
       _controller!.addListener(_videoListener);
-      debugPrint("LOGCAT_DEBUG_FOR_EDIT: [ReelsPlayer] ✅ Video initialized! Duration: ${_controller!.value.duration}, isFocused: ${widget.isFocused}");
 
       // Apply Speed multiplier
       final speed = (clipData?['speed'] as num?)?.toDouble() ?? 1.0;
@@ -7751,7 +7952,6 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
       if (widget.isFocused && mounted && !_userPaused) {
         await _controller!.play();
-        debugPrint("LOGCAT_DEBUG_FOR_EDIT: [ReelsPlayer] ▶️ Video playback started!");
       }
 
       if (mounted) {
@@ -8676,13 +8876,12 @@ class FeedVideoPlayerCard extends StatefulWidget {
 class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
   VideoPlayerController? _controller;
   bool _isInitialized = false;
-  bool _isInitializing = false;
   bool _isVisible = false;
 
   @override
   void initState() {
     super.initState();
-    // Lazy: Initialization is triggered when the card becomes visible to prevent Android MediaCodec exhaustion
+    _initController();
   }
 
   @override
@@ -8693,161 +8892,118 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       if (FeedVideoManager.isActive(widget.videoUrl)) {
         FeedVideoManager.stopAll();
       }
-    } else if (widget.isTabActive && _isVisible) {
-      if (_isInitialized && _controller != null) {
-        FeedVideoManager.setActive(widget.videoUrl, _controller!);
-        _controller!.play();
-      } else if (!_isInitializing && _controller == null) {
-        _initController();
-      }
+    } else if (widget.isTabActive && _isVisible && _isInitialized && _controller != null) {
+      FeedVideoManager.setActive(widget.videoUrl, _controller!);
+      _controller!.play();
     }
   }
 
-  Future<void> _initController() async {
-    if (_isInitializing || _controller != null || !mounted) return;
-    _isInitializing = true;
-
+  void _initController() async {
     final path = widget.videoUrl;
-    debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] 🎬 _initController started for path: '$path', isTabActive: ${widget.isTabActive}, isVisible: $_isVisible");
-    if (path.isEmpty) {
-      debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] ⚠️ path is empty! Cannot initialize player.");
-      _isInitializing = false;
-      return;
+    if (path.startsWith('http')) {
+      try {
+        final fileInfo = await ReelsCacheManager.instance.getFileFromCache(path);
+        if (fileInfo != null && fileInfo.file.existsSync()) {
+          _controller = VideoPlayerController.file(fileInfo.file);
+          debugPrint("Feed card loaded instantly from cache file: ${fileInfo.file.path}");
+        } else {
+          // Stream instantly via networkUrl - 0ms delay!
+          _controller = VideoPlayerController.networkUrl(Uri.parse(path));
+          // Background cache download without blocking playback
+          ReelsCacheManager.instance.getSingleFile(path).catchError((e) {
+            debugPrint("Background cache error for feed card: $e");
+            return null as dynamic;
+          });
+        }
+      } catch (e) {
+        debugPrint("Cache check failed for Feed card, playing from network: $e");
+        _controller = VideoPlayerController.networkUrl(Uri.parse(path));
+      }
+    } else {
+      final localFile = File(path);
+      if (localFile.existsSync()) {
+        _controller = VideoPlayerController.file(localFile);
+      } else {
+        debugPrint("Local feed video file missing: $path, using network fallback");
+        _controller = VideoPlayerController.networkUrl(Uri.parse('https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4'));
+      }
     }
 
     try {
-      VideoPlayerController controller;
-      if (path.startsWith('http')) {
-        try {
-          final fileInfo = await ReelsCacheManager.instance.getFileFromCache(path);
-          if (fileInfo != null && fileInfo.file.existsSync() && fileInfo.file.lengthSync() > 1000) {
-            controller = VideoPlayerController.file(fileInfo.file);
-            debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] Loaded from cache file: ${fileInfo.file.path} (${fileInfo.file.lengthSync()} bytes)");
-          } else {
-            controller = VideoPlayerController.networkUrl(Uri.parse(path));
-            debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] Streaming from networkUrl: $path");
-            ReelsCacheManager.instance.getSingleFile(path).catchError((_) => null as dynamic);
-          }
-        } catch (e) {
-          controller = VideoPlayerController.networkUrl(Uri.parse(path));
-        }
-      } else {
-        final localFile = File(path);
-        if (localFile.existsSync() && localFile.lengthSync() > 1000) {
-          controller = VideoPlayerController.file(localFile);
-          debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] Loaded from local file: $path (Size: ${localFile.lengthSync()} bytes)");
-        } else {
-          debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] ⚠️ Local file missing: $path, using network fallback");
-          controller = VideoPlayerController.networkUrl(Uri.parse('https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4'));
-        }
-      }
-
-      await controller.initialize();
-      await controller.setVolume(1.0);
-      await controller.setLooping(true);
-
-      if (!mounted) {
-        controller.dispose();
-        _isInitializing = false;
-        return;
-      }
-
-      _controller = controller;
-      _isInitialized = true;
-      _isInitializing = false;
-      debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] ✅ Video initialized! Duration: ${_controller!.value.duration}, Size: ${_controller!.value.size}");
-
+      await _controller!.initialize();
+      await _controller!.setVolume(1.0);
+      _controller!.setLooping(true);
       if (mounted) {
-        setState(() {});
+        setState(() {
+          _isInitialized = true;
+        });
+        // NEVER auto-play on init. Only play when visible!
         if (widget.isTabActive && _isVisible) {
           FeedVideoManager.setActive(widget.videoUrl, _controller!);
-          await _controller!.play();
-          debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] ▶️ Playback started successfully!");
-          if (mounted) setState(() {});
+          _controller!.play();
         }
       }
-    } catch (e, stack) {
-      debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] ❌ Init error for '$path': $e");
-      _isInitializing = false;
-      _isInitialized = false;
-      _controller?.dispose();
-      _controller = null;
-      if (mounted) setState(() {});
+    } catch (e) {
+      print('FeedVideoPlayerCard init error: $e');
     }
-  }
-
-  void _disposeController() {
-    if (FeedVideoManager.isActive(widget.videoUrl)) {
-      FeedVideoManager.stopAll();
-    }
-    _controller?.dispose();
-    _controller = null;
-    _isInitialized = false;
-    _isInitializing = false;
   }
 
   @override
   void dispose() {
-    _disposeController();
-    super.dispose();
-  }
-
-  Widget _buildPlaceholder() {
-    final imgUrl = widget.imageUrl ?? '';
-    Widget imageWidget;
-    if (imgUrl.isNotEmpty) {
-      if (imgUrl.startsWith('/') || imgUrl.startsWith('file:')) {
-        final filePath = imgUrl.startsWith('file:') ? imgUrl.replaceFirst('file://', '') : imgUrl;
-        imageWidget = File(filePath).existsSync()
-            ? Image.file(File(filePath), fit: BoxFit.cover, errorBuilder: (_, __, ___) => Container(color: const Color(0xFF2C2C2E)))
-            : Container(color: const Color(0xFF2C2C2E));
-      } else {
-        imageWidget = CachedNetworkImage(
-          imageUrl: imgUrl,
-          fit: BoxFit.cover,
-          memCacheWidth: 1080,
-          placeholder: (context, url) => Container(color: const Color(0xFF2C2C2E)),
-          errorWidget: (context, url, error) => Container(color: const Color(0xFF2C2C2E)),
-        );
-      }
-    } else {
-      imageWidget = Container(color: const Color(0xFF2C2C2E));
+    if (FeedVideoManager.isActive(widget.videoUrl)) {
+      FeedVideoManager.stopAll();
     }
-
-    return Stack(
-      alignment: Alignment.center,
-      children: [
-        Positioned.fill(child: imageWidget),
-        Container(color: Colors.black26),
-        if (_isInitializing)
-          const Center(
-            child: SizedBox(
-              width: 28,
-              height: 28,
-              child: CircularProgressIndicator(color: Color(0xFFFFD60A), strokeWidth: 2.5),
-            ),
-          )
-        else
-          Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              color: Colors.black.withOpacity(0.5),
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(Icons.play_arrow, color: Colors.white, size: 28),
-          ),
-      ],
-    );
+    _controller?.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    if (!_isInitialized || _controller == null) {
+      final imgUrl = widget.imageUrl ?? '';
+      Widget imageWidget;
+      if (imgUrl.isNotEmpty) {
+        if (imgUrl.startsWith('/') || imgUrl.startsWith('file:')) {
+          final filePath = imgUrl.startsWith('file:') ? imgUrl.replaceFirst('file://', '') : imgUrl;
+          imageWidget = File(filePath).existsSync()
+              ? Image.file(File(filePath), fit: BoxFit.cover, errorBuilder: (_, __, ___) => Container(color: const Color(0xFF2C2C2E)))
+              : Container(color: const Color(0xFF2C2C2E));
+        } else {
+          imageWidget = CachedNetworkImage(
+            imageUrl: imgUrl,
+            fit: BoxFit.cover,
+            memCacheWidth: 1080,
+            placeholder: (context, url) => Container(color: const Color(0xFF2C2C2E)),
+            errorWidget: (context, url, error) => Container(color: const Color(0xFF2C2C2E)),
+          );
+        }
+      } else {
+        imageWidget = Container(color: const Color(0xFF2C2C2E));
+      }
+
+      return Container(
+        color: const Color(0xFF2C2C2E),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Positioned.fill(child: imageWidget),
+            const Center(
+              child: SizedBox(
+                width: 24,
+                height: 24,
+                child: CircularProgressIndicator(color: Color(0xFFFFD60A), strokeWidth: 2),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     return VisibilityDetector(
       key: ValueKey('feed_vis_${widget.videoUrl}_${identityHashCode(this)}'),
       onVisibilityChanged: (visibilityInfo) {
         final visiblePercentage = visibilityInfo.visibleFraction * 100;
-        if (visiblePercentage >= 50 && widget.isTabActive) {
+        if (visiblePercentage >= 35 && widget.isTabActive) {
           _isVisible = true;
           if (_isInitialized && _controller != null) {
             FeedVideoManager.setActive(widget.videoUrl, _controller!);
@@ -8855,8 +9011,6 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
               _controller!.play();
               if (mounted) setState(() {});
             }
-          } else if (!_isInitializing && _controller == null) {
-            _initController();
           }
         } else if (visiblePercentage < 20 || !widget.isTabActive) {
           _isVisible = false;
@@ -8866,12 +9020,6 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
           }
           if (FeedVideoManager.isActive(widget.videoUrl)) {
             FeedVideoManager.stopAll();
-          }
-          // Scrolled off-screen: release MediaCodec decoders immediately
-          if (visiblePercentage < 5 && _controller != null) {
-            debugPrint("LOGCAT_DEBUG_FOR_EDIT: [FeedPlayerCard] ♻️ Releasing off-screen controller: ${widget.videoUrl}");
-            _disposeController();
-            if (mounted) setState(() {});
           }
         }
       },
@@ -8901,60 +9049,55 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
             if (mounted) setState(() {});
           }
         },
-        child: Container(
-          color: const Color(0xFF2C2C2E),
-          child: (!_isInitialized || _controller == null)
-              ? _buildPlaceholder()
-              : Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    AspectRatio(
-                      aspectRatio: _controller!.value.aspectRatio > 0 ? _controller!.value.aspectRatio : 9 / 16,
-                      child: VideoPlayer(_controller!),
-                    ),
-                    if (!_controller!.value.isPlaying)
-                      Container(
-                        width: 50,
-                        height: 50,
-                        decoration: BoxDecoration(
-                          color: Colors.black.withOpacity(0.5),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(Icons.play_arrow, color: Colors.white, size: 30),
-                      ),
-                    // Floating Volume controller (Mute/Unmute speaker icon) at bottom right of feed card
-                    Positioned(
-                      bottom: 12,
-                      right: 12,
-                      child: GestureDetector(
-                        onTap: () {
-                          if (_controller != null) {
-                            setState(() {
-                              final currentVol = _controller!.value.volume;
-                              if (currentVol > 0.0) {
-                                _controller!.setVolume(0.0);
-                              } else {
-                                _controller!.setVolume(1.0);
-                              }
-                            });
-                          }
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withOpacity(0.6),
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(
-                            _controller!.value.volume > 0.0 ? Icons.volume_up : Icons.volume_off,
-                            color: Colors.white,
-                            size: 20,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            AspectRatio(
+              aspectRatio: _controller!.value.aspectRatio > 0 ? _controller!.value.aspectRatio : 9 / 16,
+              child: VideoPlayer(_controller!),
+            ),
+            if (!_controller!.value.isPlaying)
+              Container(
+                width: 50,
+                height: 50,
+                decoration: BoxDecoration(
+                  color: Colors.black.withOpacity(0.5),
+                  shape: BoxShape.circle,
                 ),
+                child: const Icon(Icons.play_arrow, color: Colors.white, size: 30),
+              ),
+            // Floating Volume controller (Mute/Unmute speaker icon) at bottom right of feed card
+            Positioned(
+              bottom: 12,
+              right: 12,
+              child: GestureDetector(
+                onTap: () {
+                  if (_controller != null) {
+                    setState(() {
+                      final currentVol = _controller!.value.volume;
+                      if (currentVol > 0.0) {
+                        _controller!.setVolume(0.0);
+                      } else {
+                        _controller!.setVolume(1.0);
+                      }
+                    });
+                  }
+                },
+                child: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.6),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    _controller!.value.volume > 0.0 ? Icons.volume_up : Icons.volume_off,
+                    color: Colors.white,
+                    size: 20,
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

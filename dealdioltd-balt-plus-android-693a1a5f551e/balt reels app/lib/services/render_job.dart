@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 
 enum RenderJobType {
@@ -60,6 +61,11 @@ class RenderJob {
         FFmpegKit.cancel(sessionId!);
       } catch (_) {}
     }
+    // Delete partial file to prevent corrupted cache hits
+    try {
+      final f = File(outputPath);
+      if (f.existsSync()) f.deleteSync();
+    } catch (_) {}
   }
 
   @override

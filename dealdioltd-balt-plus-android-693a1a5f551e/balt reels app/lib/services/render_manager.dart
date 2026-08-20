@@ -592,7 +592,7 @@ class RenderManager {
       }
     }
 
-    String audioFilter = 'volume=${clip.volume}';
+    String audioFilter = 'volume=${clip.volume},aresample=async=1';
     if (atempo != 1.0) {
       if (atempo >= 0.5 && atempo <= 2.0) {
         audioFilter += ',atempo=$atempo';
@@ -603,32 +603,48 @@ class RenderManager {
       }
     }
 
+    final String tempOutputPath = '$outputPath.tmp.mp4';
     final String cmd;
     if (isImageClip) {
-      cmd = '-loop 1 -framerate 30 -t $durationSec -i "$inputPath" -f lavfi -t $durationSec -i anullsrc=r=44100:cl=stereo -vf "$videoFilter" -c:v libx264 -c:a aac -ar 44100 -ac 2 -pix_fmt yuv420p -movflags +faststart -shortest -threads 0 -preset ultrafast -tune fastdecode -crf 26 -maxrate 3500k -bufsize 7000k -y "$outputPath"';
+      cmd = '-loop 1 -framerate 30 -t $durationSec -i "$inputPath" -f lavfi -t $durationSec -i anullsrc=r=44100:cl=stereo -map 0:v -map 1:a -vf "$videoFilter" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -avoid_negative_ts make_zero -movflags +faststart -shortest -threads 0 -preset ultrafast -tune fastdecode -crf 26 -maxrate 3500k -bufsize 7000k -y "$tempOutputPath"';
     } else {
-      cmd = '-ss $startSec -accurate_seek -i "$inputPath" -t $durationSec -vf "$videoFilter" -af "$audioFilter" -c:v libx264 -c:a aac -ar 44100 -ac 2 -pix_fmt yuv420p -movflags +faststart -threads 0 -preset ultrafast -tune fastdecode -crf 26 -maxrate 3500k -bufsize 7000k -y "$outputPath"';
+      cmd = '-ss $startSec -accurate_seek -i "$inputPath" -t $durationSec -vf "$videoFilter" -af "$audioFilter" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -avoid_negative_ts make_zero -movflags +faststart -threads 0 -preset ultrafast -tune fastdecode -crf 26 -maxrate 3500k -bufsize 7000k -y "$tempOutputPath"';
     }
 
     final session = await FFmpegKit.execute(cmd);
     job.sessionId = session.getSessionId();
     final returnCode = await session.getReturnCode();
-    if (ReturnCode.isSuccess(returnCode) && _cache.isValidCachedFile(outputPath)) {
-      return true;
+    if (!job.isCancelled && ReturnCode.isSuccess(returnCode) && File(tempOutputPath).existsSync() && File(tempOutputPath).lengthSync() > 1000) {
+      try {
+        if (File(outputPath).existsSync()) File(outputPath).deleteSync();
+        await File(tempOutputPath).rename(outputPath);
+        return true;
+      } catch (_) {}
     }
+
+    try { if (File(tempOutputPath).existsSync()) File(tempOutputPath).deleteSync(); } catch (_) {}
+    if (job.isCancelled) return false;
 
     // Robust fallback
     debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] Clip segment primary failed ($returnCode). Running robust fallback...');
     final String fallbackCmd;
     if (isImageClip) {
-      fallbackCmd = '-loop 1 -framerate 30 -t $durationSec -i "$inputPath" -f lavfi -t $durationSec -i anullsrc=r=44100:cl=stereo -vf "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,fps=30,settb=AVTB,format=yuv420p" -c:v libx264 -c:a aac -ar 44100 -ac 2 -pix_fmt yuv420p -movflags +faststart -shortest -threads 0 -preset ultrafast -tune fastdecode -crf 26 -y "$outputPath"';
+      fallbackCmd = '-loop 1 -framerate 30 -t $durationSec -i "$inputPath" -f lavfi -t $durationSec -i anullsrc=r=44100:cl=stereo -map 0:v -map 1:a -vf "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,fps=30,settb=AVTB,format=yuv420p" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -avoid_negative_ts make_zero -movflags +faststart -shortest -threads 0 -preset ultrafast -tune fastdecode -crf 26 -y "$tempOutputPath"';
     } else {
-      fallbackCmd = '-ss $startSec -accurate_seek -i "$inputPath" -t $durationSec -f lavfi -t $durationSec -i anullsrc=r=44100:cl=stereo -vf "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,fps=30,settb=AVTB,format=yuv420p" -c:v libx264 -c:a aac -ar 44100 -ac 2 -pix_fmt yuv420p -movflags +faststart -shortest -threads 0 -preset ultrafast -tune fastdecode -crf 26 -y "$outputPath"';
+      fallbackCmd = '-ss $startSec -accurate_seek -i "$inputPath" -t $durationSec -f lavfi -t $durationSec -i anullsrc=r=44100:cl=stereo -map 0:v -map 1:a -vf "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,fps=30,settb=AVTB,format=yuv420p" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -avoid_negative_ts make_zero -movflags +faststart -shortest -threads 0 -preset ultrafast -tune fastdecode -crf 26 -y "$tempOutputPath"';
     }
     final fallbackSession = await FFmpegKit.execute(fallbackCmd);
     job.sessionId = fallbackSession.getSessionId();
     final fallbackReturnCode = await fallbackSession.getReturnCode();
-    return ReturnCode.isSuccess(fallbackReturnCode) && _cache.isValidCachedFile(outputPath);
+    if (!job.isCancelled && ReturnCode.isSuccess(fallbackReturnCode) && File(tempOutputPath).existsSync() && File(tempOutputPath).lengthSync() > 1000) {
+      try {
+        if (File(outputPath).existsSync()) File(outputPath).deleteSync();
+        await File(tempOutputPath).rename(outputPath);
+        return true;
+      } catch (_) {}
+    }
+    try { if (File(tempOutputPath).existsSync()) File(tempOutputPath).deleteSync(); } catch (_) {}
+    return false;
   }
 
   Future<bool> _executeConcatJob(
@@ -637,9 +653,15 @@ class RenderManager {
     RenderJob job,
   ) async {
     final outputPath = job.outputPath;
+    final tempOutputPath = '$outputPath.tmp.mp4';
+
     if (segmentPaths.length == 1) {
-      await File(segmentPaths.first).copy(outputPath);
-      return _cache.isValidCachedFile(outputPath);
+      final src = segmentPaths.first;
+      if (File(src).existsSync() && _cache.isValidCachedFile(src)) {
+        await File(src).copy(outputPath);
+        return !job.isCancelled && _cache.isValidCachedFile(outputPath);
+      }
+      return false;
     }
 
     bool hasTransitions = clips.any((c) => (c.transitionType ?? 0) != 0);
@@ -651,21 +673,28 @@ class RenderManager {
         final lines = segmentPaths.map((p) => "file '${p.replaceAll("'", "'\\''")}'").join('\n');
         await listFile.writeAsString(lines);
 
-        final demuxerCmd = '-f concat -safe 0 -i "${listFile.path}" -c copy -movflags +faststart -y "$outputPath"';
+        final demuxerCmd = '-f concat -safe 0 -i "${listFile.path}" -c copy -avoid_negative_ts make_zero -movflags +faststart -y "$tempOutputPath"';
         final session = await FFmpegKit.execute(demuxerCmd);
+        job.sessionId = session.getSessionId();
         final code = await session.getReturnCode();
         try {
           if (listFile.existsSync()) listFile.deleteSync();
         } catch (_) {}
 
-        if (ReturnCode.isSuccess(code) && _cache.isValidCachedFile(outputPath)) {
+        if (!job.isCancelled && ReturnCode.isSuccess(code) && File(tempOutputPath).existsSync() && File(tempOutputPath).lengthSync() > 1000) {
+          if (File(outputPath).existsSync()) File(outputPath).deleteSync();
+          await File(tempOutputPath).rename(outputPath);
           debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] ⚡ Demuxer concat succeeded in 0.05s!');
           return true;
         }
       } catch (e) {
         debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] Demuxer concat error: $e');
+      } finally {
+        try { if (File(tempOutputPath).existsSync()) File(tempOutputPath).deleteSync(); } catch (_) {}
       }
     }
+
+    if (job.isCancelled) return false;
 
     // 2. XFADE Transitions Concat if transitions are active
     if (hasTransitions) {
@@ -704,40 +733,46 @@ class RenderManager {
           filterComplex = filterComplex.substring(0, filterComplex.length - 1);
         }
 
-        final xfadeCmd = '$inputArgs -filter_complex "$filterComplex" -map "[v_concat]" -map "[a_concat]" -c:v libx264 -c:a aac -pix_fmt yuv420p -movflags +faststart -preset ultrafast -crf 23 -y "$outputPath"';
+        final xfadeCmd = '$inputArgs -filter_complex "$filterComplex" -map "[v_concat]" -map "[a_concat]" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -avoid_negative_ts make_zero -movflags +faststart -preset ultrafast -crf 23 -y "$tempOutputPath"';
         final session = await FFmpegKit.execute(xfadeCmd);
+        job.sessionId = session.getSessionId();
         final code = await session.getReturnCode();
-        if (ReturnCode.isSuccess(code) && _cache.isValidCachedFile(outputPath)) {
+        if (!job.isCancelled && ReturnCode.isSuccess(code) && File(tempOutputPath).existsSync() && File(tempOutputPath).lengthSync() > 1000) {
+          if (File(outputPath).existsSync()) File(outputPath).deleteSync();
+          await File(tempOutputPath).rename(outputPath);
           return true;
         }
       } catch (e) {
         debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] XFADE Concat failed, trying fallback: $e');
+      } finally {
+        try { if (File(tempOutputPath).existsSync()) File(tempOutputPath).deleteSync(); } catch (_) {}
       }
     }
 
+    if (job.isCancelled) return false;
+
     // 3. Filter Complex Concat fallback
-    String inputs = '';
-    String maps = '';
-    for (int i = 0; i < segmentPaths.length; i++) {
-      inputs += ' -i "${segmentPaths[i]}"';
-      maps += '[$i:v][$i:a]';
-    }
-    final concatCmd = '$inputs -filter_complex "${maps}concat=n=${segmentPaths.length}:v=1:a=1[v][a]" -map "[v]" -map "[a]" -c:v libx264 -c:a aac -pix_fmt yuv420p -movflags +faststart -preset ultrafast -crf 23 -y "$outputPath"';
-    final session = await FFmpegKit.execute(concatCmd);
-    final code = await session.getReturnCode();
-    if (ReturnCode.isSuccess(code) && _cache.isValidCachedFile(outputPath)) {
-      return true;
+    try {
+      String inputs = '';
+      String maps = '';
+      for (int i = 0; i < segmentPaths.length; i++) {
+        inputs += ' -i "${segmentPaths[i]}"';
+        maps += '[$i:v][$i:a]';
+      }
+      final concatCmd = '$inputs -filter_complex "${maps}concat=n=${segmentPaths.length}:v=1:a=1[v][a]" -map "[v]" -map "[a]" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -avoid_negative_ts make_zero -movflags +faststart -preset ultrafast -crf 23 -y "$tempOutputPath"';
+      final session = await FFmpegKit.execute(concatCmd);
+      job.sessionId = session.getSessionId();
+      final code = await session.getReturnCode();
+      if (!job.isCancelled && ReturnCode.isSuccess(code) && File(tempOutputPath).existsSync() && File(tempOutputPath).lengthSync() > 1000) {
+        if (File(outputPath).existsSync()) File(outputPath).deleteSync();
+        await File(tempOutputPath).rename(outputPath);
+        return true;
+      }
+    } catch (_) {} finally {
+      try { if (File(tempOutputPath).existsSync()) File(tempOutputPath).deleteSync(); } catch (_) {}
     }
 
-    // 4. Video-only concat fallback
-    String vmaps = '';
-    for (int i = 0; i < segmentPaths.length; i++) {
-      vmaps += '[$i:v]';
-    }
-    final vconcatCmd = '$inputs -filter_complex "${vmaps}concat=n=${segmentPaths.length}:v=1:a=0[v]" -map "[v]" -c:v libx264 -pix_fmt yuv420p -movflags +faststart -preset ultrafast -crf 23 -y "$outputPath"';
-    final vSession = await FFmpegKit.execute(vconcatCmd);
-    final vCode = await vSession.getReturnCode();
-    return ReturnCode.isSuccess(vCode) && _cache.isValidCachedFile(outputPath);
+    return false;
   }
 
   Future<bool> _executeOverlayJob(
@@ -747,6 +782,8 @@ class RenderManager {
     RenderJob job,
   ) async {
     final outputPath = job.outputPath;
+    final tempOutputPath = '$outputPath.tmp.mp4';
+
     String overlayInputs = '';
     String filterGraph = '';
     String currentStream = '[0:v]';
@@ -815,14 +852,24 @@ class RenderManager {
     }
 
     if (filterGraph.isEmpty) {
-      await File(baseVideoPath).copy(outputPath);
-      return _cache.isValidCachedFile(outputPath);
+      if (File(baseVideoPath).existsSync() && _cache.isValidCachedFile(baseVideoPath)) {
+        await File(baseVideoPath).copy(outputPath);
+        return !job.isCancelled && _cache.isValidCachedFile(outputPath);
+      }
+      return false;
     }
 
-    final overlayCmd = '-i "$baseVideoPath" $overlayInputs -filter_complex "$filterGraph" -map "$currentStream" -map 0:a? -c:a aac -c:v libx264 -pix_fmt yuv420p -movflags +faststart -preset superfast -y "$outputPath"';
+    final overlayCmd = '-i "$baseVideoPath" $overlayInputs -filter_complex "$filterGraph" -map "$currentStream" -map 0:a? -c:a copy -c:v libx264 -pix_fmt yuv420p -avoid_negative_ts make_zero -movflags +faststart -preset superfast -y "$tempOutputPath"';
     final session = await FFmpegKit.execute(overlayCmd);
+    job.sessionId = session.getSessionId();
     final code = await session.getReturnCode();
-    return ReturnCode.isSuccess(code) && _cache.isValidCachedFile(outputPath);
+    if (!job.isCancelled && ReturnCode.isSuccess(code) && File(tempOutputPath).existsSync() && File(tempOutputPath).lengthSync() > 1000) {
+      if (File(outputPath).existsSync()) File(outputPath).deleteSync();
+      await File(tempOutputPath).rename(outputPath);
+      return true;
+    }
+    try { if (File(tempOutputPath).existsSync()) File(tempOutputPath).deleteSync(); } catch (_) {}
+    return false;
   }
 
   Future<bool> _executeAudioMixJob(
@@ -833,9 +880,14 @@ class RenderManager {
     RenderJob job,
   ) async {
     final outputPath = job.outputPath;
+    final tempOutputPath = '$outputPath.tmp.mp4';
+
     if (audioClips.isEmpty && !isMuted) {
-      await File(baseVideoPath).copy(outputPath);
-      return _cache.isValidCachedFile(outputPath);
+      if (File(baseVideoPath).existsSync() && _cache.isValidCachedFile(baseVideoPath)) {
+        await File(baseVideoPath).copy(outputPath);
+        return !job.isCancelled && _cache.isValidCachedFile(outputPath);
+      }
+      return false;
     }
 
     String inputs = '-i "$baseVideoPath"';
@@ -845,7 +897,7 @@ class RenderManager {
 
     final bool hasOriginalAudio = !isMuted && videoClips.any((c) => c.isVideo && c.volume > 0.0);
     if (hasOriginalAudio) {
-      filterGraph = '[0:a]volume=1.0[a0]';
+      filterGraph = '[0:a]volume=1.0,aresample=async=1[a0]';
       mixInputs = '[a0]';
       totalMixInputs = 1;
     }
@@ -865,7 +917,7 @@ class RenderManager {
       final String delayFilter = delayMs > 0 ? 'adelay=$delayMs|$delayMs,' : '';
 
       if (filterGraph.isNotEmpty) filterGraph += ';';
-      filterGraph += '[$inputIndex:a]${delayFilter}volume=$vol[a$inputIndex]';
+      filterGraph += '[$inputIndex:a]${delayFilter}volume=$vol,aresample=async=1[a$inputIndex]';
       mixInputs += '[a$inputIndex]';
       validTrackCount++;
       totalMixInputs++;
@@ -873,19 +925,34 @@ class RenderManager {
 
     if (validTrackCount == 0 && isMuted) {
       // Completely silent video
-      final muteCmd = '-i "$baseVideoPath" -an -c:v copy -movflags +faststart -y "$outputPath"';
+      final muteCmd = '-i "$baseVideoPath" -an -c:v copy -avoid_negative_ts make_zero -movflags +faststart -y "$tempOutputPath"';
       final session = await FFmpegKit.execute(muteCmd);
-      return ReturnCode.isSuccess(await session.getReturnCode()) && _cache.isValidCachedFile(outputPath);
+      job.sessionId = session.getSessionId();
+      final code = await session.getReturnCode();
+      if (!job.isCancelled && ReturnCode.isSuccess(code) && File(tempOutputPath).existsSync() && File(tempOutputPath).lengthSync() > 1000) {
+        if (File(outputPath).existsSync()) File(outputPath).deleteSync();
+        await File(tempOutputPath).rename(outputPath);
+        return true;
+      }
+      try { if (File(tempOutputPath).existsSync()) File(tempOutputPath).deleteSync(); } catch (_) {}
+      return false;
     }
 
     final String finalFilterGraph = totalMixInputs > 1
         ? '$filterGraph;$mixInputs amix=inputs=$totalMixInputs:duration=first[a]'
         : (filterGraph.isNotEmpty ? '$filterGraph;[a0]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]' : '[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]');
 
-    final mixCmd = '$inputs -filter_complex "$finalFilterGraph" -map 0:v -map "[a]" -c:v copy -c:a aac -movflags +faststart -preset superfast -y "$outputPath"';
+    final mixCmd = '$inputs -filter_complex "$finalFilterGraph" -map 0:v -map "[a]" -c:v copy -c:a aac -b:a 128k -ar 44100 -ac 2 -avoid_negative_ts make_zero -movflags +faststart -preset superfast -y "$tempOutputPath"';
     final session = await FFmpegKit.execute(mixCmd);
+    job.sessionId = session.getSessionId();
     final code = await session.getReturnCode();
-    return ReturnCode.isSuccess(code) && _cache.isValidCachedFile(outputPath);
+    if (!job.isCancelled && ReturnCode.isSuccess(code) && File(tempOutputPath).existsSync() && File(tempOutputPath).lengthSync() > 1000) {
+      if (File(outputPath).existsSync()) File(outputPath).deleteSync();
+      await File(tempOutputPath).rename(outputPath);
+      return true;
+    }
+    try { if (File(tempOutputPath).existsSync()) File(tempOutputPath).deleteSync(); } catch (_) {}
+    return false;
   }
 
   String _getTransitionName(int index) {

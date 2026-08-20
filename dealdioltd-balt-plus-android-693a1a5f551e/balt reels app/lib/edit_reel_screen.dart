@@ -18,6 +18,8 @@ import 'publish_reel_screen.dart';
 import 'ai_chat_editor_screen.dart';
 import 'ai_generation_screen.dart';
 import 'audio_cache_manager.dart';
+import 'music_picker_bottom_sheet.dart';
+import 'waveform_selector.dart';
 import 'services/render_manager.dart';
 import 'services/render_cache.dart';
 import 'services/render_job.dart';
@@ -632,7 +634,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       vsync: this,
       duration: const Duration(milliseconds: 300),
     );
-    _timelineScrollController = ScrollController()..addListener(_onTimelineScroll);
+    _timelineScrollController = ScrollController(initialScrollOffset: 0.0)..addListener(_onTimelineScroll);
     _trimScrollController = ScrollController();
     _textFocusNode.addListener(() {
       if (_isTextEditingActive && !_textFocusNode.hasFocus && !_isDisposed) {
@@ -910,7 +912,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           startTime: Duration.zero,
           sourceDuration: const Duration(seconds: 180),
           trimStart: Duration(milliseconds: (rawTrim * 1000).round()),
-          duration: const Duration(seconds: 180),
+          duration: _totalDuration > Duration.zero ? _totalDuration : const Duration(seconds: 15),
           audioPlayer: AudioPlayer(),
         );
 
@@ -1178,6 +1180,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         setState(() {
           _isInitialized = true;
           _totalTime = _formatDuration(_totalDuration);
+          _clampAllTracksToReelDuration();
           _isPlaying = true;
         });
         await _videoController!.play();
@@ -1209,8 +1212,30 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     return {'clip': _videoClips.last, 'clipStart': accumulated - _videoClips.last.timelineDuration};
   }
 
+  void _clampAllTracksToReelDuration() {
+    if (_totalDuration <= Duration.zero) return;
+    for (final clip in _audioClips) {
+      if (clip.startTime >= _totalDuration) {
+        clip.startTime = Duration.zero;
+      }
+      final maxDur = _totalDuration - clip.startTime;
+      if (clip.duration > maxDur && maxDur > Duration.zero) {
+        clip.duration = maxDur;
+      }
+    }
+    for (final clip in _textClips) {
+      if (clip.startTime >= _totalDuration) {
+        clip.startTime = Duration.zero;
+      }
+      final maxDur = _totalDuration - clip.startTime;
+      if (clip.duration > maxDur && maxDur > Duration.zero) {
+        clip.duration = maxDur;
+      }
+    }
+  }
+
   void _videoListener() {
-    if (_isDisposed || _videoController == null || !_videoController!.value.isInitialized || _isScrubbing || _isVideoInitializing || _isSeekingVideo) return;
+    if (_isDisposed || !_isPlaying || _videoController == null || !_videoController!.value.isInitialized || _isScrubbing || _isVideoInitializing || _isSeekingVideo) return;
 
     final active = _getActiveClipAt(_playheadTime);
     final VideoClip? clip = active['clip'];
@@ -1311,8 +1336,10 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     }
 
     final double offset = _timelineScrollController.offset;
-    final int targetMs = ((offset / _pixelsPerSecond) * 1000.0).round().clamp(0, _totalDuration.inMilliseconds);
-    _seekTimeline(Duration(milliseconds: targetMs));
+    final double maxSec = _totalDuration.inMilliseconds / 1000.0;
+    final double targetSec = (offset / _pixelsPerSecond).clamp(0.0, maxSec);
+    final int targetMs = (targetSec * 1000.0).round();
+    _seekTimeline(Duration(milliseconds: targetMs), syncScroll: false);
   }
 
   Future<void> _playAudioClip(AudioClip clip, int targetSourceMs) async {
@@ -1676,12 +1703,15 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     }
   }
 
-  void _seekTimeline(Duration targetTime) {
+  void _seekTimeline(Duration targetTime, {bool syncScroll = true}) {
     setState(() {
       final int ms = targetTime.inMilliseconds.clamp(0, _totalDuration.inMilliseconds);
       _playheadTime = Duration(milliseconds: ms);
       _currentTime = _formatDuration(_playheadTime);
     });
+    if (syncScroll) {
+      _syncTimelineScrollPosition();
+    }
 
     final active = _getActiveClipAt(_playheadTime);
     final VideoClip? clip = active['clip'];
@@ -1919,11 +1949,13 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       _wasInTimelineModeBeforeEditing = _isTimelineMode;
       _isTimelineMode = false;
       if (clip == null) {
+        final remainingMs = (_totalDuration - _playheadTime).inMilliseconds;
+        final int durMs = remainingMs > 500 ? remainingMs.clamp(500, 4000) : (_totalDuration.inMilliseconds > 500 ? _totalDuration.inMilliseconds : 1000);
         final newClip = TextClip(
           id: 'text_${DateTime.now().millisecondsSinceEpoch}',
           text: '',
-          startTime: _playheadTime,
-          duration: const Duration(seconds: 4),
+          startTime: _playheadTime < _totalDuration ? _playheadTime : Duration.zero,
+          duration: Duration(milliseconds: durMs),
           position: const Offset(0.22, 0.40),
           color: Colors.white,
           fontSize: 28.0,
@@ -2922,945 +2954,32 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   }
 
   void _openMusicPickerSheet(BuildContext context) {
-    final ScrollController onlineScrollController = ScrollController();
-    StateSetter? modalStateSetter;
-    Timer? searchDebounce;
-    String searchQuery = '';
-    List<Map<String, dynamic>> apiSongs = [];
-    List<Map<String, dynamic>> localSongs = [];
-    List<Map<String, dynamic>> downloadedSongs = [];
-    String sheetSourceMode = 'Online'; // 'Online', 'Media', or 'Downloads'
-    bool isLoading = false;
-    bool isMoreLoading = false;
-    int currentOnlinePage = 1;
-    bool hasMoreOnline = false;
-    bool isLoadingLocal = false;
-    bool isLoadingDownloads = false;
-    bool initialFetchDone = false;
-
-    List<Map<String, dynamic>> _parseApiSongs(dynamic decoded) {
-      final List<Map<String, dynamic>> result = [];
-      if (decoded['status'] == true && decoded['songs'] != null) {
-        final List<dynamic> rawSongs = decoded['songs'];
-        for (final item in rawSongs) {
-          final title = item['audioName'] ?? item['name'] ?? item['title'] ?? 'Unknown Track';
-          final artist = item['categoryName'] ?? item['artist'] ?? item['artistName'] ?? 'Original Audio';
-          final imageUrl = item['imageUrl'] ?? item['image'] ?? item['cover'] ?? '';
-          final audioUrl = item['audioUrl'] ?? item['url'] ?? item['mp3'] ?? '';
-          if (audioUrl.toString().isNotEmpty) {
-            final songMap = {
-              'audioName': title,
-              'artistName': artist,
-              'imageUrl': imageUrl.isNotEmpty ? imageUrl : 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300',
-              'audioUrl': audioUrl,
-            };
-            result.add(songMap);
-            AudioCacheManager.instance.saveSongMetadata(
-              audioUrl: audioUrl,
-              audioName: title,
-              artistName: artist,
-              imageUrl: imageUrl.isNotEmpty ? imageUrl : 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300',
-            );
-          }
-        }
-      }
-      return result;
-    }
-
-    Future<void> performSearch(String query, StateSetter setModalState) async {
-      final term = query.trim().isEmpty ? 'anirudh' : query.trim();
-      final cacheKey = 'search_${term.toLowerCase()}_page_1';
-
-      // 1. Instant Cache-First Display (0ms load time)
-      final cachedJson = await AudioCacheManager.instance.getApiCache(cacheKey);
-      if (cachedJson != null && cachedJson.isNotEmpty) {
-        try {
-          final decoded = jsonDecode(cachedJson);
-          final cachedList = _parseApiSongs(decoded);
-          if (cachedList.isNotEmpty) {
-            final bool apiHasMore = decoded['hasMore'] == true || cachedList.length >= 20;
-            setModalState(() {
-              apiSongs = cachedList;
-              hasMoreOnline = apiHasMore;
-              isLoading = false;
-              currentOnlinePage = 1;
-            });
-          }
-        } catch (_) {}
-      } else {
-        setModalState(() {
-          isLoading = true;
-          currentOnlinePage = 1;
-          apiSongs = [];
-          hasMoreOnline = false;
-        });
-      }
-
-      // 2. Fetch latest from Network & update cache
-      try {
-        final response = await http.get(
-          Uri.parse('http://aruvi.thirai.net/api/search?q=${Uri.encodeComponent(term)}&page=1&limit=20'),
-        ).timeout(const Duration(seconds: 8));
-        if (response.statusCode == 200) {
-          final decoded = jsonDecode(response.body);
-          final fetchedList = _parseApiSongs(decoded);
-          final bool apiHasMore = decoded['hasMore'] == true || fetchedList.length >= 20;
-          await AudioCacheManager.instance.saveApiCache(cacheKey, response.body);
-          setModalState(() {
-            apiSongs = fetchedList;
-            hasMoreOnline = apiHasMore;
-            isLoading = false;
-          });
-          return;
-        }
-      } catch (e) {
-        print('Error fetching online songs: $e');
-      }
-      setModalState(() {
-        isLoading = false;
-      });
-    }
-
-    Future<void> loadMore(StateSetter setModalState) async {
-      if (isMoreLoading || !hasMoreOnline) return;
-      setModalState(() {
-        isMoreLoading = true;
-        currentOnlinePage++;
-      });
-      try {
-        final term = searchQuery.trim().isEmpty ? 'anirudh' : searchQuery.trim();
-        final cacheKey = 'search_${term.toLowerCase()}_page_$currentOnlinePage';
-        
-        final response = await http.get(
-          Uri.parse('http://aruvi.thirai.net/api/search?q=${Uri.encodeComponent(term)}&page=$currentOnlinePage&limit=20'),
-        ).timeout(const Duration(seconds: 8));
-        if (response.statusCode == 200) {
-          final decoded = jsonDecode(response.body);
-          final fetchedList = _parseApiSongs(decoded);
-          final bool apiHasMore = decoded['hasMore'] == true || fetchedList.length >= 20;
-          await AudioCacheManager.instance.saveApiCache(cacheKey, response.body);
-          setModalState(() {
-            apiSongs.addAll(fetchedList);
-            hasMoreOnline = apiHasMore;
-            isMoreLoading = false;
-          });
-          return;
-        }
-      } catch (e) {
-        print('Error loading more online songs: $e');
-      }
-      setModalState(() {
-        isMoreLoading = false;
-      });
-    }
-
-    onlineScrollController.addListener(() {
-      if (onlineScrollController.position.pixels >= onlineScrollController.position.maxScrollExtent - 200) {
-        if (!isLoading && !isMoreLoading && hasMoreOnline && modalStateSetter != null) {
-          loadMore(modalStateSetter!);
-        }
-      }
-    });
-
-    Future<void> fetchLocalSongs(StateSetter setModalState) async {
-      setModalState(() {
-        isLoadingLocal = true;
-      });
-      try {
-        final bool permissionGranted = await Permission.storage.request().isGranted ||
-            await Permission.audio.request().isGranted;
-        if (!permissionGranted) {
-          setModalState(() {
-            isLoadingLocal = false;
-          });
-          return;
-        }
-
-        final List<AssetPathEntity> paths = await PhotoManager.getAssetPathList(type: RequestType.audio);
-        if (paths.isEmpty) {
-          setModalState(() {
-            isLoadingLocal = false;
-          });
-          return;
-        }
-
-        final List<AssetEntity> assets = await paths.first.getAssetListRange(start: 0, end: 100);
-        final List<Map<String, dynamic>> tempLocalList = [];
-        for (final asset in assets) {
-          final file = await asset.file;
-          if (file != null) {
-            tempLocalList.add({
-              'audioName': (asset.title ?? '').replaceAll(RegExp(r'\.[^.]+$'), ''),
-              'artistName': 'Local File',
-              'imageUrl': '',
-              'audioUrl': file.path,
-            });
-          }
-        }
-        setModalState(() {
-          localSongs = tempLocalList;
-          isLoadingLocal = false;
-        });
-      } catch (e) {
-        print('Error fetching local files: $e');
-        setModalState(() {
-          isLoadingLocal = false;
-        });
-      }
-    }
-
-    Future<void> fetchDownloadedSongs(StateSetter setModalState) async {
-      setModalState(() {
-        isLoadingDownloads = true;
-      });
-      try {
-        final list = await AudioCacheManager.instance.getDownloadedSongs();
-        setModalState(() {
-          downloadedSongs = list;
-          isLoadingDownloads = false;
-        });
-      } catch (e) {
-        debugPrint('Error fetching downloaded songs: $e');
-        setModalState(() {
-          isLoadingDownloads = false;
-        });
-      }
-    }
-
-    showModalBottomSheet(
+    showCommonMusicPickerBottomSheet(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF141518),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (modalContext) {
-        bool isTrimmerDownloading = false;
-        return StatefulBuilder(
-          builder: (context, setModalState) {
-            modalStateSetter = setModalState;
-            _musicSheetStateSetter = setModalState;
-            if (!initialFetchDone) {
-              initialFetchDone = true;
-              performSearch(searchQuery, setModalState);
-            }
-
-            final displaySongs = apiSongs;
-
-            return Container(
-              padding: EdgeInsets.only(
-                top: 16,
-                left: 16,
-                right: 16,
-                bottom: MediaQuery.of(context).viewInsets.bottom + 16,
-              ),
-              height: MediaQuery.of(context).size.height * 0.75,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 38,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: Colors.white24,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'Background Music ðŸŽµ',
-                    style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Source Toggles Row
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      GestureDetector(
-                        onTap: () {
-                          setModalState(() {
-                            sheetSourceMode = 'Online';
-                          });
-                        },
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 200),
-                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 7),
-                          decoration: BoxDecoration(
-                            color: sheetSourceMode == 'Online' ? const Color(0xFFFFD60A) : const Color(0xFF24252A),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(Icons.cloud_outlined, size: 14, color: sheetSourceMode == 'Online' ? Colors.black : Colors.white70),
-                              const SizedBox(width: 5),
-                              Text(
-                                'Online',
-                                style: TextStyle(
-                                  color: sheetSourceMode == 'Online' ? Colors.black : Colors.white70,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      GestureDetector(
-                        onTap: () {
-                          setModalState(() {
-                            sheetSourceMode = 'Media';
-                          });
-                          if (localSongs.isEmpty) {
-                            fetchLocalSongs(setModalState);
-                          }
-                        },
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 200),
-                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 7),
-                          decoration: BoxDecoration(
-                            color: sheetSourceMode == 'Media' ? const Color(0xFFFFD60A) : const Color(0xFF24252A),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(Icons.phone_android_outlined, size: 14, color: sheetSourceMode == 'Media' ? Colors.black : Colors.white70),
-                              const SizedBox(width: 5),
-                              Text(
-                                  'Media',
-                                  style: TextStyle(
-                                    color: sheetSourceMode == 'Media' ? Colors.black : Colors.white70,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      GestureDetector(
-                        onTap: () {
-                          setModalState(() {
-                            sheetSourceMode = 'Downloads';
-                          });
-                          fetchDownloadedSongs(setModalState);
-                        },
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 200),
-                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 7),
-                          decoration: BoxDecoration(
-                            color: sheetSourceMode == 'Downloads' ? const Color(0xFFFFD60A) : const Color(0xFF24252A),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(Icons.download_done_rounded, size: 14, color: sheetSourceMode == 'Downloads' ? Colors.black : Colors.white70),
-                              const SizedBox(width: 5),
-                              Text(
-                                  'Downloads',
-                                  style: TextStyle(
-                                    color: sheetSourceMode == 'Downloads' ? Colors.black : Colors.white70,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-
-                  if (sheetSourceMode == 'Online') ...[
-                    Container(
-                      height: 44,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF24252A),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: TextField(
-                        style: const TextStyle(color: Colors.white, fontSize: 14),
-                        onChanged: (val) {
-                          searchQuery = val;
-                          if (searchDebounce?.isActive ?? false) searchDebounce!.cancel();
-                          searchDebounce = Timer(const Duration(milliseconds: 500), () {
-                            performSearch(val, setModalState);
-                          });
-                        },
-                        onSubmitted: (val) {
-                          if (searchDebounce?.isActive ?? false) searchDebounce!.cancel();
-                          performSearch(val, setModalState);
-                        },
-                        decoration: InputDecoration(
-                          hintText: 'Search songs...',
-                          hintStyle: const TextStyle(color: Colors.white38, fontSize: 14),
-                          prefixIcon: const Icon(Icons.search, color: Colors.white54, size: 20),
-                          suffixIcon: IconButton(
-                            icon: const Icon(Icons.arrow_forward, color: Colors.white70, size: 18),
-                            onPressed: () {
-                              if (searchDebounce?.isActive ?? false) searchDebounce!.cancel();
-                              performSearch(searchQuery, setModalState);
-                            },
-                          ),
-                          border: InputBorder.none,
-                          contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    if (isLoading)
-                      const Expanded(
-                        child: Center(
-                          child: CircularProgressIndicator(color: Colors.white),
-                        ),
-                      )
-                    else if (displaySongs.isEmpty)
-                      const Expanded(
-                        child: Center(
-                          child: Text(
-                            'No songs found',
-                            style: TextStyle(color: Colors.white54, fontSize: 15),
-                          ),
-                        ),
-                      )
-                    else
-                      Expanded(
-                        child: ListView.builder(
-                          controller: onlineScrollController,
-                          padding: const EdgeInsets.only(left: 16, right: 16, bottom: 100),
-                          itemCount: displaySongs.length + (hasMoreOnline ? 1 : 0),
-                          itemBuilder: (context, index) {
-                            if (index == displaySongs.length) {
-                              return const Padding(
-                                padding: EdgeInsets.all(16.0),
-                                child: Center(
-                                  child: CircularProgressIndicator(color: Color(0xFFFFD60A), strokeWidth: 2),
-                                ),
-                              );
-                            }
-                            final song = displaySongs[index];
-                            final isSelected = _pendingAudioMap != null
-                                ? (_pendingAudioMap?['audioUrl'] == song['audioUrl'])
-                                : (_selectedAudioName == song['audioName']);
-
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                              child: InkWell(
-                                onTap: () async {
-                                  setModalState(() {
-                                    _pendingAudioMap = song;
-                                    _previewingUrl = song['audioUrl'];
-                                    _isPreviewPlaying = true;
-                                    _isAudioLoading = true;
-                                  });
-                                  setState(() {
-                                    _isAudioLoading = true;
-                                  });
-                                  if (song['audioUrl'] != null) {
-                                    _playCatalogAudio(song['audioUrl']);
-                                  }
-                                },
-                                child: Row(
-                                  children: [
-                                    ClipRRect(
-                                      borderRadius: BorderRadius.circular(10),
-                                      child: song['imageUrl'] != null && song['imageUrl'].toString().isNotEmpty
-                                          ? Image.network(
-                                              song['imageUrl'],
-                                              width: 48,
-                                              height: 48,
-                                              fit: BoxFit.cover,
-                                              errorBuilder: (context, error, stackTrace) => Container(
-                                                width: 48,
-                                                height: 48,
-                                                color: Colors.white12,
-                                                child: const Icon(Icons.music_note, color: Colors.white54, size: 20),
-                                              ),
-                                            )
-                                          : Container(
-                                              width: 48,
-                                              height: 48,
-                                              color: Colors.white12,
-                                              child: const Icon(Icons.music_note, color: Colors.white54, size: 20),
-                                            ),
-                                    ),
-                                    const SizedBox(width: 14),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            song['audioName'] ?? '',
-                                            style: TextStyle(
-                                              color: isSelected ? const Color(0xFFFFD60A) : Colors.white,
-                                              fontSize: 15,
-                                              fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                                            ),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            song['artistName'] ?? '',
-                                            style: const TextStyle(
-                                              color: Colors.white54,
-                                              fontSize: 13,
-                                            ),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    (_isAudioLoading && _pendingAudioMap?['audioName'] == song['audioName'])
-                                        ? const SizedBox(
-                                            width: 22,
-                                            height: 22,
-                                            child: CircularProgressIndicator(
-                                              color: Color(0xFFFFD60A),
-                                              strokeWidth: 2,
-                                            ),
-                                          )
-                                        : (isSelected
-                                            ? const Icon(
-                                                Icons.check_circle,
-                                                color: Color(0xFF34C759),
-                                                size: 22,
-                                              )
-                                            : DownloadProgressButton(
-                                                key: ValueKey('online_${song['audioUrl']}'),
-                                                url: song['audioUrl'] ?? '',
-                                                song: song,
-                                                onStatusChanged: () {
-                                                  setModalState(() {});
-                                                },
-                                              )),
-                                  ],
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                  ] else if (sheetSourceMode == 'Media') ...[
-                    if (isLoadingLocal)
-                      const Expanded(
-                        child: Center(
-                          child: CircularProgressIndicator(color: Colors.white),
-                        ),
-                      )
-                    else if (localSongs.isEmpty)
-                      Expanded(
-                        child: Center(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              const Icon(Icons.music_off_outlined, color: Colors.white38, size: 40),
-                              const SizedBox(height: 12),
-                              const Text(
-                                'No local audio files found',
-                                style: TextStyle(color: Colors.white54, fontSize: 14),
-                              ),
-                              const SizedBox(height: 12),
-                              ElevatedButton.icon(
-                                onPressed: () => fetchLocalSongs(setModalState),
-                                icon: const Icon(Icons.refresh, size: 16),
-                                label: const Text('Scan Storage'),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: const Color(0xFFFFD60A),
-                                  foregroundColor: Colors.black,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(20),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      )
-                    else
-                      Expanded(
-                        child: ListView.builder(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          itemCount: localSongs.length,
-                          itemBuilder: (context, index) {
-                            final song = localSongs[index];
-                            final isSelected = _pendingAudioMap != null
-                                ? (_pendingAudioMap?['audioUrl'] == song['audioUrl'])
-                                : (_selectedAudioName == song['audioName']);
-
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                              child: InkWell(
-                                onTap: () async {
-                                  setModalState(() {
-                                    _pendingAudioMap = song;
-                                    _previewingUrl = song['audioUrl'];
-                                    _isPreviewPlaying = true;
-                                    _isAudioLoading = true;
-                                  });
-                                  setState(() {
-                                    _isAudioLoading = true;
-                                  });
-                                  if (song['audioUrl'] != null) {
-                                    _playCatalogAudio(song['audioUrl']);
-                                  }
-                                },
-                                child: Row(
-                                  children: [
-                                    ClipRRect(
-                                      borderRadius: BorderRadius.circular(10),
-                                      child: Container(
-                                        width: 48,
-                                        height: 48,
-                                        decoration: BoxDecoration(
-                                          color: Colors.white12,
-                                          borderRadius: BorderRadius.circular(10),
-                                        ),
-                                        child: const Icon(Icons.music_note, color: Colors.white70, size: 20),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 14),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            song['audioName'] ?? '',
-                                            style: TextStyle(
-                                              color: isSelected ? const Color(0xFFFFD60A) : Colors.white,
-                                              fontSize: 15,
-                                              fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                                            ),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            song['artistName'] ?? '',
-                                            style: const TextStyle(
-                                              color: Colors.white54,
-                                              fontSize: 13,
-                                            ),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    (_isAudioLoading && _pendingAudioMap?['audioName'] == song['audioName'])
-                                        ? const SizedBox(
-                                            width: 22,
-                                            height: 22,
-                                            child: CircularProgressIndicator(
-                                              color: Color(0xFFFFD60A),
-                                              strokeWidth: 2,
-                                            ),
-                                          )
-                                        : (isSelected
-                                            ? const Icon(
-                                                Icons.check_circle,
-                                                color: Color(0xFF34C759),
-                                                size: 22,
-                                              )
-                                            : DownloadProgressButton(
-                                                key: ValueKey('media_${song['audioUrl']}'),
-                                                url: song['audioUrl'] ?? '',
-                                                song: song,
-                                                onStatusChanged: () {
-                                                  setModalState(() {});
-                                                },
-                                              )),
-                                  ],
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                  ] else if (sheetSourceMode == 'Downloads') ...[
-                    if (isLoadingDownloads)
-                      const Expanded(
-                        child: Center(
-                          child: CircularProgressIndicator(color: Colors.white),
-                        ),
-                      )
-                    else if (downloadedSongs.isEmpty)
-                      const Expanded(
-                        child: Center(
-                          child: Text(
-                            'No downloaded songs found.',
-                            style: TextStyle(color: Colors.white54, fontSize: 14),
-                          ),
-                        ),
-                      )
-                    else
-                      Expanded(
-                        child: ListView.builder(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          itemCount: downloadedSongs.length,
-                          itemBuilder: (context, index) {
-                            final song = downloadedSongs[index];
-                            final isSelected = _pendingAudioMap != null
-                                ? (_pendingAudioMap?['audioUrl'] == song['audioUrl'])
-                                : (_selectedAudioName == song['audioName']);
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                              child: InkWell(
-                                onTap: () async {
-                                  setModalState(() {
-                                    _pendingAudioMap = song;
-                                    _previewingUrl = song['audioUrl'];
-                                    _isPreviewPlaying = true;
-                                    _isAudioLoading = true;
-                                  });
-                                  setState(() {
-                                    _isAudioLoading = true;
-                                  });
-                                  if (song['audioUrl'] != null) {
-                                    _playCatalogAudio(song['audioUrl']);
-                                  }
-                                },
-                                child: Row(
-                                  children: [
-                                    ClipRRect(
-                                      borderRadius: BorderRadius.circular(8),
-                                      child: Image.network(
-                                        song['imageUrl'] ?? '',
-                                        width: 50,
-                                        height: 50,
-                                        fit: BoxFit.cover,
-                                        errorBuilder: (_, __, ___) => Container(
-                                          width: 50,
-                                          height: 50,
-                                          color: Colors.white10,
-                                          child: const Icon(Icons.music_note, color: Colors.white54),
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            song['audioName'] ?? '',
-                                            style: TextStyle(
-                                              color: isSelected ? const Color(0xFFFFD60A) : Colors.white,
-                                              fontSize: 15,
-                                              fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                                            ),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            song['artistName'] ?? '',
-                                            style: const TextStyle(
-                                              color: Colors.white54,
-                                              fontSize: 13,
-                                            ),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    (_isAudioLoading && _pendingAudioMap?['audioName'] == song['audioName'])
-                                        ? const SizedBox(
-                                            width: 22,
-                                            height: 22,
-                                            child: CircularProgressIndicator(
-                                              color: Color(0xFFFFD60A),
-                                              strokeWidth: 2,
-                                            ),
-                                          )
-                                        : (isSelected
-                                            ? const Icon(
-                                                Icons.check_circle,
-                                                color: Color(0xFF34C759),
-                                                size: 22,
-                                              )
-                                            : DownloadProgressButton(
-                                                key: ValueKey('downloads_${song['audioUrl']}'),
-                                                url: song['audioUrl'] ?? '',
-                                                song: song,
-                                                initialCached: true,
-                                                onStatusChanged: () {
-                                                  fetchDownloadedSongs(setModalState);
-                                                },
-                                              )),
-                                  ],
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                  ],
-
-                  if (_pendingAudioMap != null) ...[
-                    // Floating Mini Player Card (matching the requested mock design)
-                    Builder(
-                      builder: (_) {
-                        final effectiveDur = _audioDuration > Duration.zero ? _audioDuration : const Duration(seconds: 30);
-                        final currentMs = _audioCurrentPosition.inMilliseconds.clamp(0, effectiveDur.inMilliseconds).toDouble();
-                        final maxMs = effectiveDur.inMilliseconds.toDouble();
-                        return Container(
-                          margin: const EdgeInsets.only(left: 12, right: 12, bottom: 12, top: 4),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFC2BA99),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Stack(
-                            children: [
-                              Padding(
-                                padding: const EdgeInsets.only(top: 8, bottom: 11, left: 10, right: 12),
-                                child: Row(
-                                  children: [
-                                    ClipRRect(
-                                      borderRadius: BorderRadius.circular(8),
-                                      child: _pendingAudioMap!['imageUrl'] != null && _pendingAudioMap!['imageUrl'].toString().isNotEmpty
-                                          ? Image.network(
-                                              _pendingAudioMap!['imageUrl'],
-                                              width: 42,
-                                              height: 42,
-                                              fit: BoxFit.cover,
-                                              errorBuilder: (_, __, ___) => Container(
-                                                width: 42, height: 42, color: Colors.white12,
-                                                child: const Icon(Icons.music_note, color: Colors.white54, size: 20),
-                                              ),
-                                            )
-                                          : Container(
-                                              width: 42, height: 42, color: Colors.white12,
-                                              child: const Icon(Icons.music_note, color: Colors.white54, size: 20),
-                                            ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Column(
-                                        mainAxisAlignment: MainAxisAlignment.center,
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            _pendingAudioMap!['audioName'] ?? '',
-                                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            _pendingAudioMap!['artistName'] ?? '',
-                                            style: const TextStyle(color: Colors.white54, fontSize: 12),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    GestureDetector(
-                                      onTap: () async {
-                                        if (_isAudioLoading) return;
-                                        if (_isPreviewPlaying) {
-                                          await _catalogPlayer?.pause();
-                                          setModalState(() { _isPreviewPlaying = false; });
-                                        } else {
-                                          if (_pendingAudioMap!['audioUrl'] != null) {
-                                            _playCatalogAudio(_pendingAudioMap!['audioUrl']);
-                                            setModalState(() { _isPreviewPlaying = true; });
-                                          }
-                                        }
-                                      },
-                                      child: Container(
-                                        padding: const EdgeInsets.all(8),
-                                        decoration: const BoxDecoration(color: Colors.white12, shape: BoxShape.circle),
-                                        child: _isAudioLoading
-                                            ? const SizedBox(
-                                                width: 22,
-                                                height: 22,
-                                                child: CircularProgressIndicator(color: Colors.white, strokeWidth: 1.5),
-                                              )
-                                            : Icon(
-                                                _isPreviewPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                                                color: Colors.white,
-                                                size: 22,
-                                              ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    GestureDetector(
-                                      onTap: () async {
-                                              final String songUrl = _pendingAudioMap?['audioUrl'] ?? '';
-                                              if (songUrl.isEmpty) return;
-                                              
-                                              Navigator.pop(modalContext);
-                                              setState(() {
-                                                _selectedAudioName = _pendingAudioMap?['audioName'];
-                                                _selectedAudioArtist = _pendingAudioMap?['artistName'];
-                                                _selectedAudioImageUrl = _pendingAudioMap?['imageUrl'];
-                                                _selectedAudioUrl = songUrl;
-                                                _audioTrimStart = 0.0;
-                                                _isAudioTrimmerOpen = true;
-                                              });
-                                              _playCatalogAudio(songUrl);
-                                            },
-                                      child: Container(
-                                        width: 36,
-                                        height: 36,
-                                        decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-                                        child: const Icon(Icons.arrow_forward_rounded, color: Colors.black, size: 20),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Positioned(
-                                bottom: 0,
-                                left: 10,
-                                right: 12,
-                                child: Container(
-                                  height: 2.5,
-                                  decoration: BoxDecoration(
-                                    color: Colors.white12,
-                                    borderRadius: BorderRadius.circular(1.25),
-                                  ),
-                                  child: Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: FractionallySizedBox(
-                                      widthFactor: maxMs > 0 ? (currentMs / maxMs) : 0.0,
-                                      child: Container(
-                                        decoration: BoxDecoration(
-                                          color: Colors.white,
-                                          borderRadius: BorderRadius.circular(1.25),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-                  ],
-                ],
-              ),
-            );
-          },
-        );
+      initialSelectedSong: _pendingAudioMap ?? (_selectedAudioName != null ? {
+        'audioName': _selectedAudioName,
+        'artistName': _selectedAudioArtist ?? 'Original Audio',
+        'imageUrl': _selectedAudioImageUrl ?? '',
+        'audioUrl': _selectedAudioUrl ?? '',
+      } : null),
+      onAudioSelected: (song) {
+        final String songUrl = song['audioUrl'] ?? '';
+        if (songUrl.isEmpty) return;
+        setState(() {
+          _selectedAudioName = song['audioName'];
+          _selectedAudioArtist = song['artistName'];
+          _selectedAudioImageUrl = song['imageUrl'];
+          _selectedAudioUrl = songUrl;
+          _pendingAudioMap = song;
+          _audioTrimStart = 0.0;
+          _isAudioTrimmerOpen = true;
+        });
+        _playCatalogAudio(songUrl);
       },
-    ).whenComplete(() {
-      _musicSheetStateSetter = null;
-      searchDebounce?.cancel();
-      onlineScrollController.dispose();
-    });
-  }  void _openAudioDialog() {
+    );
+  }
+
+  void _openAudioDialog() {
     _openMusicPickerSheet(context);
   }
 
@@ -4334,186 +3453,193 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
               ),
             ),
 
-            // ── Top: Close & Song info ──
+            // ── Top Bar: Back & Done ──
             Positioned(
               top: 16, left: 16, right: 16,
-              child: Stack(
-                alignment: Alignment.center,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   // Left Close Button
-                  Positioned(
-                    left: 0,
-                    top: 10,
-                    child: GestureDetector(
-                      onTap: () {
-                        _catalogPlayer?.pause().catchError((_) {});
-                        _trimScrollController.removeListener(_trimScrollListener);
-                        setState(() {
-                          _isAudioTrimmerOpen = false;
-                          _isMusicOpen = false;
-                        });
-                        _openMusicPickerSheet(context);
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: const BoxDecoration(
-                          color: Colors.black26,
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(Icons.arrow_back_rounded, color: Colors.white, size: 20),
+                  GestureDetector(
+                    onTap: () {
+                      _catalogPlayer?.pause().catchError((_) {});
+                      _trimScrollController.removeListener(_trimScrollListener);
+                      setState(() {
+                        _isAudioTrimmerOpen = false;
+                        _isMusicOpen = false;
+                      });
+                      _openMusicPickerSheet(context);
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: const BoxDecoration(
+                        color: Colors.black26,
+                        shape: BoxShape.circle,
                       ),
+                      child: const Icon(Icons.arrow_back_rounded, color: Colors.white, size: 22),
                     ),
                   ),
 
-                  // Album Art + Name column
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        decoration: BoxDecoration(
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withOpacity(0.5),
-                              blurRadius: 10,
-                              offset: const Offset(0, 4),
-                            )
-                          ],
-                        ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(10),
-                          child: _selectedAudioImageUrl != null && _selectedAudioImageUrl!.isNotEmpty
-                              ? Image.network(
-                                  _selectedAudioImageUrl!,
-                                  width: 54,
-                                  height: 54,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) => Container(
-                                    width: 54,
-                                    height: 54,
-                                    color: Colors.white12,
-                                    child: const Icon(Icons.music_note, color: Colors.white54, size: 28),
-                                  ),
-                                )
-                              : Container(
-                                  width: 54,
-                                  height: 54,
-                                  color: Colors.white12,
-                                  child: const Icon(Icons.music_note, color: Colors.white54, size: 28),
-                                ),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        _selectedAudioName ?? '',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w900,
-                          fontSize: 16,
-                          letterSpacing: 0.1,
-                          shadows: [
-                            Shadow(color: Colors.black54, blurRadius: 4, offset: Offset(0, 1.5)),
-                          ],
-                        ),
-                        textAlign: TextAlign.center,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 4),
-                      if (_selectedAudioArtist != null)
-                        Text(
-                          _selectedAudioArtist!,
-                          style: const TextStyle(
-                            color: Colors.white70,
-                            fontWeight: FontWeight.w500,
-                            fontSize: 12,
-                            shadows: [
-                              Shadow(color: Colors.black54, blurRadius: 4, offset: Offset(0, 1)),
-                            ],
-                          ),
-                          textAlign: TextAlign.center,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                    ],
-                  ),
-
                   // Top Right Done button
-                  Positioned(
-                    right: 0,
-                    top: 10,
-                    child: GestureDetector(
-                      onTap: () {
-                        _catalogPlayer?.pause().catchError((_) {});
-                        _trimScrollController.removeListener(_trimScrollListener);
-                        
-                        final double songDurationSeconds = _audioDuration == Duration.zero
-                            ? 30.0
-                            : _audioDuration.inMilliseconds / 1000.0;
-                        final double cropStartSec = _audioTrimStart * songDurationSeconds;
-                        final double cropDurationSec = _videoController?.value.duration.inSeconds.toDouble() ?? 15.0;
+                  GestureDetector(
+                    onTap: () {
+                      _catalogPlayer?.pause().catchError((_) {});
+                      _trimScrollController.removeListener(_trimScrollListener);
+                      
+                      final double songDurationSeconds = _audioDuration == Duration.zero
+                          ? 30.0
+                          : _audioDuration.inMilliseconds / 1000.0;
+                      final double cropStartSec = _audioTrimStart * songDurationSeconds;
+                      final double totalReelSec = _totalDuration.inMilliseconds > 0
+                          ? _totalDuration.inMilliseconds / 1000.0
+                          : (_videoController?.value.duration.inSeconds.toDouble() ?? 15.0);
+                      final double remainingVideoSec = ((_totalDuration - _playheadTime).inMilliseconds / 1000.0).clamp(0.0, totalReelSec);
+                      final double cropDurationSec = remainingVideoSec > 0 ? remainingVideoSec : totalReelSec;
 
-                        final clipId = 'audio_${DateTime.now().millisecondsSinceEpoch}';
-                        final newClip = AudioClip(
-                          id: clipId,
-                          audioName: _selectedAudioName ?? 'Trimmed Audio',
-                          artistName: _selectedAudioArtist ?? 'Unknown Artist',
-                          imageUrl: _selectedAudioImageUrl,
-                          audioUrl: _selectedAudioUrl!,
-                          startTime: _playheadTime,
-                          sourceDuration: _audioDuration == Duration.zero ? const Duration(seconds: 30) : _audioDuration,
-                          trimStart: Duration(milliseconds: (cropStartSec * 1000).round()),
-                          duration: Duration(milliseconds: (cropDurationSec * 1000).round()),
-                          audioPlayer: AudioPlayer(),
-                        );
+                      final clipId = 'audio_${DateTime.now().millisecondsSinceEpoch}';
+                      final newClip = AudioClip(
+                        id: clipId,
+                        audioName: _selectedAudioName ?? 'Trimmed Audio',
+                        artistName: _selectedAudioArtist ?? 'Unknown Artist',
+                        imageUrl: _selectedAudioImageUrl,
+                        audioUrl: _selectedAudioUrl!,
+                        startTime: _playheadTime,
+                        sourceDuration: _audioDuration == Duration.zero ? const Duration(seconds: 30) : _audioDuration,
+                        trimStart: Duration(milliseconds: (cropStartSec * 1000).round()),
+                        duration: Duration(milliseconds: (cropDurationSec * 1000).round()),
+                        audioPlayer: AudioPlayer(),
+                      );
 
-                        newClip.audioPlayer.setAudioContext(AudioContext(
-                          android: const AudioContextAndroid(
-                            contentType: AndroidContentType.music,
-                            usageType: AndroidUsageType.media,
-                            audioFocus: AndroidAudioFocus.none,
-                          ),
-                          iOS: AudioContextIOS(
-                            category: AVAudioSessionCategory.ambient,
-                            options: const {},
-                          ),
-                        )).catchError((_) {});
-
-                        setState(() {
-                          newClip.isDownloading = false;
-                          _audioClips.add(newClip);
-                          _selectedAudioClipId = clipId;
-                          _isAudioTrimmerOpen = false;
-                          _isMusicOpen = false;
-                          if (!_isTimelineMode) _slideController.reverse();
-                        });
-
-                        _syncAudioTracks();
-
-                        _getOrCreateCachedAudio(_selectedAudioUrl!).then((localPath) {
-                          if (mounted) {
-                            setState(() {
-                              newClip.localPath = localPath;
-                            });
-                            _syncAudioTracks();
-                          }
-                        }).catchError((e) {
-                          _syncAudioTracks();
-                        });
-                      },
-                      child: const Text(
-                        'Done',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 17,
-                          shadows: [
-                            Shadow(color: Colors.black54, blurRadius: 4, offset: Offset(0, 1)),
-                          ],
+                      newClip.audioPlayer.setAudioContext(AudioContext(
+                        android: const AudioContextAndroid(
+                          contentType: AndroidContentType.music,
+                          usageType: AndroidUsageType.media,
+                          audioFocus: AndroidAudioFocus.none,
                         ),
+                        iOS: AudioContextIOS(
+                          category: AVAudioSessionCategory.ambient,
+                          options: const {},
+                        ),
+                      )).catchError((_) {});
+
+                      setState(() {
+                        newClip.isDownloading = false;
+                        _audioClips.add(newClip);
+                        _selectedAudioClipId = clipId;
+                        _isAudioTrimmerOpen = false;
+                        _isMusicOpen = false;
+                        if (!_isTimelineMode) _slideController.reverse();
+                      });
+
+                      _syncAudioTracks();
+
+                      _getOrCreateCachedAudio(_selectedAudioUrl!).then((localPath) {
+                        if (mounted) {
+                          setState(() {
+                            newClip.localPath = localPath;
+                          });
+                          _syncAudioTracks();
+                        }
+                      }).catchError((e) {
+                        _syncAudioTracks();
+                      });
+                    },
+                    child: const Text(
+                      'Done',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 17,
+                        shadows: [
+                          Shadow(color: Colors.black54, blurRadius: 4, offset: Offset(0, 1)),
+                        ],
                       ),
                     ),
                   ),
                 ],
+              ),
+            ),
+
+            // ── Center (slightly up): Big Album Art + Song Name + Artist ──
+            Align(
+              alignment: const Alignment(0, -0.32),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 32.0),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Big Album Art
+                    Container(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withOpacity(0.6),
+                            blurRadius: 24,
+                            offset: const Offset(0, 8),
+                          ),
+                        ],
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(16),
+                        child: _selectedAudioImageUrl != null && _selectedAudioImageUrl!.isNotEmpty
+                            ? Image.network(
+                                _selectedAudioImageUrl!,
+                                width: 140,
+                                height: 140,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => Container(
+                                  width: 140,
+                                  height: 140,
+                                  color: Colors.white12,
+                                  child: const Icon(Icons.music_note, color: Colors.white54, size: 56),
+                                ),
+                              )
+                            : Container(
+                                width: 140,
+                                height: 140,
+                                color: Colors.white12,
+                                child: const Icon(Icons.music_note, color: Colors.white54, size: 56),
+                              ),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    // Large Song Title
+                    Text(
+                      _selectedAudioName ?? '',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w900,
+                        fontSize: 22,
+                        letterSpacing: -0.2,
+                        shadows: [
+                          Shadow(color: Colors.black54, blurRadius: 6, offset: Offset(0, 2)),
+                        ],
+                      ),
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 6),
+                    // Artist / Single Track
+                    Text(
+                      _selectedAudioArtist != null && _selectedAudioArtist!.isNotEmpty
+                          ? _selectedAudioArtist!
+                          : 'Single Track',
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontWeight: FontWeight.w500,
+                        fontSize: 15,
+                        shadows: [
+                          Shadow(color: Colors.black54, blurRadius: 4, offset: Offset(0, 1)),
+                        ],
+                      ),
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
               ),
             ),
 
@@ -4532,254 +3658,108 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                   ),
                   const SizedBox(height: 8),
 
-                  // Play/Pause Control Button / Loading spinner
-                  GestureDetector(
-                    onTap: () {
-                      if (_isAudioDownloading) return;
-                      if (_isMiniPlayerPlaying) {
-                        _catalogPlayer?.pause().catchError((_) {});
-                      } else {
-                        final startMs = (_audioTrimStart * _audioDuration.inMilliseconds).round();
-                        _playCatalogAudio(_selectedAudioUrl!, seekTo: Duration(milliseconds: startMs));
-                      }
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: Colors.black45,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white24, width: 1.5),
-                      ),
-                      child: _isAudioDownloading
-                          ? const SizedBox(
-                              width: 24,
-                              height: 24,
-                              child: CircularProgressIndicator(
+                  // Play/Pause Control Button with Circular Progress Bar Ring
+                  Builder(
+                    builder: (context) {
+                      final double songDurationSeconds = _audioDuration == Duration.zero ? 30.0 : _audioDuration.inMilliseconds / 1000.0;
+                      final double videoDurationSeconds = _videoController?.value.duration.inSeconds.toDouble() ?? 15.0;
+                      final double startSec = _audioTrimStart * songDurationSeconds;
+                      final double currentPosSec = _audioCurrentPosition.inMilliseconds / 1000.0;
+                      final double elapsed = currentPosSec - startSec;
+                      final double progress = (_isMiniPlayerPlaying && videoDurationSeconds > 0 && elapsed >= 0)
+                          ? (elapsed / videoDurationSeconds).clamp(0.0, 1.0)
+                          : 0.0;
+
+                      return GestureDetector(
+                        onTap: () {
+                          if (_isAudioDownloading) return;
+                          if (_isMiniPlayerPlaying) {
+                            _catalogPlayer?.pause().catchError((_) {});
+                          } else {
+                            final startMs = (_audioTrimStart * _audioDuration.inMilliseconds).round();
+                            _playCatalogAudio(_selectedAudioUrl!, seekTo: Duration(milliseconds: startMs));
+                          }
+                        },
+                        child: SizedBox(
+                          width: 52,
+                          height: 52,
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              // Background circle
+                              Container(
+                                width: 52,
+                                height: 52,
+                                decoration: const BoxDecoration(
+                                  color: Colors.black54,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              // Circular Progress Ring
+                              Positioned.fill(
+                                child: _isAudioDownloading
+                                    ? const CircularProgressIndicator(
+                                        color: Colors.white,
+                                        strokeWidth: 2.5,
+                                      )
+                                    : CircularProgressIndicator(
+                                        value: progress > 0 ? progress : null,
+                                        backgroundColor: Colors.white24,
+                                        color: Colors.white,
+                                        strokeWidth: 2.5,
+                                      ),
+                              ),
+                              // Icon
+                              Icon(
+                                _isMiniPlayerPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
                                 color: Colors.white,
-                                strokeWidth: 2.0,
+                                size: 28,
                               ),
-                            )
-                          : Icon(
-                              _isMiniPlayerPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                              color: Colors.white,
-                              size: 24,
-                            ),
-                    ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 12),
 
 
 
-                  // Waveform scrubber (Fixed center selection box + scrollable lines)
-                  SizedBox(
-                    width: double.infinity,
-                    height: waveformHeight + 12,
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        final double screenWidth = constraints.maxWidth;
-                        final double cropWindowWidth = screenWidth * 0.35;
+                  // Reusable Instagram-style Waveform Selector
+                  Builder(
+                    builder: (context) {
+                      final double songDurationSeconds = _audioDuration == Duration.zero ? 30.0 : _audioDuration.inMilliseconds / 1000.0;
+                      final double videoDurationSeconds = _videoController?.value.duration.inSeconds.toDouble() ?? 15.0;
+                      final double startSec = _audioTrimStart * songDurationSeconds;
+                      final double currentPosSec = _audioCurrentPosition.inMilliseconds / 1000.0;
+                      final double elapsed = currentPosSec - startSec;
+                      final double progress = (_isMiniPlayerPlaying && videoDurationSeconds > 0 && elapsed >= 0)
+                          ? (elapsed / videoDurationSeconds).clamp(0.0, 1.0)
+                          : 0.0;
 
-                        final double songDurationSeconds = _audioDuration == Duration.zero
-                            ? 30.0
-                            : _audioDuration.inMilliseconds / 1000.0;
-                        final double videoDurationSeconds = _videoController?.value.duration.inSeconds.toDouble() ?? 15.0;
-
-                        final double durationRatio = videoDurationSeconds > 0
-                            ? (songDurationSeconds / videoDurationSeconds)
-                            : 2.0;
-                        final double trackWidth = (cropWindowWidth * durationRatio).clamp(screenWidth * 2.0, screenWidth * 8.0);
-                        final double horizontalPadding = (screenWidth - cropWindowWidth) / 2;
-
-                        const double barWidth = 3.0;
-                        const double barSpacing = 5.0;
-                        const double step = barWidth + barSpacing;
-                        final int barCount = (trackWidth / step).floor();
-                        final double actualStep = trackWidth / (barCount - 1);
-
-                        final double maxScroll = trackWidth - cropWindowWidth;
-                        final double scrollOffset = _trimScrollController.hasClients
-                            ? _trimScrollController.offset
-                            : _audioTrimStart * maxScroll;
-
-                        return Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            Positioned.fill(
-                              child: NotificationListener<ScrollNotification>(
-                                onNotification: (ScrollNotification notification) {
-                                  if (notification is ScrollStartNotification) {
-                                    debugPrint('LOGCAT_DEBUG_Music: Scrubber scroll started. Pausing catalog player.');
-                                    _catalogPlayer?.pause().catchError((_) {});
-                                  } else if (notification is ScrollUpdateNotification) {
-                                    final double offset = notification.metrics.pixels;
-                                    final double maxScroll = notification.metrics.maxScrollExtent;
-                                    if (maxScroll > 0) {
-                                      final double videoDurMs = (_videoController?.value.duration.inMilliseconds ?? 15000).toDouble();
-                                      final double songDurMs = _audioDuration.inMilliseconds > 0 ? _audioDuration.inMilliseconds.toDouble() : 30000.0;
-                                      final double maxTrimStart = ((songDurMs - videoDurMs) / songDurMs).clamp(0.0, 1.0);
-                                      setState(() {
-                                        _audioTrimStart = (offset / maxScroll).clamp(0.0, maxTrimStart);
-                                      });
-                                    }
-                                  } else if (notification is ScrollEndNotification) {
-                                    Future.microtask(() async {
-                                      final double offset = notification.metrics.pixels;
-                                      final double maxScroll = notification.metrics.maxScrollExtent;
-                                      
-                                      var dur = _audioDuration;
-                                      if (dur == Duration.zero && _catalogPlayer != null) {
-                                        final fetched = await _catalogPlayer!.getDuration().catchError((_) => null);
-                                        if (fetched != null && fetched > Duration.zero) {
-                                          dur = fetched;
-                                          setState(() {
-                                            _audioDuration = fetched;
-                                          });
-                                        }
-                                      }
-                                      if (dur == Duration.zero) {
-                                        dur = const Duration(seconds: 30);
-                                      }
-
-                                      final double videoDurMs = (_videoController?.value.duration.inMilliseconds ?? 15000).toDouble();
-                                      final double songDurMs = dur.inMilliseconds.toDouble();
-                                      final double maxTrimStart = ((songDurMs - videoDurMs) / songDurMs).clamp(0.0, 1.0);
-
-                                      if (maxScroll > 0) {
-                                        setState(() {
-                                          _audioTrimStart = (offset / maxScroll).clamp(0.0, maxTrimStart);
-                                        });
-                                      }
-
-                                      final int startMs = (_audioTrimStart * dur.inMilliseconds).round().clamp(0, (dur.inMilliseconds - videoDurMs.round()).clamp(0, dur.inMilliseconds));
-                                      debugPrint('LOGCAT_DEBUG_Music: Scrubber scroll ended. startMs: $startMs ms, trimStart: $_audioTrimStart, maxTrimStart: $maxTrimStart, duration: ${dur.inMilliseconds} ms');
-                                      if (_selectedAudioUrl != null && _selectedAudioUrl!.isNotEmpty) {
-                                        _playCatalogAudio(_selectedAudioUrl!, seekTo: Duration(milliseconds: startMs));
-                                      }
-                                    });
-                                  }
-                                  return false;
-                                },
-                                child: SingleChildScrollView(
-                                  controller: _trimScrollController,
-                                  scrollDirection: Axis.horizontal,
-                                  physics: const ClampingScrollPhysics(),
-                                child: Padding(
-                                  padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
-                                  child: Container(
-                                    width: trackWidth,
-                                    height: waveformHeight,
-                                    alignment: Alignment.center,
-                                    child: Row(
-                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                      crossAxisAlignment: CrossAxisAlignment.center,
-                                      children: List.generate(barCount, (i) {
-                                        final double barPos = i * actualStep;
-                                        final bool inHighlight = barPos >= scrollOffset - 1.0 && barPos <= scrollOffset + cropWindowWidth + 1.0;
-                                        final double h = 12.0 + 16.0 * ((((i * 7 + 13) % 17) / 17.0));
-                                        return Container(
-                                          width: barWidth,
-                                          height: h,
-                                          decoration: BoxDecoration(
-                                            borderRadius: BorderRadius.circular(1.5),
-                                            color: inHighlight
-                                                ? Colors.white
-                                                : Colors.white.withOpacity(0.38),
-                                          ),
-                                        );
-                                      }),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            )),
-
-                            IgnorePointer(
-                              child: SizedBox(
-                                width: cropWindowWidth,
-                                height: waveformHeight + 8,
-                                child: Stack(
-                                  children: [
-                                    Container(
-                                      decoration: BoxDecoration(
-                                        color: Colors.white.withOpacity(0.06),
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                    ),
-                                    Container(
-                                      decoration: BoxDecoration(
-                                        borderRadius: BorderRadius.circular(8),
-                                        border: Border.all(color: Colors.white, width: 2.5),
-                                      ),
-                                    ),
-
-                                    // Playhead progress line within crop window
-                                    Builder(
-                                      builder: (context) {
-                                        if (_audioDuration == Duration.zero || !_isMiniPlayerPlaying) {
-                                          return const SizedBox.shrink();
-                                        }
-                                        final startMs = (_audioTrimStart * _audioDuration.inMilliseconds).round();
-                                        final videoDurationMs = _videoController?.value.duration.inMilliseconds ?? 15000;
-                                        final currentMs = _audioCurrentPosition.inMilliseconds;
-                                        if (currentMs < startMs || currentMs > startMs + videoDurationMs) {
-                                          return const SizedBox.shrink();
-                                        }
-                                        final double ratio = (currentMs - startMs) / videoDurationMs;
-                                        return Positioned(
-                                          left: ratio * (cropWindowWidth - 24) + 12,
-                                          top: 4,
-                                          bottom: 4,
-                                          child: Container(
-                                            width: 2.5,
-                                            decoration: BoxDecoration(
-                                              color: Colors.white,
-                                              borderRadius: BorderRadius.circular(1),
-                                              boxShadow: [
-                                                BoxShadow(
-                                                  color: Colors.black.withOpacity(0.5),
-                                                  blurRadius: 2,
-                                                )
-                                              ],
-                                            ),
-                                          ),
-                                        );
-                                      }
-                                    ),
-
-                                    Positioned(
-                                      left: 0, top: 0, bottom: 0,
-                                      child: Container(
-                                        width: 12,
-                                        decoration: const BoxDecoration(
-                                          color: Color(0xFFFFB900),
-                                          borderRadius: BorderRadius.only(
-                                            topLeft: Radius.circular(8),
-                                            bottomLeft: Radius.circular(8),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    Positioned(
-                                      right: 0, top: 0, bottom: 0,
-                                      child: Container(
-                                        width: 12,
-                                        decoration: const BoxDecoration(
-                                          color: Color(0xFFFF2D55),
-                                          borderRadius: BorderRadius.only(
-                                            topRight: Radius.circular(8),
-                                            bottomRight: Radius.circular(8),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                        );
-                      },
-                    ),
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16.0),
+                        child: WaveformSelector(
+                          selectedStart: _audioTrimStart,
+                          playbackProgress: progress,
+                          selectedWidth: 170.0,
+                          selectedHeight: 58.0,
+                          waveformHeight: 65.0,
+                          onSelectionChanged: (start) {
+                            setState(() {
+                              _audioTrimStart = start;
+                            });
+                          },
+                          onSelectionEnd: (start) {
+                            final songDurationMs = _audioDuration == Duration.zero ? 30000 : _audioDuration.inMilliseconds;
+                            final startMs = (start * songDurationMs).round();
+                            if (_selectedAudioUrl != null && _selectedAudioUrl!.isNotEmpty) {
+                              _playCatalogAudio(_selectedAudioUrl!, seekTo: Duration(milliseconds: startMs));
+                            }
+                          },
+                        ),
+                      );
+                    },
                   ),
                 ],
               ),
@@ -5948,6 +4928,35 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
   void _finishEditing() async {
     _pausePlayback();
+
+    // Enforce 15-second maximum reel duration limit
+    if (_totalDuration.inMilliseconds > 15500) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Row(
+            children: const [
+              Icon(Icons.info_outline_rounded, color: Colors.white, size: 22),
+              SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Only 15s video is allowed to upload. Please trim your video.',
+                  style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+          backgroundColor: const Color(0xFFED4956),
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          duration: const Duration(seconds: 4),
+        ),
+      );
+      if (!_isTimelineMode) {
+        _slideController.forward();
+        setState(() => _isTimelineMode = true);
+      }
+      return;
+    }
 
     // Serialize audio clips
     String? audioTitle;
@@ -7467,19 +6476,20 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                 left: 16,
                                 right: 16,
                                 child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  mainAxisAlignment: _isTimelineMode ? MainAxisAlignment.center : MainAxisAlignment.spaceBetween,
                                   children: [
-                                    GestureDetector(
-                                      onTap: _handleExit,
-                                      child: Container(
-                                        padding: const EdgeInsets.all(10),
-                                        decoration: const BoxDecoration(
-                                          color: Color(0xFF202126),
-                                          shape: BoxShape.circle,
+                                    if (!_isTimelineMode)
+                                      GestureDetector(
+                                        onTap: _handleExit,
+                                        child: Container(
+                                          padding: const EdgeInsets.all(10),
+                                          decoration: const BoxDecoration(
+                                            color: Color(0xFF202126),
+                                            shape: BoxShape.circle,
+                                          ),
+                                          child: const Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white, size: 24),
                                         ),
-                                        child: const Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white, size: 24),
                                       ),
-                                    ),
                                     GestureDetector(
                                       onTap: _openAudioDialog,
                                       child: Container(
@@ -7674,6 +6684,9 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                 onTap: () {
                                   _slideController.forward();
                                   setState(() => _isTimelineMode = true);
+                                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                                    _syncTimelineScrollPosition();
+                                  });
                                 },
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
@@ -7986,58 +6999,64 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                                     ],
                                                   ),
                                                 ),
-                                                Expanded(
-                                                  child: Stack(
-                                                    children: [
-                                                      NotificationListener<ScrollNotification>(
-                                                        onNotification: (ScrollNotification notification) {
-                                                          if (notification is ScrollStartNotification) {
-                                                            setState(() {
-                                                              _isScrubbing = true;
-                                                            });
-                                                          } else if (notification is ScrollEndNotification) {
-                                                            setState(() {
-                                                              _isScrubbing = false;
-                                                            });
-                                                          }
-                                                          return true;
-                                                        },
-                                                        child: SingleChildScrollView(
-                                                          controller: _timelineScrollController,
-                                                          scrollDirection: Axis.horizontal,
-                                                          padding: EdgeInsets.only(
-                                                            left: ((MediaQuery.of(context).size.width - 50) / 2) - 60.0,
-                                                            right: (MediaQuery.of(context).size.width - 50) / 2,
-                                                          ),
-                                                          child: Column(
-                                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                                            children: [
-                                                              _buildTimelineRuler(),
-                                                              const SizedBox(height: 4),
-                                                              _buildVideoTrackRow(),
-                                                              const SizedBox(height: 4),
-                                                              if (_textClips.isEmpty)
-                                                                _buildAddTextPlaceholder()
-                                                              else
-                                                                ..._textClips.asMap().entries.map((e) => _buildTextTrackLayer(e.value, e.key)),
-                                                              const SizedBox(height: 4),
-                                                              if (_audioClips.isEmpty)
-                                                                _buildAddAudioPlaceholder()
-                                                              else
-                                                                ..._audioClips.asMap().entries.map((e) => _buildAudioTrackLayer(e.value, e.key)),
-                                                            ],
-                                                          ),
-                                                        ),
-                                                      ),
-                                                      Positioned(
-                                                        left: (MediaQuery.of(context).size.width - 50) / 2,
-                                                        top: 0,
-                                                        bottom: 0,
-                                                        child: Container(width: 2, color: Colors.white),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                ),
+                                                 Expanded(
+                                                   child: LayoutBuilder(
+                                                     builder: (context, constraints) {
+                                                       final double viewportWidth = constraints.maxWidth;
+                                                       final double halfViewport = viewportWidth / 2;
+                                                       return Stack(
+                                                         children: [
+                                                           NotificationListener<ScrollNotification>(
+                                                             onNotification: (ScrollNotification notification) {
+                                                               if (notification is ScrollStartNotification) {
+                                                                 setState(() {
+                                                                   _isScrubbing = true;
+                                                                 });
+                                                               } else if (notification is ScrollEndNotification) {
+                                                                 setState(() {
+                                                                   _isScrubbing = false;
+                                                                 });
+                                                               }
+                                                               return true;
+                                                             },
+                                                             child: SingleChildScrollView(
+                                                               controller: _timelineScrollController,
+                                                               scrollDirection: Axis.horizontal,
+                                                               physics: const ClampingScrollPhysics(),
+                                                               padding: EdgeInsets.symmetric(
+                                                                 horizontal: halfViewport,
+                                                               ),
+                                                               child: Column(
+                                                                 crossAxisAlignment: CrossAxisAlignment.start,
+                                                                 children: [
+                                                                   _buildTimelineRuler(),
+                                                                   const SizedBox(height: 4),
+                                                                   _buildVideoTrackRow(),
+                                                                   const SizedBox(height: 4),
+                                                                   if (_textClips.isEmpty)
+                                                                     _buildAddTextPlaceholder()
+                                                                   else
+                                                                     ..._textClips.asMap().entries.map((e) => _buildTextTrackLayer(e.value, e.key)),
+                                                                   const SizedBox(height: 4),
+                                                                   if (_audioClips.isEmpty)
+                                                                     _buildAddAudioPlaceholder()
+                                                                   else
+                                                                     ..._audioClips.asMap().entries.map((e) => _buildAudioTrackLayer(e.value, e.key)),
+                                                                 ],
+                                                               ),
+                                                             ),
+                                                           ),
+                                                           Positioned(
+                                                             left: halfViewport - 1.0,
+                                                             top: 0,
+                                                             bottom: 0,
+                                                             child: Container(width: 2, color: Colors.white),
+                                                           ),
+                                                         ],
+                                                       );
+                                                     },
+                                                   ),
+                                                 ),
                                           ],
                                         ),
                                       ),
@@ -8392,10 +7411,17 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         _isInitialized = true;
         _isPlaying = false;
         _totalTime = _formatDuration(_totalDuration);
+        _clampAllTracksToReelDuration();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _syncTimelineScrollPosition();
+        });
       });
 
       if (_videoClips.isNotEmpty) {
         await _initializeVideo();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _syncTimelineScrollPosition();
+        });
       }
     }
   }
@@ -8470,8 +7496,8 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       onTap: _openAudioDialog,
       child: Container(
         height: 32,
-        width: timelineWidth + 116.0,
-        padding: const EdgeInsets.only(left: 8.0),
+        width: timelineWidth,
+        padding: const EdgeInsets.symmetric(horizontal: 12.0),
         decoration: BoxDecoration(
           color: const Color(0xFF202126),
           borderRadius: BorderRadius.circular(6),
@@ -8479,7 +7505,6 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         child: const Row(
           mainAxisAlignment: MainAxisAlignment.start,
           children: [
-            SizedBox(width: 60.0),
             Icon(Icons.add, color: Colors.white54, size: 16),
             SizedBox(width: 4),
             Text('Add audio', style: TextStyle(color: Colors.white54, fontSize: 11)),
@@ -8495,8 +7520,8 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       onTap: () => _openTextDialog(),
       child: Container(
         height: 32,
-        width: timelineWidth + 116.0,
-        padding: const EdgeInsets.only(left: 8.0),
+        width: timelineWidth,
+        padding: const EdgeInsets.symmetric(horizontal: 12.0),
         decoration: BoxDecoration(
           color: const Color(0xFF202126),
           borderRadius: BorderRadius.circular(6),
@@ -8504,7 +7529,6 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         child: const Row(
           mainAxisAlignment: MainAxisAlignment.start,
           children: [
-            SizedBox(width: 60.0),
             Icon(Icons.add, color: Colors.white54, size: 16),
             SizedBox(width: 4),
             Text('Add text', style: TextStyle(color: Colors.white54, fontSize: 11)),
@@ -8519,17 +7543,18 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     final double trackWidth = durationSeconds * _pixelsPerSecond;
     return SizedBox(
       height: 28,
-      width: trackWidth + 116.0,
+      width: trackWidth,
       child: Stack(
         clipBehavior: Clip.none,
         children: List.generate(durationSeconds.ceil() + 1, (s) {
+          final double x = s * _pixelsPerSecond;
           return Positioned(
-            left: (s * _pixelsPerSecond) + 60.0 - 20.0,
-            width: 40,
+            left: s == 0 ? 0.0 : (x - 20.0),
+            width: s == 0 ? 20.0 : 40.0,
             top: 0,
             bottom: 0,
             child: Container(
-              alignment: Alignment.center,
+              alignment: s == 0 ? Alignment.centerLeft : Alignment.center,
               child: s % 2 != 0
                   ? Text(
                       '${s}s',
@@ -8776,15 +7801,16 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
       builder: (context) {
+        final bool isBoundary = insertIndex == 0 || insertIndex == _videoClips.length;
         return SafeArea(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 16),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 16),
                 child: Text(
-                  'Timeline Intersection Options',
-                  style: TextStyle(color: Colors.white70, fontSize: 14, fontWeight: FontWeight.bold),
+                  isBoundary ? 'Add Media to Timeline' : 'Timeline Intersection Options',
+                  style: const TextStyle(color: Colors.white70, fontSize: 14, fontWeight: FontWeight.bold),
                 ),
               ),
               const Divider(color: Colors.white10, height: 1),
@@ -8804,14 +7830,15 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                   _insertImageClipAt(insertIndex);
                 },
               ),
-              ListTile(
-                leading: const Icon(Icons.transform_rounded, color: Colors.blueAccent),
-                title: const Text('Apply Transition Effect', style: TextStyle(color: Colors.white)),
-                onTap: () {
-                  Navigator.pop(context);
-                  _openTransitionSelectorSheet(insertIndex);
-                },
-              ),
+              if (!isBoundary)
+                ListTile(
+                  leading: const Icon(Icons.transform_rounded, color: Colors.blueAccent),
+                  title: const Text('Apply Transition Effect', style: TextStyle(color: Colors.white)),
+                  onTap: () {
+                    Navigator.pop(context);
+                    _openTransitionSelectorSheet(insertIndex);
+                  },
+                ),
               const SizedBox(height: 8),
             ],
           ),
@@ -8825,6 +7852,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       return const SizedBox(width: 8);
     }
     final bool isEndBoundary = insertIndex == _videoClips.length;
+    final bool isStartBoundary = insertIndex == 0;
     final clip = isEndBoundary ? null : _videoClips[insertIndex];
     final transition = clip?.transition;
     final bool hasTransition = insertIndex > 0 && transition != null && transition.type != TransitionType.none;
@@ -8844,20 +7872,26 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             borderRadius: BorderRadius.circular(6),
           ),
           child: Center(
-            child: hasTransition
-                ? Icon(
-                    _getTransitionIcon(transition.type),
+            child: (isStartBoundary || isEndBoundary)
+                ? const Icon(
+                    Icons.add,
                     color: Colors.black,
-                    size: 12,
+                    size: 14,
                   )
-                : Container(
-                    width: 2,
-                    height: 10,
-                    decoration: BoxDecoration(
-                      color: Colors.black,
-                      borderRadius: BorderRadius.circular(1),
-                    ),
-                  ),
+                : hasTransition
+                    ? Icon(
+                        _getTransitionIcon(transition.type),
+                        color: Colors.black,
+                        size: 12,
+                      )
+                    : Container(
+                        width: 2,
+                        height: 10,
+                        decoration: BoxDecoration(
+                          color: Colors.black,
+                          borderRadius: BorderRadius.circular(1),
+                        ),
+                      ),
           ),
         ),
       ),
@@ -8866,10 +7900,9 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
   Widget _buildVideoTrackRow() {
     final List<Widget> rowItems = [];
-    rowItems.add(const SizedBox(width: 60.0));
     final int clipCount = _videoClips.length;
-    double clipAccumulatedLeft = 60.0;
-    double selectedClipLeft = 60.0;
+    double clipAccumulatedLeft = 0.0;
+    double selectedClipLeft = 0.0;
     double selectedClipWidth = 0.0;
     VideoClip? selectedClip;
     double selectedClipHandleWidth = 16.0;
@@ -8967,106 +8000,101 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       );
       clipAccumulatedLeft += width;
     }
-    rowItems.add(const SizedBox(width: 56.0));
 
-
-
-    // 5. Calculate positioned overlay transition/add buttons centered at boundaries
     final List<Widget> overlayWidgets = [];
     
-    // Add unified yellow outline frame to overlayWidgets so it renders on top of all clips
     if (selectedClip != null && !_isPlaying) {
+      const double handleWidth = 14.0;
+
       overlayWidgets.add(
         Positioned(
-          left: selectedClipLeft - selectedClipHandleWidth,
-          width: selectedClipWidth + 2 * selectedClipHandleWidth,
+          left: selectedClipLeft - handleWidth,
+          width: selectedClipWidth + (2 * handleWidth),
           top: 0,
           bottom: 0,
-          child: Container(
-            decoration: BoxDecoration(
-              border: Border.all(
-                color: const Color(0xFFFFD60A),
-                width: 2.5,
+          child: Row(
+            children: [
+              // Left drag handle (Outside thumbnail area on the left)
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onHorizontalDragUpdate: (details) {
+                  final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0 * selectedClip!.speed;
+                  final double maxTrimStart = selectedClip!.trimEnd.inMilliseconds - 500.0;
+                  final double newTrimStart = (selectedClip!.trimStart.inMilliseconds + deltaMs).clamp(0.0, maxTrimStart);
+                  setState(() {
+                    selectedClip!.trimStart = Duration(milliseconds: newTrimStart.round());
+                    _totalTime = _formatDuration(_totalDuration);
+                  });
+                },
+                child: Container(
+                  width: handleWidth,
+                  height: double.infinity,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFFFD60A),
+                    borderRadius: BorderRadius.only(
+                      topLeft: Radius.circular(6),
+                      bottomLeft: Radius.circular(6),
+                    ),
+                  ),
+                  child: Center(
+                    child: Container(
+                      width: 2.5,
+                      height: 16.0,
+                      decoration: BoxDecoration(
+                        color: Colors.black,
+                        borderRadius: BorderRadius.circular(1.25),
+                      ),
+                    ),
+                  ),
+                ),
               ),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Stack(
-              children: [
-                // Left drag handle
-                Positioned(
-                  left: 0,
-                  top: 0,
-                  bottom: 0,
-                  width: selectedClipHandleWidth - 2.5,
-                  child: Listener(
-                    onPointerMove: (details) {
-                      setState(() {
-                        final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0 * selectedClip!.speed;
-                        final newTrimStart = (selectedClip!.trimStart.inMilliseconds + deltaMs)
-                            .clamp(0.0, selectedClip!.trimEnd.inMilliseconds - 500.0);
-                        selectedClip!.trimStart = Duration(milliseconds: newTrimStart.round());
-                      });
-                      _seekTimeline(_playheadTime);
-                    },
-                    child: Container(
-                      decoration: const BoxDecoration(
-                        color: Color(0xFFFFD60A),
-                        borderRadius: BorderRadius.only(
-                          topLeft: Radius.circular(5.5),
-                          bottomLeft: Radius.circular(5.5),
-                        ),
-                      ),
-                      child: Center(
-                        child: Container(
-                          width: 2.5,
-                          height: 16.0,
-                          decoration: BoxDecoration(
-                            color: Colors.black,
-                            borderRadius: BorderRadius.circular(1),
-                          ),
-                        ),
-                      ),
+              // Middle Top & Bottom Highlight Borders (Video thumbnails appear fully between handles)
+              Expanded(
+                child: Container(
+                  height: double.infinity,
+                  decoration: const BoxDecoration(
+                    border: Border(
+                      top: BorderSide(color: Color(0xFFFFD60A), width: 2.5),
+                      bottom: BorderSide(color: Color(0xFFFFD60A), width: 2.5),
                     ),
                   ),
                 ),
-                // Right drag handle
-                Positioned(
-                  right: 0,
-                  top: 0,
-                  bottom: 0,
-                  width: selectedClipHandleWidth - 2.5,
-                  child: Listener(
-                    onPointerMove: (details) {
-                      setState(() {
-                        final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0 * selectedClip!.speed;
-                        final newTrimEnd = (selectedClip!.trimEnd.inMilliseconds + deltaMs)
-                            .clamp(selectedClip!.trimStart.inMilliseconds + 500.0, selectedClip!.sourceDuration.inMilliseconds.toDouble());
-                        selectedClip!.trimEnd = Duration(milliseconds: newTrimEnd.round());
-                      });
-                      _seekTimeline(_playheadTime);
-                    },
-                    child: Container(
-                      decoration: const BoxDecoration(
-                        color: Color(0xFFFFD60A),
-                        borderRadius: BorderRadius.only(
-                          topRight: Radius.circular(5.5),
-                          bottomRight: Radius.circular(5.5),
-                        ),
-                      ),
-                      child: const Center(
-                        child: Icon(Icons.chevron_right_rounded, color: Colors.black, size: 16),
-                      ),
+              ),
+              // Right drag handle (Outside thumbnail area on the right)
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onHorizontalDragUpdate: (details) {
+                  final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0 * selectedClip!.speed;
+                  final double minTrimEnd = selectedClip!.trimStart.inMilliseconds + 500.0;
+                  final double maxTrimEnd = selectedClip!.sourceDuration.inMilliseconds.toDouble();
+                  final double newTrimEnd = (selectedClip!.trimEnd.inMilliseconds + deltaMs).clamp(minTrimEnd, maxTrimEnd);
+                  setState(() {
+                    selectedClip!.trimEnd = Duration(milliseconds: newTrimEnd.round());
+                    _totalTime = _formatDuration(_totalDuration);
+                  });
+                },
+                child: Container(
+                  width: handleWidth,
+                  height: double.infinity,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFFFD60A),
+                    borderRadius: BorderRadius.only(
+                      topRight: Radius.circular(6),
+                      bottomRight: Radius.circular(6),
                     ),
                   ),
+                  child: const Center(
+                    child: Icon(Icons.chevron_right_rounded, color: Colors.black, size: 16),
+                  ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       );
     }
     
-    double currentLeft = 60.0;
+    double currentLeft = 0.0;
     for (int i = 0; i <= clipCount; i++) {
       bool shouldShow = true;
       double separatorLeft = currentLeft - 16.0;
@@ -9108,11 +8136,40 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     final bool isSelected = _selectedAudioClipId == clip.id && !_isPlaying;
     final double timelineWidth = (_totalDuration.inMilliseconds / 1000.0) * _pixelsPerSecond;
     final double left = (clip.startTime.inMilliseconds / 1000.0) * _pixelsPerSecond;
-    final double width = (clip.duration.inMilliseconds / 1000.0) * _pixelsPerSecond;
+    final double maxAvailSec = ((_totalDuration - clip.startTime).inMilliseconds / 1000.0).clamp(0.0, double.infinity);
+    final double clipDurSec = (clip.duration.inMilliseconds / 1000.0).clamp(0.0, maxAvailSec);
+    final double width = clipDurSec * _pixelsPerSecond;
+    const double handleWidth = 14.0;
+
+    final Color trackBgColor = (clip.isVoiceover || clip.audioName.startsWith('Voiceover'))
+        ? const Color(0xFFD000C5)
+        : const Color(0xFF5E17EB);
+
+    final Widget innerAudioContent = Container(
+      height: 32,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      alignment: Alignment.centerLeft,
+      child: Row(
+        children: [
+          Icon(
+            clip.isDownloading ? Icons.cloud_download_outlined : Icons.music_note_rounded,
+            color: Colors.white,
+            size: 14,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              clip.audioName,
+              style: const TextStyle(color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.bold, overflow: TextOverflow.ellipsis),
+            ),
+          ),
+        ],
+      ),
+    );
 
     return Container(
       height: 32,
-      width: timelineWidth + 116.0,
+      width: timelineWidth,
       decoration: BoxDecoration(
         color: const Color(0xFF202126),
         borderRadius: BorderRadius.circular(6),
@@ -9120,116 +8177,155 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          Positioned(
-            left: left + 60.0,
-            width: width,
-            height: 32,
-            child: GestureDetector(
-              onTap: () {
-                if (_isPlaying) _pausePlayback();
-                setState(() {
-                  _selectedAudioClipId = clip.id;
-                  _selectedVideoClipId = null;
-                  _selectedTextClipId = null;
-                  _isVideoSelected = false;
-                });
-              },
-              onHorizontalDragUpdate: (details) {
-                setState(() {
-                  final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0;
-                  final newStartMs = (clip.startTime.inMilliseconds + deltaMs)
-                      .clamp(0.0, _totalDuration.inMilliseconds - clip.duration.inMilliseconds.toDouble());
-                  clip.startTime = Duration(milliseconds: newStartMs.round());
-                });
-                _syncAudioTracks();
-              },
-              child: Container(
-                decoration: BoxDecoration(
-                  color: (clip.isVoiceover || clip.audioName.startsWith('Voiceover'))
-                      ? const Color(0xFFD000C5)
-                      : (isSelected ? const Color(0xFFC000FF).withOpacity(0.3) : const Color(0xFFC000FF).withOpacity(0.15)),
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(
-                    color: isSelected ? const Color(0xFFFFD60A) : ((clip.isVoiceover || clip.audioName.startsWith('Voiceover')) ? const Color(0xFFE000C9) : const Color(0xFFC000FF).withOpacity(0.4)),
-                    width: isSelected ? 2.0 : 1.0,
+          if (!isSelected)
+            Positioned(
+              left: left,
+              width: width,
+              height: 32,
+              child: GestureDetector(
+                onTap: () {
+                  if (_isPlaying) _pausePlayback();
+                  setState(() {
+                    _selectedAudioClipId = clip.id;
+                    _selectedVideoClipId = null;
+                    _selectedTextClipId = null;
+                    _isVideoSelected = false;
+                  });
+                },
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: trackBgColor.withOpacity(0.4),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: trackBgColor.withOpacity(0.7), width: 1.0),
                   ),
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(5),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      Row(
-                        children: [
-                          const SizedBox(width: 8),
-                          Icon(
-                            clip.isDownloading ? Icons.cloud_download_outlined : Icons.music_note_rounded,
-                            color: const Color(0xFFE4A0FF),
-                            size: 14,
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              clip.audioName,
-                              style: const TextStyle(color: Color(0xFFE4A0FF), fontSize: 9, fontWeight: FontWeight.bold, overflow: TextOverflow.ellipsis),
-                            ),
-                          ),
-                          const SizedBox(width: 14),
-                        ],
-                      ),
-
-                      if (isSelected) ...[
-                        Positioned(
-                          left: 0,
-                          top: 0,
-                          bottom: 0,
-                          child: Listener(
-                            onPointerMove: (details) {
-                              setState(() {
-                                final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0;
-                                final newTrimStartMs = (clip.trimStart.inMilliseconds + deltaMs)
-                                    .clamp(0.0, clip.sourceDuration.inMilliseconds - 1000.0);
-                                final newDurationMs = (clip.duration.inMilliseconds - deltaMs)
-                                    .clamp(1000.0, clip.sourceDuration.inMilliseconds - newTrimStartMs);
-                                
-                                clip.trimStart = Duration(milliseconds: newTrimStartMs.round());
-                                clip.duration = Duration(milliseconds: newDurationMs.round());
-                              });
-                            },
-                            child: Container(
-                              width: 24,
-                              color: const Color(0xFFFFD60A),
-                              child: const Icon(Icons.chevron_left, color: Colors.black, size: 12),
-                            ),
-                          ),
-                        ),
-                        Positioned(
-                          right: 0,
-                          top: 0,
-                          bottom: 0,
-                          child: Listener(
-                            onPointerMove: (details) {
-                              setState(() {
-                                final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0;
-                                final newDurationMs = (clip.duration.inMilliseconds + deltaMs)
-                                    .clamp(1000.0, clip.sourceDuration.inMilliseconds - clip.trimStart.inMilliseconds.toDouble());
-                                clip.duration = Duration(milliseconds: newDurationMs.round());
-                              });
-                            },
-                            child: Container(
-                              width: 24,
-                              color: const Color(0xFFFFD60A),
-                              child: const Icon(Icons.chevron_right, color: Colors.black, size: 12),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
+                  child: innerAudioContent,
                 ),
               ),
+            )
+          else
+            Positioned(
+              left: left - handleWidth,
+              width: width + (2 * handleWidth),
+              height: 32,
+              child: Row(
+                children: [
+                  // Left Handle (Outside on the left)
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onHorizontalDragUpdate: (details) {
+                      final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0;
+                      final double maxShiftRight = clip.duration.inMilliseconds - 1000.0;
+                      final double maxShiftLeft = clip.startTime.inMilliseconds.toDouble();
+                      final double effectiveDelta = deltaMs.clamp(-maxShiftLeft, maxShiftRight);
+                      
+                      final double newStartTimeMs = (clip.startTime.inMilliseconds + effectiveDelta).clamp(0.0, _totalDuration.inMilliseconds.toDouble());
+                      final double newDurationMs = (clip.duration.inMilliseconds - effectiveDelta).clamp(1000.0, clip.sourceDuration.inMilliseconds.toDouble());
+                      final double newTrimStartMs = (clip.trimStart.inMilliseconds + effectiveDelta).clamp(0.0, clip.sourceDuration.inMilliseconds - 1000.0);
+
+                      setState(() {
+                        clip.startTime = Duration(milliseconds: newStartTimeMs.round());
+                        clip.duration = Duration(milliseconds: newDurationMs.round());
+                        clip.trimStart = Duration(milliseconds: newTrimStartMs.round());
+                      });
+                      _syncAudioTracks();
+                    },
+                    child: Container(
+                      width: handleWidth,
+                      height: double.infinity,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFFFD60A),
+                        borderRadius: BorderRadius.only(
+                          topLeft: Radius.circular(6),
+                          bottomLeft: Radius.circular(6),
+                        ),
+                      ),
+                      child: Center(
+                        child: Container(
+                          width: 2.5,
+                          height: 14.0,
+                          decoration: BoxDecoration(
+                            color: Colors.black,
+                            borderRadius: BorderRadius.circular(1.25),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  // Middle Content with Top & Bottom Highlight Borders
+                  Expanded(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onHorizontalDragUpdate: (details) {
+                        final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0;
+                        final double maxStart = (_totalDuration.inMilliseconds - clip.duration.inMilliseconds).toDouble().clamp(0.0, double.infinity);
+                        final newStartMs = (clip.startTime.inMilliseconds + deltaMs).clamp(0.0, maxStart);
+                        setState(() {
+                          clip.startTime = Duration(milliseconds: newStartMs.round());
+                        });
+                        _syncAudioTracks();
+                      },
+                      child: Container(
+                        height: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        decoration: BoxDecoration(
+                          color: trackBgColor.withOpacity(0.85),
+                          border: const Border(
+                            top: BorderSide(color: Color(0xFFFFD60A), width: 2.5),
+                            bottom: BorderSide(color: Color(0xFFFFD60A), width: 2.5),
+                          ),
+                        ),
+                        alignment: Alignment.centerLeft,
+                        child: Row(
+                          children: [
+                            Icon(
+                              clip.isDownloading ? Icons.cloud_download_outlined : Icons.music_note_rounded,
+                              color: Colors.white,
+                              size: 14,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                clip.audioName,
+                                style: const TextStyle(color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.bold, overflow: TextOverflow.ellipsis),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  // Right Handle (Outside on the right)
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onHorizontalDragUpdate: (details) {
+                      final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0;
+                      final double maxEndMs = (_totalDuration - clip.startTime).inMilliseconds.toDouble();
+                      final double maxSourceMs = (clip.sourceDuration - clip.trimStart).inMilliseconds.toDouble();
+                      final double limitMs = maxEndMs < maxSourceMs ? maxEndMs : maxSourceMs;
+                      final double newDurationMs = (clip.duration.inMilliseconds + deltaMs).clamp(1000.0, limitMs > 1000.0 ? limitMs : 1000.0);
+                      setState(() {
+                        clip.duration = Duration(milliseconds: newDurationMs.round());
+                      });
+                      _syncAudioTracks();
+                    },
+                    child: Container(
+                      width: handleWidth,
+                      height: double.infinity,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFFFD60A),
+                        borderRadius: BorderRadius.only(
+                          topRight: Radius.circular(6),
+                          bottomRight: Radius.circular(6),
+                        ),
+                      ),
+                      child: const Center(
+                        child: Icon(Icons.chevron_right_rounded, color: Colors.black, size: 16),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
         ],
       ),
     );
@@ -9239,11 +8335,34 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     final bool isSelected = _selectedTextClipId == clip.id && !_isPlaying;
     final double timelineWidth = (_totalDuration.inMilliseconds / 1000.0) * _pixelsPerSecond;
     final double left = (clip.startTime.inMilliseconds / 1000.0) * _pixelsPerSecond;
-    final double width = (clip.duration.inMilliseconds / 1000.0) * _pixelsPerSecond;
+    final double maxAvailSec = ((_totalDuration - clip.startTime).inMilliseconds / 1000.0).clamp(0.0, double.infinity);
+    final double clipDurSec = (clip.duration.inMilliseconds / 1000.0).clamp(0.0, maxAvailSec);
+    final double width = clipDurSec * _pixelsPerSecond;
+    const double handleWidth = 14.0;
+
+    const Color trackBgColor = Color(0xFF007AFF);
+
+    final Widget innerTextContent = Container(
+      height: 32,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      alignment: Alignment.centerLeft,
+      child: Row(
+        children: [
+          const Icon(Icons.text_fields_rounded, color: Color(0xFF90CAFF), size: 14),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              'Text: "${clip.text}"',
+              style: const TextStyle(color: Color(0xFF90CAFF), fontSize: 9.5, fontWeight: FontWeight.bold, overflow: TextOverflow.ellipsis),
+            ),
+          ),
+        ],
+      ),
+    );
 
     return Container(
       height: 32,
-      width: timelineWidth + 116.0,
+      width: timelineWidth,
       decoration: BoxDecoration(
         color: const Color(0xFF202126),
         borderRadius: BorderRadius.circular(6),
@@ -9251,104 +8370,144 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          Positioned(
-            left: left + 60.0,
-            width: width,
-            height: 32,
-            child: GestureDetector(
-              onTap: () {
-                if (_isPlaying) _pausePlayback();
-                setState(() {
-                  _selectedTextClipId = clip.id;
-                  _selectedVideoClipId = null;
-                  _selectedAudioClipId = null;
-                  _isVideoSelected = false;
-                });
-              },
-              onHorizontalDragUpdate: (details) {
-                setState(() {
-                  final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0;
-                  final newStartMs = (clip.startTime.inMilliseconds + deltaMs)
-                      .clamp(0.0, _totalDuration.inMilliseconds - clip.duration.inMilliseconds.toDouble());
-                  clip.startTime = Duration(milliseconds: newStartMs.round());
-                });
-              },
-              child: Container(
-                decoration: BoxDecoration(
-                  color: isSelected ? const Color(0xFF007AFF).withOpacity(0.3) : const Color(0xFF007AFF).withOpacity(0.15),
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(
-                    color: isSelected ? const Color(0xFFFFD60A) : const Color(0xFF007AFF).withOpacity(0.4),
-                    width: isSelected ? 2.0 : 1.0,
+          if (!isSelected)
+            Positioned(
+              left: left,
+              width: width,
+              height: 32,
+              child: GestureDetector(
+                onTap: () {
+                  if (_isPlaying) _pausePlayback();
+                  setState(() {
+                    _selectedTextClipId = clip.id;
+                    _selectedVideoClipId = null;
+                    _selectedAudioClipId = null;
+                    _isVideoSelected = false;
+                  });
+                },
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: trackBgColor.withOpacity(0.2),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: trackBgColor.withOpacity(0.5), width: 1.0),
                   ),
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(5),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      Row(
-                        children: [
-                          const SizedBox(width: 8),
-                          const Icon(Icons.text_fields_rounded, color: Color(0xFF90CAFF), size: 14),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              'Text: "${clip.text}"',
-                              style: const TextStyle(color: Color(0xFF90CAFF), fontSize: 9, fontWeight: FontWeight.bold, overflow: TextOverflow.ellipsis),
-                            ),
-                          ),
-                          const SizedBox(width: 14),
-                        ],
-                      ),
-
-                      if (isSelected) ...[
-                        Positioned(
-                          left: 0,
-                          top: 0,
-                          bottom: 0,
-                          child: Listener(
-                            onPointerMove: (details) {
-                              setState(() {
-                                final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0;
-                                final newDurationMs = (clip.duration.inMilliseconds - deltaMs).clamp(500.0, 30000.0);
-                                clip.startTime = Duration(milliseconds: (clip.startTime.inMilliseconds + deltaMs).round());
-                                clip.duration = Duration(milliseconds: newDurationMs.round());
-                              });
-                            },
-                            child: Container(
-                              width: 24,
-                              color: const Color(0xFFFFD60A),
-                              child: const Icon(Icons.chevron_left, color: Colors.black, size: 12),
-                            ),
-                          ),
-                        ),
-                        Positioned(
-                          right: 0,
-                          top: 0,
-                          bottom: 0,
-                          child: Listener(
-                            onPointerMove: (details) {
-                              setState(() {
-                                final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0;
-                                final newDurationMs = (clip.duration.inMilliseconds + deltaMs).clamp(500.0, 30000.0);
-                                clip.duration = Duration(milliseconds: newDurationMs.round());
-                              });
-                            },
-                            child: Container(
-                              width: 24,
-                              color: const Color(0xFFFFD60A),
-                              child: const Icon(Icons.chevron_right, color: Colors.black, size: 12),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
+                  child: innerTextContent,
                 ),
               ),
+            )
+          else
+            Positioned(
+              left: left - handleWidth,
+              width: width + (2 * handleWidth),
+              height: 32,
+              child: Row(
+                children: [
+                  // Left Handle (Outside on the left)
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onHorizontalDragUpdate: (details) {
+                      final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0;
+                      final double maxShiftRight = clip.duration.inMilliseconds - 500.0;
+                      final double maxShiftLeft = clip.startTime.inMilliseconds.toDouble();
+                      final double effectiveDelta = deltaMs.clamp(-maxShiftLeft, maxShiftRight);
+
+                      final double newStartTimeMs = (clip.startTime.inMilliseconds + effectiveDelta).clamp(0.0, _totalDuration.inMilliseconds.toDouble());
+                      final double newDurationMs = (clip.duration.inMilliseconds - effectiveDelta).clamp(500.0, _totalDuration.inMilliseconds.toDouble());
+
+                      setState(() {
+                        clip.startTime = Duration(milliseconds: newStartTimeMs.round());
+                        clip.duration = Duration(milliseconds: newDurationMs.round());
+                      });
+                    },
+                    child: Container(
+                      width: handleWidth,
+                      height: double.infinity,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFFFD60A),
+                        borderRadius: BorderRadius.only(
+                          topLeft: Radius.circular(6),
+                          bottomLeft: Radius.circular(6),
+                        ),
+                      ),
+                      child: Center(
+                        child: Container(
+                          width: 2.5,
+                          height: 14.0,
+                          decoration: BoxDecoration(
+                            color: Colors.black,
+                            borderRadius: BorderRadius.circular(1.25),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  // Middle Content with Top & Bottom Highlight Borders
+                  Expanded(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onHorizontalDragUpdate: (details) {
+                        final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0;
+                        final double maxStart = (_totalDuration.inMilliseconds - clip.duration.inMilliseconds).toDouble().clamp(0.0, double.infinity);
+                        final newStartMs = (clip.startTime.inMilliseconds + deltaMs).clamp(0.0, maxStart);
+                        setState(() {
+                          clip.startTime = Duration(milliseconds: newStartMs.round());
+                        });
+                      },
+                      child: Container(
+                        height: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        decoration: BoxDecoration(
+                          color: trackBgColor.withOpacity(0.35),
+                          border: const Border(
+                            top: BorderSide(color: Color(0xFFFFD60A), width: 2.5),
+                            bottom: BorderSide(color: Color(0xFFFFD60A), width: 2.5),
+                          ),
+                        ),
+                        alignment: Alignment.centerLeft,
+                        child: Row(
+                          children: [
+                            const Icon(Icons.text_fields_rounded, color: Color(0xFF90CAFF), size: 14),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                'Text: "${clip.text}"',
+                                style: const TextStyle(color: Color(0xFF90CAFF), fontSize: 9.5, fontWeight: FontWeight.bold, overflow: TextOverflow.ellipsis),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  // Right Handle (Outside on the right)
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onHorizontalDragUpdate: (details) {
+                      final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0;
+                      final double maxEndMs = (_totalDuration - clip.startTime).inMilliseconds.toDouble();
+                      final double newDurationMs = (clip.duration.inMilliseconds + deltaMs).clamp(500.0, maxEndMs > 500.0 ? maxEndMs : 500.0);
+                      setState(() {
+                        clip.duration = Duration(milliseconds: newDurationMs.round());
+                      });
+                    },
+                    child: Container(
+                      width: handleWidth,
+                      height: double.infinity,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFFFD60A),
+                        borderRadius: BorderRadius.only(
+                          topRight: Radius.circular(6),
+                          bottomRight: Radius.circular(6),
+                        ),
+                      ),
+                      child: const Center(
+                        child: Icon(Icons.chevron_right_rounded, color: Colors.black, size: 16),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
         ],
       ),
     );

@@ -17,3 +17,9 @@
 **/.flutter-plugins
 **/.flutter-plugins-dependencies
 **/node_modules/
+**/balt reels app/balt reels app/
+*.mp4
+*.mp3
+*.zip
+scratch_check_*
+
