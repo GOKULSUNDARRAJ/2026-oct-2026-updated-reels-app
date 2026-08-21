@@ -1604,6 +1604,13 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           _videoController!.addListener(_videoListener);
           _videoController!.setVolume(clip.volume * (_isMuted ? 0.0 : 1.0));
           _videoController!.setPlaybackSpeed(clip.speed);
+
+          final elapsedInClip = _playheadTime - clipStart;
+          final targetSourceMs = clip.trimStart.inMilliseconds + (elapsedInClip.inMilliseconds * (clip.speed > 0 ? clip.speed : 1.0)).round();
+          if (targetSourceMs > 0) {
+            await _videoController!.seekTo(Duration(milliseconds: targetSourceMs.clamp(clip.trimStart.inMilliseconds, clip.trimEnd.inMilliseconds)));
+          }
+
           if (mounted && !_isDisposed) {
             setState(() {
               _isFitMode = clip.isFitMode;
@@ -1613,6 +1620,10 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
               _isInitialized = true;
               _isVideoInitializing = false;
             });
+          }
+
+          if (_isPlaying && !_isDisposed) {
+            await _videoController!.play();
           }
         } catch (e) {
           debugPrint('Error switching video clip: $e');
@@ -1654,13 +1665,13 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         if (_isPlaying) {
           final int currentSourceMs = _videoController!.value.position.inMilliseconds;
           if ((currentSourceMs - targetSourceMs).abs() > 250) {
-            await _videoController!.seekTo(Duration(milliseconds: targetSourceMs));
+            await _videoController!.seekTo(Duration(milliseconds: targetSourceMs.clamp(clip.trimStart.inMilliseconds, clip.trimEnd.inMilliseconds)));
           }
           if (_isPlaying && !_isDisposed) {
             await _videoController!.play();
           }
         } else {
-          await _videoController!.seekTo(Duration(milliseconds: targetSourceMs));
+          await _videoController!.seekTo(Duration(milliseconds: targetSourceMs.clamp(clip.trimStart.inMilliseconds, clip.trimEnd.inMilliseconds)));
         }
       } catch (e) {
         debugPrint('Error seeking during playActiveVideoClip: $e');
@@ -1853,7 +1864,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
       if (clip.isVideo) {
         // If active video clip changed or entered from an image, trigger playback
-        if (clip.id != _currentPlayingVideoClip?.id) {
+        if (clip.id != _currentPlayingVideoClip?.id || _videoController == null) {
           _currentPlayingVideoClip = clip;
           _selectedVideoClipId = clip.id;
           _isFitMode = clip.isFitMode;
@@ -1861,7 +1872,10 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           _videoScale = clip.scale;
           _videoRotation = clip.rotation;
           _playActiveVideoClip(clearTransition: true);
-        } else if (_videoController != null && _videoController!.value.isInitialized && !_isVideoInitializing && !_isSeekingVideo) {
+        } else if (_videoController != null && _videoController!.value.isInitialized) {
+          if (_isPlaying && !_videoController!.value.isPlaying && !_isVideoInitializing && !_isSeekingVideo) {
+            _videoController!.play().catchError((_) {});
+          }
           // Automatic soft drift correction (only resyncs if native video player drifted by > 300ms)
           final int currentSourceMs = _videoController!.value.position.inMilliseconds;
           final int elapsedInClipMs = (_playheadTime - clipStart).inMilliseconds;
@@ -6009,7 +6023,9 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   }
 
   Widget _buildMediaContent() {
-    final bool isCurrentClipVideo = _currentPlayingVideoClip?.isVideo ?? widget.isVideo;
+    final active = _getActiveClipAt(_playheadTime);
+    final VideoClip? currentClip = active['clip'] ?? _currentPlayingVideoClip;
+    final bool isCurrentClipVideo = currentClip?.isVideo ?? widget.isVideo;
 
     if (isCurrentClipVideo) {
       if (_videoController != null && _videoController!.value.isInitialized) {
@@ -6032,6 +6048,13 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             child: VideoPlayer(_preloadedVideoController!),
           ),
         );
+      } else if (currentClip?.thumbnailBytes != null) {
+        return Image.memory(
+          currentClip!.thumbnailBytes!,
+          fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
+          width: double.infinity,
+          height: double.infinity,
+        );
       } else if (_currentPlayingVideoClip?.thumbnailBytes != null) {
         return Image.memory(
           _currentPlayingVideoClip!.thumbnailBytes!,
@@ -6048,8 +6071,8 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       }
     } else {
       // Image clip rendering
-      final String? imagePath = _currentPlayingVideoClip?.mediaPath ?? widget.mediaPath;
-      final String? mockUrl = _currentPlayingVideoClip?.mockUrl ?? widget.mockUrl;
+      final String? imagePath = currentClip?.mediaPath ?? _currentPlayingVideoClip?.mediaPath ?? widget.mediaPath;
+      final String? mockUrl = currentClip?.mockUrl ?? _currentPlayingVideoClip?.mockUrl ?? widget.mockUrl;
 
       if (imagePath != null && File(imagePath).existsSync()) {
         return Image.file(
