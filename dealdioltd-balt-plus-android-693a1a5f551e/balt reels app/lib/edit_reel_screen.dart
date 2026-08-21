@@ -2109,9 +2109,24 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   void _deleteSelectedItem() {
     setState(() {
       if (_selectedVideoClipId != null && _videoClips.length > 1) {
-        _videoClips.removeWhere((c) => c.id == _selectedVideoClipId);
+        final deletedId = _selectedVideoClipId;
+        if (_preloadedVideoClipId == deletedId) {
+          _preloadedVideoController?.dispose();
+          _preloadedVideoController = null;
+          _preloadedVideoClipId = null;
+        }
+        if (_currentPlayingVideoClip?.id == deletedId) {
+          _videoController?.removeListener(_videoListener);
+          _videoController?.pause();
+          _videoController?.dispose();
+          _videoController = null;
+          _currentPlayingVideoClip = null;
+        }
+        _videoClips.removeWhere((c) => c.id == deletedId);
         _selectedVideoClipId = _videoClips.first.id;
-        _playActiveVideoClip();
+        _currentPlayingVideoClip = _videoClips.first;
+        _totalTime = _formatDuration(_totalDuration);
+        _playActiveVideoClip(forceInit: true);
       } else if (_selectedAudioClipId != null) {
         final clip = _audioClips.firstWhere((c) => c.id == _selectedAudioClipId);
         final p = clip.audioPlayer;
@@ -2589,8 +2604,22 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         final idx = insertIndex.clamp(0, _videoClips.length);
         _videoClips.insert(idx, newClip);
         _selectedVideoClipId = newClip.id;
+        _currentPlayingVideoClip = newClip;
         _totalTime = _formatDuration(_totalDuration);
       });
+
+      // Clear any obsolete preloaded controller
+      _preloadedVideoController?.dispose();
+      _preloadedVideoController = null;
+      _preloadedVideoClipId = null;
+
+      // Dispose stale video controller to load newly inserted video
+      if (_videoController != null) {
+        _videoController!.removeListener(_videoListener);
+        _videoController!.pause();
+        _videoController!.dispose();
+        _videoController = null;
+      }
 
       _generateThumbnail(newClip.mediaPath!).then((bytes) {
         if (bytes != null && !_isDisposed) {
@@ -2610,7 +2639,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         _playheadTime = insertedStart;
         _isPlaying = !wasPaused;
       });
-      _playActiveVideoClip();
+      _playActiveVideoClip(forceInit: true);
       _notifyRenderManager(immediate: true);
     } catch (e) {
       debugPrint('_insertVideoClipAt error: $e');
@@ -2644,8 +2673,14 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         final idx = insertIndex.clamp(0, _videoClips.length);
         _videoClips.insert(idx, newClip);
         _selectedVideoClipId = newClip.id;
+        _currentPlayingVideoClip = newClip;
         _totalTime = _formatDuration(_totalDuration);
       });
+
+      // Clear any obsolete preloaded controller
+      _preloadedVideoController?.dispose();
+      _preloadedVideoController = null;
+      _preloadedVideoClipId = null;
 
       Duration insertedStart = Duration.zero;
       for (int i = 0; i < _videoClips.indexOf(newClip); i++) {
@@ -2655,7 +2690,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         _playheadTime = insertedStart;
         _isPlaying = !wasPaused;
       });
-      _playActiveVideoClip();
+      _playActiveVideoClip(forceInit: true);
       _notifyRenderManager(immediate: true);
     } catch (e) {
       debugPrint('_insertImageClipAt error: $e');
