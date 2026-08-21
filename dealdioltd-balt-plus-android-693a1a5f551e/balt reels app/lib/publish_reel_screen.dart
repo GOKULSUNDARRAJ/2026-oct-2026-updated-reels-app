@@ -3363,105 +3363,99 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         final player = AudioPlayer();
         _audioPlayersList.add(player);
 
-        String? urlStr = ac['audioUrl']?.toString();
-        if (urlStr == null || urlStr.isEmpty) {
-          urlStr = ac['localPath']?.toString();
-        }
-        if (urlStr == null || urlStr.isEmpty) {
-          urlStr = widget.audioUrl ?? widget.audioPath;
-        }
-        if (urlStr == null || urlStr.isEmpty) {
-          if (widget.audioTitle != null && widget.audioTitle!.isNotEmpty) {
-            urlStr = 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3';
-          }
+        final String? localPath = ac['localPath']?.toString() ?? ac['audioPath']?.toString();
+        final String? audioUrl = ac['audioUrl']?.toString();
+
+        Source source;
+        if (localPath != null && localPath.isNotEmpty && File(localPath).existsSync()) {
+          source = DeviceFileSource(localPath);
+        } else if (audioUrl != null && audioUrl.isNotEmpty && audioUrl.startsWith('http')) {
+          source = UrlSource(audioUrl);
+        } else if (widget.audioPath != null && File(widget.audioPath!).existsSync()) {
+          source = DeviceFileSource(widget.audioPath!);
+        } else if (widget.audioUrl != null && widget.audioUrl!.startsWith('http')) {
+          source = UrlSource(widget.audioUrl!);
+        } else if (audioUrl != null && audioUrl.isNotEmpty) {
+          source = UrlSource(audioUrl);
+        } else if (localPath != null && localPath.isNotEmpty) {
+          source = DeviceFileSource(localPath);
+        } else {
+          source = UrlSource('https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3');
         }
 
         debugPrint('[ReelPreviewLogcat] Clip #$i raw map: $ac');
-        debugPrint('[ReelPreviewLogcat] Clip #$i resolved url/path: $urlStr');
+        debugPrint('[ReelPreviewLogcat] Clip #$i resolved source: $source');
 
-        if (urlStr != null && urlStr.isNotEmpty) {
-          try {
-            await player.setAudioContext(AudioContext(
-              android: const AudioContextAndroid(
-                contentType: AndroidContentType.music,
-                usageType: AndroidUsageType.media,
-                audioFocus: AndroidAudioFocus.none,
-              ),
-              iOS: AudioContextIOS(
-                category: AVAudioSessionCategory.ambient,
-                options: const {},
-              ),
-            )).catchError((e) {
-              debugPrint('[ReelPreviewLogcat] setAudioContext error: $e');
-            });
+        try {
+          await player.setAudioContext(AudioContext(
+            android: const AudioContextAndroid(
+              isSpeakerphoneOn: true,
+              stayAwake: true,
+              contentType: AndroidContentType.music,
+              usageType: AndroidUsageType.media,
+              audioFocus: AndroidAudioFocus.none,
+            ),
+            iOS: AudioContextIOS(
+              category: AVAudioSessionCategory.ambient,
+              options: const {},
+            ),
+          )).catchError((e) {
+            debugPrint('[ReelPreviewLogcat] setAudioContext error: $e');
+          });
 
-            if (_isDisposed || !mounted) {
-              player.dispose().catchError((_) {});
-              return;
-            }
-
-            Source source;
-            if (urlStr.startsWith('http')) {
-              source = UrlSource(urlStr);
-            } else if (File(urlStr).existsSync()) {
-              source = DeviceFileSource(urlStr);
-            } else if (widget.audioUrl != null && widget.audioUrl!.startsWith('http')) {
-              source = UrlSource(widget.audioUrl!);
-            } else if (widget.audioPath != null && File(widget.audioPath!).existsSync()) {
-              source = DeviceFileSource(widget.audioPath!);
-            } else {
-              source = UrlSource('https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3');
-            }
-
-            final int clipTrimStartMs = (ac['trimStartMs'] as num?)?.toInt() ?? 0;
-            final double vol = (ac['volume'] as num?)?.toDouble() ?? 1.0;
-
-            final s1 = player.onPlayerStateChanged.listen((state) {
-              if (!_isDisposed && mounted) {
-                debugPrint('[ReelPreviewLogcat] Clip #$i PlayerState: $state');
-              }
-            }, onError: (e) {
-              debugPrint('[ReelPreviewLogcat] Clip #$i state listener error: $e');
-            });
-            _audioSubscriptions.add(s1);
-
-            final s2 = player.onLog.listen((msg) {
-              if (!_isDisposed && mounted) {
-                debugPrint('[ReelPreviewLogcat] Clip #$i Log: $msg');
-              }
-            }, onError: (e) {
-              debugPrint('[ReelPreviewLogcat] Clip #$i log listener error: $e');
-            });
-            _audioSubscriptions.add(s2);
-
-            await player.setVolume(vol > 0 ? vol : 1.0).catchError((_) {});
-            await player.setReleaseMode(ReleaseMode.loop).catchError((_) {});
-            debugPrint('[ReelPreviewLogcat] Clip #$i setting source: $source');
-            await player.setSource(source).catchError((e) {
-              debugPrint('[ReelPreviewLogcat] setSource error: $e');
-            });
-            if (_isDisposed || !mounted) {
-              player.dispose().catchError((_) {});
-              return;
-            }
-
-            if (clipTrimStartMs > 0) {
-              debugPrint('[ReelPreviewLogcat] Clip #$i seeking to: ${clipTrimStartMs}ms');
-              await player.seek(Duration(milliseconds: clipTrimStartMs)).catchError((_) {});
-            }
-            if (_isDisposed || !mounted) {
-              player.dispose().catchError((_) {});
-              return;
-            }
-
-            debugPrint('[ReelPreviewLogcat] Clip #$i calling resume()...');
-            await player.resume().catchError((e) {
-              debugPrint('[ReelPreviewLogcat] resume error: $e');
-            });
-            debugPrint('[ReelPreviewLogcat] Clip #$i successfully started playing!');
-          } catch (e, st) {
-            debugPrint('[ReelPreviewLogcat] Clip #$i ERROR during audio init: $e\n$st');
+          if (_isDisposed || !mounted) {
+            player.dispose().catchError((_) {});
+            return;
           }
+
+          final int clipTrimStartMs = (ac['trimStartMs'] as num?)?.toInt() ?? 0;
+          final double vol = (ac['volume'] as num?)?.toDouble() ?? 1.0;
+
+          final s1 = player.onPlayerStateChanged.listen((state) {
+            if (!_isDisposed && mounted) {
+              debugPrint('[ReelPreviewLogcat] Clip #$i PlayerState: $state');
+            }
+          }, onError: (e) {
+            debugPrint('[ReelPreviewLogcat] Clip #$i state listener error: $e');
+          });
+          _audioSubscriptions.add(s1);
+
+          final s2 = player.onLog.listen((msg) {
+            if (!_isDisposed && mounted) {
+              debugPrint('[ReelPreviewLogcat] Clip #$i Log: $msg');
+            }
+          }, onError: (e) {
+            debugPrint('[ReelPreviewLogcat] Clip #$i log listener error: $e');
+          });
+          _audioSubscriptions.add(s2);
+
+          await player.setVolume(vol > 0 ? vol : 1.0).catchError((_) {});
+          await player.setReleaseMode(ReleaseMode.loop).catchError((_) {});
+          debugPrint('[ReelPreviewLogcat] Clip #$i setting source: $source');
+          await player.setSource(source).catchError((e) {
+            debugPrint('[ReelPreviewLogcat] setSource error: $e');
+          });
+          if (_isDisposed || !mounted) {
+            player.dispose().catchError((_) {});
+            return;
+          }
+
+          if (clipTrimStartMs > 0) {
+            debugPrint('[ReelPreviewLogcat] Clip #$i seeking to: ${clipTrimStartMs}ms');
+            await player.seek(Duration(milliseconds: clipTrimStartMs)).catchError((_) {});
+          }
+          if (_isDisposed || !mounted) {
+            player.dispose().catchError((_) {});
+            return;
+          }
+
+          debugPrint('[ReelPreviewLogcat] Clip #$i calling resume()...');
+          await player.resume().catchError((e) {
+            debugPrint('[ReelPreviewLogcat] resume error: $e');
+          });
+          debugPrint('[ReelPreviewLogcat] Clip #$i successfully started playing!');
+        } catch (e, st) {
+          debugPrint('[ReelPreviewLogcat] Clip #$i ERROR during audio init: $e\n$st');
         }
       }
     } else {
