@@ -3430,11 +3430,17 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
       initialList[0] = widget.mediaPath;
     }
 
-    debugPrint('[ReelPreviewLogcat] Initializing _segmentPlayer with ${initialList.where((s) => s != null).length}/$totalClips video segments');
+    final bool hasMusic = (widget.audioUrl != null && widget.audioUrl!.isNotEmpty) ||
+        (widget.audioPath != null && widget.audioPath!.isNotEmpty) ||
+        (widget.audioClips != null && widget.audioClips!.isNotEmpty) ||
+        (widget.audioTitle != null && widget.audioTitle!.isNotEmpty);
+
+    debugPrint('[ReelPreviewLogcat] Initializing _segmentPlayer with ${initialList.where((s) => s != null).length}/$totalClips video segments (hasMusic: $hasMusic)');
     await _segmentPlayer.initialize(
       initialSegments: initialList,
       totalExpectedSegments: totalClips,
       masterPath: masterPath,
+      hasBackgroundAudio: hasMusic,
     );
 
     if (_videoClipsData.isNotEmpty && _videoClipsData[0]['isVideo'] == true) {
