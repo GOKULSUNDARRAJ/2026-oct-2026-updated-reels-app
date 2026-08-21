@@ -1795,6 +1795,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
         : (audioTitle ?? (hasAudio ? 'Original Audio' : 'Original Sound - $currentShopName'));
 
     final int feedItemId = DateTime.now().millisecondsSinceEpoch;
+    final String myShopEmail = prefs.getString('userEmail') ?? '';
     final initialFeedItem = {
       'id': feedItemId,
       'type': isVideo ? 'REEL' : 'POST',
@@ -1803,6 +1804,9 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       'localImagePath': isVideo ? null : initialRenderedPath,
       'imageUrl': isVideo ? (customCoverPath ?? '') : initialRenderedPath,
       'username': currentShopName,
+      'userName': currentShopName,
+      'email': myShopEmail,
+      'productAgentName': currentShopName,
       'caption': finalCaption,
       'musicName': effectiveMusicName,
       'audioUrl': audioUrl ?? audioPath,
@@ -1838,6 +1842,9 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       savedReels.insert(0, jsonEncode(initialFeedItem));
       await prefs.setStringList('local_shared_reels', savedReels);
     } catch (_) {}
+
+    // Instantly notify HomeScreen to show newly published reel in Home & Reels feed
+    HomeScreen.newPostNotifier.value = initialFeedItem;
 
     // 1. Immediately return to Home Screen like Instagram silently!
     Navigator.of(context).popUntil((route) => route.isFirst);
@@ -2065,14 +2072,18 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
         ? (hasAudio ? (audioTitle ?? 'Original Audio') : null)
         : (audioTitle ?? (hasAudio ? 'Original Audio' : 'Original Sound - $currentShopName'));
 
+    final String myShopEmail = prefs.getString('userEmail') ?? '';
     final newFeedItem = {
       'id': feedItemId,
       'type': isVideo ? 'REEL' : 'POST',
       'videoUrl': isVideo ? uploadedMediaUrl : null,
       'localVideoPath': isVideo ? (actualPathToUpload.isNotEmpty ? actualPathToUpload : uploadedMediaUrl) : null,
       'localImagePath': isVideo ? null : actualPathToUpload,
-      'imageUrl': isVideo ? (thumbUrl ?? '') : uploadedMediaUrl,
+      'imageUrl': isVideo ? ((thumbUrl != null && thumbUrl.isNotEmpty) ? thumbUrl : (customCoverPath ?? '')) : uploadedMediaUrl,
       'username': currentShopName,
+      'userName': currentShopName,
+      'email': myShopEmail,
+      'productAgentName': currentShopName,
       'caption': finalCaption,
       'musicName': effectiveMusicName,
       'audioUrl': audioUrl ?? audioPath,

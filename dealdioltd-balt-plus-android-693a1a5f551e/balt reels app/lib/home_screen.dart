@@ -2444,36 +2444,38 @@ class _HomeScreenState extends State<HomeScreen> {
             final Set<String> seenVideos = {};
             final Set<String> seenCaptions = {};
 
-            // Add official API items first
-            for (final a in apiItems) {
-              final id = a['id']?.toString();
-              final video = a['videoUrl']?.toString() ?? '';
-              final capKey = "${a['username']}_${a['caption']}";
-
-              if (id != null && id.isNotEmpty) seenIds.add(id);
-              if (video.isNotEmpty && video.startsWith('http')) seenVideos.add(video);
-              if (a['caption'] != null && a['caption'].toString().isNotEmpty) seenCaptions.add(capKey);
-
-              mergedReels.add(a);
-            }
-
-            // Add local Reels ONLY if not already present in API items
+            // 1. Add newest local published Reels at the top of the feed
             for (final l in localReels) {
               final id = l['id']?.toString();
               final video = l['videoUrl']?.toString() ?? '';
               final localVideo = l['localVideoPath']?.toString() ?? '';
               final capKey = "${l['username']}_${l['caption']}";
 
+              if (id != null && id.isNotEmpty) seenIds.add(id);
+              if (video.isNotEmpty && video.startsWith('http')) seenVideos.add(video);
+              if (localVideo.isNotEmpty) seenVideos.add(localVideo);
+              if (l['caption'] != null && l['caption'].toString().isNotEmpty) seenCaptions.add(capKey);
+
+              mergedReels.add(l);
+            }
+
+            // 2. Append API items from server without duplicating local items
+            for (final a in apiItems) {
+              final id = a['id']?.toString();
+              final video = a['videoUrl']?.toString() ?? '';
+              final localVideo = a['localVideoPath']?.toString() ?? '';
+              final capKey = "${a['username']}_${a['caption']}";
+
               bool isDuplicate = false;
               if (id != null && seenIds.contains(id)) isDuplicate = true;
               if (video.isNotEmpty && video.startsWith('http') && seenVideos.contains(video)) isDuplicate = true;
               if (localVideo.isNotEmpty && seenVideos.contains(localVideo)) isDuplicate = true;
-              if (l['caption'] != null && l['caption'].toString().isNotEmpty && seenCaptions.contains(capKey)) isDuplicate = true;
+              if (a['caption'] != null && a['caption'].toString().isNotEmpty && seenCaptions.contains(capKey)) isDuplicate = true;
 
               if (!isDuplicate) {
                 if (id != null) seenIds.add(id);
                 if (video.isNotEmpty) seenVideos.add(video);
-                mergedReels.add(l);
+                mergedReels.add(a);
               }
             }
 
