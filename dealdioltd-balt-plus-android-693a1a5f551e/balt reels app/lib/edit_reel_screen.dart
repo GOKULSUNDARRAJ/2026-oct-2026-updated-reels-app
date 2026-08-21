@@ -1460,6 +1460,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     
     if (controller != null) {
       try {
+        debugPrint('[LOGCAT_DEBUG_ClipTransition] ⏳ Preloading video clip "${clip.id}" (trimStart: ${clip.trimStart.inMilliseconds}ms, speed: ${clip.speed})');
         await controller.initialize();
         await controller.seekTo(clip.trimStart);
         await controller.setVolume(clip.volume * (_isMuted ? 0.0 : 1.0));
@@ -1467,11 +1468,12 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         await controller.pause();
         if (!_isDisposed && _preloadedVideoClipId == clip.id) {
           _preloadedVideoController = controller;
+          debugPrint('[LOGCAT_DEBUG_ClipTransition] ✅ Preloaded video clip "${clip.id}" successfully ready');
         } else {
           controller.dispose();
         }
       } catch (e) {
-        print('Error preloading next video clip: $e');
+        debugPrint('[LOGCAT_DEBUG_ClipTransition] ❌ Error preloading next video clip: $e');
         controller.dispose();
       }
     }
@@ -1488,8 +1490,11 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
     if (clip == null) return;
 
+    debugPrint('[LOGCAT_DEBUG_ClipTransition] 🎬 _playActiveVideoClip: target clip "${clip.id}" (isVideo: ${clip.isVideo}, playhead: ${_playheadTime.inMilliseconds}ms, isPlaying: $_isPlaying)');
+
     if (!clip.isVideo) {
       _isVideoInitializing = false;
+      debugPrint('[LOGCAT_DEBUG_ClipTransition] 📸 Entering IMAGE clip "${clip.id}" at ${_playheadTime.inMilliseconds}ms');
       setState(() {
         _selectedVideoClipId = clip.id;
         _currentPlayingVideoClip = clip;
@@ -1517,6 +1522,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     if (!isSameSource) {
       if (_preloadedVideoController != null && _preloadedVideoClipId == clip.id) {
         final preloaded = _preloadedVideoController!;
+        debugPrint('[LOGCAT_DEBUG_ClipTransition] ⚡ Instant 0ms Hot-Swap from Preloaded Controller for clip "${clip.id}"');
         if (_videoController != null) {
           _videoController!.removeListener(_videoListener);
           _videoController!.pause();
@@ -1835,6 +1841,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
       if (clip.isVideo) {
         if (clip.id != _currentPlayingVideoClip?.id || _videoController == null) {
+          debugPrint('[LOGCAT_DEBUG_ClipTransition] 🔀 Clip switch triggered -> Now VIDEO "${clip.id}" (playhead: ${_playheadTime.inMilliseconds}ms, clipStart: ${clipStart.inMilliseconds}ms)');
           _currentPlayingVideoClip = clip;
           _selectedVideoClipId = clip.id;
           _isFitMode = clip.isFitMode;
@@ -1854,6 +1861,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           if (currentSourceMs >= trimEndMs - 20) {
             final nextPlayhead = clipStart + clip.timelineDuration;
             if (nextPlayhead >= _totalDuration) {
+              debugPrint('[LOGCAT_DEBUG_ClipTransition] 🔄 Loop reset to 0:00 at total duration ${_totalDuration.inMilliseconds}ms');
               _playheadTime = Duration.zero;
               _currentTime = _formatDuration(_playheadTime);
               _syncTimelineScrollPosition();
@@ -1862,6 +1870,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
               _activeTransitionType = null;
               _transitionProgress = 0.0;
             } else {
+              debugPrint('[LOGCAT_DEBUG_ClipTransition] ➡️ Video clip finished -> advancing to next playhead: ${nextPlayhead.inMilliseconds}ms');
               _playheadTime = nextPlayhead;
               _playActiveVideoClip(clearTransition: true);
               _syncAudioTracks();
@@ -1880,6 +1889,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         // Image playback: strictly linear delta progression
         _playheadTime += delta;
         if (clip.id != _currentPlayingVideoClip?.id) {
+          debugPrint('[LOGCAT_DEBUG_ClipTransition] 🔀 Clip switch triggered -> Now IMAGE "${clip.id}" (playhead: ${_playheadTime.inMilliseconds}ms, clipStart: ${clipStart.inMilliseconds}ms)');
           _currentPlayingVideoClip = clip;
           _selectedVideoClipId = clip.id;
           _isFitMode = clip.isFitMode;
