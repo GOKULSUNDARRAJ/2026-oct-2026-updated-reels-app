@@ -3709,8 +3709,8 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
           final currentTotalMs = (segAccumulatedMs + segPos.clamp(0, segClipDurMs)).clamp(0, totalMs);
           _currentPosition = Duration(milliseconds: currentTotalMs);
 
-          // Check if video portion reached end of its duration and next clip is NOT ready
-          if (segPos >= segClipDurMs - 150) {
+          // Check if video portion reached end of its duration
+          if (segPos >= segClipDurMs - 100) {
             if (segIndex + 1 < _videoClipsData.length) {
               if (!_isClipReady(segIndex + 1)) {
                 // Next portion is NOT ready -> Loop ready portions back to 0:00!
@@ -3722,6 +3722,19 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
                   _segmentPlayer.pause();
                 }
                 _resetAndPlayAudio();
+                setState(() {});
+                return;
+              } else {
+                // Next portion IS ready -> Transition cleanly into it!
+                final nextClipIndex = segIndex + 1;
+                final nextStartMs = segAccumulatedMs + segClipDurMs;
+                debugPrint('[ReelPreviewLogcat] ➡️ Video portion $segIndex finished at $segPos ms. Transitioning to portion $nextClipIndex at $nextStartMs ms...');
+                _currentPosition = Duration(milliseconds: nextStartMs);
+                if (_videoClipsData[nextClipIndex]['isVideo'] == true) {
+                  _segmentPlayer.seekToSegmentAndOffset(nextClipIndex, 0, globalTargetMs: nextStartMs);
+                } else {
+                  _segmentPlayer.pause();
+                }
                 setState(() {});
                 return;
               }
