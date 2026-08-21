@@ -3406,12 +3406,21 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
 
   void _resetAndPlayAudio() {
     final int audioStartMs = widget.trimStartMs;
-    _previewAudioPlayer?.seek(Duration(milliseconds: audioStartMs)).then((_) {
-      if (_isPlaying && !_isDisposed) _previewAudioPlayer?.resume().catchError((_) {});
-    }).catchError((_) {});
+    debugPrint('[ReelPreviewLogcat] 🔁 _resetAndPlayAudio: Seeking audio to $audioStartMs ms and resuming...');
+    if (_previewAudioPlayer != null) {
+      _previewAudioPlayer!.pause().catchError((_) {});
+      _previewAudioPlayer!.seek(Duration(milliseconds: audioStartMs)).then((_) {
+        if (_isPlaying && !_isDisposed) {
+          _previewAudioPlayer!.resume().catchError((_) {});
+        }
+      }).catchError((_) {});
+    }
     for (final p in _audioPlayersList) {
+      p.pause().catchError((_) {});
       p.seek(Duration(milliseconds: audioStartMs)).then((_) {
-        if (_isPlaying && !_isDisposed) p.resume().catchError((_) {});
+        if (_isPlaying && !_isDisposed) {
+          p.resume().catchError((_) {});
+        }
       }).catchError((_) {});
     }
   }
@@ -3645,9 +3654,30 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
       if (isMasterReady) {
         final ctrl = _segmentPlayer.activeController;
         if (ctrl != null && ctrl.value.isInitialized) {
-          _currentPosition = ctrl.value.position;
+          final posMs = ctrl.value.position.inMilliseconds;
+          if (posMs >= totalMs - 100 || (ctrl.value.duration.inMilliseconds > 0 && posMs >= ctrl.value.duration.inMilliseconds - 100)) {
+            debugPrint('[ReelPreviewLogcat] 🔁 Master video reached end ($posMs / $totalMs ms). Looping to 0:00...');
+            _currentPosition = Duration.zero;
+            ctrl.seekTo(Duration.zero);
+            ctrl.play();
+            _resetAndPlayAudio();
+          } else {
+            _currentPosition = Duration(milliseconds: posMs);
+          }
           setState(() {});
         }
+        return;
+      }
+
+      // Check global timeline loop condition
+      if (_currentPosition.inMilliseconds >= totalMs - 100 && totalMs > 0) {
+        debugPrint('[ReelPreviewLogcat] 🔁 Reached total reel duration ($totalMs ms). Looping to 0:00...');
+        _currentPosition = Duration.zero;
+        if (_videoClipsData.isNotEmpty && _videoClipsData[0]['isVideo'] == true) {
+          _segmentPlayer.seekToSegmentAndOffset(0, 0, globalTargetMs: 0);
+        }
+        _resetAndPlayAudio();
+        setState(() {});
         return;
       }
 
@@ -3676,6 +3706,33 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
           final segPos = ctrl.value.position.inMilliseconds;
           final currentTotalMs = (accumulatedMs + segPos).clamp(0, totalMs);
           _currentPosition = Duration(milliseconds: currentTotalMs);
+
+          // Check if video portion reached end of its duration
+          if (segPos >= clipDurMs - 150) {
+            if (activeClipIndex + 1 < _videoClipsData.length) {
+              if (!_isClipReady(activeClipIndex + 1)) {
+                // Next portion is NOT ready -> Loop ready portions back to 0:00!
+                debugPrint('[ReelPreviewLogcat] 🔁 Video portion $activeClipIndex finished, next not ready. Looping to 0:00...');
+                _currentPosition = Duration.zero;
+                if (_videoClipsData[0]['isVideo'] == true) {
+                  _segmentPlayer.seekToSegmentAndOffset(0, 0, globalTargetMs: 0);
+                }
+                _resetAndPlayAudio();
+                setState(() {});
+                return;
+              }
+            } else {
+              // Final clip of the reel reached the end -> Loop full reel back to 0:00!
+              debugPrint('[ReelPreviewLogcat] 🔁 Final video portion finished at $currentTotalMs ms. Looping full reel to 0:00...');
+              _currentPosition = Duration.zero;
+              if (_videoClipsData[0]['isVideo'] == true) {
+                _segmentPlayer.seekToSegmentAndOffset(0, 0, globalTargetMs: 0);
+              }
+              _resetAndPlayAudio();
+              setState(() {});
+              return;
+            }
+          }
           setState(() {});
         }
       } else {
