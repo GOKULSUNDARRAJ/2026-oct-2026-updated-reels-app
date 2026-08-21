@@ -1266,86 +1266,14 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
     final active = _getActiveClipAt(_playheadTime);
     final VideoClip? clip = active['clip'];
-    final Duration clipStart = active['clipStart'];
     if (clip == null) return;
 
     final int currentSourceMs = _videoController!.value.position.inMilliseconds;
-    final int trimStartMs = clip.trimStart.inMilliseconds;
     final int trimEndMs = clip.trimEnd.inMilliseconds;
 
     // Detect audio focus loss: app wants to play but ExoPlayer was paused externally
     if (_isPlaying && !_videoController!.value.isPlaying && currentSourceMs < trimEndMs - 100) {
-      // Video stopped mid-clip unexpectedly (e.g. audio focus loss -1). Force resume.
       _videoController!.play().catchError((_) {});
-      return;
-    }
-
-    // Check if current clip has ended
-    if (currentSourceMs >= trimEndMs - 10) {
-      final nextPlayhead = clipStart + clip.timelineDuration;
-      if (nextPlayhead >= _totalDuration) {
-        debugPrint('[LOGCAT_DEBUG_Music] 🔄 Video reached loop end (${_totalDuration.inMilliseconds} ms). Synchronizing loop reset to 0:00.');
-        _playheadTime = Duration.zero;
-        _currentTime = _formatDuration(_playheadTime);
-        _syncTimelineScrollPosition();
-        if (_isPlaying) {
-          _playActiveVideoClip(clearTransition: true);
-          _resetAudioTracksForLoop();
-        } else {
-          setState(() {
-            _transitionProgress = 0.0;
-            _activeTransitionType = null;
-          });
-          _seekTimeline(Duration.zero);
-        }
-      } else {
-        _playheadTime = nextPlayhead;
-        _playActiveVideoClip(clearTransition: true);
-        _syncAudioTracks();
-      }
-    } else {
-      final activeIndex = _videoClips.indexOf(clip);
-      double tempTransProgress = 0.0;
-      TransitionType? tempTransType;
-      bool isTransitionActive = false;
-
-      if (activeIndex != -1 && activeIndex < _videoClips.length - 1) {
-        final nextClip = _videoClips[activeIndex + 1];
-        if (nextClip.transition != null && nextClip.transition!.type != TransitionType.none) {
-          final double transDurMs = nextClip.transition!.durationSec * 1000.0;
-          final double msRemaining = (trimEndMs - currentSourceMs).toDouble();
-          if (msRemaining <= transDurMs && msRemaining > 0) {
-            tempTransType = nextClip.transition!.type;
-            isTransitionActive = true;
-            _activeTransitionType = tempTransType;
-            if (nextClip.isVideo) {
-              _preloadNextVideoClip(nextClip);
-            }
-            if (_transitionSmoothTimer == null || !_transitionSmoothTimer!.isActive) {
-              final double initialProgress = 1.0 - (msRemaining / transDurMs).clamp(0.0, 1.0);
-              _startTransitionSmoothTimer(tempTransType, initialProgress, msRemaining);
-            }
-          }
-        }
-      }
-
-      if (!isTransitionActive) {
-        _transitionSmoothTimer?.cancel();
-      }
-
-      final elapsedInClipMs = ((currentSourceMs - trimStartMs) / clip.speed).round();
-      setState(() {
-        _playheadTime = clipStart + Duration(milliseconds: elapsedInClipMs);
-        _currentTime = _formatDuration(_playheadTime);
-        if (!isTransitionActive) {
-          _transitionProgress = 0.0;
-          _activeTransitionType = null;
-        } else {
-          _activeTransitionType = tempTransType;
-        }
-      });
-      _syncAudioTracks();
-      _syncTimelineScrollPosition();
     }
   }
 
@@ -1897,6 +1825,26 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       final Duration delta = _lastTickerElapsed == Duration.zero ? Duration.zero : (elapsed - _lastTickerElapsed);
       _lastTickerElapsed = elapsed;
 
+      // Strictly continuous, monotonic playhead progression on vsync tick (0ms jitter/jumps)
+      _playheadTime += delta;
+
+      if (_playheadTime >= _totalDuration) {
+        if (_isVoiceRecording) {
+          _playheadTime = _totalDuration;
+          _pausePlayback();
+          return;
+        } else {
+          _playheadTime = Duration.zero;
+          _currentTime = _formatDuration(_playheadTime);
+          _syncTimelineScrollPosition();
+          _playActiveVideoClip(clearTransition: true);
+          _resetAudioTracksForLoop();
+          _activeTransitionType = null;
+          _transitionProgress = 0.0;
+          return;
+        }
+      }
+
       final active = _getActiveClipAt(_playheadTime);
       final VideoClip? clip = active['clip'];
       final Duration clipStart = active['clipStart'];
@@ -1904,62 +1852,33 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       if (clip == null) return;
 
       if (clip.isVideo) {
-        if (_videoController != null && _videoController!.value.isInitialized) {
+        // If active video clip changed or entered from an image, trigger playback
+        if (clip.id != _currentPlayingVideoClip?.id) {
+          _currentPlayingVideoClip = clip;
+          _selectedVideoClipId = clip.id;
+          _isFitMode = clip.isFitMode;
+          _videoOffset = clip.offset;
+          _videoScale = clip.scale;
+          _videoRotation = clip.rotation;
+          _playActiveVideoClip(clearTransition: true);
+        } else if (_videoController != null && _videoController!.value.isInitialized && !_isVideoInitializing && !_isSeekingVideo) {
+          // Automatic soft drift correction (only resyncs if native video player drifted by > 300ms)
           final int currentSourceMs = _videoController!.value.position.inMilliseconds;
-          final int trimStartMs = clip.trimStart.inMilliseconds;
-          final int trimEndMs = clip.trimEnd.inMilliseconds;
-
-          if (currentSourceMs >= trimEndMs - 15) {
-            final nextPlayhead = clipStart + clip.timelineDuration;
-            if (nextPlayhead >= _totalDuration) {
-              _playheadTime = Duration.zero;
-              _currentTime = _formatDuration(_playheadTime);
-              _syncTimelineScrollPosition();
-              _playActiveVideoClip(clearTransition: true);
-              _resetAudioTracksForLoop();
-            } else {
-              _playheadTime = nextPlayhead;
-              _playActiveVideoClip(clearTransition: true);
-              _syncAudioTracks();
-            }
-            return;
+          final int elapsedInClipMs = (_playheadTime - clipStart).inMilliseconds;
+          final int expectedSourceMs = clip.trimStart.inMilliseconds + (elapsedInClipMs * (clip.speed > 0 ? clip.speed : 1.0)).round();
+          if ((currentSourceMs - expectedSourceMs).abs() > 300) {
+            _videoController!.seekTo(Duration(milliseconds: expectedSourceMs.clamp(clip.trimStart.inMilliseconds, clip.trimEnd.inMilliseconds))).catchError((_) {});
           }
-
-          final elapsedInClipMs = ((currentSourceMs - trimStartMs) / clip.speed).round();
-          _playheadTime = clipStart + Duration(milliseconds: elapsedInClipMs);
         }
       } else {
-        _playheadTime += delta;
-        if (_playheadTime >= _totalDuration) {
-          if (_isVoiceRecording) {
-            _playheadTime = _totalDuration;
-            _pausePlayback();
-            return;
-          } else {
-            _playheadTime = Duration.zero;
-            _resetAudioTracksForLoop();
-            _activeTransitionType = null;
-            _transitionProgress = 0.0;
-          }
+        if (clip.id != _currentPlayingVideoClip?.id) {
+          _currentPlayingVideoClip = clip;
+          _selectedVideoClipId = clip.id;
+          _isFitMode = clip.isFitMode;
+          _videoOffset = clip.offset;
+          _videoScale = clip.scale;
+          _videoRotation = clip.rotation;
         }
-
-        final nextActive = _getActiveClipAt(_playheadTime);
-        final VideoClip? nextClipNow = nextActive['clip'];
-        if (nextClipNow != null && nextClipNow.isVideo && nextClipNow.id != clip.id) {
-          _playActiveVideoClip(clearTransition: true);
-          return;
-        }
-      }
-
-      final currentActive = _getActiveClipAt(_playheadTime);
-      final VideoClip? activeClipNow = currentActive['clip'];
-      if (activeClipNow != null && activeClipNow.id != _currentPlayingVideoClip?.id) {
-        _currentPlayingVideoClip = activeClipNow;
-        _selectedVideoClipId = activeClipNow.id;
-        _isFitMode = activeClipNow.isFitMode;
-        _videoOffset = activeClipNow.offset;
-        _videoScale = activeClipNow.scale;
-        _videoRotation = activeClipNow.rotation;
       }
 
       final activeIndex = _videoClips.indexOf(clip);
