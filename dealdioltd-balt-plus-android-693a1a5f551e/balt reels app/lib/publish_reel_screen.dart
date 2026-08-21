@@ -3729,6 +3729,7 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
           clipTrimStart = (clip?['trimStartMs'] as num?)?.toInt() ?? 0;
         }
         final actualOffset = clipTrimStart + targetOffsetMs;
+        debugPrint('[ReelPreviewLogcat] [MUSIC POSITION] : ${widget.trimStartMs + _currentPosition.inMilliseconds} ms');
         _segmentPlayer.seekToSegmentAndOffset(targetClipIndex, actualOffset, globalTargetMs: _currentPosition.inMilliseconds);
       } else {
         _segmentPlayer.pause();

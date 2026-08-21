@@ -5,8 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 import 'render_manager.dart';
 
-/// High-performance Dual-Player Ping-Pong Segment Manager.
-/// Uses at most 2 active hardware decoders (_activeController + _preloadedController)
+/// High-performance Dual-Player Ping-Pong Segment Manager with race guards.
+/// Enforces at most 2 active hardware decoders (_activeController + _preloadedController)
 /// ensuring 0ms transitions across any number of video clips (7, 20, 100+)
 /// without ever exhausting Android MediaCodec resources or freezing.
 class SegmentPlaybackManager {
@@ -21,6 +21,9 @@ class SegmentPlaybackManager {
   VideoPlayerController? _activeController;
   VideoPlayerController? _preloadedController;
   int _preloadedSegmentIndex = -1;
+
+  int _preloadOpId = 0;
+  int _seekOpId = 0;
 
   List<String?> _segments = [];
   int _activeSegmentIndex = -1;
@@ -56,14 +59,19 @@ class SegmentPlaybackManager {
     final path = _segments[nextIndex];
     if (path == null || !File(path).existsSync()) return;
 
+    final int currentOp = ++_preloadOpId;
+    final int currentActive = _activeSegmentIndex;
+
     try {
       debugPrint('[ReelPreviewLogcat] ⚡ Preloading next segment $nextIndex: $path');
       final ctrl = VideoPlayerController.file(File(path));
       await ctrl.initialize();
       await ctrl.setVolume(_hasBackgroundAudio ? 0.0 : 1.0);
       await ctrl.setLooping(false);
-      if (_isDisposed) {
-        ctrl.dispose();
+
+      if (_isDisposed || currentOp != _preloadOpId || _activeSegmentIndex != currentActive) {
+        debugPrint('[ReelPreviewLogcat] 🛑 Discarding obsolete preload for segment $nextIndex');
+        ctrl.dispose().catchError((_) {});
         return;
       }
 
@@ -143,7 +151,7 @@ class SegmentPlaybackManager {
 
   Future<void> seekToSegmentAndOffset(int segmentIndex, int offsetMs, {int globalTargetMs = 0, bool autoPlay = true}) async {
     if (_isDisposed) return;
-    debugPrint('[ReelPreviewLogcat] ⚡ seekToSegmentAndOffset: segment $segmentIndex, offset: $offsetMs ms, globalTarget: $globalTargetMs ms');
+    final int currentSeekId = ++_seekOpId;
 
     final path = _segments.isNotEmpty && segmentIndex >= 0 && segmentIndex < _segments.length ? _segments[segmentIndex] : null;
     if (path == null || !File(path).existsSync()) {
@@ -167,21 +175,23 @@ class SegmentPlaybackManager {
       await ctrl.initialize();
       await ctrl.setVolume(_hasBackgroundAudio ? 0.0 : 1.0);
       await ctrl.setLooping(false);
-      if (_isDisposed) {
-        ctrl.dispose();
+
+      if (_isDisposed || currentSeekId != _seekOpId) {
+        debugPrint('[ReelPreviewLogcat] 🛑 Discarding stale on-demand controller for segment $segmentIndex');
+        ctrl.dispose().catchError((_) {});
         return;
       }
     }
 
+    VideoPlayerController? disposedController;
     if (_activeController != ctrl) {
-      final old = _activeController;
+      disposedController = _activeController;
       _activeController = ctrl;
       _activeSegmentIndex = segmentIndex;
       activeControllerNotifier.value = ctrl;
-      debugPrint('[ReelPreviewLogcat] 🔀 Active controller switched to segment $segmentIndex');
-      if (old != null && old != _preloadedController) {
-        old.pause().catchError((_) {});
-        old.dispose().catchError((_) {});
+      if (disposedController != null && disposedController != _preloadedController) {
+        disposedController.pause().catchError((_) {});
+        disposedController.dispose().catchError((_) {});
       }
     }
 
@@ -192,9 +202,19 @@ class SegmentPlaybackManager {
       _isPlaying = true;
       isPlayingNotifier.value = true;
       await ctrl.play();
-      debugPrint('[ReelPreviewLogcat] ▶ Segment $segmentIndex ctrl.play() active');
     }
     isBufferingNotifier.value = false;
+
+    debugPrint('''
+==================== PLAYBACK LIFECYCLE ====================
+[MASTER TIMELINE POSITION] : $globalTargetMs ms
+[CURRENT SEGMENT]          : Segment #$segmentIndex (${path.split('/').last})
+[ACTIVE CONTROLLER]        : ${ctrl.dataSource} (playing: ${ctrl.value.isPlaying})
+[PRELOADED CONTROLLER]     : ${_preloadedController?.dataSource ?? 'none'} (seg: $_preloadedSegmentIndex)
+[DISPOSED CONTROLLER]      : ${disposedController?.dataSource ?? 'none'}
+[VIDEO LOCAL POSITION]     : $offsetMs ms
+============================================================
+''');
 
     // Preload next upcoming segment in sequence
     _preloadNextAvailable(segmentIndex);
