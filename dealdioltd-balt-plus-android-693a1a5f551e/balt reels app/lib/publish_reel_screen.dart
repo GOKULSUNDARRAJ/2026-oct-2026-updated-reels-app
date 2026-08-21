@@ -3270,6 +3270,18 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
   @override
   void initState() {
     super.initState();
+    debugPrint('====================================================');
+    debugPrint('[ReelPreviewLogcat] ReelVideoPreviewScreen.initState');
+    debugPrint('[ReelPreviewLogcat] mediaPath: ${widget.mediaPath}');
+    debugPrint('[ReelPreviewLogcat] isVideo widget prop: ${widget.isVideo}');
+    debugPrint('[ReelPreviewLogcat] isActuallyVideo: $_isActuallyVideo');
+    debugPrint('[ReelPreviewLogcat] audioTitle: ${widget.audioTitle}');
+    debugPrint('[ReelPreviewLogcat] audioUrl: ${widget.audioUrl}');
+    debugPrint('[ReelPreviewLogcat] audioPath: ${widget.audioPath}');
+    debugPrint('[ReelPreviewLogcat] audioClips count: ${widget.audioClips?.length}');
+    debugPrint('[ReelPreviewLogcat] trimStartMs: ${widget.trimStartMs}');
+    debugPrint('====================================================');
+
     final rawClips = widget.videoClips;
     if (rawClips != null && rawClips.isNotEmpty) {
       _videoClipsData = List<Map<String, dynamic>>.from(rawClips);
@@ -3287,6 +3299,7 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     } else {
       _totalDuration = const Duration(seconds: 15);
     }
+    debugPrint('[ReelPreviewLogcat] Calculated _totalDuration: ${_totalDuration.inMilliseconds}ms');
 
     _initVideoPlayback();
     _initAudioPlayback();
@@ -3295,7 +3308,10 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
   }
 
   Future<void> _initVideoPlayback() async {
-    if (!_isActuallyVideo) return;
+    if (!_isActuallyVideo) {
+      debugPrint('[ReelPreviewLogcat] Skipping _segmentPlayer initialization because item is an image reel.');
+      return;
+    }
     final totalClips = _videoClipsData.isNotEmpty ? _videoClipsData.length : 1;
     final readyList = RenderManager.instance.readySegments;
     final masterPath = RenderManager.instance.preparedFinalPath;
@@ -3307,6 +3323,7 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
       initialList.add(widget.mediaPath);
     }
 
+    debugPrint('[ReelPreviewLogcat] Initializing _segmentPlayer with ${initialList.length} segments, total expected: $totalClips');
     await _segmentPlayer.initialize(
       initialSegments: initialList,
       totalExpectedSegments: totalClips,
@@ -3323,11 +3340,16 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
   }
 
   Future<void> _initAudioPlayback() async {
+    debugPrint('[ReelPreviewLogcat] _initAudioPlayback starting...');
     final rawAudioClips = widget.audioClips;
     if (rawAudioClips != null && rawAudioClips.isNotEmpty) {
       _audioClipsData = List<Map<String, dynamic>>.from(rawAudioClips);
-      for (final ac in _audioClipsData) {
+      debugPrint('[ReelPreviewLogcat] Processing ${_audioClipsData.length} audio clips in list');
+      for (int i = 0; i < _audioClipsData.length; i++) {
+        final ac = _audioClipsData[i];
         final player = AudioPlayer();
+        _audioPlayersList.add(player);
+
         String? urlStr = ac['audioUrl']?.toString();
         if (urlStr == null || urlStr.isEmpty) {
           urlStr = ac['localPath']?.toString();
@@ -3335,6 +3357,14 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         if (urlStr == null || urlStr.isEmpty) {
           urlStr = widget.audioUrl ?? widget.audioPath;
         }
+        if (urlStr == null || urlStr.isEmpty) {
+          if (widget.audioTitle != null && widget.audioTitle!.isNotEmpty) {
+            urlStr = 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3';
+          }
+        }
+
+        debugPrint('[ReelPreviewLogcat] Clip #$i raw map: $ac');
+        debugPrint('[ReelPreviewLogcat] Clip #$i resolved url/path: $urlStr');
 
         if (urlStr != null && urlStr.isNotEmpty) {
           try {
@@ -3364,12 +3394,28 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
             }
 
             final int clipTrimStartMs = (ac['trimStartMs'] as num?)?.toInt() ?? 0;
-            await player.play(source, position: Duration(milliseconds: clipTrimStartMs));
-            final vol = (ac['volume'] as num?)?.toDouble() ?? 1.0;
-            await player.setVolume(vol);
-            _audioPlayersList.add(player);
-          } catch (e) {
-            debugPrint('ReelPreviewScreen audio init error: $e');
+            final double vol = (ac['volume'] as num?)?.toDouble() ?? 1.0;
+
+            player.onPlayerStateChanged.listen((state) {
+              debugPrint('[ReelPreviewLogcat] Clip #$i PlayerState: $state');
+            });
+            player.onLog.listen((msg) {
+              debugPrint('[ReelPreviewLogcat] Clip #$i Log: $msg');
+            });
+
+            await player.setVolume(vol > 0 ? vol : 1.0);
+            await player.setReleaseMode(ReleaseMode.loop);
+            debugPrint('[ReelPreviewLogcat] Clip #$i setting source: $source');
+            await player.setSource(source);
+            if (clipTrimStartMs > 0) {
+              debugPrint('[ReelPreviewLogcat] Clip #$i seeking to: ${clipTrimStartMs}ms');
+              await player.seek(Duration(milliseconds: clipTrimStartMs));
+            }
+            debugPrint('[ReelPreviewLogcat] Clip #$i calling resume()...');
+            await player.resume();
+            debugPrint('[ReelPreviewLogcat] Clip #$i successfully started playing!');
+          } catch (e, st) {
+            debugPrint('[ReelPreviewLogcat] Clip #$i ERROR during audio init: $e\n$st');
           }
         }
       }
@@ -3381,6 +3427,7 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         }
       }
 
+      debugPrint('[ReelPreviewLogcat] Fallback single audio source: $urlStr');
       if (urlStr != null && urlStr.isNotEmpty) {
         try {
           _previewAudioPlayer = AudioPlayer();
@@ -3405,12 +3452,29 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
             source = UrlSource('https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3');
           }
 
-          await _previewAudioPlayer!.play(source, position: Duration(milliseconds: widget.trimStartMs));
+          _previewAudioPlayer!.onPlayerStateChanged.listen((state) {
+            debugPrint('[ReelPreviewLogcat] Single player PlayerState: $state');
+          });
+          _previewAudioPlayer!.onLog.listen((msg) {
+            debugPrint('[ReelPreviewLogcat] Single player Log: $msg');
+          });
+
           await _previewAudioPlayer!.setVolume(1.0);
-          _previewAudioPlayer!.setReleaseMode(ReleaseMode.loop);
-        } catch (e) {
-          debugPrint('ReelPreviewScreen single audio init error: $e');
+          await _previewAudioPlayer!.setReleaseMode(ReleaseMode.loop);
+          debugPrint('[ReelPreviewLogcat] Single player setting source: $source');
+          await _previewAudioPlayer!.setSource(source);
+          if (widget.trimStartMs > 0) {
+            debugPrint('[ReelPreviewLogcat] Single player seeking to: ${widget.trimStartMs}ms');
+            await _previewAudioPlayer!.seek(Duration(milliseconds: widget.trimStartMs));
+          }
+          debugPrint('[ReelPreviewLogcat] Single player calling resume()...');
+          await _previewAudioPlayer!.resume();
+          debugPrint('[ReelPreviewLogcat] Single player successfully started playing!');
+        } catch (e, st) {
+          debugPrint('[ReelPreviewLogcat] Single audio ERROR during audio init: $e\n$st');
         }
+      } else {
+        debugPrint('[ReelPreviewLogcat] No audio url or title provided to play.');
       }
     }
   }
@@ -3439,10 +3503,11 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         // Image + Song progress and loop
         final newMs = _currentPosition.inMilliseconds + 100;
         if (newMs >= _totalDuration.inMilliseconds && _totalDuration.inMilliseconds > 0) {
+          debugPrint('[ReelPreviewLogcat] Loop point reached at ${_totalDuration.inMilliseconds}ms. Resetting timeline.');
           _currentPosition = Duration.zero;
-          _previewAudioPlayer?.seek(Duration(milliseconds: widget.trimStartMs));
+          _previewAudioPlayer?.seek(Duration(milliseconds: widget.trimStartMs)).catchError((_) {});
           for (final p in _audioPlayersList) {
-            p.seek(Duration.zero);
+            p.seek(Duration(milliseconds: widget.trimStartMs)).catchError((_) {});
           }
         } else {
           _currentPosition = Duration(milliseconds: newMs);
@@ -3465,6 +3530,7 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
 
   void _togglePlayback() {
     final nextState = !_isPlaying;
+    debugPrint('[ReelPreviewLogcat] _togglePlayback pressed -> nextState: $nextState');
     setState(() {
       _isPlaying = nextState;
       _showControls = true;
@@ -3475,21 +3541,30 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     }
 
     if (nextState) {
-      _previewAudioPlayer?.resume();
+      _previewAudioPlayer?.resume().catchError((e) {
+        debugPrint('[ReelPreviewLogcat] _previewAudioPlayer resume error: $e');
+      });
       for (final p in _audioPlayersList) {
-        p.resume();
+        p.resume().catchError((e) {
+          debugPrint('[ReelPreviewLogcat] audio player resume error: $e');
+        });
       }
       _startHideControlsTimer();
     } else {
-      _previewAudioPlayer?.pause();
+      _previewAudioPlayer?.pause().catchError((e) {
+        debugPrint('[ReelPreviewLogcat] _previewAudioPlayer pause error: $e');
+      });
       for (final p in _audioPlayersList) {
-        p.pause();
+        p.pause().catchError((e) {
+          debugPrint('[ReelPreviewLogcat] audio player pause error: $e');
+        });
       }
       _hideControlsTimer?.cancel();
     }
   }
 
   Future<void> _stopPlayback() async {
+    debugPrint('[ReelPreviewLogcat] _stopPlayback requested');
     try {
       _segmentPlayer.pause();
       _segmentPlayer.dispose();
@@ -3499,11 +3574,14 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         p.pause();
         p.stop().catchError((_) {});
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[ReelPreviewLogcat] _stopPlayback error: $e');
+    }
   }
 
   @override
   void dispose() {
+    debugPrint('[ReelPreviewLogcat] ReelVideoPreviewScreen.dispose');
     _progressTimer?.cancel();
     _hideControlsTimer?.cancel();
     _stopPlayback();
