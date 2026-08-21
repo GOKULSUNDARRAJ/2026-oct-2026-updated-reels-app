@@ -231,6 +231,13 @@ class SegmentPlaybackManager {
     }
   }
 
+  Future<void> deactivateForImage(int imageClipIndex) async {
+    if (_isDisposed) return;
+    debugPrint('[ReelPreviewLogcat] 🖼 Segment #$imageClipIndex is Image. Pausing active video and preloading next video segment...');
+    await _activeController?.pause();
+    _preloadNextAvailable(imageClipIndex);
+  }
+
   Future<void> play() async {
     _isPlaying = true;
     isPlayingNotifier.value = true;

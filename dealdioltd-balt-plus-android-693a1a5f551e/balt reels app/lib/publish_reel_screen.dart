@@ -3448,14 +3448,6 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
       await _segmentPlayer.seekToSegmentAndOffset(0, startOffset, globalTargetMs: 0);
     }
 
-    _segmentPlayer.isPlayingNotifier.addListener(() {
-      if (mounted) {
-        setState(() {
-          _isPlaying = _segmentPlayer.isPlayingNotifier.value;
-        });
-      }
-    });
-
     _segmentPlayer.onLoop = () {
       if (_isDisposed || !mounted) return;
       debugPrint('[ReelPreviewLogcat] 🔁 Segment player looped back to segment 0. Resetting audio & timeline.');
@@ -3738,7 +3730,7 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         final actualOffset = clipTrimStart + targetOffsetMs;
         _segmentPlayer.seekToSegmentAndOffset(targetClipIndex, actualOffset, globalTargetMs: _currentPosition.inMilliseconds);
       } else {
-        _segmentPlayer.pause();
+        _segmentPlayer.deactivateForImage(targetClipIndex);
       }
     }
   }
@@ -4066,11 +4058,15 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
       _showControls = true;
     });
 
-    if (_isActuallyVideo) {
-      _segmentPlayer.togglePlayPause();
-    }
+    final currentClip = (_currentPlayingClipIndex >= 0 && _currentPlayingClipIndex < _videoClipsData.length)
+        ? _videoClipsData[_currentPlayingClipIndex]
+        : null;
+    final bool isCurrentVideo = currentClip != null ? currentClip['isVideo'] == true : _isActuallyVideo;
 
     if (nextState) {
+      if (isCurrentVideo) {
+        _segmentPlayer.play();
+      }
       if (!_isWaitingForNextPortion) {
         final audioTargetMs = widget.trimStartMs + _currentPosition.inMilliseconds;
         _previewAudioPlayer?.seek(Duration(milliseconds: audioTargetMs)).then((_) {
