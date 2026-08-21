@@ -3415,28 +3415,27 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
 
     final initialList = List<String?>.filled(totalClips, null);
     for (int i = 0; i < totalClips; i++) {
+      final bool isClipVideo = i < _videoClipsData.length ? (_videoClipsData[i]['isVideo'] == true) : widget.isVideo;
+      if (!isClipVideo) {
+        initialList[i] = null; // Image clip
+        continue;
+      }
       if (i < readyList.length && readyList[i] != null && File(readyList[i]!).existsSync()) {
         initialList[i] = readyList[i];
       } else if (i < _videoClipsData.length && _videoClipsData[i]['mediaPath'] != null && File(_videoClipsData[i]['mediaPath']!).existsSync()) {
         initialList[i] = _videoClipsData[i]['mediaPath'];
       }
     }
-    if (initialList[0] == null && widget.mediaPath.isNotEmpty && File(widget.mediaPath).existsSync()) {
+    if (initialList[0] == null && widget.isVideo && widget.mediaPath.isNotEmpty && File(widget.mediaPath).existsSync()) {
       initialList[0] = widget.mediaPath;
     }
 
-    debugPrint('[ReelPreviewLogcat] Initializing _segmentPlayer with ${initialList.where((s) => s != null).length}/$totalClips valid segments');
+    debugPrint('[ReelPreviewLogcat] Initializing _segmentPlayer with ${initialList.where((s) => s != null).length}/$totalClips video segments');
     await _segmentPlayer.initialize(
       initialSegments: initialList,
       totalExpectedSegments: totalClips,
       masterPath: masterPath,
     );
-
-    for (int i = 0; i < totalClips; i++) {
-      if (i < _videoClipsData.length && _videoClipsData[i]['isVideo'] == true) {
-        _segmentPlayer.preloadSegment(i);
-      }
-    }
 
     if (_videoClipsData.isNotEmpty && _videoClipsData[0]['isVideo'] == true) {
       final startOffset = (_videoClipsData[0]['trimStartMs'] as num?)?.toInt() ?? 0;

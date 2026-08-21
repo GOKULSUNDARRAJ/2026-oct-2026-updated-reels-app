@@ -6,8 +6,9 @@ import 'package:video_player/video_player.dart';
 import 'render_manager.dart';
 
 /// Manages multi-segment video playback for instant preview & publish.
-/// Keeps persistent pre-warmed VideoPlayerControllers for each segment
-/// in memory, ensuring seamless 0ms transitions and reliable continuous looping.
+/// Uses a sliding window pool (max 3 concurrent decoders) to support
+/// an arbitrary number of video clips (5, 10, 50+) and mixed image/video reels
+/// without exceeding Android MediaCodec hardware resource limits.
 class SegmentPlaybackManager {
   static final SegmentPlaybackManager instance = SegmentPlaybackManager._();
   SegmentPlaybackManager._();
@@ -19,7 +20,7 @@ class SegmentPlaybackManager {
 
   final Map<int, VideoPlayerController> _controllerPool = {};
   List<String?> _segments = [];
-  int _activeSegmentIndex = 0;
+  int _activeSegmentIndex = -1;
   int _totalExpectedSegments = 1;
   String? _masterVideoPath;
   bool _isPlaying = true;
@@ -40,6 +41,28 @@ class SegmentPlaybackManager {
     return null;
   }
 
+  void _pruneDistantControllers({required int keepIndex}) {
+    // Keep activeSegmentIndex, keepIndex, upcoming index (keepIndex + 1), and 0 (for loop point)
+    final int nextIndex = (keepIndex + 1) % (_segments.isNotEmpty ? _segments.length : 1);
+    final allowed = {_activeSegmentIndex, keepIndex, nextIndex, 0};
+
+    final keysToRemove = <int>[];
+    for (final k in _controllerPool.keys) {
+      if (!allowed.contains(k) && k != _activeSegmentIndex) {
+        keysToRemove.add(k);
+      }
+    }
+
+    for (final k in keysToRemove) {
+      debugPrint('[ReelPreviewLogcat] ♻️ Evicting controller for segment $k to free Android hardware decoder');
+      final old = _controllerPool.remove(k);
+      try {
+        old?.pause();
+        old?.dispose();
+      } catch (_) {}
+    }
+  }
+
   Future<VideoPlayerController?> getOrCreateController(int index) async {
     if (_isDisposed || index < 0 || index >= _segments.length) return null;
     if (_controllerPool.containsKey(index) && _controllerPool[index]!.value.isInitialized) {
@@ -49,7 +72,7 @@ class SegmentPlaybackManager {
     if (path == null || !File(path).existsSync()) return null;
 
     try {
-      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] Initializing controller for segment $index: $path');
+      debugPrint('[ReelPreviewLogcat] Initializing controller for segment $index: $path');
       final ctrl = VideoPlayerController.file(File(path));
       await ctrl.initialize();
       await ctrl.setVolume(1.0);
@@ -58,16 +81,29 @@ class SegmentPlaybackManager {
         ctrl.dispose();
         return null;
       }
+
+      _pruneDistantControllers(keepIndex: index);
       _controllerPool[index] = ctrl;
       return ctrl;
     } catch (e) {
-      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] Error initializing controller for segment $index: $e');
+      debugPrint('[ReelPreviewLogcat] Error initializing controller for segment $index: $e');
       return null;
     }
   }
 
   Future<void> preloadSegment(int index) async {
     await getOrCreateController(index);
+  }
+
+  void _preloadNextAvailableVideo(int fromIndex) {
+    if (_segments.isEmpty) return;
+    for (int offset = 1; offset <= _segments.length; offset++) {
+      final idx = (fromIndex + offset) % _segments.length;
+      if (_segments[idx] != null) {
+        preloadSegment(idx);
+        break;
+      }
+    }
   }
 
   /// Initialize playback with existing ready segments or first segment
@@ -88,16 +124,13 @@ class SegmentPlaybackManager {
       _segments[i] = initialSegments[i];
     }
 
-    debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] Initializing with ${_segments.where((s) => s != null).length}/$_totalExpectedSegments segments');
+    debugPrint('[ReelPreviewLogcat] Initializing SegmentPlaybackManager with ${_segments.where((s) => s != null).length}/$_totalExpectedSegments segments');
 
     RenderManager.instance.readySegmentsNotifier.addListener(_onNewSegmentsReady);
     RenderManager.instance.statusNotifier.addListener(_onRenderStatusChanged);
 
-    for (int i = 0; i < _segments.length; i++) {
-      if (_segments[i] != null) {
-        preloadSegment(i);
-      }
-    }
+    // Preload only first available video to keep decoder memory clean
+    _preloadNextAvailableVideo(-1);
   }
 
   void _onNewSegmentsReady() {
@@ -113,7 +146,9 @@ class SegmentPlaybackManager {
           _segments[i] = readyList[i];
           if (_controllerPool.containsKey(i) && activeControllerNotifier.value != _controllerPool[i]) {
             _controllerPool.remove(i)?.dispose();
-            preloadSegment(i);
+            if (i == _activeSegmentIndex || i == _activeSegmentIndex + 1) {
+              preloadSegment(i);
+            }
           }
         }
       }
@@ -125,7 +160,7 @@ class SegmentPlaybackManager {
     final status = RenderManager.instance.statusNotifier.value;
     if (status.isReady && status.finalPreparedPath != null && File(status.finalPreparedPath!).existsSync()) {
       _masterVideoPath = status.finalPreparedPath;
-      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] ✅ Master full video rendered in background: $_masterVideoPath');
+      debugPrint('[ReelPreviewLogcat] ✅ Master full video rendered in background: $_masterVideoPath');
     }
   }
 
@@ -160,10 +195,8 @@ class SegmentPlaybackManager {
     }
     isBufferingNotifier.value = false;
 
-    // Preload next segment in pool
-    if (segmentIndex + 1 < _segments.length) {
-      preloadSegment(segmentIndex + 1);
-    }
+    // Preload next upcoming video in sliding window
+    _preloadNextAvailableVideo(segmentIndex);
   }
 
   Future<void> play() async {
