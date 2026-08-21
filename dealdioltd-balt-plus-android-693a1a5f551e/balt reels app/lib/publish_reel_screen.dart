@@ -3650,25 +3650,6 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
 
       final int totalMs = _totalDuration.inMilliseconds;
 
-      final bool isMasterReady = _segmentPlayer.masterVideoPath != null && File(_segmentPlayer.masterVideoPath!).existsSync();
-      if (isMasterReady) {
-        final ctrl = _segmentPlayer.activeController;
-        if (ctrl != null && ctrl.value.isInitialized) {
-          final posMs = ctrl.value.position.inMilliseconds;
-          if (posMs >= totalMs - 100 || (ctrl.value.duration.inMilliseconds > 0 && posMs >= ctrl.value.duration.inMilliseconds - 100)) {
-            debugPrint('[ReelPreviewLogcat] 🔁 Master video reached end ($posMs / $totalMs ms). Looping to 0:00...');
-            _currentPosition = Duration.zero;
-            ctrl.seekTo(Duration.zero);
-            ctrl.play();
-            _resetAndPlayAudio();
-          } else {
-            _currentPosition = Duration(milliseconds: posMs);
-          }
-          setState(() {});
-        }
-        return;
-      }
-
       // Check global timeline loop condition
       if (_currentPosition.inMilliseconds >= totalMs - 100 && totalMs > 0) {
         debugPrint('[ReelPreviewLogcat] 🔁 Reached total reel duration ($totalMs ms). Looping to 0:00...');
@@ -4247,11 +4228,10 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     final isFitMode = activeClip?['isFitMode'] == true;
     final activeFilterName = activeClip?['filterName'] ?? widget.filterName;
 
-    final bool isMasterReady = _segmentPlayer.masterVideoPath != null && File(_segmentPlayer.masterVideoPath!).existsSync();
     final bool isCurrentClipVideo = activeClip?['isVideo'] == true || (activeClip == null && _isActuallyVideo);
 
     Widget mediaWidget;
-    if (isMasterReady || isCurrentClipVideo) {
+    if (isCurrentClipVideo) {
       mediaWidget = ValueListenableBuilder<VideoPlayerController?>(
         valueListenable: _segmentPlayer.activeControllerNotifier,
         builder: (context, activeCtrl, _) {

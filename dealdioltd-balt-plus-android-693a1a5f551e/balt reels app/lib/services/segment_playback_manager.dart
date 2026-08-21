@@ -259,11 +259,7 @@ class SegmentPlaybackManager {
         // Reached the end of all segments!
         debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] 🔁 Reached end of all segments. Looping full video back to segment 0...');
         onLoop?.call();
-        if (_masterVideoPath != null && File(_masterVideoPath!).existsSync()) {
-          await _initSingleMasterPlayer(_masterVideoPath!);
-        } else {
-          await _startPlaybackFromSegment(0);
-        }
+        await _startPlaybackFromSegment(0);
       }
     } finally {
       _isTransitioning = false;
