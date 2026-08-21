@@ -3339,6 +3339,15 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         });
       }
     });
+
+    _segmentPlayer.onLoop = () {
+      if (_isDisposed || !mounted) return;
+      debugPrint('[ReelPreviewLogcat] Segment player looped back to segment 0. Resetting audio & timeline.');
+      _previewAudioPlayer?.seek(Duration(milliseconds: widget.trimStartMs)).catchError((_) {});
+      for (final p in _audioPlayersList) {
+        p.seek(Duration(milliseconds: widget.trimStartMs)).catchError((_) {});
+      }
+    };
   }
 
   Future<void> _initAudioPlayback() async {

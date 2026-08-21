@@ -27,6 +27,7 @@ class SegmentPlaybackManager {
   final ValueNotifier<double> overallProgressNotifier = ValueNotifier<double>(0.0);
 
   VoidCallback? _activePositionListener;
+  VoidCallback? onLoop;
 
   VideoPlayerController? get activeController => _isUsingPrimary ? _primaryController : _secondaryController;
   VideoPlayerController? get inactiveController => _isUsingPrimary ? _secondaryController : _primaryController;
@@ -229,14 +230,18 @@ class SegmentPlaybackManager {
       // 4. Check for next segment
       _isPreloading = false;
       _checkAndPreloadNextSegment();
+    } else if (nextIndex < _segments.length) {
+      // Next segment is ready in files but not preloaded yet, start it
+      await _startPlaybackFromSegment(nextIndex);
     } else if (nextIndex < _totalExpectedSegments) {
-      // Next segment still rendering in background
-      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] ⏳ Waiting for next segment $nextIndex to finish background render...');
-      _isBufferingNextSegment = true;
-      isBufferingNotifier.value = true;
+      // Next segment still rendering in background -> REPEAT / LOOP THE READY PORTION(S)!
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] 🔁 Segment $nextIndex not ready yet. Looping ready portion(s) back to segment 0...');
+      onLoop?.call();
+      await _startPlaybackFromSegment(0);
     } else {
       // Reached the end of all segments!
       debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] End of all segments reached. Looping back to segment 0...');
+      onLoop?.call();
       if (_masterVideoPath != null && File(_masterVideoPath!).existsSync()) {
         // Upgrade to master continuous video
         await _initSingleMasterPlayer(_masterVideoPath!);
