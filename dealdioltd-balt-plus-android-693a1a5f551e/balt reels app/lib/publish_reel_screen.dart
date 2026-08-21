@@ -3670,47 +3670,56 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         _currentPosition = Duration.zero;
         if (_videoClipsData.isNotEmpty && _videoClipsData[0]['isVideo'] == true) {
           _segmentPlayer.seekToSegmentAndOffset(0, 0, globalTargetMs: 0);
+        } else {
+          _segmentPlayer.pause();
         }
         _resetAndPlayAudio();
         setState(() {});
         return;
       }
 
-      // Find active clip at current position
-      Map<String, dynamic>? activeClip;
+      // Find active clip by timeline position
       int accumulatedMs = 0;
       int activeClipIndex = 0;
       for (int i = 0; i < _videoClipsData.length; i++) {
         final dur = _getClipDurationMs(i);
         if (_currentPosition.inMilliseconds < accumulatedMs + dur) {
-          activeClip = _videoClipsData[i];
           activeClipIndex = i;
           break;
         }
         accumulatedMs += dur;
       }
-      activeClip ??= _videoClipsData.isNotEmpty ? _videoClipsData.last : null;
-
+      final activeClip = _videoClipsData.isNotEmpty ? _videoClipsData[activeClipIndex] : null;
       final bool isCurrentClipVideo = activeClip?['isVideo'] == true;
       final int clipDurMs = _getClipDurationMs(activeClipIndex);
       final int clipEndMs = accumulatedMs + clipDurMs;
 
       if (isCurrentClipVideo) {
+        // Synchronize timeline with SegmentPlaybackManager's active segment index
+        final int segIndex = _segmentPlayer.activeSegmentIndex;
+        int segAccumulatedMs = 0;
+        for (int i = 0; i < segIndex && i < _videoClipsData.length; i++) {
+          segAccumulatedMs += _getClipDurationMs(i);
+        }
+        final int segClipDurMs = _getClipDurationMs(segIndex);
+
         final ctrl = _segmentPlayer.activeController;
         if (ctrl != null && ctrl.value.isInitialized) {
           final segPos = ctrl.value.position.inMilliseconds;
-          final currentTotalMs = (accumulatedMs + segPos).clamp(0, totalMs);
+          final currentTotalMs = (segAccumulatedMs + segPos.clamp(0, segClipDurMs)).clamp(0, totalMs);
           _currentPosition = Duration(milliseconds: currentTotalMs);
 
-          // Check if video portion reached end of its duration
-          if (segPos >= clipDurMs - 150) {
-            if (activeClipIndex + 1 < _videoClipsData.length) {
-              if (!_isClipReady(activeClipIndex + 1)) {
+          // Check if video portion reached end of its duration and next clip is NOT ready
+          if (segPos >= segClipDurMs - 150) {
+            if (segIndex + 1 < _videoClipsData.length) {
+              if (!_isClipReady(segIndex + 1)) {
                 // Next portion is NOT ready -> Loop ready portions back to 0:00!
-                debugPrint('[ReelPreviewLogcat] 🔁 Video portion $activeClipIndex finished, next not ready. Looping to 0:00...');
+                debugPrint('[ReelPreviewLogcat] 🔁 Video portion $segIndex finished, next not ready. Looping to 0:00...');
                 _currentPosition = Duration.zero;
-                if (_videoClipsData[0]['isVideo'] == true) {
+                if (_videoClipsData.isNotEmpty && _videoClipsData[0]['isVideo'] == true) {
                   _segmentPlayer.seekToSegmentAndOffset(0, 0, globalTargetMs: 0);
+                } else {
+                  _segmentPlayer.pause();
                 }
                 _resetAndPlayAudio();
                 setState(() {});
@@ -3720,8 +3729,10 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
               // Final clip of the reel reached the end -> Loop full reel back to 0:00!
               debugPrint('[ReelPreviewLogcat] 🔁 Final video portion finished at $currentTotalMs ms. Looping full reel to 0:00...');
               _currentPosition = Duration.zero;
-              if (_videoClipsData[0]['isVideo'] == true) {
+              if (_videoClipsData.isNotEmpty && _videoClipsData[0]['isVideo'] == true) {
                 _segmentPlayer.seekToSegmentAndOffset(0, 0, globalTargetMs: 0);
+              } else {
+                _segmentPlayer.pause();
               }
               _resetAndPlayAudio();
               setState(() {});
@@ -3742,15 +3753,17 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
               _currentPosition = Duration.zero;
               if (_videoClipsData.isNotEmpty && _videoClipsData[0]['isVideo'] == true) {
                 _segmentPlayer.seekToSegmentAndOffset(0, 0, globalTargetMs: 0);
+              } else {
+                _segmentPlayer.pause();
               }
               _resetAndPlayAudio();
               setState(() {});
               return;
             } else {
               // Next portion is ready -> continue into it
-              _currentPosition = Duration(milliseconds: newMs);
+              _currentPosition = Duration(milliseconds: clipEndMs);
               if (_videoClipsData[activeClipIndex + 1]['isVideo'] == true) {
-                _segmentPlayer.seekToSegmentAndOffset(activeClipIndex + 1, 0, globalTargetMs: newMs);
+                _segmentPlayer.seekToSegmentAndOffset(activeClipIndex + 1, 0, globalTargetMs: clipEndMs);
               }
             }
           } else {
@@ -3759,6 +3772,8 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
             _currentPosition = Duration.zero;
             if (_videoClipsData.isNotEmpty && _videoClipsData[0]['isVideo'] == true) {
               _segmentPlayer.seekToSegmentAndOffset(0, 0, globalTargetMs: 0);
+            } else {
+              _segmentPlayer.pause();
             }
             _resetAndPlayAudio();
           }

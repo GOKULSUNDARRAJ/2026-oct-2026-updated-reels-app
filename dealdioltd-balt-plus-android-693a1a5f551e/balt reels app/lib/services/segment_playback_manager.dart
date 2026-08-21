@@ -246,48 +246,59 @@ class SegmentPlaybackManager {
     if (_isTransitioning || _isDisposed) return;
     _isTransitioning = true;
     try {
-      final nextIndex = _activeSegmentIndex + 1;
+    final nextIndex = _activeSegmentIndex + 1;
 
-      // Check if next preloaded controller is ready
-      final preloaded = inactiveController;
-      if (nextIndex < _segments.length && preloaded != null && preloaded.value.isInitialized) {
-        debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] ⚡ Seamlessly switching to preloaded segment $nextIndex');
-
-        final oldController = _isUsingPrimary ? _primaryController : _secondaryController;
-
-        // 1. Start preloaded controller immediately (0ms delay)
-        if (_isPlaying) {
-          await preloaded.play();
-        }
-
-        // 2. Flip active player reference
-        _isUsingPrimary = !_isUsingPrimary;
-        _activeSegmentIndex = nextIndex;
-        activeControllerNotifier.value = preloaded;
-
-        // 3. Attach position listener to the newly active player
-        _attachPositionListener(preloaded);
-
-        // 4. Safely dispose old controller
-        _disposeController(oldController);
-
-        // 5. Check for next segment
-        _isPreloading = false;
-        _checkAndPreloadNextSegment();
-      } else if (nextIndex < _segments.length) {
-        // Next segment is ready in files but not preloaded yet, start it
-        await _startPlaybackFromSegment(nextIndex);
-      } else if (nextIndex < _totalExpectedSegments) {
-        // Next segment still rendering in background -> REPEAT / LOOP THE READY PORTION(S)!
-        debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] 🔁 Segment $nextIndex not ready yet. Looping ready portion(s) back to segment 0...');
-        onLoop?.call();
-        await _startPlaybackFromSegment(0);
+    // Check if next preloaded controller is ready
+    VideoPlayerController? preloaded = _preloadedPool.remove(nextIndex);
+    if (preloaded == null && inactiveController != null && inactiveController!.value.isInitialized) {
+      preloaded = inactiveController;
+      if (_isUsingPrimary) {
+        _secondaryController = null;
       } else {
-        // Reached the end of all segments!
-        debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] 🔁 Reached end of all segments. Looping full video back to segment 0...');
-        onLoop?.call();
-        await _startPlaybackFromSegment(0);
+        _primaryController = null;
       }
+    }
+
+    if (nextIndex < _segments.length && preloaded != null && preloaded.value.isInitialized) {
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] ⚡ Seamlessly switching to preloaded segment $nextIndex');
+
+      final oldController = _isUsingPrimary ? _primaryController : _secondaryController;
+
+      // 1. Start preloaded controller immediately (0ms delay)
+      if (_isPlaying) {
+        await preloaded.play();
+      }
+
+      // 2. Flip active player reference
+      _isUsingPrimary = !_isUsingPrimary;
+      _activeSegmentIndex = nextIndex;
+      activeControllerNotifier.value = preloaded;
+
+      // 3. Attach position listener to the newly active player
+      _attachPositionListener(preloaded);
+
+      // 4. Safely dispose old controller
+      _disposeController(oldController);
+
+      // 5. Preload next segment in background
+      _isPreloading = false;
+      if (nextIndex + 1 < _segments.length) {
+        preloadSegment(nextIndex + 1);
+      }
+    } else if (nextIndex < _segments.length && _segments[nextIndex] != null && File(_segments[nextIndex]!).existsSync()) {
+      // Next segment is ready in files but not preloaded yet, start it
+      await _startPlaybackFromSegment(nextIndex);
+    } else if (nextIndex < _totalExpectedSegments) {
+      // Next segment still rendering in background -> REPEAT / LOOP THE READY PORTION(S)!
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] 🔁 Segment $nextIndex not ready yet. Looping ready portion(s) back to segment 0...');
+      onLoop?.call();
+      await seekToSegmentAndOffset(0, 0, globalTargetMs: 0);
+    } else {
+      // Reached the end of all segments!
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] 🔁 Reached end of all segments. Looping full video back to segment 0...');
+      onLoop?.call();
+      await seekToSegmentAndOffset(0, 0, globalTargetMs: 0);
+    }
     } finally {
       _isTransitioning = false;
     }
