@@ -1684,41 +1684,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
   }
 
   void _onSharePressed() async {
-    if (widget.isVideo && backgroundExportNotifier.value == null && !File(widget.mediaPath).existsSync()) {
-      showDialog(
-        context: context,
-        barrierDismissible: false,
-        builder: (context) => AlertDialog(
-          backgroundColor: const Color(0xFF1C1C1E),
-          content: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: const [
-              SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(color: Color(0xFFFFD60A), strokeWidth: 2),
-              ),
-              SizedBox(width: 20),
-              Expanded(
-                child: Text(
-                  'Finalizing video compilation...',
-                  style: TextStyle(color: Colors.white, fontSize: 14),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-      await Future.doWhile(() async {
-        if (backgroundExportNotifier.value != null || File(widget.mediaPath).existsSync()) {
-          return false;
-        }
-        await Future.delayed(const Duration(milliseconds: 300));
-        return true;
-      });
-      if (mounted) Navigator.pop(context);
-    }
-    _handleSharePost();
+    await _publishReel();
   }
 
   bool get _isActuallyVideo {
@@ -1738,15 +1704,6 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
   }
 
   void _handleSharePost() async {
-    if (widget.isVideo && widget.mediaPath.startsWith('/') && !File(widget.mediaPath).existsSync()) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Wait! Video is still compiling. Please wait for rendering to finish.'),
-          backgroundColor: Colors.redAccent,
-        ),
-      );
-      return;
-    }
     await _publishReel();
   }
 

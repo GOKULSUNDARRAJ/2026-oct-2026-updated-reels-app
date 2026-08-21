@@ -2007,11 +2007,7 @@ class _HomeScreenState extends State<HomeScreen> {
         _focusedReelIndex = 0;
       });
       if (_feedPageController.hasClients) {
-        _feedPageController.animateToPage(
-          0,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-        );
+        _feedPageController.jumpToPage(0);
       }
       
       // Give backend 800ms to complete DB write operations, then fetch and refresh page 1!
@@ -7863,10 +7859,14 @@ class _ReelPlayerState extends State<ReelPlayer> {
   }
 
   Future<void> _initializeVideo() async {
-    final rawPath = widget.reelData['videoUrl'] ??
-        widget.reelData['video_url'] ??
-        widget.reelData['mediaUrl'] ??
-        widget.reelData['video'];
+    final localPath = widget.reelData['localVideoPath'] ?? widget.reelData['localPath'];
+    final rawPath = (localPath != null && localPath.toString().isNotEmpty && File(localPath.toString()).existsSync())
+        ? localPath.toString()
+        : (widget.reelData['videoUrl'] ??
+            widget.reelData['video_url'] ??
+            widget.reelData['mediaUrl'] ??
+            widget.reelData['video'] ??
+            localPath);
 
     if (rawPath != null && rawPath.toString().isNotEmpty) {
       await _loadVideoFromUrlOrPath(rawPath.toString(), null);
