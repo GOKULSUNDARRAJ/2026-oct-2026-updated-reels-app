@@ -14,7 +14,7 @@ class SegmentPlaybackManager {
   factory SegmentPlaybackManager() => instance;
 
   final ValueNotifier<VideoPlayerController?> activeControllerNotifier = ValueNotifier(null);
-  final ValueNotifier<bool> isPlayingNotifier = ValueNotifier(false);
+  final ValueNotifier<bool> isPlayingNotifier = ValueNotifier(true);
   final ValueNotifier<bool> isBufferingNotifier = ValueNotifier(false);
 
   final Map<int, VideoPlayerController> _controllerPool = {};
@@ -22,7 +22,7 @@ class SegmentPlaybackManager {
   int _activeSegmentIndex = 0;
   int _totalExpectedSegments = 1;
   String? _masterVideoPath;
-  bool _isPlaying = false;
+  bool _isPlaying = true;
   bool _isDisposed = false;
 
   VoidCallback? onLoop;

@@ -3719,10 +3719,11 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
       }
       final actualOffset = clipTrimStart + targetOffsetMs;
 
-      if (_segmentPlayer.activeSegmentIndex != targetClipIndex ||
-          _segmentPlayer.activeController == null ||
-          !_segmentPlayer.activeController!.value.isInitialized) {
+      final ctrl = _segmentPlayer.activeController;
+      if (_segmentPlayer.activeSegmentIndex != targetClipIndex || ctrl == null || !ctrl.value.isInitialized) {
         _segmentPlayer.seekToSegmentAndOffset(targetClipIndex, actualOffset, globalTargetMs: _currentPosition.inMilliseconds);
+      } else if (_isPlaying && !ctrl.value.isPlaying) {
+        ctrl.play();
       }
     } else {
       if (_segmentPlayer.activeController != null && _segmentPlayer.activeController!.value.isPlaying) {
@@ -3732,7 +3733,7 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
   }
 
   void _startProgressTimer() {
-    _progressTimer = Timer.periodic(const Duration(milliseconds: 100), (timer) {
+    _progressTimer = Timer.periodic(const Duration(milliseconds: 50), (timer) {
       if (!mounted || _isDisposed) {
         timer.cancel();
         return;
@@ -3742,19 +3743,64 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
       final int totalMs = _totalDuration.inMilliseconds;
       if (totalMs <= 0) return;
 
-      final int nextMs = _currentPosition.inMilliseconds + 100;
+      // Find active clip
+      int accumulatedMs = 0;
+      int targetClipIndex = 0;
+      for (int i = 0; i < _videoClipsData.length; i++) {
+        final dur = _getClipDurationMs(i);
+        if (_currentPosition.inMilliseconds < accumulatedMs + dur) {
+          targetClipIndex = i;
+          break;
+        }
+        accumulatedMs += dur;
+      }
+      final clip = _videoClipsData.isNotEmpty ? _videoClipsData[targetClipIndex] : null;
+      final bool isClipVideo = clip?['isVideo'] == true;
+      final int clipDurMs = _getClipDurationMs(targetClipIndex);
 
-      if (nextMs >= totalMs) {
-        debugPrint('[ReelPreviewLogcat] 🔁 Reached total reel duration ($totalMs ms). Looping to 0:00...');
-        _currentPosition = Duration.zero;
-        _resetAndPlayAudio();
-        _syncTimelinePlayback();
-        setState(() {});
-        return;
+      int clipTrimStart = 0;
+      final segPath = _segmentPlayer.getSegmentPath(targetClipIndex);
+      final rawPath = clip?['mediaPath']?.toString();
+      if (segPath == rawPath || (segPath != null && !segPath.contains('cache'))) {
+        clipTrimStart = (clip?['trimStartMs'] as num?)?.toInt() ?? 0;
       }
 
-      _currentPosition = Duration(milliseconds: nextMs);
-      _syncTimelinePlayback();
+      if (isClipVideo &&
+          _segmentPlayer.activeSegmentIndex == targetClipIndex &&
+          _segmentPlayer.activeController != null &&
+          _segmentPlayer.activeController!.value.isInitialized) {
+        final ctrl = _segmentPlayer.activeController!;
+        if (_isPlaying && !ctrl.value.isPlaying) {
+          ctrl.play();
+        }
+        final segPos = ctrl.value.position.inMilliseconds;
+        final elapsedInClip = (segPos - clipTrimStart).clamp(0, clipDurMs);
+        final currentTotalMs = (accumulatedMs + elapsedInClip).clamp(0, totalMs);
+        _currentPosition = Duration(milliseconds: currentTotalMs);
+
+        // Check if current video reached end of its clip duration
+        if (segPos - clipTrimStart >= clipDurMs - 60) {
+          if (targetClipIndex + 1 < _videoClipsData.length) {
+            final nextStartMs = accumulatedMs + clipDurMs;
+            _currentPosition = Duration(milliseconds: nextStartMs);
+            _syncTimelinePlayback();
+          } else {
+            _currentPosition = Duration.zero;
+            _resetAndPlayAudio();
+            _syncTimelinePlayback();
+          }
+        }
+      } else {
+        final nextMs = _currentPosition.inMilliseconds + 50;
+        if (nextMs >= totalMs) {
+          _currentPosition = Duration.zero;
+          _resetAndPlayAudio();
+          _syncTimelinePlayback();
+        } else {
+          _currentPosition = Duration(milliseconds: nextMs);
+          _syncTimelinePlayback();
+        }
+      }
       setState(() {});
     });
   }
