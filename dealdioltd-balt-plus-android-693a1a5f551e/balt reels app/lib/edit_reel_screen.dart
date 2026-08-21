@@ -1673,18 +1673,25 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           _videoController!.addListener(_videoListener);
           _videoController!.setVolume(clip.volume * (_isMuted ? 0.0 : 1.0));
           _videoController!.setPlaybackSpeed(clip.speed);
-          setState(() {
-            _isFitMode = clip.isFitMode;
-            _videoOffset = clip.offset;
-            _videoScale = clip.scale;
-            _videoRotation = clip.rotation;
-          });
+          if (mounted && !_isDisposed) {
+            setState(() {
+              _isFitMode = clip.isFitMode;
+              _videoOffset = clip.offset;
+              _videoScale = clip.scale;
+              _videoRotation = clip.rotation;
+              _isInitialized = true;
+              _isVideoInitializing = false;
+            });
+          }
         } catch (e) {
-          print('Error switching video clip: $e');
+          debugPrint('Error switching video clip: $e');
         } finally {
-          setState(() {
-            _isVideoInitializing = false;
-          });
+          if (mounted && !_isDisposed) {
+            setState(() {
+              _isVideoInitializing = false;
+              _isInitialized = true;
+            });
+          }
         }
       } else {
         setState(() {
@@ -1699,6 +1706,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         _videoOffset = clip.offset;
         _videoScale = clip.scale;
         _videoRotation = clip.rotation;
+        _isInitialized = true;
       });
       if (_videoController != null) {
         _videoController!.setVolume(clip.volume * (_isMuted ? 0.0 : 1.0));
@@ -1715,19 +1723,16 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         if (_isPlaying) {
           final int currentSourceMs = _videoController!.value.position.inMilliseconds;
           if ((currentSourceMs - targetSourceMs).abs() > 250) {
-            _videoController!.seekTo(Duration(milliseconds: targetSourceMs)).then((_) {
-              if (_isPlaying && !_isDisposed) {
-                _videoController!.play().catchError((_) {});
-              }
-            });
-          } else {
-            _videoController!.play().catchError((_) {});
+            await _videoController!.seekTo(Duration(milliseconds: targetSourceMs));
+          }
+          if (_isPlaying && !_isDisposed) {
+            await _videoController!.play();
           }
         } else {
-          _videoController!.seekTo(Duration(milliseconds: targetSourceMs));
+          await _videoController!.seekTo(Duration(milliseconds: targetSourceMs));
         }
       } catch (e) {
-        print('Error seeking during playActiveVideoClip: $e');
+        debugPrint('Error seeking during playActiveVideoClip: $e');
       } finally {
         _isSeekingVideo = false;
       }
@@ -1922,16 +1927,19 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           final activeIndex = _videoClips.indexOf(clip);
           if (activeIndex != -1 && activeIndex < _videoClips.length - 1) {
             final nextClip = _videoClips[activeIndex + 1];
+            final double elapsedInClipMs = (_playheadTime - clipStart).inMilliseconds.toDouble();
+            final double msRemaining = clip.timelineDuration.inMilliseconds - elapsedInClipMs;
+
+            // Proactively preload next video clip so transition from image to video has 0ms delay
+            if (nextClip.isVideo && msRemaining <= 1500 && msRemaining > 0) {
+              _preloadNextVideoClip(nextClip);
+            }
+
             if (nextClip.transition != null && nextClip.transition!.type != TransitionType.none) {
               final double transDurMs = nextClip.transition!.durationSec * 1000.0;
-              final double elapsedInClipMs = (_playheadTime - clipStart).inMilliseconds.toDouble();
-              final double msRemaining = clip.timelineDuration.inMilliseconds - elapsedInClipMs;
               if (msRemaining <= transDurMs && msRemaining > 0) {
                 _activeTransitionType = nextClip.transition!.type;
                 _transitionProgress = (1.0 - (msRemaining / transDurMs)).clamp(0.0, 1.0);
-                if (nextClip.isVideo) {
-                  _preloadNextVideoClip(nextClip);
-                }
               } else if (msRemaining <= 0 && nextClip.isVideo) {
                 // Image clip ended with a transition to a video.
                 // Keep overlay fully opaque and retain the transition type.
@@ -6042,21 +6050,23 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     final bool isCurrentClipVideo = _currentPlayingVideoClip?.isVideo ?? widget.isVideo;
 
     if (isCurrentClipVideo) {
-      if (_isInitialized && _videoController != null && !_isVideoInitializing) {
+      if (_videoController != null && _videoController!.value.isInitialized) {
+        final double ar = _videoController!.value.aspectRatio > 0 ? _videoController!.value.aspectRatio : (9 / 16);
         return FittedBox(
           fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
           child: SizedBox(
             width: 1000,
-            height: 1000 / _videoController!.value.aspectRatio,
+            height: 1000 / ar,
             child: VideoPlayer(_videoController!),
           ),
         );
-      } else if (_preloadedVideoController != null) {
+      } else if (_preloadedVideoController != null && _preloadedVideoController!.value.isInitialized) {
+        final double ar = _preloadedVideoController!.value.aspectRatio > 0 ? _preloadedVideoController!.value.aspectRatio : (9 / 16);
         return FittedBox(
           fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
           child: SizedBox(
             width: 1000,
-            height: 1000 / _preloadedVideoController!.value.aspectRatio,
+            height: 1000 / ar,
             child: VideoPlayer(_preloadedVideoController!),
           ),
         );
