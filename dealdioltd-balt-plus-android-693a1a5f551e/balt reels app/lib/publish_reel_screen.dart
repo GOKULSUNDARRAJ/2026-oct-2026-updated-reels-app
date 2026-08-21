@@ -1720,6 +1720,22 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     _handleSharePost();
   }
 
+  bool get _isActuallyVideo {
+    if (!widget.isVideo) return false;
+    final clips = widget.videoClips;
+    if (clips != null && clips.isNotEmpty) {
+      return clips.any((c) {
+        final isVid = c['isVideo'] == true;
+        final path = (c['mediaPath'] ?? c['mockUrl'] ?? '').toString().toLowerCase();
+        final isImg = path.endsWith('.jpg') || path.endsWith('.jpeg') || path.endsWith('.png') || path.endsWith('.webp');
+        return isVid || (!isImg && path.isNotEmpty && (path.endsWith('.mp4') || path.endsWith('.mov') || path.endsWith('.mkv')));
+      });
+    }
+    final path = widget.mediaPath.toLowerCase();
+    final isImg = path.endsWith('.jpg') || path.endsWith('.jpeg') || path.endsWith('.png') || path.endsWith('.webp');
+    return !isImg && (path.endsWith('.mp4') || path.endsWith('.mov') || (path.isNotEmpty && !path.startsWith('http')));
+  }
+
   void _handleSharePost() async {
     if (widget.isVideo && widget.mediaPath.startsWith('/') && !File(widget.mediaPath).existsSync()) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1730,9 +1746,12 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       );
       return;
     }
+    await _publishReel();
+  }
 
+  Future<void> _publishReel() async {
     final mediaPath = widget.mediaPath;
-    final isVideo = widget.isVideo;
+    final isVideo = _isActuallyVideo;
     final customCoverPath = _customCoverPath;
     final captionText = _captionController.text.trim();
     final isDealEnabled = _isDealEnabled;
@@ -3275,6 +3294,10 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     if (segmentPath != null && File(segmentPath).existsSync()) {
       return true;
     }
+    final mediaPath = clip['mediaPath']?.toString();
+    if (mediaPath != null && mediaPath.isNotEmpty && File(mediaPath).existsSync()) {
+      return true;
+    }
     return false;
   }
 
@@ -3326,6 +3349,16 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     final path = widget.mediaPath.toLowerCase();
     final isImg = path.endsWith('.jpg') || path.endsWith('.jpeg') || path.endsWith('.png') || path.endsWith('.webp');
     return !isImg && (path.endsWith('.mp4') || path.endsWith('.mov') || (path.isNotEmpty && !path.startsWith('http')));
+  }
+
+  int _getClipDurationMs(int index) {
+    if (index < 0 || index >= _videoClipsData.length) return 5000;
+    final c = _videoClipsData[index];
+    final start = (c['trimStartMs'] as num?)?.toInt() ?? 0;
+    final end = (c['trimEndMs'] as num?)?.toInt() ?? ((c['sourceDurationMs'] as num?)?.toInt() ?? 5000);
+    final speed = (c['speed'] as num?)?.toDouble() ?? 1.0;
+    final clipDur = ((end - start) / (speed > 0 ? speed : 1.0)).round();
+    return clipDur > 0 ? clipDur : 1000;
   }
 
   @override
@@ -3381,14 +3414,18 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     final masterPath = RenderManager.instance.preparedFinalPath;
 
     final initialList = List<String?>.filled(totalClips, null);
-    for (int i = 0; i < readyList.length && i < totalClips; i++) {
-      initialList[i] = readyList[i];
+    for (int i = 0; i < totalClips; i++) {
+      if (i < readyList.length && readyList[i] != null && File(readyList[i]!).existsSync()) {
+        initialList[i] = readyList[i];
+      } else if (i < _videoClipsData.length && _videoClipsData[i]['mediaPath'] != null && File(_videoClipsData[i]['mediaPath']!).existsSync()) {
+        initialList[i] = _videoClipsData[i]['mediaPath'];
+      }
     }
     if (initialList[0] == null && widget.mediaPath.isNotEmpty && File(widget.mediaPath).existsSync()) {
       initialList[0] = widget.mediaPath;
     }
 
-    debugPrint('[ReelPreviewLogcat] Initializing _segmentPlayer with total expected: $totalClips');
+    debugPrint('[ReelPreviewLogcat] Initializing _segmentPlayer with ${initialList.where((s) => s != null).length}/$totalClips valid segments');
     await _segmentPlayer.initialize(
       initialSegments: initialList,
       totalExpectedSegments: totalClips,
@@ -3399,6 +3436,11 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
       if (i < _videoClipsData.length && _videoClipsData[i]['isVideo'] == true) {
         _segmentPlayer.preloadSegment(i);
       }
+    }
+
+    if (_videoClipsData.isNotEmpty && _videoClipsData[0]['isVideo'] == true) {
+      final startOffset = (_videoClipsData[0]['trimStartMs'] as num?)?.toInt() ?? 0;
+      await _segmentPlayer.seekToSegmentAndOffset(0, startOffset, globalTargetMs: 0);
     }
 
     _segmentPlayer.isPlayingNotifier.addListener(() {
@@ -3644,16 +3686,6 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     }
   }
 
-  int _getClipDurationMs(int index) {
-    if (index >= _videoClipsData.length) return 5000;
-    final c = _videoClipsData[index];
-    final start = (c['trimStartMs'] as num?)?.toInt() ?? 0;
-    final end = (c['trimEndMs'] as num?)?.toInt() ?? ((c['sourceDurationMs'] as num?)?.toInt() ?? 5000);
-    final speed = (c['speed'] as num?)?.toDouble() ?? 1.0;
-    final clipDur = ((end - start) / (speed > 0 ? speed : 1.0)).round();
-    return clipDur > 0 ? clipDur : 1000;
-  }
-
   void _startProgressTimer() {
     _progressTimer = Timer.periodic(const Duration(milliseconds: 100), (timer) {
       if (!mounted || _isDisposed) {
@@ -3859,22 +3891,29 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
 
     // Seek Video
     if (_isActuallyVideo) {
-      if (_segmentPlayer.masterVideoPath != null && File(_segmentPlayer.masterVideoPath!).existsSync()) {
-        _segmentPlayer.activeController?.seekTo(Duration(milliseconds: targetGlobalMs));
-      } else {
-        int accumulated = 0;
-        int targetSeg = 0;
-        int offsetMs = targetGlobalMs;
-        for (int i = 0; i < _videoClipsData.length; i++) {
-          final dur = _getClipDurationMs(i);
-          if (targetGlobalMs < accumulated + dur) {
-            targetSeg = i;
-            offsetMs = targetGlobalMs - accumulated;
-            break;
-          }
-          accumulated += dur;
+      int accumulated = 0;
+      int targetSeg = 0;
+      int offsetMs = targetGlobalMs;
+      for (int i = 0; i < _videoClipsData.length; i++) {
+        final dur = _getClipDurationMs(i);
+        if (targetGlobalMs < accumulated + dur) {
+          targetSeg = i;
+          offsetMs = targetGlobalMs - accumulated;
+          break;
         }
-        _segmentPlayer.seekToSegmentAndOffset(targetSeg, offsetMs, globalTargetMs: targetGlobalMs);
+        accumulated += dur;
+      }
+      final bool isTargetClipVideo = _videoClipsData.isNotEmpty && _videoClipsData[targetSeg]['isVideo'] == true;
+      if (isTargetClipVideo) {
+        int clipTrimStart = 0;
+        final segPath = _segmentPlayer.getSegmentPath(targetSeg);
+        final rawPath = _videoClipsData[targetSeg]['mediaPath']?.toString();
+        if (segPath == rawPath || (segPath != null && !segPath.contains('cache'))) {
+          clipTrimStart = (_videoClipsData[targetSeg]['trimStartMs'] as num?)?.toInt() ?? 0;
+        }
+        _segmentPlayer.seekToSegmentAndOffset(targetSeg, clipTrimStart + offsetMs, globalTargetMs: targetGlobalMs);
+      } else {
+        _segmentPlayer.pause();
       }
     }
 
