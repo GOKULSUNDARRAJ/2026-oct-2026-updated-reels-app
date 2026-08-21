@@ -3479,6 +3479,16 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     }
   }
 
+  int _getClipDurationMs(int index) {
+    if (index >= _videoClipsData.length) return 5000;
+    final c = _videoClipsData[index];
+    final start = (c['trimStartMs'] as num?)?.toInt() ?? 0;
+    final end = (c['trimEndMs'] as num?)?.toInt() ?? ((c['sourceDurationMs'] as num?)?.toInt() ?? 5000);
+    final speed = (c['speed'] as num?)?.toDouble() ?? 1.0;
+    final clipDur = ((end - start) / (speed > 0 ? speed : 1.0)).round();
+    return clipDur > 0 ? clipDur : 1000;
+  }
+
   void _startProgressTimer() {
     _progressTimer = Timer.periodic(const Duration(milliseconds: 100), (timer) {
       if (!mounted) {
@@ -3490,14 +3500,21 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
       if (_isActuallyVideo) {
         final ctrl = _segmentPlayer.activeController;
         if (ctrl != null && ctrl.value.isInitialized) {
-          final pos = ctrl.value.position;
-          final dur = ctrl.value.duration;
-          if (dur > Duration.zero) {
-            _totalDuration = dur;
-          }
-          setState(() {
+          if (_segmentPlayer.masterVideoPath != null && File(_segmentPlayer.masterVideoPath!).existsSync()) {
+            final pos = ctrl.value.position;
             _currentPosition = pos;
-          });
+          } else {
+            // Multi-segment cumulative progress across timeline
+            int elapsedBefore = 0;
+            final activeIndex = _segmentPlayer.activeSegmentIndex;
+            for (int i = 0; i < activeIndex && i < _videoClipsData.length; i++) {
+              elapsedBefore += _getClipDurationMs(i);
+            }
+            final segPos = ctrl.value.position.inMilliseconds;
+            final currentTotalMs = (elapsedBefore + segPos).clamp(0, _totalDuration.inMilliseconds);
+            _currentPosition = Duration(milliseconds: currentTotalMs);
+          }
+          setState(() {});
         }
       } else {
         // Image + Song progress and loop
@@ -3515,6 +3532,191 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         setState(() {});
       }
     });
+  }
+
+  bool _isShowingToast = false;
+  void _showPreparingToast() {
+    if (_isShowingToast || !mounted) return;
+    _isShowingToast = true;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: const Row(
+          children: [
+            SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+            ),
+            SizedBox(width: 12),
+            Text('Preparing remaining video... please wait', style: TextStyle(color: Colors.white, fontSize: 13)),
+          ],
+        ),
+        backgroundColor: const Color(0xFF262626),
+        duration: const Duration(seconds: 2),
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+    );
+    Future.delayed(const Duration(seconds: 2), () {
+      _isShowingToast = false;
+    });
+  }
+
+  void _handleSeek(double localX, double totalWidth) {
+    if (totalWidth <= 0 || _totalDuration.inMilliseconds <= 0) return;
+    final double rawFraction = (localX / totalWidth).clamp(0.0, 1.0);
+    int targetGlobalMs = (rawFraction * _totalDuration.inMilliseconds).round();
+
+    // Calculate max prepared duration
+    int maxPreparedMs = _totalDuration.inMilliseconds;
+    if (_isActuallyVideo) {
+      final isMasterReady = _segmentPlayer.masterVideoPath != null && File(_segmentPlayer.masterVideoPath!).existsSync();
+      if (!isMasterReady) {
+        int preparedMs = 0;
+        final readyCount = _segmentPlayer.totalSegments;
+        for (int i = 0; i < _videoClipsData.length && i < readyCount; i++) {
+          preparedMs += _getClipDurationMs(i);
+        }
+        if (preparedMs == 0 && _videoClipsData.isNotEmpty) {
+          preparedMs = _getClipDurationMs(0);
+        }
+        maxPreparedMs = preparedMs.clamp(0, _totalDuration.inMilliseconds);
+      }
+    }
+
+    if (targetGlobalMs > maxPreparedMs) {
+      targetGlobalMs = maxPreparedMs;
+      _showPreparingToast();
+    }
+
+    // Seek Video
+    if (_isActuallyVideo) {
+      if (_segmentPlayer.masterVideoPath != null && File(_segmentPlayer.masterVideoPath!).existsSync()) {
+        _segmentPlayer.activeController?.seekTo(Duration(milliseconds: targetGlobalMs));
+      } else {
+        int accumulated = 0;
+        int targetSeg = 0;
+        int offsetMs = targetGlobalMs;
+        for (int i = 0; i < _videoClipsData.length; i++) {
+          final dur = _getClipDurationMs(i);
+          if (targetGlobalMs < accumulated + dur) {
+            targetSeg = i;
+            offsetMs = targetGlobalMs - accumulated;
+            break;
+          }
+          accumulated += dur;
+        }
+        _segmentPlayer.seekToSegmentAndOffset(targetSeg, offsetMs, globalTargetMs: targetGlobalMs);
+      }
+    }
+
+    // Seek Audio
+    final audioSeekMs = widget.trimStartMs + targetGlobalMs;
+    _previewAudioPlayer?.seek(Duration(milliseconds: audioSeekMs)).catchError((_) {});
+    for (final p in _audioPlayersList) {
+      p.seek(Duration(milliseconds: audioSeekMs)).catchError((_) {});
+    }
+
+    setState(() {
+      _currentPosition = Duration(milliseconds: targetGlobalMs);
+    });
+  }
+
+  Widget _buildCustomSeekBar(BuildContext context) {
+    final double totalMs = _totalDuration.inMilliseconds.toDouble();
+    if (totalMs <= 0) return const SizedBox.shrink();
+
+    final double playedProgress = (_currentPosition.inMilliseconds / totalMs).clamp(0.0, 1.0);
+
+    // Calculate prepared/buffered fraction
+    double preparedFraction = 1.0;
+    if (_isActuallyVideo) {
+      final isMasterReady = _segmentPlayer.masterVideoPath != null && File(_segmentPlayer.masterVideoPath!).existsSync();
+      if (!isMasterReady) {
+        int preparedMs = 0;
+        final readyCount = _segmentPlayer.totalSegments;
+        for (int i = 0; i < _videoClipsData.length && i < readyCount; i++) {
+          preparedMs += _getClipDurationMs(i);
+        }
+        if (preparedMs == 0 && _videoClipsData.isNotEmpty) {
+          preparedMs = _getClipDurationMs(0);
+        }
+        preparedFraction = (preparedMs / totalMs).clamp(0.0, 1.0);
+      }
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final double barWidth = constraints.maxWidth;
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragDown: (details) => _handleSeek(details.localPosition.dx, barWidth),
+          onHorizontalDragUpdate: (details) => _handleSeek(details.localPosition.dx, barWidth),
+          onTapDown: (details) => _handleSeek(details.localPosition.dx, barWidth),
+          child: Container(
+            height: 32,
+            alignment: Alignment.center,
+            child: Stack(
+              clipBehavior: Clip.none,
+              alignment: Alignment.centerLeft,
+              children: [
+                // 1. Total Duration Track (Unprepared portion - dim gray)
+                Container(
+                  height: 4,
+                  width: barWidth,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.2),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+
+                // 2. Prepared / Buffered Track (Highlighted portion - translucent white)
+                Container(
+                  height: 4,
+                  width: barWidth * preparedFraction,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.55),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+
+                // 3. Played Track (Active progress - blue)
+                Container(
+                  height: 4,
+                  width: barWidth * playedProgress,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF007AFF),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+
+                // 4. Scrubbing Thumb Knob
+                Positioned(
+                  left: (barWidth * playedProgress - 7).clamp(0.0, barWidth - 14),
+                  child: Container(
+                    width: 14,
+                    height: 14,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF007AFF),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 1.5),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.4),
+                          blurRadius: 4,
+                          offset: const Offset(0, 1),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   void _startHideControlsTimer() {
@@ -3906,30 +4108,12 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        // Progress Slider
-                        SliderTheme(
-                          data: SliderThemeData(
-                            trackHeight: 3,
-                            activeTrackColor: const Color(0xFF007AFF),
-                            inactiveTrackColor: Colors.white24,
-                            thumbColor: const Color(0xFF007AFF),
-                            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-                            overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
-                          ),
-                          child: Slider(
-                            value: _totalDuration.inMilliseconds > 0
-                                ? (_currentPosition.inMilliseconds / _totalDuration.inMilliseconds).clamp(0.0, 1.0)
-                                : 0.0,
-                            onChanged: (val) {
-                              final targetMs = (val * _totalDuration.inMilliseconds).round();
-                              final ctrl = _segmentPlayer.activeController;
-                              ctrl?.seekTo(Duration(milliseconds: targetMs));
-                              if (_previewAudioPlayer != null) {
-                                _previewAudioPlayer!.seek(Duration(milliseconds: targetMs));
-                              }
-                            },
-                          ),
+                        // YouTube-style Segmented Buffered Seek Bar
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: _buildCustomSeekBar(context),
                         ),
+                        const SizedBox(height: 4),
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 8),
                           child: Row(

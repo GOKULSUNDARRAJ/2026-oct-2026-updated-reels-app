@@ -254,6 +254,43 @@ class SegmentPlaybackManager {
     }
   }
 
+  Future<void> seekToSegmentAndOffset(int segmentIndex, int offsetMs, {int globalTargetMs = 0}) async {
+    if (_isDisposed) return;
+    if (_masterVideoPath != null && File(_masterVideoPath!).existsSync() && _primaryController != null) {
+      await _primaryController!.seekTo(Duration(milliseconds: globalTargetMs > 0 ? globalTargetMs : offsetMs));
+      return;
+    }
+
+    if (segmentIndex >= _segments.length) return;
+
+    if (_activeSegmentIndex == segmentIndex && activeController != null && activeController!.value.isInitialized) {
+      await activeController!.seekTo(Duration(milliseconds: offsetMs));
+    } else {
+      _activeSegmentIndex = segmentIndex;
+      final path = _segments[segmentIndex];
+      final controller = VideoPlayerController.file(File(path));
+      await controller.initialize();
+      if (_isDisposed) {
+        controller.dispose();
+        return;
+      }
+      _disposeController(_isUsingPrimary ? _primaryController : _secondaryController);
+      if (_isUsingPrimary) {
+        _primaryController = controller;
+      } else {
+        _secondaryController = controller;
+      }
+      activeControllerNotifier.value = controller;
+      _attachPositionListener(controller);
+      await controller.seekTo(Duration(milliseconds: offsetMs));
+      if (_isPlaying) {
+        await controller.play();
+      }
+      isBufferingNotifier.value = false;
+      _checkAndPreloadNextSegment();
+    }
+  }
+
   Future<void> play() async {
     _isPlaying = true;
     isPlayingNotifier.value = true;
