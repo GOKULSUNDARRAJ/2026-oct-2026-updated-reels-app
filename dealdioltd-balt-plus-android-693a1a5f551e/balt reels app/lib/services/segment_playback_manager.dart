@@ -240,15 +240,11 @@ class SegmentPlaybackManager {
       await _startPlaybackFromSegment(0);
     } else {
       // Reached the end of all segments!
-      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] End of all segments reached. Looping back to segment 0...');
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] 🏁 Reached final end of all segments. Stopping playback.');
+      _isPlaying = false;
+      isPlayingNotifier.value = false;
+      await pause();
       onLoop?.call();
-      if (_masterVideoPath != null && File(_masterVideoPath!).existsSync()) {
-        // Upgrade to master continuous video
-        await _initSingleMasterPlayer(_masterVideoPath!);
-      } else {
-        // Loop segments
-        await _startPlaybackFromSegment(0);
-      }
     }
   }
 
@@ -279,13 +275,15 @@ class SegmentPlaybackManager {
         controller.dispose();
         return;
       }
-      _disposeController(_isUsingPrimary ? _primaryController : _secondaryController);
+      final oldController = _isUsingPrimary ? _primaryController : _secondaryController;
       if (_isUsingPrimary) {
         _primaryController = controller;
       } else {
         _secondaryController = controller;
       }
       activeControllerNotifier.value = controller;
+      _disposeController(oldController);
+
       _attachPositionListener(controller);
       await controller.seekTo(Duration(milliseconds: offsetMs));
       if (_isPlaying) {
@@ -319,8 +317,12 @@ class SegmentPlaybackManager {
   void _disposeController(VideoPlayerController? c) {
     if (c != null) {
       try {
-        c.pause();
-        c.dispose();
+        c.pause().catchError((_) {});
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          try {
+            c.dispose();
+          } catch (_) {}
+        });
       } catch (_) {}
     }
   }

@@ -3245,6 +3245,7 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
   List<Map<String, dynamic>> _videoClipsData = [];
 
   bool _isPlaying = true;
+  bool _isCompleted = false;
   bool _showControls = true;
   bool _isDisposed = false;
   final List<StreamSubscription> _audioSubscriptions = [];
@@ -3275,7 +3276,7 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
   }
 
   void _onSegmentsReadyUpdated() {
-    if (_isDisposed || !mounted) return;
+    if (_isDisposed || !mounted || _isCompleted) return;
     setState(() {});
     if (_isWaitingForNextPortion && _waitingPortionIndex >= 0) {
       if (_isClipReady(_waitingPortionIndex)) {
@@ -3284,7 +3285,7 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         _isWaitingForNextPortion = false;
         _waitingPortionIndex = -1;
 
-        if (_isPlaying) {
+        if (_isPlaying && !_isCompleted) {
           if (_videoClipsData[targetIndex]['isVideo'] == true) {
             _segmentPlayer.seekToSegmentAndOffset(targetIndex, 0, globalTargetMs: _currentPosition.inMilliseconds);
             _segmentPlayer.play();
@@ -3292,11 +3293,11 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
 
           final int audioTargetMs = widget.trimStartMs + _currentPosition.inMilliseconds;
           _previewAudioPlayer?.seek(Duration(milliseconds: audioTargetMs)).then((_) {
-            if (_isPlaying && !_isWaitingForNextPortion) _previewAudioPlayer?.resume();
+            if (_isPlaying && !_isWaitingForNextPortion && !_isCompleted) _previewAudioPlayer?.resume();
           });
           for (final p in _audioPlayersList) {
             p.seek(Duration(milliseconds: audioTargetMs)).then((_) {
-              if (_isPlaying && !_isWaitingForNextPortion) p.resume();
+              if (_isPlaying && !_isWaitingForNextPortion && !_isCompleted) p.resume();
             });
           }
         }
@@ -3484,7 +3485,7 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
           _audioSubscriptions.add(s2);
 
           await player.setVolume(vol > 0 ? vol : 1.0).catchError((_) {});
-          await player.setReleaseMode(ReleaseMode.loop).catchError((_) {});
+          await player.setReleaseMode(ReleaseMode.stop).catchError((_) {});
           debugPrint('[ReelPreviewLogcat] Clip #$i setting source: $source');
           await player.setSource(source).catchError((e) {
             debugPrint('[ReelPreviewLogcat] setSource error: $e');
@@ -3503,11 +3504,13 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
             return;
           }
 
-          debugPrint('[ReelPreviewLogcat] Clip #$i calling resume()...');
-          await player.resume().catchError((e) {
-            debugPrint('[ReelPreviewLogcat] resume error: $e');
-          });
-          debugPrint('[ReelPreviewLogcat] Clip #$i successfully started playing!');
+          if (_isPlaying && !_isCompleted && !_isWaitingForNextPortion) {
+            debugPrint('[ReelPreviewLogcat] Clip #$i calling resume()...');
+            await player.resume().catchError((e) {
+              debugPrint('[ReelPreviewLogcat] resume error: $e');
+            });
+            debugPrint('[ReelPreviewLogcat] Clip #$i successfully started playing!');
+          }
         } catch (e, st) {
           debugPrint('[ReelPreviewLogcat] Clip #$i ERROR during audio init: $e\n$st');
         }
@@ -3572,7 +3575,7 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
           _audioSubscriptions.add(s2);
 
           await player.setVolume(1.0).catchError((_) {});
-          await player.setReleaseMode(ReleaseMode.loop).catchError((_) {});
+          await player.setReleaseMode(ReleaseMode.stop).catchError((_) {});
           debugPrint('[ReelPreviewLogcat] Single player setting source: $source');
           await player.setSource(source).catchError((e) {
             debugPrint('[ReelPreviewLogcat] Single player setSource error: $e');
@@ -3591,11 +3594,13 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
             return;
           }
 
-          debugPrint('[ReelPreviewLogcat] Single player calling resume()...');
-          await player.resume().catchError((e) {
-            debugPrint('[ReelPreviewLogcat] Single player resume error: $e');
-          });
-          debugPrint('[ReelPreviewLogcat] Single player successfully started playing!');
+          if (_isPlaying && !_isCompleted && !_isWaitingForNextPortion) {
+            debugPrint('[ReelPreviewLogcat] Single player calling resume()...');
+            await player.resume().catchError((e) {
+              debugPrint('[ReelPreviewLogcat] Single player resume error: $e');
+            });
+            debugPrint('[ReelPreviewLogcat] Single player successfully started playing!');
+          }
         } catch (e, st) {
           debugPrint('[ReelPreviewLogcat] Single audio ERROR during audio init: $e\n$st');
         }
@@ -3617,11 +3622,13 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
 
   void _startProgressTimer() {
     _progressTimer = Timer.periodic(const Duration(milliseconds: 100), (timer) {
-      if (!mounted) {
+      if (!mounted || _isDisposed) {
         timer.cancel();
         return;
       }
-      if (!_isPlaying) return;
+      if (!_isPlaying || _isCompleted) return;
+
+      final int totalMs = _totalDuration.inMilliseconds;
 
       if (_isWaitingForNextPortion) {
         // Enforce audio pause while waiting for next portion to be ready
@@ -3629,6 +3636,7 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         for (final p in _audioPlayersList) {
           p.pause();
         }
+        debugPrint('[ReelPreviewLogcat] MASTER POSITION: ${_currentPosition.inMilliseconds} ms | CURRENT PORTION: $_waitingPortionIndex | PORTION READY: false | REEL TOTAL DURATION: $totalMs ms | AUDIO ALLOWED: false | PLAYBACK COMPLETED: false');
         if (_isClipReady(_waitingPortionIndex)) {
           _onSegmentsReadyUpdated();
         }
@@ -3639,7 +3647,21 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
       if (isMasterReady) {
         final ctrl = _segmentPlayer.activeController;
         if (ctrl != null && ctrl.value.isInitialized) {
-          _currentPosition = ctrl.value.position;
+          final pos = ctrl.value.position;
+          if (pos.inMilliseconds >= totalMs && totalMs > 0) {
+            debugPrint('[ReelPreviewLogcat] MASTER POSITION: $totalMs ms | CURRENT PORTION: 0 | PORTION READY: true | REEL TOTAL DURATION: $totalMs ms | AUDIO ALLOWED: false | PLAYBACK COMPLETED: true');
+            _isPlaying = false;
+            _isCompleted = true;
+            _currentPosition = _totalDuration;
+            _segmentPlayer.pause();
+            _previewAudioPlayer?.pause();
+            for (final p in _audioPlayersList) {
+              p.pause();
+            }
+            setState(() {});
+            return;
+          }
+          _currentPosition = pos;
           setState(() {});
         }
         return;
@@ -3664,6 +3686,23 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
       final int clipDurMs = _getClipDurationMs(activeClipIndex);
       final int clipEndMs = accumulatedMs + clipDurMs;
 
+      debugPrint('[ReelPreviewLogcat] MASTER POSITION: ${_currentPosition.inMilliseconds} ms | CURRENT PORTION: $activeClipIndex | PORTION READY: ${_isClipReady(activeClipIndex)} | REEL TOTAL DURATION: $totalMs ms | AUDIO ALLOWED: ${_isPlaying && !_isCompleted && !_isWaitingForNextPortion} | PLAYBACK COMPLETED: $_isCompleted');
+
+      // CRITICAL RULE: Stop immediately if master position reaches total duration
+      if (_currentPosition.inMilliseconds >= totalMs && totalMs > 0) {
+        debugPrint('[ReelPreviewLogcat] 🏁 Final Video/Image reached END at $totalMs ms. STOP MUSIC IMMEDIATELY.');
+        _isPlaying = false;
+        _isCompleted = true;
+        _currentPosition = _totalDuration;
+        _segmentPlayer.pause();
+        _previewAudioPlayer?.pause();
+        for (final p in _audioPlayersList) {
+          p.pause();
+        }
+        setState(() {});
+        return;
+      }
+
       if (isCurrentClipVideo) {
         if (!_isClipReady(activeClipIndex)) {
           // Gate Portion: video not ready -> hold audio and timeline at start of this clip
@@ -3682,8 +3721,23 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         final ctrl = _segmentPlayer.activeController;
         if (ctrl != null && ctrl.value.isInitialized) {
           final segPos = ctrl.value.position.inMilliseconds;
-          final currentTotalMs = (accumulatedMs + segPos).clamp(0, _totalDuration.inMilliseconds);
+          final currentTotalMs = (accumulatedMs + segPos).clamp(0, totalMs);
           _currentPosition = Duration(milliseconds: currentTotalMs);
+
+          // Check if video reached end of entire reel
+          if (currentTotalMs >= totalMs || (activeClipIndex >= _videoClipsData.length - 1 && segPos >= clipDurMs)) {
+            debugPrint('[ReelPreviewLogcat] 🏁 Final video portion finished at $totalMs ms. STOP MUSIC IMMEDIATELY.');
+            _isPlaying = false;
+            _isCompleted = true;
+            _currentPosition = _totalDuration;
+            _segmentPlayer.pause();
+            _previewAudioPlayer?.pause();
+            for (final p in _audioPlayersList) {
+              p.pause();
+            }
+            setState(() {});
+            return;
+          }
 
           // Check if video segment is finishing and next clip is not ready
           if (segPos >= clipDurMs - 150 && activeClipIndex + 1 < _videoClipsData.length) {
@@ -3728,12 +3782,15 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
               }
             }
           } else {
-            // Reached total end of reel -> loop
-            debugPrint('[ReelPreviewLogcat] Loop point reached at ${_totalDuration.inMilliseconds}ms. Resetting timeline.');
-            _currentPosition = Duration.zero;
-            _previewAudioPlayer?.seek(Duration(milliseconds: widget.trimStartMs)).catchError((_) {});
+            // Reached total end of reel -> COMPLETE & STOP MUSIC
+            debugPrint('[ReelPreviewLogcat] 🏁 Reel reached total duration at $totalMs ms. STOP MUSIC IMMEDIATELY.');
+            _isPlaying = false;
+            _isCompleted = true;
+            _currentPosition = _totalDuration;
+            _segmentPlayer.pause();
+            _previewAudioPlayer?.pause();
             for (final p in _audioPlayersList) {
-              p.seek(Duration(milliseconds: widget.trimStartMs)).catchError((_) {});
+              p.pause();
             }
           }
         } else {
@@ -4012,6 +4069,35 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
   }
 
   void _togglePlayback() {
+    if (_isCompleted) {
+      debugPrint('[ReelPreviewLogcat] Restarting completed reel playback from 0:00');
+      _isCompleted = false;
+      _isPlaying = true;
+      _currentPosition = Duration.zero;
+      _isWaitingForNextPortion = false;
+      _waitingPortionIndex = -1;
+      setState(() {
+        _showControls = true;
+      });
+
+      if (_isActuallyVideo) {
+        _segmentPlayer.seekToSegmentAndOffset(0, 0, globalTargetMs: 0);
+        _segmentPlayer.play();
+      }
+
+      final audioStartMs = widget.trimStartMs;
+      _previewAudioPlayer?.seek(Duration(milliseconds: audioStartMs)).then((_) {
+        if (_isPlaying && !_isCompleted) _previewAudioPlayer?.resume();
+      });
+      for (final p in _audioPlayersList) {
+        p.seek(Duration(milliseconds: audioStartMs)).then((_) {
+          if (_isPlaying && !_isCompleted) p.resume();
+        });
+      }
+      _startHideControlsTimer();
+      return;
+    }
+
     final nextState = !_isPlaying;
     debugPrint('[ReelPreviewLogcat] _togglePlayback pressed -> nextState: $nextState');
     setState(() {
@@ -4027,15 +4113,19 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
       if (!_isWaitingForNextPortion) {
         final audioTargetMs = widget.trimStartMs + _currentPosition.inMilliseconds;
         _previewAudioPlayer?.seek(Duration(milliseconds: audioTargetMs)).then((_) {
-          _previewAudioPlayer?.resume().catchError((e) {
-            debugPrint('[ReelPreviewLogcat] _previewAudioPlayer resume error: $e');
-          });
+          if (_isPlaying && !_isCompleted && !_isWaitingForNextPortion) {
+            _previewAudioPlayer?.resume().catchError((e) {
+              debugPrint('[ReelPreviewLogcat] _previewAudioPlayer resume error: $e');
+            });
+          }
         });
         for (final p in _audioPlayersList) {
           p.seek(Duration(milliseconds: audioTargetMs)).then((_) {
-            p.resume().catchError((e) {
-              debugPrint('[ReelPreviewLogcat] audio player resume error: $e');
-            });
+            if (_isPlaying && !_isCompleted && !_isWaitingForNextPortion) {
+              p.resume().catchError((e) {
+                debugPrint('[ReelPreviewLogcat] audio player resume error: $e');
+              });
+            }
           });
         }
       }
