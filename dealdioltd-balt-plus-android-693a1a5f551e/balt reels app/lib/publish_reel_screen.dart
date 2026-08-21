@@ -4030,9 +4030,20 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
 
   @override
   Widget build(BuildContext context) {
-    final clipData = _videoClipsData.isNotEmpty ? _videoClipsData.first : null;
-    final isFitMode = clipData?['isFitMode'] == true;
-    final activeFilterName = clipData?['filterName'] ?? widget.filterName;
+    Map<String, dynamic>? activeClip;
+    int accumulatedMs = 0;
+    for (int i = 0; i < _videoClipsData.length; i++) {
+      final dur = _getClipDurationMs(i);
+      if (_currentPosition.inMilliseconds < accumulatedMs + dur) {
+        activeClip = _videoClipsData[i];
+        break;
+      }
+      accumulatedMs += dur;
+    }
+    activeClip ??= _videoClipsData.isNotEmpty ? _videoClipsData.last : null;
+
+    final isFitMode = activeClip?['isFitMode'] == true;
+    final activeFilterName = activeClip?['filterName'] ?? widget.filterName;
 
     Widget mediaWidget;
     if (_isActuallyVideo) {
@@ -4055,10 +4066,7 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         },
       );
     } else {
-      String? imagePath;
-      if (_videoClipsData.isNotEmpty) {
-        imagePath = _videoClipsData.first['mediaPath']?.toString() ?? _videoClipsData.first['mockUrl']?.toString();
-      }
+      String? imagePath = activeClip?['mediaPath']?.toString() ?? activeClip?['mockUrl']?.toString();
       if (imagePath == null || imagePath.isEmpty) {
         imagePath = widget.mediaPath;
       }
@@ -4067,6 +4075,8 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         mediaWidget = Image.network(imagePath, fit: isFitMode ? BoxFit.contain : BoxFit.cover);
       } else if (File(imagePath).existsSync()) {
         mediaWidget = Image.file(File(imagePath), fit: isFitMode ? BoxFit.contain : BoxFit.cover);
+      } else if (activeClip?['thumbnailBytes'] != null) {
+        mediaWidget = Image.memory(activeClip!['thumbnailBytes'] as Uint8List, fit: isFitMode ? BoxFit.contain : BoxFit.cover);
       } else {
         mediaWidget = Container(color: Colors.black);
       }
