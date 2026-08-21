@@ -5074,6 +5074,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
               'offsetY': c.offset != Offset.zero ? c.offset.dy : _videoOffset.dy,
               'filterName': c.filterName,
               'isVideo': c.isVideo,
+              'thumbnailBytes': c.thumbnailBytes,
               'transitionType': c.transition?.type.index,
               'transitionDuration': c.transition?.durationSec,
             }).toList(),

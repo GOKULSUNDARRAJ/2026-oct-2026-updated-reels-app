@@ -3627,90 +3627,163 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     final double totalMs = _totalDuration.inMilliseconds.toDouble();
     if (totalMs <= 0) return const SizedBox.shrink();
 
-    final double playedProgress = (_currentPosition.inMilliseconds / totalMs).clamp(0.0, 1.0);
+    final List<Map<String, dynamic>> clips = _videoClipsData.isNotEmpty
+        ? _videoClipsData
+        : [
+            {
+              'sourceDurationMs': _totalDuration.inMilliseconds,
+              'trimStartMs': 0,
+              'trimEndMs': _totalDuration.inMilliseconds,
+              'speed': 1.0,
+              'mediaPath': widget.mediaPath,
+              'thumbnailBytes': null,
+            }
+          ];
 
-    // Calculate prepared/buffered fraction
-    double preparedFraction = 1.0;
-    if (_isActuallyVideo) {
-      final isMasterReady = _segmentPlayer.masterVideoPath != null && File(_segmentPlayer.masterVideoPath!).existsSync();
-      if (!isMasterReady) {
-        int preparedMs = 0;
-        final readyCount = _segmentPlayer.totalSegments;
-        for (int i = 0; i < _videoClipsData.length && i < readyCount; i++) {
-          preparedMs += _getClipDurationMs(i);
-        }
-        if (preparedMs == 0 && _videoClipsData.isNotEmpty) {
-          preparedMs = _getClipDurationMs(0);
-        }
-        preparedFraction = (preparedMs / totalMs).clamp(0.0, 1.0);
-      }
-    }
+    final int readySegmentCount = _isActuallyVideo ? _segmentPlayer.totalSegments : clips.length;
+    final bool isMasterReady = _isActuallyVideo &&
+        _segmentPlayer.masterVideoPath != null &&
+        File(_segmentPlayer.masterVideoPath!).existsSync();
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final double barWidth = constraints.maxWidth;
+        final double totalWidth = constraints.maxWidth;
+        int accumulatedMs = 0;
+
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onHorizontalDragDown: (details) => _handleSeek(details.localPosition.dx, barWidth),
-          onHorizontalDragUpdate: (details) => _handleSeek(details.localPosition.dx, barWidth),
-          onTapDown: (details) => _handleSeek(details.localPosition.dx, barWidth),
+          onHorizontalDragDown: (details) => _handleSeek(details.localPosition.dx, totalWidth),
+          onHorizontalDragUpdate: (details) => _handleSeek(details.localPosition.dx, totalWidth),
+          onTapDown: (details) => _handleSeek(details.localPosition.dx, totalWidth),
           child: Container(
-            height: 32,
-            alignment: Alignment.center,
-            child: Stack(
-              clipBehavior: Clip.none,
-              alignment: Alignment.centerLeft,
+            height: 48,
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: Colors.white24, width: 1),
+            ),
+            child: Row(
               children: [
-                // 1. Total Duration Track (Unprepared portion - dim gray)
-                Container(
-                  height: 4,
-                  width: barWidth,
-                  decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.2),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-
-                // 2. Prepared / Buffered Track (Highlighted portion - translucent white)
-                Container(
-                  height: 4,
-                  width: barWidth * preparedFraction,
-                  decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.55),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-
-                // 3. Played Track (Active progress - blue)
-                Container(
-                  height: 4,
-                  width: barWidth * playedProgress,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF007AFF),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-
-                // 4. Scrubbing Thumb Knob
-                Positioned(
-                  left: (barWidth * playedProgress - 7).clamp(0.0, barWidth - 14),
-                  child: Container(
-                    width: 14,
-                    height: 14,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF007AFF),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white, width: 1.5),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.4),
-                          blurRadius: 4,
-                          offset: const Offset(0, 1),
-                        ),
-                      ],
+                for (int i = 0; i < clips.length; i++) ...[
+                  if (i > 0)
+                    Container(
+                      width: 2.0,
+                      height: double.infinity,
+                      color: Colors.white,
                     ),
-                  ),
-                ),
+                  () {
+                    final clip = clips[i];
+                    final clipDurMs = _getClipDurationMs(i);
+                    final clipStartMs = accumulatedMs;
+                    final clipEndMs = accumulatedMs + clipDurMs;
+                    accumulatedMs += clipDurMs;
+
+                    final bool isPrepared = isMasterReady || (i < readySegmentCount) || !_isActuallyVideo;
+                    final double clipSec = (clipDurMs / 1000.0);
+
+                    // Calculate progress within this specific clip
+                    final int currentMs = _currentPosition.inMilliseconds;
+                    double clipProgress = 0.0;
+                    if (currentMs >= clipEndMs) {
+                      clipProgress = 1.0;
+                    } else if (currentMs > clipStartMs) {
+                      clipProgress = ((currentMs - clipStartMs) / clipDurMs).clamp(0.0, 1.0);
+                    }
+
+                    // Thumbnail image widget
+                    Widget thumbWidget;
+                    final dynamic rawBytes = clip['thumbnailBytes'];
+                    final String? path = clip['mediaPath']?.toString() ?? clip['mockUrl']?.toString();
+                    if (rawBytes is Uint8List && rawBytes.isNotEmpty) {
+                      thumbWidget = Image.memory(rawBytes, fit: BoxFit.cover);
+                    } else if (path != null && path.isNotEmpty && File(path).existsSync()) {
+                      thumbWidget = Image.file(File(path), fit: BoxFit.cover);
+                    } else if (path != null && path.startsWith('http')) {
+                      thumbWidget = Image.network(path, fit: BoxFit.cover);
+                    } else {
+                      thumbWidget = Container(color: const Color(0xFF2A2A2E));
+                    }
+
+                    return Expanded(
+                      flex: clipDurMs > 0 ? clipDurMs : 1000,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.zero,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            // 1. Background (Thumbnail for prepared, Dark container for unprepared)
+                            if (isPrepared)
+                              thumbWidget
+                            else
+                              Container(
+                                color: const Color(0xFF1C1C1E),
+                                child: Center(
+                                  child: Icon(
+                                    Icons.video_file_outlined,
+                                    color: Colors.white.withOpacity(0.35),
+                                    size: 22,
+                                  ),
+                                ),
+                              ),
+
+                            // 2. Played Progress Tint Overlay
+                            if (clipProgress > 0.0)
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: FractionallySizedBox(
+                                  widthFactor: clipProgress,
+                                  child: Container(
+                                    color: const Color(0xFF007AFF).withOpacity(0.38),
+                                  ),
+                                ),
+                              ),
+
+                            // 3. Top Progress Line indicator on the active clip
+                            if (clipProgress > 0.0)
+                              Align(
+                                alignment: Alignment.topCenter,
+                                child: FractionallySizedBox(
+                                  widthFactor: 1.0,
+                                  child: Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: FractionallySizedBox(
+                                      widthFactor: clipProgress,
+                                      child: Container(
+                                        height: 3,
+                                        color: const Color(0xFF007AFF),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+
+                            // 4. Clip Duration Badge (Top Left, e.g. "3.1s")
+                            Positioned(
+                              top: 4,
+                              left: 4,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withOpacity(0.75),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  '${clipSec.toStringAsFixed(1)}s',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.bold,
+                                    letterSpacing: -0.2,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }(),
+                ],
               ],
             ),
           ),
