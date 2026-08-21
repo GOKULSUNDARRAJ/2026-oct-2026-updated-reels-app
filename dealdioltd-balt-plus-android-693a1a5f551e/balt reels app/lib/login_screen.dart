@@ -785,82 +785,9 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
               ),
 
-              const SizedBox(height: 32),
+              const SizedBox(height: 36),
 
-              // 5. Divider with text (Or Login with / Or Register with)
-              Row(
-                children: [
-                  const Expanded(child: Divider(color: _inputBorder, thickness: 1.0)),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 14.0),
-                    child: Text(
-                      _isSignUp ? 'Or Register with' : 'Or Login with',
-                      style: const TextStyle(
-                        color: _subtleGrey,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  const Expanded(child: Divider(color: _inputBorder, thickness: 1.0)),
-                ],
-              ),
-
-              const SizedBox(height: 22),
-
-              // 6. Social Login Row (Facebook, Google, Apple)
-              Row(
-                children: [
-                  Expanded(
-                    child: _buildSocialButton(
-                      child: const Text(
-                        'f',
-                        style: TextStyle(
-                          color: Color(0xFF1877F2),
-                          fontSize: 26,
-                          fontWeight: FontWeight.w900,
-                          fontFamily: 'sans-serif',
-                        ),
-                      ),
-                      onTap: () {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Facebook login coming soon!')),
-                        );
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _buildSocialButton(
-                      child: _buildGoogleGLogo(),
-                      onTap: () {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Google login coming soon!')),
-                        );
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _buildSocialButton(
-                      child: const Icon(
-                        Icons.apple,
-                        color: Colors.black,
-                        size: 30,
-                      ),
-                      onTap: () {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Apple login coming soon!')),
-                        );
-                      },
-                    ),
-                  ),
-                ],
-              ),
-
-              const SizedBox(height: 48),
-
-              // 7. Footer Switch Link
+              // 5. Footer Switch Link
               Center(
                 child: RichText(
                   text: TextSpan(
@@ -887,7 +814,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
               ),
 
-              const SizedBox(height: 20),
+              const SizedBox(height: 24),
             ],
           ),
         ),
@@ -941,103 +868,4 @@ class _LoginScreenState extends State<LoginScreen> {
       ),
     );
   }
-
-  // -------------------------------------------------------------
-  // Social Button Helper matching screenshot mockup
-  // -------------------------------------------------------------
-  Widget _buildSocialButton({
-    required Widget child,
-    required VoidCallback onTap,
-  }) {
-    return Container(
-      height: 56,
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: _inputBorder, width: 1.0),
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(8),
-          child: Center(child: child),
-        ),
-      ),
-    );
-  }
-
-  // -------------------------------------------------------------
-  // Clean Google 'G' Multi-colored Logo
-  // -------------------------------------------------------------
-  Widget _buildGoogleGLogo() {
-    return SizedBox(
-      width: 24,
-      height: 24,
-      child: CustomPaint(
-        painter: _GoogleLogoPainter(),
-      ),
-    );
-  }
-}
-
-// -------------------------------------------------------------
-// Accurate Vector Painter for Google 'G' 4-color Logo
-// -------------------------------------------------------------
-class _GoogleLogoPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final double cx = size.width / 2;
-    final double cy = size.height / 2;
-    final double radius = size.width / 2;
-    final double strokeWidth = size.width * 0.22;
-
-    final Paint redPaint = Paint()
-      ..color = const Color(0xFFEA4335)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth
-      ..strokeCap = StrokeCap.butt;
-
-    final Paint yellowPaint = Paint()
-      ..color = const Color(0xFFFBBC05)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth
-      ..strokeCap = StrokeCap.butt;
-
-    final Paint greenPaint = Paint()
-      ..color = const Color(0xFF34A853)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth
-      ..strokeCap = StrokeCap.butt;
-
-    final Paint bluePaint = Paint()
-      ..color = const Color(0xFF4285F4)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth
-      ..strokeCap = StrokeCap.butt;
-
-    final Rect rect = Rect.fromCircle(center: Offset(cx, cy), radius: radius - strokeWidth / 2);
-
-    // Red Arc (Top)
-    canvas.drawArc(rect, -2.35, 1.55, false, redPaint);
-    // Yellow Arc (Left)
-    canvas.drawArc(rect, -3.9, 1.55, false, yellowPaint);
-    // Green Arc (Bottom)
-    canvas.drawArc(rect, 0.8, 1.55, false, greenPaint);
-    // Blue Arc (Right)
-    canvas.drawArc(rect, 0.0, 0.8, false, bluePaint);
-
-    // Blue horizontal bar
-    final Paint blueFill = Paint()
-      ..color = const Color(0xFF4285F4)
-      ..style = PaintingStyle.fill;
-
-    canvas.drawRect(
-      Rect.fromLTWH(cx - strokeWidth * 0.2, cy - strokeWidth / 2, radius * 0.9 + strokeWidth * 0.2, strokeWidth),
-      blueFill,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
