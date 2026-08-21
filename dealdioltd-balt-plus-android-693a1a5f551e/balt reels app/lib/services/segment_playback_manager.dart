@@ -77,6 +77,9 @@ class SegmentPlaybackManager {
     String? masterPath,
   }) async {
     _isDisposed = false;
+    _isPlaying = true;
+    isPlayingNotifier.value = true;
+    _activeSegmentIndex = -1;
     _totalExpectedSegments = totalExpectedSegments;
     _masterVideoPath = masterPath;
     _disposeAllControllers();
@@ -126,9 +129,9 @@ class SegmentPlaybackManager {
     }
   }
 
-  Future<void> seekToSegmentAndOffset(int segmentIndex, int offsetMs, {int globalTargetMs = 0}) async {
+  Future<void> seekToSegmentAndOffset(int segmentIndex, int offsetMs, {int globalTargetMs = 0, bool autoPlay = true}) async {
     if (_isDisposed) return;
-    debugPrint('[ReelPreviewLogcat] ⚡ seekToSegmentAndOffset: segment $segmentIndex, offset: $offsetMs ms, globalTarget: $globalTargetMs ms, isPlaying: $_isPlaying');
+    debugPrint('[ReelPreviewLogcat] ⚡ seekToSegmentAndOffset: segment $segmentIndex, offset: $offsetMs ms, globalTarget: $globalTargetMs ms, isPlaying: $_isPlaying, autoPlay: $autoPlay');
     final ctrl = await getOrCreateController(segmentIndex);
     if (ctrl == null) {
       debugPrint('[ReelPreviewLogcat] ❌ Controller for segment $segmentIndex is NULL!');
@@ -149,7 +152,9 @@ class SegmentPlaybackManager {
       await ctrl.seekTo(Duration(milliseconds: offsetMs));
       debugPrint('[ReelPreviewLogcat] ⏩ Segment $segmentIndex seekTo $offsetMs ms complete');
     }
-    if (_isPlaying) {
+    if (_isPlaying || autoPlay) {
+      _isPlaying = true;
+      isPlayingNotifier.value = true;
       await ctrl.play();
       debugPrint('[ReelPreviewLogcat] ▶ Segment $segmentIndex ctrl.play() called');
     }
