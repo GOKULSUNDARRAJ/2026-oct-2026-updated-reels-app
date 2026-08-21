@@ -3686,6 +3686,51 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     }
   }
 
+  void _syncTimelinePlayback() {
+    if (_isDisposed || !mounted) return;
+
+    int accumulatedMs = 0;
+    int targetClipIndex = 0;
+    int targetOffsetMs = _currentPosition.inMilliseconds;
+
+    for (int i = 0; i < _videoClipsData.length; i++) {
+      final dur = _getClipDurationMs(i);
+      if (_currentPosition.inMilliseconds < accumulatedMs + dur) {
+        targetClipIndex = i;
+        targetOffsetMs = _currentPosition.inMilliseconds - accumulatedMs;
+        break;
+      }
+      accumulatedMs += dur;
+    }
+
+    if (targetClipIndex >= _videoClipsData.length && _videoClipsData.isNotEmpty) {
+      targetClipIndex = _videoClipsData.length - 1;
+    }
+
+    final clip = _videoClipsData.isNotEmpty ? _videoClipsData[targetClipIndex] : null;
+    final bool isClipVideo = clip?['isVideo'] == true;
+
+    if (isClipVideo) {
+      int clipTrimStart = 0;
+      final segPath = _segmentPlayer.getSegmentPath(targetClipIndex);
+      final rawPath = clip?['mediaPath']?.toString();
+      if (segPath == rawPath || (segPath != null && !segPath.contains('cache'))) {
+        clipTrimStart = (clip?['trimStartMs'] as num?)?.toInt() ?? 0;
+      }
+      final actualOffset = clipTrimStart + targetOffsetMs;
+
+      if (_segmentPlayer.activeSegmentIndex != targetClipIndex ||
+          _segmentPlayer.activeController == null ||
+          !_segmentPlayer.activeController!.value.isInitialized) {
+        _segmentPlayer.seekToSegmentAndOffset(targetClipIndex, actualOffset, globalTargetMs: _currentPosition.inMilliseconds);
+      }
+    } else {
+      if (_segmentPlayer.activeController != null && _segmentPlayer.activeController!.value.isPlaying) {
+        _segmentPlayer.pause();
+      }
+    }
+  }
+
   void _startProgressTimer() {
     _progressTimer = Timer.periodic(const Duration(milliseconds: 100), (timer) {
       if (!mounted || _isDisposed) {
@@ -3695,138 +3740,22 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
       if (!_isPlaying) return;
 
       final int totalMs = _totalDuration.inMilliseconds;
+      if (totalMs <= 0) return;
 
-      // Check global timeline loop condition
-      if (_currentPosition.inMilliseconds >= totalMs - 100 && totalMs > 0) {
+      final int nextMs = _currentPosition.inMilliseconds + 100;
+
+      if (nextMs >= totalMs) {
         debugPrint('[ReelPreviewLogcat] 🔁 Reached total reel duration ($totalMs ms). Looping to 0:00...');
         _currentPosition = Duration.zero;
-        if (_videoClipsData.isNotEmpty && _videoClipsData[0]['isVideo'] == true) {
-          _segmentPlayer.seekToSegmentAndOffset(0, 0, globalTargetMs: 0);
-        } else {
-          _segmentPlayer.pause();
-        }
         _resetAndPlayAudio();
+        _syncTimelinePlayback();
         setState(() {});
         return;
       }
 
-      // Find active clip by timeline position
-      int accumulatedMs = 0;
-      int activeClipIndex = 0;
-      for (int i = 0; i < _videoClipsData.length; i++) {
-        final dur = _getClipDurationMs(i);
-        if (_currentPosition.inMilliseconds < accumulatedMs + dur) {
-          activeClipIndex = i;
-          break;
-        }
-        accumulatedMs += dur;
-      }
-      final activeClip = _videoClipsData.isNotEmpty ? _videoClipsData[activeClipIndex] : null;
-      final bool isCurrentClipVideo = activeClip?['isVideo'] == true;
-      final int clipDurMs = _getClipDurationMs(activeClipIndex);
-      final int clipEndMs = accumulatedMs + clipDurMs;
-
-      if (isCurrentClipVideo) {
-        // Synchronize timeline with SegmentPlaybackManager's active segment index
-        final int segIndex = _segmentPlayer.activeSegmentIndex;
-        int segAccumulatedMs = 0;
-        for (int i = 0; i < segIndex && i < _videoClipsData.length; i++) {
-          segAccumulatedMs += _getClipDurationMs(i);
-        }
-        final int segClipDurMs = _getClipDurationMs(segIndex);
-
-        final ctrl = _segmentPlayer.activeController;
-        if (ctrl != null && ctrl.value.isInitialized) {
-          final segPos = ctrl.value.position.inMilliseconds;
-          final currentTotalMs = (segAccumulatedMs + segPos.clamp(0, segClipDurMs)).clamp(0, totalMs);
-          _currentPosition = Duration(milliseconds: currentTotalMs);
-
-          // Check if video portion reached end of its duration
-          if (segPos >= segClipDurMs - 100) {
-            if (segIndex + 1 < _videoClipsData.length) {
-              if (!_isClipReady(segIndex + 1)) {
-                // Next portion is NOT ready -> Loop ready portions back to 0:00!
-                debugPrint('[ReelPreviewLogcat] 🔁 Video portion $segIndex finished, next not ready. Looping to 0:00...');
-                _currentPosition = Duration.zero;
-                if (_videoClipsData.isNotEmpty && _videoClipsData[0]['isVideo'] == true) {
-                  _segmentPlayer.seekToSegmentAndOffset(0, 0, globalTargetMs: 0);
-                } else {
-                  _segmentPlayer.pause();
-                }
-                _resetAndPlayAudio();
-                setState(() {});
-                return;
-              } else {
-                // Next portion IS ready -> Transition cleanly into it!
-                final nextClipIndex = segIndex + 1;
-                final nextStartMs = segAccumulatedMs + segClipDurMs;
-                debugPrint('[ReelPreviewLogcat] ➡️ Video portion $segIndex finished at $segPos ms. Transitioning to portion $nextClipIndex at $nextStartMs ms...');
-                _currentPosition = Duration(milliseconds: nextStartMs);
-                if (_videoClipsData[nextClipIndex]['isVideo'] == true) {
-                  _segmentPlayer.seekToSegmentAndOffset(nextClipIndex, 0, globalTargetMs: nextStartMs);
-                } else {
-                  _segmentPlayer.pause();
-                }
-                setState(() {});
-                return;
-              }
-            } else {
-              // Final clip of the reel reached the end -> Loop full reel back to 0:00!
-              debugPrint('[ReelPreviewLogcat] 🔁 Final video portion finished at $currentTotalMs ms. Looping full reel to 0:00...');
-              _currentPosition = Duration.zero;
-              if (_videoClipsData.isNotEmpty && _videoClipsData[0]['isVideo'] == true) {
-                _segmentPlayer.seekToSegmentAndOffset(0, 0, globalTargetMs: 0);
-              } else {
-                _segmentPlayer.pause();
-              }
-              _resetAndPlayAudio();
-              setState(() {});
-              return;
-            }
-          }
-          setState(() {});
-        }
-      } else {
-        // Image clip: progress with timer delta
-        final newMs = _currentPosition.inMilliseconds + 100;
-        if (newMs >= clipEndMs) {
-          // Reaching end of this image clip
-          if (activeClipIndex + 1 < _videoClipsData.length) {
-            if (!_isClipReady(activeClipIndex + 1)) {
-              // Next portion is NOT ready -> Loop ready portion(s) back to 0:00!
-              debugPrint('[ReelPreviewLogcat] 🔁 Image portion $activeClipIndex finished, next portion ${activeClipIndex + 1} not ready. Looping ready portion(s) back to 0:00...');
-              _currentPosition = Duration.zero;
-              if (_videoClipsData.isNotEmpty && _videoClipsData[0]['isVideo'] == true) {
-                _segmentPlayer.seekToSegmentAndOffset(0, 0, globalTargetMs: 0);
-              } else {
-                _segmentPlayer.pause();
-              }
-              _resetAndPlayAudio();
-              setState(() {});
-              return;
-            } else {
-              // Next portion is ready -> continue into it
-              _currentPosition = Duration(milliseconds: clipEndMs);
-              if (_videoClipsData[activeClipIndex + 1]['isVideo'] == true) {
-                _segmentPlayer.seekToSegmentAndOffset(activeClipIndex + 1, 0, globalTargetMs: clipEndMs);
-              }
-            }
-          } else {
-            // Reached total end of reel on image -> Loop back to 0:00!
-            debugPrint('[ReelPreviewLogcat] 🔁 Full image reel reached total duration at $totalMs ms. Looping back to 0:00...');
-            _currentPosition = Duration.zero;
-            if (_videoClipsData.isNotEmpty && _videoClipsData[0]['isVideo'] == true) {
-              _segmentPlayer.seekToSegmentAndOffset(0, 0, globalTargetMs: 0);
-            } else {
-              _segmentPlayer.pause();
-            }
-            _resetAndPlayAudio();
-          }
-        } else {
-          _currentPosition = Duration(milliseconds: newMs);
-        }
-        setState(() {});
-      }
+      _currentPosition = Duration(milliseconds: nextMs);
+      _syncTimelinePlayback();
+      setState(() {});
     });
   }
 
