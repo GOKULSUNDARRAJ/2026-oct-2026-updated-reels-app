@@ -1513,11 +1513,11 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       return;
     }
 
+    final String? currentDataSource = _videoController?.dataSource;
     final bool isSameSource = _videoController != null &&
-        _currentPlayingVideoClip != null &&
-        _currentPlayingVideoClip!.isVideo &&
-        ((clip.mediaPath != null && clip.mediaPath == _currentPlayingVideoClip!.mediaPath) ||
-         (clip.mockUrl != null && clip.mockUrl == _currentPlayingVideoClip!.mockUrl));
+        _videoController!.value.isInitialized &&
+        ((clip.mediaPath != null && currentDataSource != null && (currentDataSource == clip.mediaPath || currentDataSource == 'file://${clip.mediaPath}')) ||
+         (clip.mockUrl != null && currentDataSource == clip.mockUrl));
 
     if (!isSameSource) {
       if (_preloadedVideoController != null && _preloadedVideoClipId == clip.id) {
@@ -1700,16 +1700,15 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       final elapsedInClip = _playheadTime - clipStart;
       final targetSourceMs = clip.trimStart.inMilliseconds + (elapsedInClip.inMilliseconds * clip.speed).round();
       
+      final String? currentDataSource = _videoController?.dataSource;
       final bool isSameSource = _videoController != null &&
-          _currentPlayingVideoClip != null &&
-          _currentPlayingVideoClip!.isVideo &&
-          ((clip.mediaPath != null && clip.mediaPath == _currentPlayingVideoClip!.mediaPath) ||
-           (clip.mockUrl != null && clip.mockUrl == _currentPlayingVideoClip!.mockUrl));
+          _videoController!.value.isInitialized &&
+          ((clip.mediaPath != null && currentDataSource != null && (currentDataSource == clip.mediaPath || currentDataSource == 'file://${clip.mediaPath}')) ||
+           (clip.mockUrl != null && currentDataSource == clip.mockUrl));
 
-      if (_currentPlayingVideoClip?.id != clip.id) {
+      if (_selectedVideoClipId != clip.id) {
         setState(() {
           _selectedVideoClipId = clip.id;
-          _currentPlayingVideoClip = clip;
           _isFitMode = clip.isFitMode;
           _videoOffset = clip.offset;
           _videoScale = clip.scale;
@@ -1809,7 +1808,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       final bool activeIsVideo = clip?.isVideo ?? widget.isVideo;
 
       if (activeIsVideo) {
-        _playActiveVideoClip();
+        _playActiveVideoClip(forceInit: true);
       }
       _startPlaybackTicker();
       _syncAudioTracks();
