@@ -481,21 +481,34 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     }
   }
 
+  Future<void> _stopReelMusic() async {
+    try {
+      _segmentPlayer.pause();
+      if (_videoPlayerController != null) {
+        _videoPlayerController!.removeListener(_videoListener);
+        _videoPlayerController!.pause();
+      }
+      _previewAudioPlayer?.pause();
+      _previewAudioPlayer?.stop();
+      for (final p in _audioPlayersList) {
+        p.pause();
+        p.stop().catchError((_) {});
+      }
+    } catch (_) {}
+  }
+
   @override
   void dispose() {
+    _stopReelMusic();
     _segmentPlayer.dispose();
     backgroundExportNotifier.removeListener(_onBackgroundExportComplete);
     backgroundExportNotifier.value = null;
     _captionController.dispose();
-    _videoPlayerController?.removeListener(_videoListener);
-    _videoPlayerController?.pause();
     _videoPlayerController?.dispose();
     _videoPlayerController = null;
-    _previewAudioPlayer?.stop();
     _previewAudioPlayer?.dispose();
     for (final p in _audioPlayersList) {
-      p.stop();
-      p.dispose();
+      p.dispose().catchError((_) {});
     }
     super.dispose();
   }
@@ -2467,15 +2480,25 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       ],
     );
 
-    return Scaffold(
-      backgroundColor: const Color(0xFF121418), // Dark Instagram background
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF121418),
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.white, size: 24),
-          onPressed: () => Navigator.pop(context),
-        ),
+    return PopScope(
+      canPop: true,
+      onPopInvokedWithResult: (didPop, result) {
+        _stopReelMusic();
+      },
+      child: Scaffold(
+        backgroundColor: const Color(0xFF121418), // Dark Instagram background
+        appBar: AppBar(
+          backgroundColor: const Color(0xFF121418),
+          elevation: 0,
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back, color: Colors.white, size: 24),
+            onPressed: () async {
+              await _stopReelMusic();
+              if (context.mounted) {
+                Navigator.pop(context);
+              }
+            },
+          ),
         title: Text(
           widget.isVideo ? 'New reel' : 'New post',
           style: const TextStyle(
@@ -2813,8 +2836,9 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
           ],
         ),
       ),
-    );
-  }
+    ),
+  );
+}
 
   Widget _buildQuickChip(String label, IconData icon, {required VoidCallback onTap}) {
     return GestureDetector(

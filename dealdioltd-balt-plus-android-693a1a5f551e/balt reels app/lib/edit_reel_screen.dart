@@ -5041,6 +5041,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
     void navigateToPublish(String finalOutputPath) {
       if (!mounted) return;
+      _pausePlayback();
       Navigator.of(context).push(
         MaterialPageRoute(
           builder: (context) => PublishReelScreen(
@@ -5086,7 +5087,11 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             trimEndMs: trimEndMs,
           ),
         ),
-      );
+      ).then((_) {
+        if (mounted) {
+          _pausePlayback();
+        }
+      });
     }
 
     // Ensure background rendering has the latest editor state
