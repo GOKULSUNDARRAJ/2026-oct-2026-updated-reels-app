@@ -3246,6 +3246,8 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
 
   bool _isPlaying = true;
   bool _showControls = true;
+  bool _isDisposed = false;
+  final List<StreamSubscription> _audioSubscriptions = [];
   Timer? _hideControlsTimer;
   Duration _currentPosition = Duration.zero;
   Duration _totalDuration = const Duration(seconds: 15);
@@ -3340,12 +3342,14 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
   }
 
   Future<void> _initAudioPlayback() async {
+    if (_isDisposed || !mounted) return;
     debugPrint('[ReelPreviewLogcat] _initAudioPlayback starting...');
     final rawAudioClips = widget.audioClips;
     if (rawAudioClips != null && rawAudioClips.isNotEmpty) {
       _audioClipsData = List<Map<String, dynamic>>.from(rawAudioClips);
       debugPrint('[ReelPreviewLogcat] Processing ${_audioClipsData.length} audio clips in list');
       for (int i = 0; i < _audioClipsData.length; i++) {
+        if (_isDisposed || !mounted) return;
         final ac = _audioClipsData[i];
         final player = AudioPlayer();
         _audioPlayersList.add(player);
@@ -3378,7 +3382,14 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
                 category: AVAudioSessionCategory.ambient,
                 options: const {},
               ),
-            ));
+            )).catchError((e) {
+              debugPrint('[ReelPreviewLogcat] setAudioContext error: $e');
+            });
+
+            if (_isDisposed || !mounted) {
+              player.dispose().catchError((_) {});
+              return;
+            }
 
             Source source;
             if (urlStr.startsWith('http')) {
@@ -3396,23 +3407,48 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
             final int clipTrimStartMs = (ac['trimStartMs'] as num?)?.toInt() ?? 0;
             final double vol = (ac['volume'] as num?)?.toDouble() ?? 1.0;
 
-            player.onPlayerStateChanged.listen((state) {
-              debugPrint('[ReelPreviewLogcat] Clip #$i PlayerState: $state');
+            final s1 = player.onPlayerStateChanged.listen((state) {
+              if (!_isDisposed && mounted) {
+                debugPrint('[ReelPreviewLogcat] Clip #$i PlayerState: $state');
+              }
+            }, onError: (e) {
+              debugPrint('[ReelPreviewLogcat] Clip #$i state listener error: $e');
             });
-            player.onLog.listen((msg) {
-              debugPrint('[ReelPreviewLogcat] Clip #$i Log: $msg');
-            });
+            _audioSubscriptions.add(s1);
 
-            await player.setVolume(vol > 0 ? vol : 1.0);
-            await player.setReleaseMode(ReleaseMode.loop);
+            final s2 = player.onLog.listen((msg) {
+              if (!_isDisposed && mounted) {
+                debugPrint('[ReelPreviewLogcat] Clip #$i Log: $msg');
+              }
+            }, onError: (e) {
+              debugPrint('[ReelPreviewLogcat] Clip #$i log listener error: $e');
+            });
+            _audioSubscriptions.add(s2);
+
+            await player.setVolume(vol > 0 ? vol : 1.0).catchError((_) {});
+            await player.setReleaseMode(ReleaseMode.loop).catchError((_) {});
             debugPrint('[ReelPreviewLogcat] Clip #$i setting source: $source');
-            await player.setSource(source);
+            await player.setSource(source).catchError((e) {
+              debugPrint('[ReelPreviewLogcat] setSource error: $e');
+            });
+            if (_isDisposed || !mounted) {
+              player.dispose().catchError((_) {});
+              return;
+            }
+
             if (clipTrimStartMs > 0) {
               debugPrint('[ReelPreviewLogcat] Clip #$i seeking to: ${clipTrimStartMs}ms');
-              await player.seek(Duration(milliseconds: clipTrimStartMs));
+              await player.seek(Duration(milliseconds: clipTrimStartMs)).catchError((_) {});
             }
+            if (_isDisposed || !mounted) {
+              player.dispose().catchError((_) {});
+              return;
+            }
+
             debugPrint('[ReelPreviewLogcat] Clip #$i calling resume()...');
-            await player.resume();
+            await player.resume().catchError((e) {
+              debugPrint('[ReelPreviewLogcat] resume error: $e');
+            });
             debugPrint('[ReelPreviewLogcat] Clip #$i successfully started playing!');
           } catch (e, st) {
             debugPrint('[ReelPreviewLogcat] Clip #$i ERROR during audio init: $e\n$st');
@@ -3430,8 +3466,9 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
       debugPrint('[ReelPreviewLogcat] Fallback single audio source: $urlStr');
       if (urlStr != null && urlStr.isNotEmpty) {
         try {
-          _previewAudioPlayer = AudioPlayer();
-          await _previewAudioPlayer!.setAudioContext(AudioContext(
+          final player = AudioPlayer();
+          _previewAudioPlayer = player;
+          await player.setAudioContext(AudioContext(
             android: const AudioContextAndroid(
               contentType: AndroidContentType.music,
               usageType: AndroidUsageType.media,
@@ -3441,7 +3478,14 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
               category: AVAudioSessionCategory.ambient,
               options: const {},
             ),
-          ));
+          )).catchError((e) {
+            debugPrint('[ReelPreviewLogcat] setAudioContext error: $e');
+          });
+
+          if (_isDisposed || !mounted) {
+            player.dispose().catchError((_) {});
+            return;
+          }
 
           Source source;
           if (urlStr.startsWith('http')) {
@@ -3452,23 +3496,48 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
             source = UrlSource('https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3');
           }
 
-          _previewAudioPlayer!.onPlayerStateChanged.listen((state) {
-            debugPrint('[ReelPreviewLogcat] Single player PlayerState: $state');
+          final s1 = player.onPlayerStateChanged.listen((state) {
+            if (!_isDisposed && mounted) {
+              debugPrint('[ReelPreviewLogcat] Single player PlayerState: $state');
+            }
+          }, onError: (e) {
+            debugPrint('[ReelPreviewLogcat] Single player state error: $e');
           });
-          _previewAudioPlayer!.onLog.listen((msg) {
-            debugPrint('[ReelPreviewLogcat] Single player Log: $msg');
-          });
+          _audioSubscriptions.add(s1);
 
-          await _previewAudioPlayer!.setVolume(1.0);
-          await _previewAudioPlayer!.setReleaseMode(ReleaseMode.loop);
+          final s2 = player.onLog.listen((msg) {
+            if (!_isDisposed && mounted) {
+              debugPrint('[ReelPreviewLogcat] Single player Log: $msg');
+            }
+          }, onError: (e) {
+            debugPrint('[ReelPreviewLogcat] Single player log error: $e');
+          });
+          _audioSubscriptions.add(s2);
+
+          await player.setVolume(1.0).catchError((_) {});
+          await player.setReleaseMode(ReleaseMode.loop).catchError((_) {});
           debugPrint('[ReelPreviewLogcat] Single player setting source: $source');
-          await _previewAudioPlayer!.setSource(source);
+          await player.setSource(source).catchError((e) {
+            debugPrint('[ReelPreviewLogcat] Single player setSource error: $e');
+          });
+          if (_isDisposed || !mounted) {
+            player.dispose().catchError((_) {});
+            return;
+          }
+
           if (widget.trimStartMs > 0) {
             debugPrint('[ReelPreviewLogcat] Single player seeking to: ${widget.trimStartMs}ms');
-            await _previewAudioPlayer!.seek(Duration(milliseconds: widget.trimStartMs));
+            await player.seek(Duration(milliseconds: widget.trimStartMs)).catchError((_) {});
           }
+          if (_isDisposed || !mounted) {
+            player.dispose().catchError((_) {});
+            return;
+          }
+
           debugPrint('[ReelPreviewLogcat] Single player calling resume()...');
-          await _previewAudioPlayer!.resume();
+          await player.resume().catchError((e) {
+            debugPrint('[ReelPreviewLogcat] Single player resume error: $e');
+          });
           debugPrint('[ReelPreviewLogcat] Single player successfully started playing!');
         } catch (e, st) {
           debugPrint('[ReelPreviewLogcat] Single audio ERROR during audio init: $e\n$st');
@@ -3842,11 +3911,10 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     debugPrint('[ReelPreviewLogcat] _stopPlayback requested');
     try {
       _segmentPlayer.pause();
-      _segmentPlayer.dispose();
-      _previewAudioPlayer?.pause();
-      _previewAudioPlayer?.stop();
+      _previewAudioPlayer?.pause().catchError((_) {});
+      _previewAudioPlayer?.stop().catchError((_) {});
       for (final p in _audioPlayersList) {
-        p.pause();
+        p.pause().catchError((_) {});
         p.stop().catchError((_) {});
       }
     } catch (e) {
@@ -3857,13 +3925,36 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
   @override
   void dispose() {
     debugPrint('[ReelPreviewLogcat] ReelVideoPreviewScreen.dispose');
+    _isDisposed = true;
     _progressTimer?.cancel();
     _hideControlsTimer?.cancel();
-    _stopPlayback();
-    _previewAudioPlayer?.dispose();
-    for (final p in _audioPlayersList) {
-      p.dispose().catchError((_) {});
+
+    for (final sub in _audioSubscriptions) {
+      try {
+        sub.cancel();
+      } catch (_) {}
     }
+    _audioSubscriptions.clear();
+
+    try {
+      _segmentPlayer.dispose();
+    } catch (_) {}
+
+    if (_previewAudioPlayer != null) {
+      final p = _previewAudioPlayer!;
+      _previewAudioPlayer = null;
+      p.stop().catchError((_) {}).whenComplete(() {
+        p.dispose().catchError((_) {});
+      });
+    }
+
+    for (final p in _audioPlayersList) {
+      p.stop().catchError((_) {}).whenComplete(() {
+        p.dispose().catchError((_) {});
+      });
+    }
+    _audioPlayersList.clear();
+
     super.dispose();
   }
 
