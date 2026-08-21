@@ -1849,6 +1849,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           _videoScale = clip.scale;
           _videoRotation = clip.rotation;
           _playActiveVideoClip(clearTransition: true);
+          _playheadTime += delta;
         } else if (_videoController != null && _videoController!.value.isInitialized && !_isVideoInitializing && !_isSeekingVideo) {
           if (_isPlaying && !_videoController!.value.isPlaying) {
             _videoController!.play().catchError((_) {});
@@ -1880,7 +1881,13 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
           final int validSourceMs = currentSourceMs.clamp(trimStartMs, trimEndMs);
           final int elapsedInClipMs = ((validSourceMs - trimStartMs) / (clip.speed > 0 ? clip.speed : 1.0)).round();
-          _playheadTime = clipStart + Duration(milliseconds: elapsedInClipMs);
+          
+          if (elapsedInClipMs > 0) {
+            _playheadTime = clipStart + Duration(milliseconds: elapsedInClipMs);
+          } else {
+            // Smoothly advance without freezing on 0ms during video playback startup
+            _playheadTime += delta;
+          }
         } else {
           // While video is warming up, progress smoothly
           _playheadTime += delta;
