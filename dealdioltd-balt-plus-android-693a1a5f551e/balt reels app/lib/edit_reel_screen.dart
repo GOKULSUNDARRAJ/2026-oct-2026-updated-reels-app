@@ -1280,12 +1280,14 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     // Check if current clip has ended
     if (currentSourceMs >= trimEndMs - 10) {
       final nextPlayhead = clipStart + clip.timelineDuration;
-      // Do NOT clear transition here — clear it atomically inside _playActiveVideoClip
-      // to avoid a render frame with no overlay and no new controller (causing flash).
       if (nextPlayhead >= _totalDuration) {
+        debugPrint('[LOGCAT_DEBUG_Music] 🔄 Video reached loop end (${_totalDuration.inMilliseconds} ms). Synchronizing loop reset to 0:00.');
         _playheadTime = Duration.zero;
+        _currentTime = _formatDuration(_playheadTime);
+        _syncTimelineScrollPosition();
         if (_isPlaying) {
           _playActiveVideoClip(clearTransition: true);
+          _resetAudioTracksForLoop();
         } else {
           setState(() {
             _transitionProgress = 0.0;
@@ -1296,6 +1298,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       } else {
         _playheadTime = nextPlayhead;
         _playActiveVideoClip(clearTransition: true);
+        _syncAudioTracks();
       }
     } else {
       final activeIndex = _videoClips.indexOf(clip);
@@ -1469,6 +1472,33 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       } else {
         if (clip.isPlaying) {
           debugPrint('[LOGCAT_DEBUG_Music] ⏸ _syncAudioTracks: Pausing clip "${clip.audioName}" (inRange: $inRange, isPlaying: $_isPlaying)');
+          clip.audioPlayer.pause().catchError((_) {});
+          clip.isPlaying = false;
+        }
+      }
+    }
+  }
+
+  void _resetAudioTracksForLoop() {
+    if (_isDisposed) return;
+    for (final clip in _audioClips) {
+      final clipEnd = clip.startTime + clip.duration;
+      final bool inRangeAtZero = Duration.zero >= clip.startTime && Duration.zero < clipEnd;
+
+      if (inRangeAtZero && _isPlaying) {
+        final targetSourceMs = clip.trimStart.inMilliseconds;
+        debugPrint('[LOGCAT_DEBUG_Music] 🔄 Loop reset: Seeking "${clip.audioName}" to trimStart ($targetSourceMs ms) and resuming');
+        clip.isPlaying = true;
+        clip.audioPlayer.setVolume(clip.volume * (_isAudioTrackMuted ? 0.0 : 1.0)).catchError((_) {});
+        clip.audioPlayer.seek(Duration(milliseconds: targetSourceMs)).catchError((e) {
+          debugPrint('[LOGCAT_DEBUG_Music] ❌ Loop audio seek error: $e');
+        });
+        clip.audioPlayer.resume().catchError((e) {
+          debugPrint('[LOGCAT_DEBUG_Music] ❌ Loop audio resume error: $e');
+        });
+      } else {
+        if (clip.isPlaying) {
+          debugPrint('[LOGCAT_DEBUG_Music] ⏸ Loop reset: Pausing "${clip.audioName}" (not active at 0:00)');
           clip.audioPlayer.pause().catchError((_) {});
           clip.isPlaying = false;
         }
@@ -1871,7 +1901,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             _pausePlayback();
           } else {
             _playheadTime = Duration.zero;
-            _pauseAllAudioClips();
+            _resetAudioTracksForLoop();
             _activeTransitionType = null;
             _transitionProgress = 0.0;
           }
