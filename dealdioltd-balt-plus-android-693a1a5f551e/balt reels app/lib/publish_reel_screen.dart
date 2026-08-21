@@ -1980,6 +1980,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                   id: notifId,
                   title: 'Uploading Reel...',
                   progress: progress.clamp(10, 90),
+                  thumbnailPath: customCoverPath,
                 );
               }
             });
@@ -2254,6 +2255,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       id: notifId,
       title: 'Upload Complete! 🎉',
       body: 'Your reel is now live on Balt.',
+      thumbnailPath: customCoverPath,
     );
 
     // Notify HomeScreen to show newly published reel

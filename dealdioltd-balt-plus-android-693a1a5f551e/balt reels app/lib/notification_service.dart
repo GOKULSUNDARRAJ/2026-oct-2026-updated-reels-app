@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -418,7 +420,16 @@ class NotificationService {
     required String title,
     required int progress,
     int maxProgress = 100,
+    String? thumbnailPath,
+    Uint8List? thumbnailBytes,
   }) async {
+    AndroidBitmap<Object>? largeIcon;
+    if (thumbnailPath != null && thumbnailPath.isNotEmpty && File(thumbnailPath).existsSync()) {
+      largeIcon = FilePathAndroidBitmap(thumbnailPath);
+    } else if (thumbnailBytes != null && thumbnailBytes.isNotEmpty) {
+      largeIcon = ByteArrayAndroidBitmap(thumbnailBytes);
+    }
+
     final AndroidNotificationDetails androidDetails = AndroidNotificationDetails(
       'reel_upload_channel',
       'Reel Uploads',
@@ -431,6 +442,7 @@ class NotificationService {
       progress: progress,
       ongoing: progress < maxProgress,
       autoCancel: false,
+      largeIcon: largeIcon,
     );
     final NotificationDetails details = NotificationDetails(
       android: androidDetails,
@@ -449,7 +461,16 @@ class NotificationService {
     required int id,
     required String title,
     required String body,
+    String? thumbnailPath,
+    Uint8List? thumbnailBytes,
   }) async {
+    AndroidBitmap<Object>? largeIcon;
+    if (thumbnailPath != null && thumbnailPath.isNotEmpty && File(thumbnailPath).existsSync()) {
+      largeIcon = FilePathAndroidBitmap(thumbnailPath);
+    } else if (thumbnailBytes != null && thumbnailBytes.isNotEmpty) {
+      largeIcon = ByteArrayAndroidBitmap(thumbnailBytes);
+    }
+
     final AndroidNotificationDetails androidDetails = AndroidNotificationDetails(
       'reel_upload_channel',
       'Reel Uploads',
@@ -460,6 +481,7 @@ class NotificationService {
       enableVibration: true,
       ongoing: false,
       autoCancel: true,
+      largeIcon: largeIcon,
     );
     final NotificationDetails details = NotificationDetails(
       android: androidDetails,

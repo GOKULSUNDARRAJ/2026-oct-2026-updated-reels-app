@@ -183,6 +183,49 @@ class ReelUploadManager {
       final currentUserPhoto = prefs.getString('userPhoto') ?? '';
       final myShopEmail = prefs.getString('userEmail') ?? '';
 
+      // Resolve thumbnail once for notification largeIcon and Home banner
+      String? notificationThumbPath = task.customCoverPath;
+      Uint8List? notificationThumbBytes = task.thumbnailBytes;
+
+      if ((notificationThumbPath == null || !File(notificationThumbPath).existsSync()) &&
+          (notificationThumbBytes == null || notificationThumbBytes.isEmpty)) {
+        if (task.videoClips != null &&
+            task.videoClips!.isNotEmpty &&
+            task.videoClips!.first['thumbnailBytes'] is Uint8List) {
+          notificationThumbBytes = task.videoClips!.first['thumbnailBytes'] as Uint8List;
+        } else if (task.mediaPath.isNotEmpty && File(task.mediaPath).existsSync()) {
+          final lower = task.mediaPath.toLowerCase();
+          if (lower.endsWith('.jpg') || lower.endsWith('.jpeg') || lower.endsWith('.png') || lower.endsWith('.webp')) {
+            notificationThumbPath = task.mediaPath;
+          }
+        }
+      }
+
+      if (notificationThumbBytes != null &&
+          notificationThumbBytes.isNotEmpty &&
+          (notificationThumbPath == null || !File(notificationThumbPath).existsSync())) {
+        try {
+          final tempDir = await getTemporaryDirectory();
+          final f = File('${tempDir.path}/notif_thumb_${task.feedItemId}.jpg');
+          await f.writeAsBytes(notificationThumbBytes);
+          notificationThumbPath = f.path;
+        } catch (_) {}
+      }
+
+      if ((notificationThumbPath == null || !File(notificationThumbPath).existsSync()) &&
+          task.isVideo &&
+          task.mediaPath.isNotEmpty &&
+          File(task.mediaPath).existsSync()) {
+        try {
+          final tempDir = await getTemporaryDirectory();
+          final autoThumb = '${tempDir.path}/notif_thumb_${task.feedItemId}.jpg';
+          await FFmpegKit.execute('-y -i "${task.mediaPath}" -ss 00:00:00.100 -vframes 1 -q:v 2 "$autoThumb"');
+          if (File(autoThumb).existsSync() && File(autoThumb).lengthSync() > 100) {
+            notificationThumbPath = autoThumb;
+          }
+        } catch (_) {}
+      }
+
       // 1. Preparation & Video Stitching / Master Render verification
       task = task.copyWith(
         status: UploadStatus.preparing,
@@ -272,6 +315,8 @@ class ReelUploadManager {
                   id: notifId,
                   title: 'Uploading Reel...',
                   progress: notifProgress.clamp(10, 90),
+                  thumbnailPath: notificationThumbPath,
+                  thumbnailBytes: notificationThumbBytes,
                 );
               }
             });
@@ -460,6 +505,8 @@ class ReelUploadManager {
         id: notifId,
         title: 'Upload Complete! 🎉',
         body: 'Your reel is now live on Balt.',
+        thumbnailPath: notificationThumbPath,
+        thumbnailBytes: notificationThumbBytes,
       );
 
       // Notify HomeScreen
