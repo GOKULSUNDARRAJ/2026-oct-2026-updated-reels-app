@@ -1833,6 +1833,26 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       final Duration delta = _lastTickerElapsed == Duration.zero ? Duration.zero : (elapsed - _lastTickerElapsed);
       _lastTickerElapsed = elapsed;
 
+      _playheadTime += delta;
+
+      if (_playheadTime >= _totalDuration && _totalDuration > Duration.zero) {
+        if (_isVoiceRecording) {
+          _playheadTime = _totalDuration;
+          _pausePlayback();
+          return;
+        } else {
+          debugPrint('[LOGCAT_DEBUG_ClipTransition] 🔄 Global loop point reached at ${_totalDuration.inMilliseconds}ms. Seamlessly resetting to 0:00');
+          _playheadTime = Duration.zero;
+          _currentTime = _formatDuration(_playheadTime);
+          _syncTimelineScrollPosition();
+          _playActiveVideoClip(clearTransition: true);
+          _resetAudioTracksForLoop();
+          _activeTransitionType = null;
+          _transitionProgress = 0.0;
+          return;
+        }
+      }
+
       final active = _getActiveClipAt(_playheadTime);
       final VideoClip? clip = active['clip'];
       final Duration clipStart = active['clipStart'];
@@ -1857,7 +1877,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           final int currentSourceMs = _videoController!.value.position.inMilliseconds;
           final int trimEndMs = clip.trimEnd.inMilliseconds;
 
-          if (currentSourceMs >= trimEndMs - 20 || _playheadTime >= clipStart + clip.timelineDuration) {
+          if (currentSourceMs >= trimEndMs - 20) {
             final nextPlayhead = clipStart + clip.timelineDuration;
             if (nextPlayhead >= _totalDuration) {
               debugPrint('[LOGCAT_DEBUG_ClipTransition] 🔄 Loop reset to 0:00 at total duration ${_totalDuration.inMilliseconds}ms');
@@ -1868,21 +1888,17 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
               _resetAudioTracksForLoop();
               _activeTransitionType = null;
               _transitionProgress = 0.0;
+              return;
             } else {
               debugPrint('[LOGCAT_DEBUG_ClipTransition] ➡️ Video clip finished -> advancing to next playhead: ${nextPlayhead.inMilliseconds}ms');
               _playheadTime = nextPlayhead;
               _playActiveVideoClip(clearTransition: true);
               _syncAudioTracks();
+              return;
             }
-            return;
           }
         }
-
-        // Monotonically advance on vsync tick without freezing or snapping backwards
-        _playheadTime += delta;
       } else {
-        // Image playback: strictly linear delta progression
-        _playheadTime += delta;
         if (clip.id != _currentPlayingVideoClip?.id) {
           debugPrint('[LOGCAT_DEBUG_ClipTransition] 🔀 Clip switch triggered -> Now IMAGE "${clip.id}" (playhead: ${_playheadTime.inMilliseconds}ms, clipStart: ${clipStart.inMilliseconds}ms)');
           _currentPlayingVideoClip = clip;
@@ -1891,19 +1907,6 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           _videoOffset = clip.offset;
           _videoScale = clip.scale;
           _videoRotation = clip.rotation;
-        }
-
-        if (_playheadTime >= _totalDuration) {
-          if (_isVoiceRecording) {
-            _playheadTime = _totalDuration;
-            _pausePlayback();
-            return;
-          } else {
-            _playheadTime = Duration.zero;
-            _resetAudioTracksForLoop();
-            _activeTransitionType = null;
-            _transitionProgress = 0.0;
-          }
         }
 
         final nextActive = _getActiveClipAt(_playheadTime);
