@@ -1503,12 +1503,8 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         }
       });
       if (_videoController != null) {
-        _videoController!.removeListener(_videoListener);
-        await _videoController!.pause();
-        await _videoController!.dispose();
-        _videoController = null;
+        _videoController!.pause().catchError((_) {});
       }
-      _startPlaybackTimer();
       return;
     }
 
@@ -1725,10 +1721,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         }
       } else {
         if (_videoController != null) {
-          _videoController!.removeListener(_videoListener);
-          _videoController!.pause();
-          _videoController!.dispose();
-          _videoController = null;
+          _videoController!.pause().catchError((_) {});
         }
       }
     }
