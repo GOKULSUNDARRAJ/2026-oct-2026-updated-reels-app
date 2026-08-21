@@ -32,6 +32,8 @@ class PublishReelScreen extends StatefulWidget {
   final int trimStartMs;
   final int trimEndMs;
   final bool isMuted;
+  final String? coverPath;
+  final Uint8List? thumbnailBytes;
 
   const PublishReelScreen({
     super.key,
@@ -48,6 +50,8 @@ class PublishReelScreen extends StatefulWidget {
     this.trimStartMs = 0,
     this.trimEndMs = 0,
     this.isMuted = false,
+    this.coverPath,
+    this.thumbnailBytes,
   });
 
   @override
@@ -67,6 +71,8 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
   bool _isCompiledVideoLoaded = false; // Prevents raw clip loading after compiled video is ready
   bool _alsoShareToFeed = true;
   String? _customCoverPath;
+  Uint8List? _thumbnailBytes;
+  bool _isPreviewPlaying = false;
 
   List<Map<String, dynamic>> _videoClipsData = [];
   int _currentClipIndex = 0;
@@ -87,6 +93,8 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
   @override
   void initState() {
     super.initState();
+    _customCoverPath = widget.coverPath;
+    _thumbnailBytes = widget.thumbnailBytes;
     if (backgroundExportNotifier.value != widget.mediaPath) {
       backgroundExportNotifier.value = null;
     }
@@ -94,10 +102,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     if (rawClips != null && rawClips.isNotEmpty) {
       _videoClipsData = List<Map<String, dynamic>>.from(rawClips);
     }
-    if (widget.isVideo) {
-      _initVideoThumbnail();
-    }
-    _initPreviewAudio();
+    // Do NOT autoplay video or audio — keep static cover until user explicitly taps to preview!
     _fetchAdminTemplatesAndMenuData();
   }
 
@@ -469,16 +474,50 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     }
   }
 
+  Future<void> _startLivePreview() async {
+    setState(() {
+      _isPreviewPlaying = true;
+    });
+    if (widget.isVideo) {
+      await _initVideoThumbnail();
+    }
+    _initPreviewAudio();
+  }
+
   void _toggleVideoPlayback() {
-    _segmentPlayer.togglePlayPause();
-    if (_segmentPlayer.isPlaying) {
-      _previewAudioPlayer?.resume();
+    if (!_isPreviewPlaying) {
+      _startLivePreview();
+      return;
+    }
+
+    if (widget.isVideo) {
+      _segmentPlayer.togglePlayPause();
+      if (_segmentPlayer.isPlaying) {
+        _previewAudioPlayer?.resume();
+        for (final p in _audioPlayersList) {
+          p.resume();
+        }
+      } else {
+        _previewAudioPlayer?.pause();
+        for (final p in _audioPlayersList) {
+          p.pause();
+        }
+      }
     } else {
-      _previewAudioPlayer?.pause();
+      if (_previewAudioPlayer?.state == PlayerState.playing) {
+        _previewAudioPlayer?.pause();
+      } else {
+        _previewAudioPlayer?.resume();
+      }
       for (final p in _audioPlayersList) {
-        p.pause();
+        if (p.state == PlayerState.playing) {
+          p.pause();
+        } else {
+          p.resume();
+        }
       }
     }
+    setState(() {});
   }
 
   Future<void> _stopReelMusic() async {
@@ -493,6 +532,11 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       for (final p in _audioPlayersList) {
         p.pause();
         p.stop().catchError((_) {});
+      }
+      if (mounted) {
+        setState(() {
+          _isPreviewPlaying = false;
+        });
       }
     } catch (_) {}
   }
@@ -2275,27 +2319,43 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
   }
 
   Widget _buildFallbackThumbnail() {
-    final bool isBackgroundProcessing = widget.isVideo && 
-        backgroundExportNotifier.value == null && 
-        (widget.mediaPath.isNotEmpty && !File(widget.mediaPath).existsSync());
-
+    if (_customCoverPath != null && _customCoverPath!.isNotEmpty) {
+      return _customCoverPath!.startsWith('http')
+          ? Image.network(_customCoverPath!, fit: BoxFit.contain)
+          : Image.file(File(_customCoverPath!), fit: BoxFit.contain);
+    }
+    if (_thumbnailBytes != null && _thumbnailBytes!.isNotEmpty) {
+      return Image.memory(_thumbnailBytes!, fit: BoxFit.contain);
+    }
+    if (_videoClipsData.isNotEmpty && _videoClipsData.first['thumbnailBytes'] != null) {
+      final tb = _videoClipsData.first['thumbnailBytes'];
+      if (tb is Uint8List && tb.isNotEmpty) {
+        return Image.memory(tb, fit: BoxFit.contain);
+      }
+    }
     String? firstClipPath;
     if (_videoClipsData.isNotEmpty) {
       firstClipPath = _videoClipsData.first['mediaPath']?.toString() ?? _videoClipsData.first['mockUrl']?.toString();
     }
+    if (firstClipPath == null || firstClipPath.isEmpty) {
+      firstClipPath = widget.mediaPath;
+    }
 
-    final bool hasFirstClipImage = firstClipPath != null &&
-        (firstClipPath.endsWith('.jpg') || firstClipPath.endsWith('.jpeg') || firstClipPath.endsWith('.png') || firstClipPath.endsWith('.webp')) &&
-        File(firstClipPath).existsSync();
+    final bool isFile = firstClipPath.isNotEmpty && File(firstClipPath).existsSync();
+    final bool hasImage = isFile &&
+        (firstClipPath.endsWith('.jpg') || firstClipPath.endsWith('.jpeg') || firstClipPath.endsWith('.png') || firstClipPath.endsWith('.webp'));
+
+    if (hasImage) {
+      return Image.file(File(firstClipPath), fit: BoxFit.contain);
+    }
+    if (firstClipPath.startsWith('http')) {
+      return Image.network(firstClipPath, fit: BoxFit.contain, errorBuilder: (_, __, ___) => Container(color: Colors.black));
+    }
 
     return Container(
-      color: Colors.transparent,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (hasFirstClipImage)
-            Image.file(File(firstClipPath!), fit: BoxFit.contain),
-        ],
+      color: const Color(0xFF1E1E1E),
+      child: const Center(
+        child: Icon(Icons.video_library_rounded, color: Colors.white24, size: 48),
       ),
     );
   }
@@ -2364,40 +2424,31 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     final isFitMode = clipData?['isFitMode'] == true;
     final activeFilterName = clipData?['filterName'] ?? widget.filterName;
 
-    Widget previewMedia = _customCoverPath != null && _customCoverPath!.isNotEmpty
-        ? (_customCoverPath!.startsWith('http')
-            ? Image.network(_customCoverPath!, fit: BoxFit.contain)
-            : Image.file(File(_customCoverPath!), fit: BoxFit.contain))
-        : (widget.isVideo
-            ? ValueListenableBuilder<VideoPlayerController?>(
-                valueListenable: _segmentPlayer.activeControllerNotifier,
-                builder: (context, activeCtrl, _) {
-                  if (activeCtrl != null && activeCtrl.value.isInitialized) {
-                    return FittedBox(
-                      fit: isFitMode ? BoxFit.contain : BoxFit.contain,
-                      child: SizedBox(
-                        width: activeCtrl.value.size.width > 0 ? activeCtrl.value.size.width : 1080,
-                        height: activeCtrl.value.size.height > 0 ? activeCtrl.value.size.height : 1920,
-                        child: VideoPlayer(activeCtrl),
-                      ),
-                    );
-                  }
-                  return _buildFallbackThumbnail();
-                },
-              )
-            : (widget.mediaPath.startsWith('http')
-                ? Image.network(
-                    widget.mediaPath,
-                    fit: BoxFit.contain,
-                    errorBuilder: (_, __, ___) => _buildFallbackThumbnail(),
-                  )
-                : (File(widget.mediaPath).existsSync()
-                    ? Image.file(
-                        File(widget.mediaPath),
-                        fit: BoxFit.contain,
-                        errorBuilder: (_, __, ___) => _buildFallbackThumbnail(),
-                      )
-                    : _buildFallbackThumbnail())));
+    Widget previewMedia;
+    if (!_isPreviewPlaying) {
+      previewMedia = _buildFallbackThumbnail();
+    } else {
+      if (widget.isVideo) {
+        previewMedia = ValueListenableBuilder<VideoPlayerController?>(
+          valueListenable: _segmentPlayer.activeControllerNotifier,
+          builder: (context, activeCtrl, _) {
+            if (activeCtrl != null && activeCtrl.value.isInitialized) {
+              return FittedBox(
+                fit: isFitMode ? BoxFit.contain : BoxFit.contain,
+                child: SizedBox(
+                  width: activeCtrl.value.size.width > 0 ? activeCtrl.value.size.width : 1080,
+                  height: activeCtrl.value.size.height > 0 ? activeCtrl.value.size.height : 1920,
+                  child: VideoPlayer(activeCtrl),
+                ),
+              );
+            }
+            return _buildFallbackThumbnail();
+          },
+        );
+      } else {
+        previewMedia = _buildFallbackThumbnail();
+      }
+    }
 
     final filter = _getFilterByName(activeFilterName);
     if (filter != null) {
@@ -2545,7 +2596,21 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                                 child: thumbnailWidget,
                               ),
                             ),
-                            if (widget.isVideo)
+                            if (!_isPreviewPlaying)
+                              Positioned.fill(
+                                child: Center(
+                                  child: Container(
+                                    width: 48,
+                                    height: 48,
+                                    decoration: BoxDecoration(
+                                      color: Colors.black.withOpacity(0.65),
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 30),
+                                  ),
+                                ),
+                              )
+                            else if (widget.isVideo)
                               ValueListenableBuilder<bool>(
                                 valueListenable: _segmentPlayer.isPlayingNotifier,
                                 builder: (context, isPlaying, _) {
@@ -2553,13 +2618,13 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                                     return Positioned.fill(
                                       child: Center(
                                         child: Container(
-                                          width: 44,
-                                          height: 44,
+                                          width: 48,
+                                          height: 48,
                                           decoration: BoxDecoration(
-                                            color: Colors.black.withOpacity(0.6),
+                                            color: Colors.black.withOpacity(0.65),
                                             shape: BoxShape.circle,
                                           ),
-                                          child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 28),
+                                          child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 30),
                                         ),
                                       ),
                                     );

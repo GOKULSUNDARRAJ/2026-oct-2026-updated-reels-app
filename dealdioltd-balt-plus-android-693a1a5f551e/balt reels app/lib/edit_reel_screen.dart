@@ -5085,6 +5085,8 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             audioClips: serializedAudioClips.isNotEmpty ? serializedAudioClips : null,
             trimStartMs: trimStartMs,
             trimEndMs: trimEndMs,
+            thumbnailBytes: _videoClips.isNotEmpty ? _videoClips.first.thumbnailBytes : null,
+            coverPath: (_videoClips.isNotEmpty && !_videoClips.first.isVideo) ? _videoClips.first.mediaPath : null,
           ),
         ),
       ).then((_) {
