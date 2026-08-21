@@ -1464,9 +1464,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         await controller.seekTo(clip.trimStart);
         await controller.setVolume(clip.volume * (_isMuted ? 0.0 : 1.0));
         await controller.setPlaybackSpeed(clip.speed);
-        if (_isPlaying && !_isDisposed) {
-          await controller.play();
-        }
+        await controller.pause();
         if (!_isDisposed && _preloadedVideoClipId == clip.id) {
           _preloadedVideoController = controller;
         } else {
