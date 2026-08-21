@@ -625,6 +625,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   bool _isScrubbing = false;
   bool _isProgrammaticScroll = false;
   AudioPlayer? _catalogPlayer;
+  bool _isSeekingCatalog = false;
   void _setupCatalogPlayerListeners(AudioPlayer player) {
     player.setAudioContext(AudioContext(
       android: const AudioContextAndroid(
