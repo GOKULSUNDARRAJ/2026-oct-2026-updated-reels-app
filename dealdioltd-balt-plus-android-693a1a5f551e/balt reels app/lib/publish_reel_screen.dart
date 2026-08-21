@@ -3465,9 +3465,19 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     };
   }
 
+  int _loopCount = 0;
+  int _currentPlayingClipIndex = -1;
+  DateTime? _lastTimerTick;
+
   void _resetAndPlayAudio() {
+    _loopCount++;
     final int audioStartMs = widget.trimStartMs;
-    debugPrint('[ReelPreviewLogcat] 🔁 _resetAndPlayAudio: Seeking audio to $audioStartMs ms and resuming...');
+    debugPrint('''
+[ReelPreviewLogcat] 🔁 _resetAndPlayAudio (Loop #$_loopCount):
+  - Master Timeline Reset : 0 ms
+  - Music Start Offset    : $audioStartMs ms (widget.trimStartMs)
+  - Resuming continuous audio from configured start position...
+''');
     if (_previewAudioPlayer != null) {
       _previewAudioPlayer!.pause().catchError((_) {});
       _previewAudioPlayer!.seek(Duration(milliseconds: audioStartMs)).then((_) {
@@ -3519,9 +3529,6 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
           source = UrlSource('https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3');
         }
 
-        debugPrint('[ReelPreviewLogcat] Clip #$i raw map: $ac');
-        debugPrint('[ReelPreviewLogcat] Clip #$i resolved source: $source');
-
         try {
           await player.setAudioContext(AudioContext(
             android: const AudioContextAndroid(
@@ -3567,7 +3574,6 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
 
           await player.setVolume(vol > 0 ? vol : 1.0).catchError((_) {});
           await player.setReleaseMode(ReleaseMode.stop).catchError((_) {});
-          debugPrint('[ReelPreviewLogcat] Clip #$i setting source: $source');
           await player.setSource(source).catchError((e) {
             debugPrint('[ReelPreviewLogcat] setSource error: $e');
           });
@@ -3577,7 +3583,6 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
           }
 
           if (clipTrimStartMs > 0) {
-            debugPrint('[ReelPreviewLogcat] Clip #$i seeking to: ${clipTrimStartMs}ms');
             await player.seek(Duration(milliseconds: clipTrimStartMs)).catchError((_) {});
           }
           if (_isDisposed || !mounted) {
@@ -3586,11 +3591,9 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
           }
 
           if (_isPlaying && !_isCompleted && !_isWaitingForNextPortion) {
-            debugPrint('[ReelPreviewLogcat] Clip #$i calling resume()...');
             await player.resume().catchError((e) {
               debugPrint('[ReelPreviewLogcat] resume error: $e');
             });
-            debugPrint('[ReelPreviewLogcat] Clip #$i successfully started playing!');
           }
         } catch (e, st) {
           debugPrint('[ReelPreviewLogcat] Clip #$i ERROR during audio init: $e\n$st');
@@ -3604,7 +3607,6 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         }
       }
 
-      debugPrint('[ReelPreviewLogcat] Fallback single audio source: $urlStr');
       if (urlStr != null && urlStr.isNotEmpty) {
         try {
           final player = AudioPlayer();
@@ -3657,7 +3659,6 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
 
           await player.setVolume(1.0).catchError((_) {});
           await player.setReleaseMode(ReleaseMode.stop).catchError((_) {});
-          debugPrint('[ReelPreviewLogcat] Single player setting source: $source');
           await player.setSource(source).catchError((e) {
             debugPrint('[ReelPreviewLogcat] Single player setSource error: $e');
           });
@@ -3667,7 +3668,6 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
           }
 
           if (widget.trimStartMs > 0) {
-            debugPrint('[ReelPreviewLogcat] Single player seeking to: ${widget.trimStartMs}ms');
             await player.seek(Duration(milliseconds: widget.trimStartMs)).catchError((_) {});
           }
           if (_isDisposed || !mounted) {
@@ -3676,23 +3676,16 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
           }
 
           if (_isPlaying && !_isCompleted && !_isWaitingForNextPortion) {
-            debugPrint('[ReelPreviewLogcat] Single player calling resume()...');
             await player.resume().catchError((e) {
               debugPrint('[ReelPreviewLogcat] Single player resume error: $e');
             });
-            debugPrint('[ReelPreviewLogcat] Single player successfully started playing!');
           }
         } catch (e, st) {
           debugPrint('[ReelPreviewLogcat] Single audio ERROR during audio init: $e\n$st');
         }
-      } else {
-        debugPrint('[ReelPreviewLogcat] No audio url or title provided to play.');
       }
     }
   }
-
-  int _currentPlayingClipIndex = -1;
-  DateTime? _lastTimerTick;
 
   void _syncTimelinePlayback({bool force = false}) {
     if (_isDisposed || !mounted) return;
@@ -3717,9 +3710,23 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
 
     final clip = _videoClipsData.isNotEmpty ? _videoClipsData[targetClipIndex] : null;
     final bool isClipVideo = clip?['isVideo'] == true;
+    final int totalSegments = _videoClipsData.length;
+    final int musicOffset = widget.trimStartMs;
+    final int musicPos = musicOffset + _currentPosition.inMilliseconds;
 
     if (targetClipIndex != _currentPlayingClipIndex || force) {
       _currentPlayingClipIndex = targetClipIndex;
+
+      debugPrint('''
+==================== TIMELINE DIAGNOSTICS ====================
+[MASTER POSITION] : ${_currentPosition.inMilliseconds} ms / ${_totalDuration.inMilliseconds} ms
+[MUSIC POSITION]  : $musicPos ms
+[MUSIC OFFSET]    : $musicOffset ms
+[CURRENT SEGMENT] : Segment #$targetClipIndex / $totalSegments (${isClipVideo ? 'Video' : 'Image'})
+[TOTAL SEGMENTS]  : $totalSegments
+[LOOP COUNT]      : $_loopCount
+==============================================================
+''');
 
       if (isClipVideo) {
         int clipTrimStart = 0;
@@ -3729,7 +3736,6 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
           clipTrimStart = (clip?['trimStartMs'] as num?)?.toInt() ?? 0;
         }
         final actualOffset = clipTrimStart + targetOffsetMs;
-        debugPrint('[ReelPreviewLogcat] [MUSIC POSITION] : ${widget.trimStartMs + _currentPosition.inMilliseconds} ms');
         _segmentPlayer.seekToSegmentAndOffset(targetClipIndex, actualOffset, globalTargetMs: _currentPosition.inMilliseconds);
       } else {
         _segmentPlayer.pause();
