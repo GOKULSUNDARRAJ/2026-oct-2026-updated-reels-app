@@ -18,6 +18,7 @@ import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'notification_service.dart';
 import 'services/segment_playback_manager.dart';
 import 'services/render_manager.dart';
+import 'services/reel_upload_manager.dart';
 
 class PublishReelScreen extends StatefulWidget {
   final String mediaPath;
@@ -1846,15 +1847,14 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     // Instantly notify HomeScreen to show newly published reel in Home & Reels feed
     HomeScreen.newPostNotifier.value = initialFeedItem;
 
-    // 1. Immediately return to Home Screen like Instagram silently!
-    Navigator.of(context).popUntil((route) => route.isFirst);
-
-    // 2. Launch background upload & notification task
-    _startBackgroundUploadAndCleanup(
+    // Create and launch real-time background upload task
+    final uploadTask = UploadTaskInfo(
+      id: 'upload_${feedItemId}',
       feedItemId: feedItemId,
       mediaPath: mediaPath,
       isVideo: isVideo,
       customCoverPath: customCoverPath,
+      thumbnailBytes: _thumbnailBytes,
       captionText: captionText,
       isDealEnabled: isDealEnabled,
       selectedDeal: selectedDeal,
@@ -1872,6 +1872,10 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       alsoShareToFeed: alsoShareToFeed,
       selectedLocation: selectedLocation,
     );
+    ReelUploadManager.instance.startUpload(uploadTask);
+
+    // 1. Immediately return to Home Screen like Instagram silently!
+    Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
   static Future<void> _startBackgroundUploadAndCleanup({

@@ -1,0 +1,482 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:firebase_storage/firebase_storage.dart';
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
+import '../api_config.dart';
+import '../home_screen.dart';
+import '../notification_service.dart';
+import 'render_manager.dart';
+
+enum UploadStatus {
+  preparing,
+  uploading,
+  publishing,
+  completed,
+  failed,
+}
+
+class UploadTaskInfo {
+  final String id;
+  final int feedItemId;
+  final String mediaPath;
+  final bool isVideo;
+  final String? customCoverPath;
+  final Uint8List? thumbnailBytes;
+  final String captionText;
+  final bool isDealEnabled;
+  final Map<String, dynamic>? selectedDeal;
+  final String? audioTitle;
+  final String? audioUrl;
+  final String? audioPath;
+  final String? filterName;
+  final List<Map<String, dynamic>>? videoClips;
+  final List<Map<String, dynamic>>? textClips;
+  final List<Map<String, dynamic>>? audioClips;
+  final List<String>? stickers;
+  final int? trimStartMs;
+  final int? trimEndMs;
+  final bool? isMuted;
+  final bool alsoShareToFeed;
+  final String? selectedLocation;
+
+  double progress; // 0.0 to 1.0
+  UploadStatus status;
+  String statusMessage;
+  String? errorMessage;
+  DateTime timestamp;
+
+  UploadTaskInfo({
+    required this.id,
+    required this.feedItemId,
+    required this.mediaPath,
+    required this.isVideo,
+    this.customCoverPath,
+    this.thumbnailBytes,
+    required this.captionText,
+    this.isDealEnabled = false,
+    this.selectedDeal,
+    this.audioTitle,
+    this.audioUrl,
+    this.audioPath,
+    this.filterName,
+    this.videoClips,
+    this.textClips,
+    this.audioClips,
+    this.stickers,
+    this.trimStartMs,
+    this.trimEndMs,
+    this.isMuted,
+    this.alsoShareToFeed = true,
+    this.selectedLocation,
+    this.progress = 0.0,
+    this.status = UploadStatus.preparing,
+    this.statusMessage = 'Keep Balt open to finish posting...',
+    this.errorMessage,
+    DateTime? timestamp,
+  }) : timestamp = timestamp ?? DateTime.now();
+
+  UploadTaskInfo copyWith({
+    double? progress,
+    UploadStatus? status,
+    String? statusMessage,
+    String? errorMessage,
+  }) {
+    final t = UploadTaskInfo(
+      id: id,
+      feedItemId: feedItemId,
+      mediaPath: mediaPath,
+      isVideo: isVideo,
+      customCoverPath: customCoverPath,
+      thumbnailBytes: thumbnailBytes,
+      captionText: captionText,
+      isDealEnabled: isDealEnabled,
+      selectedDeal: selectedDeal,
+      audioTitle: audioTitle,
+      audioUrl: audioUrl,
+      audioPath: audioPath,
+      filterName: filterName,
+      videoClips: videoClips,
+      textClips: textClips,
+      audioClips: audioClips,
+      stickers: stickers,
+      trimStartMs: trimStartMs,
+      trimEndMs: trimEndMs,
+      isMuted: isMuted,
+      alsoShareToFeed: alsoShareToFeed,
+      selectedLocation: selectedLocation,
+      progress: progress ?? this.progress,
+      status: status ?? this.status,
+      statusMessage: statusMessage ?? this.statusMessage,
+      errorMessage: errorMessage ?? this.errorMessage,
+      timestamp: timestamp,
+    );
+    return t;
+  }
+}
+
+class ReelUploadManager {
+  static final ReelUploadManager instance = ReelUploadManager._();
+  ReelUploadManager._();
+  factory ReelUploadManager() => instance;
+
+  final ValueNotifier<List<UploadTaskInfo>> activeUploadsNotifier = ValueNotifier([]);
+  final Map<String, UploadTask> _runningStorageTasks = {};
+
+  List<UploadTaskInfo> get activeUploads => activeUploadsNotifier.value;
+
+  void _updateTask(UploadTaskInfo updated) {
+    final list = List<UploadTaskInfo>.from(activeUploadsNotifier.value);
+    final idx = list.indexWhere((t) => t.id == updated.id);
+    if (idx >= 0) {
+      list[idx] = updated;
+    } else {
+      list.insert(0, updated);
+    }
+    activeUploadsNotifier.value = list;
+  }
+
+  void _removeTask(String taskId) {
+    final list = List<UploadTaskInfo>.from(activeUploadsNotifier.value);
+    list.removeWhere((t) => t.id == taskId);
+    activeUploadsNotifier.value = list;
+  }
+
+  Future<void> startUpload(UploadTaskInfo task) async {
+    _updateTask(task);
+    _executeUpload(task);
+  }
+
+  Future<void> retryUpload(String taskId) async {
+    final task = activeUploads.firstWhere((t) => t.id == taskId, orElse: () => throw 'Task not found');
+    final retried = task.copyWith(
+      status: UploadStatus.preparing,
+      progress: 0.05,
+      statusMessage: 'Retrying upload...',
+      errorMessage: null,
+    );
+    _updateTask(retried);
+    _executeUpload(retried);
+  }
+
+  void cancelUpload(String taskId) {
+    _runningStorageTasks[taskId]?.cancel();
+    _runningStorageTasks.remove(taskId);
+    _removeTask(taskId);
+  }
+
+  void dismissCompleted(String taskId) {
+    _removeTask(taskId);
+  }
+
+  Future<void> _executeUpload(UploadTaskInfo task) async {
+    const int notifId = 999;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final currentShopName = prefs.getString('userName') ?? 'balt.user';
+      final currentUserPhoto = prefs.getString('userPhoto') ?? '';
+      final myShopEmail = prefs.getString('userEmail') ?? '';
+
+      // 1. Preparation & Video Stitching / Master Render verification
+      task = task.copyWith(
+        status: UploadStatus.preparing,
+        progress: 0.10,
+        statusMessage: 'Preparing your reel...',
+      );
+      _updateTask(task);
+
+      String actualPathToUpload = task.mediaPath;
+      if (task.isVideo) {
+        if (RenderManager.instance.isFinalReady && RenderManager.instance.preparedFinalPath != null) {
+          actualPathToUpload = RenderManager.instance.preparedFinalPath!;
+        } else {
+          final master = await RenderManager.instance.getOrAwaitFinalRender();
+          if (master != null && File(master).existsSync() && File(master).lengthSync() > 1000) {
+            actualPathToUpload = master;
+          } else {
+            final readySegs = RenderManager.instance.readySegments
+                .whereType<String>()
+                .where((s) => File(s).existsSync() && File(s).lengthSync() > 1000)
+                .toList();
+            if (readySegs.isNotEmpty) {
+              final tempDir = await getTemporaryDirectory();
+              final fallbackPath = '${tempDir.path}/stitched_full_${DateTime.now().millisecondsSinceEpoch}.mp4';
+              if (readySegs.length == 1) {
+                await File(readySegs.first).copy(fallbackPath);
+              } else {
+                final listFile = File('${fallbackPath}_list.txt');
+                await listFile.writeAsString(readySegs.map((p) => "file '${p.replaceAll("'", "'\\''")}'").join('\n'));
+                await FFmpegKit.execute('-f concat -safe 0 -i "${listFile.path}" -c copy -y "$fallbackPath"');
+                try { if (listFile.existsSync()) listFile.deleteSync(); } catch (_) {}
+              }
+              if (File(fallbackPath).existsSync() && File(fallbackPath).lengthSync() > 1000) {
+                actualPathToUpload = fallbackPath;
+              }
+            }
+          }
+        }
+      }
+
+      if (actualPathToUpload.isEmpty || !File(actualPathToUpload).existsSync()) {
+        if (task.mediaPath.isNotEmpty && File(task.mediaPath).existsSync()) {
+          actualPathToUpload = task.mediaPath;
+        }
+      }
+
+      // 2. Firebase Storage Upload Phase
+      task = task.copyWith(
+        status: UploadStatus.uploading,
+        progress: 0.20,
+        statusMessage: 'Keep Balt open to finish posting...',
+      );
+      _updateTask(task);
+
+      String uploadedMediaUrl = actualPathToUpload;
+      String? thumbUrl;
+
+      if (actualPathToUpload.isNotEmpty && File(actualPathToUpload).existsSync()) {
+        final file = File(actualPathToUpload);
+        final timestamp = DateTime.now().millisecondsSinceEpoch;
+        final cleanShopName = currentShopName.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_');
+        final originalName = actualPathToUpload.split('/').last;
+        final uniqueFileName = "${cleanShopName}_${timestamp}_$originalName";
+
+        final videoUploadFuture = () async {
+          try {
+            final storageRef = FirebaseStorage.instanceFor(bucket: 'thirai-tv.firebasestorage.app').ref().child('reels/$uniqueFileName');
+            final uploadTask = storageRef.putFile(
+              file,
+              SettableMetadata(contentType: task.isVideo ? 'video/mp4' : 'image/jpeg', cacheControl: 'public, max-age=31536000'),
+            );
+            _runningStorageTasks[task.id] = uploadTask;
+
+            uploadTask.snapshotEvents.listen((event) {
+              if (event.totalBytes > 0) {
+                final double byteFraction = (event.bytesTransferred / event.totalBytes).clamp(0.0, 1.0);
+                final double currentProgress = 0.20 + (byteFraction * 0.65); // 20% -> 85%
+                task = task.copyWith(
+                  status: UploadStatus.uploading,
+                  progress: currentProgress,
+                  statusMessage: 'Keep Balt open to finish posting...',
+                );
+                _updateTask(task);
+
+                final int notifProgress = (currentProgress * 100).round();
+                NotificationService().showUploadProgressNotification(
+                  id: notifId,
+                  title: 'Uploading Reel...',
+                  progress: notifProgress.clamp(10, 90),
+                );
+              }
+            });
+
+            await uploadTask;
+            return await storageRef.getDownloadURL();
+          } catch (fbErr) {
+            try {
+              final fallbackRef = FirebaseStorage.instance.ref().child('reels/$uniqueFileName');
+              final uploadTask = fallbackRef.putFile(
+                file,
+                SettableMetadata(contentType: task.isVideo ? 'video/mp4' : 'image/jpeg', cacheControl: 'public, max-age=31536000'),
+              );
+              await uploadTask;
+              return await fallbackRef.getDownloadURL();
+            } catch (_) {
+              return null;
+            }
+          }
+        }();
+
+        final thumbUploadFuture = () async {
+          String? coverToUpload = task.customCoverPath;
+          if ((coverToUpload == null || !File(coverToUpload).existsSync()) && task.isVideo && actualPathToUpload.isNotEmpty && File(actualPathToUpload).existsSync()) {
+            try {
+              final tempDir = await getTemporaryDirectory();
+              final autoThumbPath = '${tempDir.path}/auto_thumb_${cleanShopName}_$timestamp.jpg';
+              final ffmpegCmd = '-y -i "$actualPathToUpload" -ss 00:00:00.100 -vframes 1 -q:v 2 "$autoThumbPath"';
+              await FFmpegKit.execute(ffmpegCmd);
+              if (File(autoThumbPath).existsSync() && File(autoThumbPath).lengthSync() > 100) {
+                coverToUpload = autoThumbPath;
+              } else {
+                final fallbackCmd = '-y -i "$actualPathToUpload" -vframes 1 -q:v 2 "$autoThumbPath"';
+                await FFmpegKit.execute(fallbackCmd);
+                if (File(autoThumbPath).existsSync() && File(autoThumbPath).lengthSync() > 100) {
+                  coverToUpload = autoThumbPath;
+                }
+              }
+            } catch (_) {}
+          }
+
+          if (coverToUpload != null && File(coverToUpload).existsSync()) {
+            final thumbFileName = "thumb_${cleanShopName}_$timestamp.jpg";
+            try {
+              final thumbRef = FirebaseStorage.instanceFor(bucket: 'thirai-tv.firebasestorage.app').ref().child('reels_covers/$thumbFileName');
+              final thumbTask = await thumbRef.putFile(File(coverToUpload), SettableMetadata(contentType: 'image/jpeg', cacheControl: 'public, max-age=31536000'));
+              return await thumbTask.ref.getDownloadURL();
+            } catch (e) {
+              try {
+                final fallbackRef = FirebaseStorage.instance.ref().child('reels_covers/$thumbFileName');
+                final thumbTask = await fallbackRef.putFile(File(coverToUpload), SettableMetadata(contentType: 'image/jpeg', cacheControl: 'public, max-age=31536000'));
+                return await thumbTask.ref.getDownloadURL();
+              } catch (_) {
+                return null;
+              }
+            }
+          }
+          return null;
+        }();
+
+        final results = await Future.wait([videoUploadFuture, thumbUploadFuture]);
+        uploadedMediaUrl = results[0] ?? actualPathToUpload;
+        thumbUrl = results[1];
+      }
+
+      // 3. Publishing Metadata Phase
+      task = task.copyWith(
+        status: UploadStatus.publishing,
+        progress: 0.90,
+        statusMessage: 'Publishing your reel...',
+      );
+      _updateTask(task);
+
+      String finalCaption = task.captionText.isNotEmpty
+          ? task.captionText
+          : (task.isVideo ? 'My new Reel 🔥 #balt' : 'My new Post 📸 #balt');
+
+      if (task.isDealEnabled && task.selectedDeal != null) {
+        final dealJsonStr = jsonEncode(task.selectedDeal);
+        finalCaption += ' ||DEAL_DATA:$dealJsonStr||';
+      }
+
+      final bool hasAudio = (task.audioUrl != null && task.audioUrl!.isNotEmpty) ||
+          (task.audioPath != null && task.audioPath!.isNotEmpty) ||
+          (task.audioClips != null && task.audioClips!.isNotEmpty);
+
+      final String? effectiveMusicName = !task.isVideo
+          ? (hasAudio ? (task.audioTitle ?? 'Original Audio') : null)
+          : (task.audioTitle ?? (hasAudio ? 'Original Audio' : 'Original Sound - $currentShopName'));
+
+      final newFeedItem = {
+        'id': task.feedItemId,
+        'type': task.isVideo ? 'REEL' : 'POST',
+        'videoUrl': task.isVideo ? uploadedMediaUrl : null,
+        'localVideoPath': task.isVideo ? (actualPathToUpload.isNotEmpty ? actualPathToUpload : uploadedMediaUrl) : null,
+        'localImagePath': task.isVideo ? null : actualPathToUpload,
+        'imageUrl': task.isVideo ? ((thumbUrl != null && thumbUrl.isNotEmpty) ? thumbUrl : (task.customCoverPath ?? '')) : uploadedMediaUrl,
+        'username': currentShopName,
+        'userName': currentShopName,
+        'email': myShopEmail,
+        'productAgentName': currentShopName,
+        'caption': finalCaption,
+        'musicName': effectiveMusicName,
+        'audioUrl': task.audioUrl ?? task.audioPath,
+        'audioPath': task.audioPath ?? task.audioUrl,
+        'filterName': task.filterName,
+        'videoClips': task.videoClips,
+        'textClips': task.textClips,
+        'audioClips': task.audioClips,
+        'stickers': task.stickers,
+        'trimStartMs': task.trimStartMs,
+        'trimEndMs': task.trimEndMs,
+        'isMuted': task.isMuted,
+        'alsoShareToFeed': task.alsoShareToFeed,
+        'likes': '0',
+        'comments': '0',
+        'shares': '0',
+        'isLiked': false,
+        'userPhoto': currentUserPhoto,
+        'coverImage': prefs.getString('shopCoverImage') ?? '',
+        'shopCoverImage': prefs.getString('shopCoverImage') ?? '',
+        'location': task.selectedLocation,
+        if (task.isDealEnabled && task.selectedDeal != null) 'dealTitle': task.selectedDeal!['title'],
+        if (task.isDealEnabled && task.selectedDeal != null) 'dealDescription': task.selectedDeal!['description'],
+        if (task.isDealEnabled && task.selectedDeal != null) 'dealPrice': task.selectedDeal!['price'],
+        if (task.isDealEnabled && task.selectedDeal != null) 'dealExpiry': task.selectedDeal!['dealExpiry'],
+        if (task.isDealEnabled && task.selectedDeal != null) 'buyProduct': task.selectedDeal!['buyProduct'],
+        if (task.isDealEnabled && task.selectedDeal != null) 'getProduct': task.selectedDeal!['getProduct'],
+      };
+
+      try {
+        final shareUrl = '${ApiConfig.baseUrl}/user/share-reel';
+        final response = await http.post(
+          Uri.parse(shareUrl),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode(newFeedItem),
+        );
+        if (response.statusCode == 200 || response.statusCode == 201) {
+          try {
+            final resData = jsonDecode(response.body);
+            if (resData is Map) {
+              final serverId = resData['id'] ?? resData['reel']?['id'] ?? resData['reelId'];
+              if (serverId != null) {
+                newFeedItem['id'] = serverId;
+              }
+            }
+          } catch (_) {}
+        }
+      } catch (e) {
+        debugPrint("API share error: $e");
+      }
+
+      // Update local storage
+      try {
+        final savedReels = prefs.getStringList('local_shared_reels') ?? [];
+        final List<String> updated = [];
+        bool replaced = false;
+        for (final s in savedReels) {
+          try {
+            final decoded = jsonDecode(s);
+            if (decoded is Map && decoded['id'] == task.feedItemId) {
+              updated.add(jsonEncode(newFeedItem));
+              replaced = true;
+            } else {
+              updated.add(s);
+            }
+          } catch (_) {
+            updated.add(s);
+          }
+        }
+        if (!replaced) {
+          updated.insert(0, jsonEncode(newFeedItem));
+        }
+        await prefs.setStringList('local_shared_reels', updated);
+      } catch (_) {}
+
+      // 4. Completed Phase
+      task = task.copyWith(
+        status: UploadStatus.completed,
+        progress: 1.0,
+        statusMessage: 'Your reel has been posted',
+      );
+      _updateTask(task);
+
+      await NotificationService().showUploadCompleteNotification(
+        id: notifId,
+        title: 'Upload Complete! 🎉',
+        body: 'Your reel is now live on Balt.',
+      );
+
+      // Notify HomeScreen
+      HomeScreen.newPostNotifier.value = newFeedItem;
+
+      // Auto-dismiss the completed card after 3.5 seconds
+      Future.delayed(const Duration(milliseconds: 3500), () {
+        dismissCompleted(task.id);
+      });
+    } catch (e) {
+      debugPrint('[ReelUploadManager] Upload failed: $e');
+      task = task.copyWith(
+        status: UploadStatus.failed,
+        errorMessage: e.toString(),
+        statusMessage: 'Upload failed. Tap to retry.',
+      );
+      _updateTask(task);
+    }
+  }
+}
