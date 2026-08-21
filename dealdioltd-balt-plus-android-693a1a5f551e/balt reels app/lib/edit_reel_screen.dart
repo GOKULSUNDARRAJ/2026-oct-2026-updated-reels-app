@@ -1849,17 +1849,15 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           _videoScale = clip.scale;
           _videoRotation = clip.rotation;
           _playActiveVideoClip(clearTransition: true);
-          _playheadTime += delta;
         } else if (_videoController != null && _videoController!.value.isInitialized && !_isVideoInitializing && !_isSeekingVideo) {
           if (_isPlaying && !_videoController!.value.isPlaying) {
             _videoController!.play().catchError((_) {});
           }
 
           final int currentSourceMs = _videoController!.value.position.inMilliseconds;
-          final int trimStartMs = clip.trimStart.inMilliseconds;
           final int trimEndMs = clip.trimEnd.inMilliseconds;
 
-          if (currentSourceMs >= trimEndMs - 20) {
+          if (currentSourceMs >= trimEndMs - 20 || _playheadTime >= clipStart + clip.timelineDuration) {
             final nextPlayhead = clipStart + clip.timelineDuration;
             if (nextPlayhead >= _totalDuration) {
               debugPrint('[LOGCAT_DEBUG_ClipTransition] 🔄 Loop reset to 0:00 at total duration ${_totalDuration.inMilliseconds}ms');
@@ -1878,20 +1876,10 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             }
             return;
           }
-
-          final int validSourceMs = currentSourceMs.clamp(trimStartMs, trimEndMs);
-          final int elapsedInClipMs = ((validSourceMs - trimStartMs) / (clip.speed > 0 ? clip.speed : 1.0)).round();
-          
-          if (elapsedInClipMs > 0) {
-            _playheadTime = clipStart + Duration(milliseconds: elapsedInClipMs);
-          } else {
-            // Smoothly advance without freezing on 0ms during video playback startup
-            _playheadTime += delta;
-          }
-        } else {
-          // While video is warming up, progress smoothly
-          _playheadTime += delta;
         }
+
+        // Monotonically advance on vsync tick without freezing or snapping backwards
+        _playheadTime += delta;
       } else {
         // Image playback: strictly linear delta progression
         _playheadTime += delta;
