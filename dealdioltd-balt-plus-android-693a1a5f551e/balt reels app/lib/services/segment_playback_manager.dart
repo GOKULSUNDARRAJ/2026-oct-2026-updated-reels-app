@@ -128,8 +128,12 @@ class SegmentPlaybackManager {
 
   Future<void> seekToSegmentAndOffset(int segmentIndex, int offsetMs, {int globalTargetMs = 0}) async {
     if (_isDisposed) return;
+    debugPrint('[ReelPreviewLogcat] ⚡ seekToSegmentAndOffset: segment $segmentIndex, offset: $offsetMs ms, globalTarget: $globalTargetMs ms, isPlaying: $_isPlaying');
     final ctrl = await getOrCreateController(segmentIndex);
-    if (ctrl == null) return;
+    if (ctrl == null) {
+      debugPrint('[ReelPreviewLogcat] ❌ Controller for segment $segmentIndex is NULL!');
+      return;
+    }
 
     if (_activeSegmentIndex != segmentIndex || activeControllerNotifier.value != ctrl) {
       final oldCtrl = activeControllerNotifier.value;
@@ -138,13 +142,16 @@ class SegmentPlaybackManager {
       }
       _activeSegmentIndex = segmentIndex;
       activeControllerNotifier.value = ctrl;
+      debugPrint('[ReelPreviewLogcat] 🔀 Active controller switched to segment $segmentIndex');
     }
 
     if (offsetMs >= 0) {
       await ctrl.seekTo(Duration(milliseconds: offsetMs));
+      debugPrint('[ReelPreviewLogcat] ⏩ Segment $segmentIndex seekTo $offsetMs ms complete');
     }
     if (_isPlaying) {
       await ctrl.play();
+      debugPrint('[ReelPreviewLogcat] ▶ Segment $segmentIndex ctrl.play() called');
     }
     isBufferingNotifier.value = false;
 
