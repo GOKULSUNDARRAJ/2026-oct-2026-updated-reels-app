@@ -1368,34 +1368,28 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
   Future<void> _playAudioClip(AudioClip clip, int targetSourceMs) async {
     if (_isDisposed) {
-      debugPrint('LOGCAT_DEBUG_Music _playAudioClip ignored: page disposed');
+      debugPrint('[LOGCAT_DEBUG_Music] _playAudioClip ignored: page disposed');
       return;
     }
-    debugPrint('LOGCAT_DEBUG_Music _playAudioClip requested. Clip ID: ${clip.id}, audioUrl: ${clip.audioUrl}, targetSourceMs: $targetSourceMs');
+    debugPrint('[LOGCAT_DEBUG_Music] 🎵 _playAudioClip requested: "${clip.audioName}", targetSourceMs: $targetSourceMs ms, isSourceSet: ${clip.isSourceSet}, isPlaying: ${clip.isPlaying}');
 
     if (clip.isSourceSet) {
       if (!clip.isPlaying) {
         clip.isPlaying = true;
-        debugPrint('LOGCAT_DEBUG_Music Clip source already set. Resuming playback from: $targetSourceMs ms');
+        debugPrint('[LOGCAT_DEBUG_Music] 🔊 Clip source already set. Resuming "${clip.audioName}" at $targetSourceMs ms');
         clip.audioPlayer.setVolume(clip.volume * (_isAudioTrackMuted ? 0.0 : 1.0)).catchError((_) {});
         
         final pos = await clip.audioPlayer.getCurrentPosition().catchError((_) => null);
-        if (pos == null || (pos.inMilliseconds - targetSourceMs).abs() > 200) {
+        if (pos == null || (pos.inMilliseconds - targetSourceMs).abs() > 300) {
+          debugPrint('[LOGCAT_DEBUG_Music] ⏩ Pre-seek to $targetSourceMs ms (current: ${pos?.inMilliseconds} ms)');
           await clip.audioPlayer.seek(Duration(milliseconds: targetSourceMs)).catchError((_) {});
         }
         clip.audioPlayer.resume().then((_) {
-          debugPrint('LOGCAT_DEBUG_Music Resumed clip successfully');
+          debugPrint('[LOGCAT_DEBUG_Music] ✅ Resumed "${clip.audioName}" successfully');
         }).catchError((e) {
           clip.isPlaying = false;
-          debugPrint('LOGCAT_DEBUG_Music Resume clip error callback: $e');
+          debugPrint('[LOGCAT_DEBUG_Music] ❌ Resume error: $e');
         });
-      } else {
-        final pos = await clip.audioPlayer.getCurrentPosition().catchError((_) => null);
-        if (pos != null && (pos.inMilliseconds - targetSourceMs).abs() > 250) {
-          clip.audioPlayer.seek(Duration(milliseconds: targetSourceMs)).catchError((e) {
-            debugPrint('LOGCAT_DEBUG_Music Seek error callback: $e');
-          });
-        }
       }
     } else {
       if (clip.isPlayerLoading) return;
@@ -1406,16 +1400,16 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           ? clip.localPath!
           : (clip.audioUrl.isNotEmpty ? clip.audioUrl : 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3');
 
-      debugPrint('LOGCAT_DEBUG_Music Source path/url resolved to: $urlOrPath');
+      debugPrint('[LOGCAT_DEBUG_Music] 📂 Loading audio source: $urlOrPath');
       Source source;
       if (urlOrPath.startsWith('http')) {
         final cachedPath = await AudioCacheManager.instance.getCachedFilePath(urlOrPath);
         final cachedFile = File(cachedPath ?? '');
         if (cachedPath != null && cachedFile.existsSync() && cachedFile.lengthSync() > 1000) {
-          debugPrint('LOGCAT_DEBUG_Music Cache hit! Playing from cached file: $cachedPath');
+          debugPrint('[LOGCAT_DEBUG_Music] ⚡ Cache hit: $cachedPath');
           source = DeviceFileSource(cachedFile.path);
         } else {
-          debugPrint('LOGCAT_DEBUG_Music Cache miss! Playing directly from URL source: $urlOrPath');
+          debugPrint('[LOGCAT_DEBUG_Music] 🌐 Streaming from URL: $urlOrPath');
           source = UrlSource(urlOrPath);
           AudioCacheManager.instance.preCacheTrack(urlOrPath).then((path) {
             if (path != null) {
@@ -1424,31 +1418,31 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           }).catchError((_) {});
         }
       } else {
-        debugPrint('LOGCAT_DEBUG_Music Playing local file: $urlOrPath');
+        debugPrint('[LOGCAT_DEBUG_Music] 📁 Playing local file: $urlOrPath');
         source = DeviceFileSource(urlOrPath);
       }
 
       try {
-        debugPrint('LOGCAT_DEBUG_Music Setting source on player...');
+        debugPrint('[LOGCAT_DEBUG_Music] Setting source on player...');
         await clip.audioPlayer.setSource(source);
         clip.isSourceSet = true;
         clip.isPlayerLoading = false;
         await clip.audioPlayer.setVolume(clip.volume * (_isAudioTrackMuted ? 0.0 : 1.0));
         if (targetSourceMs > 0) {
-          debugPrint('LOGCAT_DEBUG_Music Seeking to targetSourceMs: $targetSourceMs ms');
+          debugPrint('[LOGCAT_DEBUG_Music] Initial seek to targetSourceMs: $targetSourceMs ms');
           await clip.audioPlayer.seek(Duration(milliseconds: targetSourceMs));
         }
         if (_isPlaying && !_isDisposed) {
-          debugPrint('LOGCAT_DEBUG_Music Playback starting...');
+          debugPrint('[LOGCAT_DEBUG_Music] ▶ Starting playback...');
           await clip.audioPlayer.resume();
-          debugPrint('LOGCAT_DEBUG_Music Playback started');
+          debugPrint('[LOGCAT_DEBUG_Music] ✅ Playback started successfully');
         } else {
           clip.isPlaying = false;
         }
       } catch (e) {
         clip.isPlayerLoading = false;
         clip.isPlaying = false;
-        debugPrint('LOGCAT_DEBUG_Music Error setting source or starting playback: $e');
+        debugPrint('[LOGCAT_DEBUG_Music] ❌ Error setting source or starting playback: $e');
       }
     }
   }
@@ -1465,28 +1459,16 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         final targetSourceMs = clip.trimStart.inMilliseconds + elapsedInClip.inMilliseconds;
 
         if (clip.isPlayerLoading) {
-          if (clip.isPlaying) {
-            clip.audioPlayer.pause().catchError((_) {});
-            clip.isPlaying = false;
-          }
           continue;
         }
 
         if (!clip.isPlaying) {
+          debugPrint('[LOGCAT_DEBUG_Music] 🎯 _syncAudioTracks: Starting clip "${clip.audioName}" at playhead ${_playheadTime.inMilliseconds}ms');
           _playAudioClip(clip, targetSourceMs);
-        } else {
-          // Check position drift
-          clip.audioPlayer.getCurrentPosition().then((pos) {
-            if (pos != null && !clip.isPlayerLoading) {
-              final drift = (pos.inMilliseconds - targetSourceMs).abs();
-              if (drift > 250 && !_isDisposed) {
-                clip.audioPlayer.seek(Duration(milliseconds: targetSourceMs)).catchError((_) {});
-              }
-            }
-          }).catchError((_) {});
         }
       } else {
         if (clip.isPlaying) {
+          debugPrint('[LOGCAT_DEBUG_Music] ⏸ _syncAudioTracks: Pausing clip "${clip.audioName}" (inRange: $inRange, isPlaying: $_isPlaying)');
           clip.audioPlayer.pause().catchError((_) {});
           clip.isPlaying = false;
         }
@@ -1723,6 +1705,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   }
 
   void _seekTimeline(Duration targetTime, {bool syncScroll = true}) {
+    debugPrint('[LOGCAT_DEBUG_Music] ⏩ _seekTimeline to ${targetTime.inMilliseconds} ms (isPlaying: $_isPlaying)');
     setState(() {
       final int ms = targetTime.inMilliseconds.clamp(0, _totalDuration.inMilliseconds);
       _playheadTime = Duration(milliseconds: ms);
@@ -1824,6 +1807,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
   void _pausePlayback() {
     if (_isPlaying) {
+      debugPrint('[LOGCAT_DEBUG_Music] ⏸ _pausePlayback called at playhead: ${_playheadTime.inMilliseconds} ms');
       setState(() {
         _isPlaying = false;
       });
@@ -1839,6 +1823,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     if (_isPlaying) {
       _pausePlayback();
     } else {
+      debugPrint('[LOGCAT_DEBUG_Music] ▶ _togglePlayback: Starting playback at playhead: ${_playheadTime.inMilliseconds} ms / ${_totalDuration.inMilliseconds} ms');
       _isPlaying = true;
       if (_playheadTime >= _totalDuration) {
         _playheadTime = Duration.zero;
