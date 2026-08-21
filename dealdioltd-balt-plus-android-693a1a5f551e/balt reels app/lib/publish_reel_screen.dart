@@ -3280,6 +3280,11 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
 
   void _onSegmentsReadyUpdated() {
     if (_isDisposed || !mounted || _isCompleted) return;
+    for (int i = 0; i < _videoClipsData.length; i++) {
+      if (_videoClipsData[i]['isVideo'] == true && _isClipReady(i)) {
+        _segmentPlayer.preloadSegment(i);
+      }
+    }
     setState(() {});
     if (_isWaitingForNextPortion && _waitingPortionIndex >= 0) {
       if (_isClipReady(_waitingPortionIndex)) {
@@ -3389,6 +3394,12 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
       totalExpectedSegments: totalClips,
       masterPath: masterPath,
     );
+
+    for (int i = 0; i < totalClips; i++) {
+      if (i < _videoClipsData.length && _videoClipsData[i]['isVideo'] == true) {
+        _segmentPlayer.preloadSegment(i);
+      }
+    }
 
     _segmentPlayer.isPlayingNotifier.addListener(() {
       if (mounted) {

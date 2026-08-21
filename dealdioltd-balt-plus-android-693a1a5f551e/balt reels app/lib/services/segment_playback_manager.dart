@@ -36,12 +36,38 @@ class SegmentPlaybackManager {
   String? get masterVideoPath => _masterVideoPath;
 
   List<String?> _segments = [];
+  final Map<int, VideoPlayerController> _preloadedPool = {};
 
   String? getSegmentPath(int index) {
     if (index >= 0 && index < _segments.length) {
       return _segments[index];
     }
     return null;
+  }
+
+  Future<void> preloadSegment(int index) async {
+    if (_isDisposed || index < 0 || index >= _segments.length) return;
+    if (_preloadedPool.containsKey(index) && _preloadedPool[index]!.value.isInitialized) return;
+
+    final path = _segments[index];
+    if (path == null || !File(path).existsSync()) return;
+
+    try {
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] ⚡ Pre-initializing controller for segment $index: $path');
+      final ctrl = VideoPlayerController.file(File(path));
+      await ctrl.initialize();
+      await ctrl.setVolume(1.0);
+      await ctrl.pause();
+      await ctrl.seekTo(Duration.zero);
+      if (_isDisposed) {
+        ctrl.dispose();
+        return;
+      }
+      _preloadedPool[index] = ctrl;
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] ✅ Segment $index preloaded and ready for instant 0ms switch!');
+    } catch (e) {
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] Failed to preload segment $index: $e');
+    }
   }
 
   /// Initialize playback with existing ready segments or first segment
@@ -62,6 +88,12 @@ class SegmentPlaybackManager {
     // Listen to RenderManager for real-time completed segments
     RenderManager.instance.readySegmentsNotifier.addListener(_onNewSegmentsReady);
     RenderManager.instance.statusNotifier.addListener(_onRenderStatusChanged);
+
+    for (int i = 0; i < _segments.length; i++) {
+      if (_segments[i] != null) {
+        preloadSegment(i);
+      }
+    }
   }
 
   void _onNewSegmentsReady() {
@@ -73,6 +105,7 @@ class SegmentPlaybackManager {
     for (int i = 0; i < readyList.length && i < _segments.length; i++) {
       if (readyList[i] != null && File(readyList[i]!).existsSync()) {
         _segments[i] = readyList[i];
+        preloadSegment(i);
       }
     }
   }
@@ -278,32 +311,59 @@ class SegmentPlaybackManager {
     }
 
     if (_activeSegmentIndex == segmentIndex && activeController != null && activeController!.value.isInitialized) {
-      await activeController!.seekTo(Duration(milliseconds: offsetMs));
+      if (offsetMs > 0) {
+        await activeController!.seekTo(Duration(milliseconds: offsetMs));
+      }
       if (_isPlaying) await activeController!.play();
-    } else {
-      _activeSegmentIndex = segmentIndex;
-      final controller = VideoPlayerController.file(File(path));
+      return;
+    }
+
+    _activeSegmentIndex = segmentIndex;
+
+    // ⚡ INSTANT 0ms ACTIVATION: Use preloaded controller if available
+    VideoPlayerController? controller = _preloadedPool.remove(segmentIndex);
+    if (controller == null && inactiveController != null && inactiveController!.value.isInitialized) {
+      controller = inactiveController;
+      if (_isUsingPrimary) {
+        _secondaryController = null;
+      } else {
+        _primaryController = null;
+      }
+    }
+
+    if (controller == null || !controller.value.isInitialized) {
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] Segment $segmentIndex was not preloaded, initializing now...');
+      controller = VideoPlayerController.file(File(path));
       await controller.initialize();
       if (_isDisposed) {
         controller.dispose();
         return;
       }
-      final oldController = _isUsingPrimary ? _primaryController : _secondaryController;
-      if (_isUsingPrimary) {
-        _primaryController = controller;
-      } else {
-        _secondaryController = controller;
-      }
-      activeControllerNotifier.value = controller;
-      _disposeController(oldController);
+    } else {
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] ⚡ Instant 0ms switch to preloaded segment $segmentIndex!');
+    }
 
-      _attachPositionListener(controller);
+    final oldController = _isUsingPrimary ? _primaryController : _secondaryController;
+    if (_isUsingPrimary) {
+      _primaryController = controller;
+    } else {
+      _secondaryController = controller;
+    }
+    activeControllerNotifier.value = controller;
+    _disposeController(oldController);
+
+    _attachPositionListener(controller);
+    if (offsetMs > 0) {
       await controller.seekTo(Duration(milliseconds: offsetMs));
-      if (_isPlaying) {
-        await controller.play();
-      }
-      isBufferingNotifier.value = false;
-      _checkAndPreloadNextSegment();
+    }
+    if (_isPlaying) {
+      await controller.play();
+    }
+    isBufferingNotifier.value = false;
+
+    // Preload next segment in pool
+    if (segmentIndex + 1 < _segments.length) {
+      preloadSegment(segmentIndex + 1);
     }
   }
 
