@@ -1836,26 +1836,6 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       final Duration delta = _lastTickerElapsed == Duration.zero ? Duration.zero : (elapsed - _lastTickerElapsed);
       _lastTickerElapsed = elapsed;
 
-      // Strictly continuous, monotonic playhead progression on vsync tick (0ms jitter/jumps)
-      _playheadTime += delta;
-
-      if (_playheadTime >= _totalDuration) {
-        if (_isVoiceRecording) {
-          _playheadTime = _totalDuration;
-          _pausePlayback();
-          return;
-        } else {
-          _playheadTime = Duration.zero;
-          _currentTime = _formatDuration(_playheadTime);
-          _syncTimelineScrollPosition();
-          _playActiveVideoClip(clearTransition: true);
-          _resetAudioTracksForLoop();
-          _activeTransitionType = null;
-          _transitionProgress = 0.0;
-          return;
-        }
-      }
-
       final active = _getActiveClipAt(_playheadTime);
       final VideoClip? clip = active['clip'];
       final Duration clipStart = active['clipStart'];
@@ -1863,7 +1843,6 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       if (clip == null) return;
 
       if (clip.isVideo) {
-        // If active video clip changed or entered from an image, trigger playback
         if (clip.id != _currentPlayingVideoClip?.id || _videoController == null) {
           _currentPlayingVideoClip = clip;
           _selectedVideoClipId = clip.id;
@@ -1872,19 +1851,43 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           _videoScale = clip.scale;
           _videoRotation = clip.rotation;
           _playActiveVideoClip(clearTransition: true);
-        } else if (_videoController != null && _videoController!.value.isInitialized) {
-          if (_isPlaying && !_videoController!.value.isPlaying && !_isVideoInitializing && !_isSeekingVideo) {
+        } else if (_videoController != null && _videoController!.value.isInitialized && !_isVideoInitializing && !_isSeekingVideo) {
+          if (_isPlaying && !_videoController!.value.isPlaying) {
             _videoController!.play().catchError((_) {});
           }
-          // Automatic soft drift correction (only resyncs if native video player drifted by > 300ms)
+
           final int currentSourceMs = _videoController!.value.position.inMilliseconds;
-          final int elapsedInClipMs = (_playheadTime - clipStart).inMilliseconds;
-          final int expectedSourceMs = clip.trimStart.inMilliseconds + (elapsedInClipMs * (clip.speed > 0 ? clip.speed : 1.0)).round();
-          if ((currentSourceMs - expectedSourceMs).abs() > 300) {
-            _videoController!.seekTo(Duration(milliseconds: expectedSourceMs.clamp(clip.trimStart.inMilliseconds, clip.trimEnd.inMilliseconds))).catchError((_) {});
+          final int trimStartMs = clip.trimStart.inMilliseconds;
+          final int trimEndMs = clip.trimEnd.inMilliseconds;
+
+          if (currentSourceMs >= trimEndMs - 20) {
+            final nextPlayhead = clipStart + clip.timelineDuration;
+            if (nextPlayhead >= _totalDuration) {
+              _playheadTime = Duration.zero;
+              _currentTime = _formatDuration(_playheadTime);
+              _syncTimelineScrollPosition();
+              _playActiveVideoClip(clearTransition: true);
+              _resetAudioTracksForLoop();
+              _activeTransitionType = null;
+              _transitionProgress = 0.0;
+            } else {
+              _playheadTime = nextPlayhead;
+              _playActiveVideoClip(clearTransition: true);
+              _syncAudioTracks();
+            }
+            return;
           }
+
+          final int validSourceMs = currentSourceMs.clamp(trimStartMs, trimEndMs);
+          final int elapsedInClipMs = ((validSourceMs - trimStartMs) / (clip.speed > 0 ? clip.speed : 1.0)).round();
+          _playheadTime = clipStart + Duration(milliseconds: elapsedInClipMs);
+        } else {
+          // While video is warming up, progress smoothly
+          _playheadTime += delta;
         }
       } else {
+        // Image playback: strictly linear delta progression
+        _playheadTime += delta;
         if (clip.id != _currentPlayingVideoClip?.id) {
           _currentPlayingVideoClip = clip;
           _selectedVideoClipId = clip.id;
@@ -1892,6 +1895,25 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           _videoOffset = clip.offset;
           _videoScale = clip.scale;
           _videoRotation = clip.rotation;
+        }
+
+        if (_playheadTime >= _totalDuration) {
+          if (_isVoiceRecording) {
+            _playheadTime = _totalDuration;
+            _pausePlayback();
+            return;
+          } else {
+            _playheadTime = Duration.zero;
+            _resetAudioTracksForLoop();
+            _activeTransitionType = null;
+            _transitionProgress = 0.0;
+          }
+        }
+
+        final nextActive = _getActiveClipAt(_playheadTime);
+        final VideoClip? nextClipNow = nextActive['clip'];
+        if (nextClipNow != null && nextClipNow.isVideo && nextClipNow.id != clip.id) {
+          _playActiveVideoClip(clearTransition: true);
         }
       }
 
