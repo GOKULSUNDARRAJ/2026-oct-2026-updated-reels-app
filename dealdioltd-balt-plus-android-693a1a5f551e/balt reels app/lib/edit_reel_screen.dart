@@ -1266,7 +1266,12 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
     final active = _getActiveClipAt(_playheadTime);
     final VideoClip? clip = active['clip'];
-    if (clip == null) return;
+    if (clip == null || !clip.isVideo) {
+      if (_videoController!.value.isPlaying) {
+        _videoController!.pause().catchError((_) {});
+      }
+      return;
+    }
 
     final int currentSourceMs = _videoController!.value.position.inMilliseconds;
     final int trimEndMs = clip.trimEnd.inMilliseconds;
@@ -1898,6 +1903,10 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           }
         }
       } else {
+        if (_videoController != null && _videoController!.value.isInitialized && _videoController!.value.isPlaying) {
+          _videoController!.pause().catchError((_) {});
+        }
+
         if (clip.id != _currentPlayingVideoClip?.id) {
           debugPrint('[LOGCAT_DEBUG_ClipTransition] 🔀 Clip switch triggered -> Now IMAGE "${clip.id}" (playhead: ${_playheadTime.inMilliseconds}ms, clipStart: ${clipStart.inMilliseconds}ms)');
           _currentPlayingVideoClip = clip;
