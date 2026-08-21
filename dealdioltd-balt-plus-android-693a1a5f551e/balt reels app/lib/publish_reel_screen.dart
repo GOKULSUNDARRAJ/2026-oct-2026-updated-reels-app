@@ -3251,6 +3251,22 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
   Duration _totalDuration = const Duration(seconds: 15);
   Timer? _progressTimer;
 
+  bool get _isActuallyVideo {
+    if (!widget.isVideo) return false;
+    if (_videoClipsData.isNotEmpty) {
+      final anyVideo = _videoClipsData.any((c) {
+        final isVid = c['isVideo'] == true;
+        final path = (c['mediaPath'] ?? c['mockUrl'] ?? '').toString().toLowerCase();
+        final isImg = path.endsWith('.jpg') || path.endsWith('.jpeg') || path.endsWith('.png') || path.endsWith('.webp');
+        return isVid || (!isImg && path.isNotEmpty && (path.endsWith('.mp4') || path.endsWith('.mov') || path.endsWith('.mkv')));
+      });
+      return anyVideo;
+    }
+    final path = widget.mediaPath.toLowerCase();
+    final isImg = path.endsWith('.jpg') || path.endsWith('.jpeg') || path.endsWith('.png') || path.endsWith('.webp');
+    return !isImg && (path.endsWith('.mp4') || path.endsWith('.mov') || (path.isNotEmpty && !path.startsWith('http')));
+  }
+
   @override
   void initState() {
     super.initState();
@@ -3268,6 +3284,8 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
       if (totalMs > 0) {
         _totalDuration = Duration(milliseconds: totalMs);
       }
+    } else {
+      _totalDuration = const Duration(seconds: 15);
     }
 
     _initVideoPlayback();
@@ -3277,7 +3295,7 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
   }
 
   Future<void> _initVideoPlayback() async {
-    if (!widget.isVideo) return;
+    if (!_isActuallyVideo) return;
     final totalClips = _videoClipsData.isNotEmpty ? _videoClipsData.length : 1;
     final readyList = RenderManager.instance.readySegments;
     final masterPath = RenderManager.instance.preparedFinalPath;
@@ -3310,8 +3328,15 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
       _audioClipsData = List<Map<String, dynamic>>.from(rawAudioClips);
       for (final ac in _audioClipsData) {
         final player = AudioPlayer();
-        final urlStr = ac['audioUrl'] ?? ac['localPath'] ?? widget.audioUrl ?? widget.audioPath;
-        if (urlStr != null && urlStr.toString().isNotEmpty) {
+        String? urlStr = ac['audioUrl']?.toString();
+        if (urlStr == null || urlStr.isEmpty) {
+          urlStr = ac['localPath']?.toString();
+        }
+        if (urlStr == null || urlStr.isEmpty) {
+          urlStr = widget.audioUrl ?? widget.audioPath;
+        }
+
+        if (urlStr != null && urlStr.isNotEmpty) {
           try {
             await player.setAudioContext(AudioContext(
               android: const AudioContextAndroid(
@@ -3325,11 +3350,18 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
               ),
             ));
 
-            final source = urlStr.toString().startsWith('http')
-                ? UrlSource(urlStr.toString())
-                : (File(urlStr.toString()).existsSync()
-                    ? DeviceFileSource(urlStr.toString())
-                    : UrlSource('https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3'));
+            Source source;
+            if (urlStr.startsWith('http')) {
+              source = UrlSource(urlStr);
+            } else if (File(urlStr).existsSync()) {
+              source = DeviceFileSource(urlStr);
+            } else if (widget.audioUrl != null && widget.audioUrl!.startsWith('http')) {
+              source = UrlSource(widget.audioUrl!);
+            } else if (widget.audioPath != null && File(widget.audioPath!).existsSync()) {
+              source = DeviceFileSource(widget.audioPath!);
+            } else {
+              source = UrlSource('https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3');
+            }
 
             final int clipTrimStartMs = (ac['trimStartMs'] as num?)?.toInt() ?? 0;
             await player.play(source, position: Duration(milliseconds: clipTrimStartMs));
@@ -3364,11 +3396,14 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
             ),
           ));
 
-          final source = urlStr.startsWith('http')
-              ? UrlSource(urlStr)
-              : (File(urlStr).existsSync()
-                  ? DeviceFileSource(urlStr)
-                  : UrlSource('https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3'));
+          Source source;
+          if (urlStr.startsWith('http')) {
+            source = UrlSource(urlStr);
+          } else if (File(urlStr).existsSync()) {
+            source = DeviceFileSource(urlStr);
+          } else {
+            source = UrlSource('https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3');
+          }
 
           await _previewAudioPlayer!.play(source, position: Duration(milliseconds: widget.trimStartMs));
           await _previewAudioPlayer!.setVolume(1.0);
@@ -3386,16 +3421,33 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         timer.cancel();
         return;
       }
-      final ctrl = _segmentPlayer.activeController;
-      if (ctrl != null && ctrl.value.isInitialized) {
-        final pos = ctrl.value.position;
-        final dur = ctrl.value.duration;
-        if (dur > Duration.zero) {
-          _totalDuration = dur;
+      if (!_isPlaying) return;
+
+      if (_isActuallyVideo) {
+        final ctrl = _segmentPlayer.activeController;
+        if (ctrl != null && ctrl.value.isInitialized) {
+          final pos = ctrl.value.position;
+          final dur = ctrl.value.duration;
+          if (dur > Duration.zero) {
+            _totalDuration = dur;
+          }
+          setState(() {
+            _currentPosition = pos;
+          });
         }
-        setState(() {
-          _currentPosition = pos;
-        });
+      } else {
+        // Image + Song progress and loop
+        final newMs = _currentPosition.inMilliseconds + 100;
+        if (newMs >= _totalDuration.inMilliseconds && _totalDuration.inMilliseconds > 0) {
+          _currentPosition = Duration.zero;
+          _previewAudioPlayer?.seek(Duration(milliseconds: widget.trimStartMs));
+          for (final p in _audioPlayersList) {
+            p.seek(Duration.zero);
+          }
+        } else {
+          _currentPosition = Duration(milliseconds: newMs);
+        }
+        setState(() {});
       }
     });
   }
@@ -3412,14 +3464,17 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
   }
 
   void _togglePlayback() {
-    _segmentPlayer.togglePlayPause();
-    final isPlayingNow = _segmentPlayer.isPlaying;
+    final nextState = !_isPlaying;
     setState(() {
-      _isPlaying = isPlayingNow;
+      _isPlaying = nextState;
       _showControls = true;
     });
 
-    if (isPlayingNow) {
+    if (_isActuallyVideo) {
+      _segmentPlayer.togglePlayPause();
+    }
+
+    if (nextState) {
       _previewAudioPlayer?.resume();
       for (final p in _audioPlayersList) {
         p.resume();
@@ -3527,7 +3582,7 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     final activeFilterName = clipData?['filterName'] ?? widget.filterName;
 
     Widget mediaWidget;
-    if (widget.isVideo) {
+    if (_isActuallyVideo) {
       mediaWidget = ValueListenableBuilder<VideoPlayerController?>(
         valueListenable: _segmentPlayer.activeControllerNotifier,
         builder: (context, activeCtrl, _) {
@@ -3547,11 +3602,21 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         },
       );
     } else {
-      mediaWidget = widget.mediaPath.startsWith('http')
-          ? Image.network(widget.mediaPath, fit: BoxFit.cover)
-          : (File(widget.mediaPath).existsSync()
-              ? Image.file(File(widget.mediaPath), fit: BoxFit.cover)
-              : Container(color: Colors.black));
+      String? imagePath;
+      if (_videoClipsData.isNotEmpty) {
+        imagePath = _videoClipsData.first['mediaPath']?.toString() ?? _videoClipsData.first['mockUrl']?.toString();
+      }
+      if (imagePath == null || imagePath.isEmpty) {
+        imagePath = widget.mediaPath;
+      }
+
+      if (imagePath.startsWith('http')) {
+        mediaWidget = Image.network(imagePath, fit: isFitMode ? BoxFit.contain : BoxFit.cover);
+      } else if (File(imagePath).existsSync()) {
+        mediaWidget = Image.file(File(imagePath), fit: isFitMode ? BoxFit.contain : BoxFit.cover);
+      } else {
+        mediaWidget = Container(color: Colors.black);
+      }
     }
 
     final filter = _getFilterByName(activeFilterName);

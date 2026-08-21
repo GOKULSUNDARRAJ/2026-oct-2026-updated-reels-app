@@ -5046,7 +5046,13 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         MaterialPageRoute(
           builder: (context) => PublishReelScreen(
             mediaPath: finalOutputPath,
-            isVideo: true,
+            isVideo: _videoClips.isNotEmpty
+                ? _videoClips.any((c) => c.isVideo)
+                : (widget.mediaPath != null &&
+                    !widget.mediaPath!.toLowerCase().endsWith('.jpg') &&
+                    !widget.mediaPath!.toLowerCase().endsWith('.png') &&
+                    !widget.mediaPath!.toLowerCase().endsWith('.jpeg') &&
+                    !widget.mediaPath!.toLowerCase().endsWith('.webp')),
             isMuted: _isMuted,
             filterName: _selectedFilterName,
             audioTitle: audioTitle,
