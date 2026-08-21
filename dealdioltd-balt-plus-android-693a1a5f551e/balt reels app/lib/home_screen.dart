@@ -1991,6 +1991,9 @@ class _HomeScreenState extends State<HomeScreen> {
     final newPost = HomeScreen.newPostNotifier.value;
     if (newPost != null) {
       final newPostId = newPost['id']?.toString();
+      final postMap = Map<String, dynamic>.from(newPost);
+      postMap['isLocal'] = true;
+
       setState(() {
         if (newPostId != null) {
           _reelsData.removeWhere((item) => item['id']?.toString() == newPostId);
@@ -1998,9 +2001,9 @@ class _HomeScreenState extends State<HomeScreen> {
           _profileReels.removeWhere((item) => item['id']?.toString() == newPostId);
         }
 
-        _reelsData.insert(0, Map<String, dynamic>.from(newPost));
-        _homeFeedData.insert(0, Map<String, dynamic>.from(newPost));
-        _profileReels.insert(0, Map<String, dynamic>.from(newPost));
+        _reelsData.insert(0, postMap);
+        _homeFeedData.insert(0, postMap);
+        _profileReels.insert(0, postMap);
         _focusedReelIndex = 0;
       });
       if (_feedPageController.hasClients) {
@@ -2095,9 +2098,13 @@ class _HomeScreenState extends State<HomeScreen> {
           : (prefs.getString('userEmail') ?? '');
 
       bool matchesShop(Map<String, dynamic> item) {
+        if (item['isLocal'] == true || item['localVideoPath'] != null || item['localImagePath'] != null) {
+          return true;
+        }
         final uname = (item['username'] ?? item['userName'] ?? '').toString().trim().toLowerCase();
-        final uemail = (item['email'] ?? '').toString().trim().toLowerCase();
+        final uemail = (item['email'] ?? item['userEmail'] ?? '').toString().trim().toLowerCase();
         final uagent = (item['productAgentName'] ?? '').toString().trim().toLowerCase();
+        if (myShopName.isEmpty && myShopEmail.isEmpty) return true;
         return (myShopName.isNotEmpty && (uname == myShopName.toLowerCase() || uagent == myShopName.toLowerCase())) ||
             (myShopEmail.isNotEmpty && uemail == myShopEmail.toLowerCase());
       }
@@ -2108,11 +2115,12 @@ class _HomeScreenState extends State<HomeScreen> {
         final Set<String> seen = {};
 
         for (final l in localReels) {
+          l['isLocal'] = true;
           final id = l['id']?.toString();
           if (!isDeletedItem(l)) {
             if (id == null || !seen.contains(id)) {
               if (id != null) seen.add(id);
-              if (!isShop || matchesShop(l)) reelsList.add(l);
+              reelsList.add(l);
             }
           }
         }
@@ -2130,11 +2138,7 @@ class _HomeScreenState extends State<HomeScreen> {
         _reelsData.addAll(reelsList);
       } else if (localReels.isNotEmpty) {
         _reelsData.clear();
-        if (isShop) {
-          _reelsData.addAll(localReels.where((r) => matchesShop(r) && !isDeletedItem(r)));
-        } else {
-          _reelsData.addAll(localReels.where((r) => !isDeletedItem(r)));
-        }
+        _reelsData.addAll(localReels.where((r) => !isDeletedItem(r)));
       }
 
       if (feedJson != null && feedJson.isNotEmpty) {
@@ -2143,11 +2147,12 @@ class _HomeScreenState extends State<HomeScreen> {
         final Set<String> seen = {};
 
         for (final l in localReels) {
+          l['isLocal'] = true;
           final id = l['id']?.toString();
           if (!isDeletedItem(l)) {
             if (id == null || !seen.contains(id)) {
               if (id != null) seen.add(id);
-              if (!isShop || matchesShop(l)) feedList.add(l);
+              feedList.add(l);
             }
           }
         }
@@ -2165,11 +2170,7 @@ class _HomeScreenState extends State<HomeScreen> {
         _homeFeedData.addAll(feedList);
       } else if (localReels.isNotEmpty) {
         _homeFeedData.clear();
-        if (isShop) {
-          _homeFeedData.addAll(localReels.where((r) => matchesShop(r) && !isDeletedItem(r)));
-        } else {
-          _homeFeedData.addAll(localReels.where((r) => !isDeletedItem(r)));
-        }
+        _homeFeedData.addAll(localReels.where((r) => !isDeletedItem(r)));
       }
 
       if (followingJson != null && followingJson.isNotEmpty) {
@@ -2419,9 +2420,13 @@ class _HomeScreenState extends State<HomeScreen> {
               : (prefs.getString('userEmail') ?? '');
 
           bool matchesShop(Map<String, dynamic> item) {
+            if (item['isLocal'] == true || item['localVideoPath'] != null || item['localImagePath'] != null) {
+              return true;
+            }
             final uname = (item['username'] ?? item['userName'] ?? '').toString().trim().toLowerCase();
-            final uemail = (item['email'] ?? '').toString().trim().toLowerCase();
+            final uemail = (item['email'] ?? item['userEmail'] ?? '').toString().trim().toLowerCase();
             final uagent = (item['productAgentName'] ?? '').toString().trim().toLowerCase();
+            if (myShopName.isEmpty && myShopEmail.isEmpty) return true;
             return (myShopName.isNotEmpty && (uname == myShopName.toLowerCase() || uagent == myShopName.toLowerCase())) ||
                 (myShopEmail.isNotEmpty && uemail == myShopEmail.toLowerCase());
           }
