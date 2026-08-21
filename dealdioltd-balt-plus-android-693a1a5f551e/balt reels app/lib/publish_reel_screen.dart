@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -474,86 +475,36 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     }
   }
 
-  Future<void> _startLivePreview() async {
-    setState(() {
-      _isPreviewPlaying = true;
-    });
-    if (widget.isVideo) {
-      await _initVideoThumbnail();
-    }
-    _initPreviewAudio();
-  }
-
-  void _toggleVideoPlayback() {
-    if (!_isPreviewPlaying) {
-      _startLivePreview();
-      return;
-    }
-
-    if (widget.isVideo) {
-      _segmentPlayer.togglePlayPause();
-      if (_segmentPlayer.isPlaying) {
-        _previewAudioPlayer?.resume();
-        for (final p in _audioPlayersList) {
-          p.resume();
-        }
-      } else {
-        _previewAudioPlayer?.pause();
-        for (final p in _audioPlayersList) {
-          p.pause();
-        }
-      }
-    } else {
-      if (_previewAudioPlayer?.state == PlayerState.playing) {
-        _previewAudioPlayer?.pause();
-      } else {
-        _previewAudioPlayer?.resume();
-      }
-      for (final p in _audioPlayersList) {
-        if (p.state == PlayerState.playing) {
-          p.pause();
-        } else {
-          p.resume();
-        }
-      }
-    }
-    setState(() {});
-  }
-
-  Future<void> _stopReelMusic() async {
-    try {
-      _segmentPlayer.pause();
-      if (_videoPlayerController != null) {
-        _videoPlayerController!.removeListener(_videoListener);
-        _videoPlayerController!.pause();
-      }
-      _previewAudioPlayer?.pause();
-      _previewAudioPlayer?.stop();
-      for (final p in _audioPlayersList) {
-        p.pause();
-        p.stop().catchError((_) {});
-      }
-      if (mounted) {
-        setState(() {
-          _isPreviewPlaying = false;
-        });
-      }
-    } catch (_) {}
+  void _openVideoPreviewScreen() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ReelVideoPreviewScreen(
+          mediaPath: widget.mediaPath,
+          isVideo: widget.isVideo,
+          filterName: widget.filterName,
+          audioTitle: widget.audioTitle,
+          audioUrl: widget.audioUrl,
+          audioPath: widget.audioPath,
+          videoClips: widget.videoClips,
+          textClips: widget.textClips,
+          audioClips: widget.audioClips,
+          stickers: widget.stickers,
+          trimStartMs: widget.trimStartMs,
+          trimEndMs: widget.trimEndMs,
+          isMuted: widget.isMuted,
+        ),
+      ),
+    );
   }
 
   @override
   void dispose() {
-    _stopReelMusic();
-    _segmentPlayer.dispose();
     backgroundExportNotifier.removeListener(_onBackgroundExportComplete);
     backgroundExportNotifier.value = null;
     _captionController.dispose();
     _videoPlayerController?.dispose();
     _videoPlayerController = null;
-    _previewAudioPlayer?.dispose();
-    for (final p in _audioPlayersList) {
-      p.dispose().catchError((_) {});
-    }
     super.dispose();
   }
 
@@ -2531,25 +2482,15 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       ],
     );
 
-    return PopScope(
-      canPop: true,
-      onPopInvokedWithResult: (didPop, result) {
-        _stopReelMusic();
-      },
-      child: Scaffold(
-        backgroundColor: const Color(0xFF121418), // Dark Instagram background
-        appBar: AppBar(
-          backgroundColor: const Color(0xFF121418),
-          elevation: 0,
-          leading: IconButton(
-            icon: const Icon(Icons.arrow_back, color: Colors.white, size: 24),
-            onPressed: () async {
-              await _stopReelMusic();
-              if (context.mounted) {
-                Navigator.pop(context);
-              }
-            },
-          ),
+    return Scaffold(
+      backgroundColor: const Color(0xFF121418), // Dark Instagram background
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF121418),
+        elevation: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back, color: Colors.white, size: 24),
+          onPressed: () => Navigator.pop(context),
+        ),
         title: Text(
           widget.isVideo ? 'New reel' : 'New post',
           style: const TextStyle(
@@ -2570,10 +2511,10 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                   children: [
                     const SizedBox(height: 12),
 
-                    // Top Media Thumbnail Card (Playing saved video live in 9:16 vertical orientation)
+                    // Top Media Thumbnail Card (Always static cover, taps to open dedicated video preview screen)
                     Center(
                       child: GestureDetector(
-                        onTap: _toggleVideoPlayback,
+                        onTap: _openVideoPreviewScreen,
                         child: Stack(
                           alignment: Alignment.bottomCenter,
                           children: [
@@ -2596,42 +2537,19 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                                 child: thumbnailWidget,
                               ),
                             ),
-                            if (!_isPreviewPlaying)
-                              Positioned.fill(
-                                child: Center(
-                                  child: Container(
-                                    width: 48,
-                                    height: 48,
-                                    decoration: BoxDecoration(
-                                      color: Colors.black.withOpacity(0.65),
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 30),
+                            Positioned.fill(
+                              child: Center(
+                                child: Container(
+                                  width: 48,
+                                  height: 48,
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withOpacity(0.65),
+                                    shape: BoxShape.circle,
                                   ),
+                                  child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 30),
                                 ),
-                              )
-                            else if (widget.isVideo)
-                              ValueListenableBuilder<bool>(
-                                valueListenable: _segmentPlayer.isPlayingNotifier,
-                                builder: (context, isPlaying, _) {
-                                  if (!isPlaying) {
-                                    return Positioned.fill(
-                                      child: Center(
-                                        child: Container(
-                                          width: 48,
-                                          height: 48,
-                                          decoration: BoxDecoration(
-                                            color: Colors.black.withOpacity(0.65),
-                                            shape: BoxShape.circle,
-                                          ),
-                                          child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 30),
-                                        ),
-                                      ),
-                                    );
-                                  }
-                                  return const SizedBox.shrink();
-                                },
                               ),
+                            ),
                             Positioned(
                               bottom: 12,
                               child: GestureDetector(
@@ -2901,9 +2819,8 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
           ],
         ),
       ),
-    ),
-  );
-}
+    );
+  }
 
   Widget _buildQuickChip(String label, IconData icon, {required VoidCallback onTap}) {
     return GestureDetector(
@@ -3283,3 +3200,619 @@ class _EditCoverScreenState extends State<EditCoverScreen> {
     );
   }
 }
+
+class ReelVideoPreviewScreen extends StatefulWidget {
+  final String mediaPath;
+  final bool isVideo;
+  final String? filterName;
+  final String? audioTitle;
+  final String? audioUrl;
+  final String? audioPath;
+  final List<Map<String, dynamic>>? videoClips;
+  final List<Map<String, dynamic>>? textClips;
+  final List<Map<String, dynamic>>? audioClips;
+  final List<String>? stickers;
+  final int trimStartMs;
+  final int trimEndMs;
+  final bool isMuted;
+
+  const ReelVideoPreviewScreen({
+    super.key,
+    required this.mediaPath,
+    required this.isVideo,
+    this.filterName,
+    this.audioTitle,
+    this.audioUrl,
+    this.audioPath,
+    this.videoClips,
+    this.textClips,
+    this.audioClips,
+    this.stickers,
+    this.trimStartMs = 0,
+    this.trimEndMs = 0,
+    this.isMuted = false,
+  });
+
+  @override
+  State<ReelVideoPreviewScreen> createState() => _ReelVideoPreviewScreenState();
+}
+
+class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with SingleTickerProviderStateMixin {
+  final SegmentPlaybackManager _segmentPlayer = SegmentPlaybackManager();
+  AudioPlayer? _previewAudioPlayer;
+  List<AudioPlayer> _audioPlayersList = [];
+  List<Map<String, dynamic>> _audioClipsData = [];
+  List<Map<String, dynamic>> _videoClipsData = [];
+
+  bool _isPlaying = true;
+  bool _showControls = true;
+  Timer? _hideControlsTimer;
+  Duration _currentPosition = Duration.zero;
+  Duration _totalDuration = const Duration(seconds: 15);
+  Timer? _progressTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    final rawClips = widget.videoClips;
+    if (rawClips != null && rawClips.isNotEmpty) {
+      _videoClipsData = List<Map<String, dynamic>>.from(rawClips);
+      int totalMs = 0;
+      for (final c in _videoClipsData) {
+        final start = (c['trimStartMs'] as num?)?.toInt() ?? 0;
+        final end = (c['trimEndMs'] as num?)?.toInt() ?? ((c['sourceDurationMs'] as num?)?.toInt() ?? 5000);
+        final speed = (c['speed'] as num?)?.toDouble() ?? 1.0;
+        final clipDur = ((end - start) / (speed > 0 ? speed : 1.0)).round();
+        totalMs += clipDur > 0 ? clipDur : 1000;
+      }
+      if (totalMs > 0) {
+        _totalDuration = Duration(milliseconds: totalMs);
+      }
+    }
+
+    _initVideoPlayback();
+    _initAudioPlayback();
+    _startProgressTimer();
+    _startHideControlsTimer();
+  }
+
+  Future<void> _initVideoPlayback() async {
+    if (!widget.isVideo) return;
+    final totalClips = _videoClipsData.isNotEmpty ? _videoClipsData.length : 1;
+    final readyList = RenderManager.instance.readySegments;
+    final masterPath = RenderManager.instance.preparedFinalPath;
+
+    final initialList = <String>[];
+    if (readyList.isNotEmpty) {
+      initialList.addAll(readyList);
+    } else if (widget.mediaPath.isNotEmpty && File(widget.mediaPath).existsSync()) {
+      initialList.add(widget.mediaPath);
+    }
+
+    await _segmentPlayer.initialize(
+      initialSegments: initialList,
+      totalExpectedSegments: totalClips,
+      masterPath: masterPath,
+    );
+
+    _segmentPlayer.isPlayingNotifier.addListener(() {
+      if (mounted) {
+        setState(() {
+          _isPlaying = _segmentPlayer.isPlayingNotifier.value;
+        });
+      }
+    });
+  }
+
+  Future<void> _initAudioPlayback() async {
+    final rawAudioClips = widget.audioClips;
+    if (rawAudioClips != null && rawAudioClips.isNotEmpty) {
+      _audioClipsData = List<Map<String, dynamic>>.from(rawAudioClips);
+      for (final ac in _audioClipsData) {
+        final player = AudioPlayer();
+        final urlStr = ac['audioUrl'] ?? ac['localPath'] ?? widget.audioUrl ?? widget.audioPath;
+        if (urlStr != null && urlStr.toString().isNotEmpty) {
+          try {
+            await player.setAudioContext(AudioContext(
+              android: const AudioContextAndroid(
+                contentType: AndroidContentType.music,
+                usageType: AndroidUsageType.media,
+                audioFocus: AndroidAudioFocus.none,
+              ),
+              iOS: AudioContextIOS(
+                category: AVAudioSessionCategory.ambient,
+                options: const {},
+              ),
+            ));
+
+            final source = urlStr.toString().startsWith('http')
+                ? UrlSource(urlStr.toString())
+                : (File(urlStr.toString()).existsSync()
+                    ? DeviceFileSource(urlStr.toString())
+                    : UrlSource('https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3'));
+
+            final int clipTrimStartMs = (ac['trimStartMs'] as num?)?.toInt() ?? 0;
+            await player.play(source, position: Duration(milliseconds: clipTrimStartMs));
+            final vol = (ac['volume'] as num?)?.toDouble() ?? 1.0;
+            await player.setVolume(vol);
+            _audioPlayersList.add(player);
+          } catch (e) {
+            debugPrint('ReelPreviewScreen audio init error: $e');
+          }
+        }
+      }
+    } else {
+      String? urlStr = widget.audioUrl ?? widget.audioPath;
+      if (urlStr == null || urlStr.isEmpty) {
+        if (widget.audioTitle != null && widget.audioTitle!.isNotEmpty) {
+          urlStr = 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3';
+        }
+      }
+
+      if (urlStr != null && urlStr.isNotEmpty) {
+        try {
+          _previewAudioPlayer = AudioPlayer();
+          await _previewAudioPlayer!.setAudioContext(AudioContext(
+            android: const AudioContextAndroid(
+              contentType: AndroidContentType.music,
+              usageType: AndroidUsageType.media,
+              audioFocus: AndroidAudioFocus.none,
+            ),
+            iOS: AudioContextIOS(
+              category: AVAudioSessionCategory.ambient,
+              options: const {},
+            ),
+          ));
+
+          final source = urlStr.startsWith('http')
+              ? UrlSource(urlStr)
+              : (File(urlStr).existsSync()
+                  ? DeviceFileSource(urlStr)
+                  : UrlSource('https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3'));
+
+          await _previewAudioPlayer!.play(source, position: Duration(milliseconds: widget.trimStartMs));
+          await _previewAudioPlayer!.setVolume(1.0);
+          _previewAudioPlayer!.setReleaseMode(ReleaseMode.loop);
+        } catch (e) {
+          debugPrint('ReelPreviewScreen single audio init error: $e');
+        }
+      }
+    }
+  }
+
+  void _startProgressTimer() {
+    _progressTimer = Timer.periodic(const Duration(milliseconds: 100), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      final ctrl = _segmentPlayer.activeController;
+      if (ctrl != null && ctrl.value.isInitialized) {
+        final pos = ctrl.value.position;
+        final dur = ctrl.value.duration;
+        if (dur > Duration.zero) {
+          _totalDuration = dur;
+        }
+        setState(() {
+          _currentPosition = pos;
+        });
+      }
+    });
+  }
+
+  void _startHideControlsTimer() {
+    _hideControlsTimer?.cancel();
+    _hideControlsTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted && _isPlaying) {
+        setState(() {
+          _showControls = false;
+        });
+      }
+    });
+  }
+
+  void _togglePlayback() {
+    _segmentPlayer.togglePlayPause();
+    final isPlayingNow = _segmentPlayer.isPlaying;
+    setState(() {
+      _isPlaying = isPlayingNow;
+      _showControls = true;
+    });
+
+    if (isPlayingNow) {
+      _previewAudioPlayer?.resume();
+      for (final p in _audioPlayersList) {
+        p.resume();
+      }
+      _startHideControlsTimer();
+    } else {
+      _previewAudioPlayer?.pause();
+      for (final p in _audioPlayersList) {
+        p.pause();
+      }
+      _hideControlsTimer?.cancel();
+    }
+  }
+
+  Future<void> _stopPlayback() async {
+    try {
+      _segmentPlayer.pause();
+      _segmentPlayer.dispose();
+      _previewAudioPlayer?.pause();
+      _previewAudioPlayer?.stop();
+      for (final p in _audioPlayersList) {
+        p.pause();
+        p.stop().catchError((_) {});
+      }
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _progressTimer?.cancel();
+    _hideControlsTimer?.cancel();
+    _stopPlayback();
+    _previewAudioPlayer?.dispose();
+    for (final p in _audioPlayersList) {
+      p.dispose().catchError((_) {});
+    }
+    super.dispose();
+  }
+
+  String _formatDuration(Duration d) {
+    final minutes = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final seconds = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return '$minutes:$seconds';
+  }
+
+  ColorFilter? _getFilterByName(String? name) {
+    if (name == null || name == 'Normal' || name == 'No effect') return null;
+    final n = name.toLowerCase();
+    if (n.contains('aqua') || n.contains('glitter')) {
+      return const ColorFilter.mode(Color(0x4400BFFF), BlendMode.color);
+    } else if (n.contains('tiny') || n.contains('army')) {
+      return const ColorFilter.mode(Color(0x330000FF), BlendMode.color);
+    } else if (n.contains('fisheye')) {
+      return const ColorFilter.mode(Color(0x3300E5FF), BlendMode.color);
+    } else if (n.contains('bloom')) {
+      return const ColorFilter.mode(Color(0x44FF1493), BlendMode.color);
+    } else if (n.contains('black') || n.contains('mono') || n.contains('bw')) {
+      return const ColorFilter.matrix(<double>[
+        0.33, 0.59, 0.11, 0.0, 0.0,
+        0.33, 0.59, 0.11, 0.0, 0.0,
+        0.33, 0.59, 0.11, 0.0, 0.0,
+        0.0,  0.0,  0.0,  1.0, 0.0,
+      ]);
+    } else if (n.contains('dazzling') || n.contains('sepia') || n.contains('warm') || n.contains('classic')) {
+      return const ColorFilter.matrix(<double>[
+        0.393, 0.769, 0.189, 0.0, 0.0,
+        0.349, 0.686, 0.168, 0.0, 0.0,
+        0.272, 0.534, 0.131, 0.0, 0.0,
+        0.0,   0.0,   0.0,   1.0, 0.0,
+      ]);
+    } else if (n.contains('summer') || n.contains('sun')) {
+      return const ColorFilter.mode(Color(0x33FFA500), BlendMode.color);
+    } else if (n.contains('twilight')) {
+      return const ColorFilter.mode(Color(0x444B0082), BlendMode.color);
+    } else if (n.contains('idyllic')) {
+      return const ColorFilter.mode(Color(0x33FFB6C1), BlendMode.color);
+    } else if (n.contains('flame') || n.contains('fire')) {
+      return const ColorFilter.mode(Color(0x33FF4500), BlendMode.color);
+    } else if (n.contains('vintage')) {
+      return const ColorFilter.matrix(<double>[
+        0.9, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.8, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.5, 0.0, 0.0,
+        0.0, 0.0, 0.0, 1.0, 0.0,
+      ]);
+    } else if (n.contains('neon')) {
+      return const ColorFilter.mode(Color(0x3300FFFF), BlendMode.color);
+    } else if (n.contains('cyberpunk')) {
+      return const ColorFilter.mode(Color(0x339400D3), BlendMode.color);
+    } else if (n.contains('golden')) {
+      return const ColorFilter.mode(Color(0x33FF8C00), BlendMode.color);
+    }
+    return const ColorFilter.matrix(<double>[
+      0.393, 0.769, 0.189, 0.0, 0.0,
+      0.349, 0.686, 0.168, 0.0, 0.0,
+      0.272, 0.534, 0.131, 0.0, 0.0,
+      0.0,   0.0,   0.0,   1.0, 0.0,
+    ]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final clipData = _videoClipsData.isNotEmpty ? _videoClipsData.first : null;
+    final isFitMode = clipData?['isFitMode'] == true;
+    final activeFilterName = clipData?['filterName'] ?? widget.filterName;
+
+    Widget mediaWidget;
+    if (widget.isVideo) {
+      mediaWidget = ValueListenableBuilder<VideoPlayerController?>(
+        valueListenable: _segmentPlayer.activeControllerNotifier,
+        builder: (context, activeCtrl, _) {
+          if (activeCtrl != null && activeCtrl.value.isInitialized) {
+            return FittedBox(
+              fit: isFitMode ? BoxFit.contain : BoxFit.cover,
+              child: SizedBox(
+                width: activeCtrl.value.size.width > 0 ? activeCtrl.value.size.width : 1080,
+                height: activeCtrl.value.size.height > 0 ? activeCtrl.value.size.height : 1920,
+                child: VideoPlayer(activeCtrl),
+              ),
+            );
+          }
+          return const Center(
+            child: CircularProgressIndicator(color: Colors.white70),
+          );
+        },
+      );
+    } else {
+      mediaWidget = widget.mediaPath.startsWith('http')
+          ? Image.network(widget.mediaPath, fit: BoxFit.cover)
+          : (File(widget.mediaPath).existsSync()
+              ? Image.file(File(widget.mediaPath), fit: BoxFit.cover)
+              : Container(color: Colors.black));
+    }
+
+    final filter = _getFilterByName(activeFilterName);
+    if (filter != null) {
+      mediaWidget = ColorFiltered(
+        colorFilter: filter,
+        child: mediaWidget,
+      );
+    }
+
+    return PopScope(
+      canPop: true,
+      onPopInvokedWithResult: (didPop, result) {
+        _stopPlayback();
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: GestureDetector(
+          onTap: () {
+            setState(() {
+              _showControls = !_showControls;
+            });
+            if (_showControls && _isPlaying) {
+              _startHideControlsTimer();
+            }
+          },
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              // 1. Fullscreen / 9:16 Video Player
+              Center(
+                child: AspectRatio(
+                  aspectRatio: 9 / 16,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      mediaWidget,
+
+                      // Text Clips Overlay
+                      if (widget.textClips != null && widget.textClips!.isNotEmpty)
+                        for (final tc in widget.textClips!)
+                          Positioned(
+                            left: (tc['positionDx'] as num? ?? 0.3).toDouble() * MediaQuery.of(context).size.width,
+                            top: (tc['positionDy'] as num? ?? 0.4).toDouble() * MediaQuery.of(context).size.height * 0.7,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: tc['hasBackground'] == true
+                                    ? (tc['color'] != null ? Color(tc['color'] as int) : Colors.black)
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                tc['text']?.toString() ?? '',
+                                style: TextStyle(
+                                  color: tc['hasBackground'] == true
+                                      ? Colors.black
+                                      : (tc['color'] != null ? Color(tc['color'] as int) : Colors.white),
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ),
+
+                      // Stickers Overlay
+                      if (widget.stickers != null && widget.stickers!.isNotEmpty)
+                        for (int i = 0; i < widget.stickers!.length; i++)
+                          Positioned(
+                            left: 30.0 + (i * 24),
+                            top: 80.0 + (i * 24),
+                            child: Text(
+                              widget.stickers![i],
+                              style: const TextStyle(fontSize: 32),
+                            ),
+                          ),
+                    ],
+                  ),
+                ),
+              ),
+
+              // 2. Play/Pause Big Center Button when tapped or paused
+              Center(
+                child: AnimatedOpacity(
+                  opacity: (!_isPlaying || _showControls) ? 1.0 : 0.0,
+                  duration: const Duration(milliseconds: 200),
+                  child: GestureDetector(
+                    onTap: _togglePlayback,
+                    child: Container(
+                      width: 68,
+                      height: 68,
+                      decoration: BoxDecoration(
+                        color: Colors.black.withOpacity(0.55),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white24, width: 1.5),
+                      ),
+                      child: Icon(
+                        _isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                        color: Colors.white,
+                        size: 40,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+
+              // 3. Top Header Bar (Back button, Audio Chip)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: AnimatedOpacity(
+                  opacity: _showControls ? 1.0 : 0.0,
+                  duration: const Duration(milliseconds: 200),
+                  child: Container(
+                    padding: EdgeInsets.only(
+                      top: MediaQuery.of(context).padding.top + 8,
+                      left: 16,
+                      right: 16,
+                      bottom: 16,
+                    ),
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Colors.black87, Colors.transparent],
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        GestureDetector(
+                          onTap: () async {
+                            await _stopPlayback();
+                            if (context.mounted) {
+                              Navigator.pop(context);
+                            }
+                          },
+                          child: Container(
+                            width: 38,
+                            height: 38,
+                            decoration: BoxDecoration(
+                              color: Colors.black.withOpacity(0.5),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(Icons.arrow_back, color: Colors.white, size: 22),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        const Text(
+                          'Preview',
+                          style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                        ),
+                        const Spacer(),
+
+                        // Audio Title Pill
+                        if (widget.audioTitle != null && widget.audioTitle!.isNotEmpty)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withOpacity(0.6),
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(color: Colors.white24, width: 0.8),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.music_note_rounded, color: Colors.white, size: 14),
+                                const SizedBox(width: 6),
+                                ConstrainedBox(
+                                  constraints: const BoxConstraints(maxWidth: 120),
+                                  child: Text(
+                                    widget.audioTitle!,
+                                    style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+
+              // 4. Bottom Controls Bar (Timeline scrubber, Timestamp, Play/Pause)
+              Positioned(
+                bottom: 0,
+                left: 0,
+                right: 0,
+                child: AnimatedOpacity(
+                  opacity: _showControls ? 1.0 : 0.0,
+                  duration: const Duration(milliseconds: 200),
+                  child: Container(
+                    padding: EdgeInsets.only(
+                      left: 16,
+                      right: 16,
+                      bottom: MediaQuery.of(context).padding.bottom + 16,
+                      top: 24,
+                    ),
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.bottomCenter,
+                        end: Alignment.topCenter,
+                        colors: [Colors.black87, Colors.transparent],
+                      ),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // Progress Slider
+                        SliderTheme(
+                          data: SliderThemeData(
+                            trackHeight: 3,
+                            activeTrackColor: const Color(0xFF007AFF),
+                            inactiveTrackColor: Colors.white24,
+                            thumbColor: const Color(0xFF007AFF),
+                            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                            overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+                          ),
+                          child: Slider(
+                            value: _totalDuration.inMilliseconds > 0
+                                ? (_currentPosition.inMilliseconds / _totalDuration.inMilliseconds).clamp(0.0, 1.0)
+                                : 0.0,
+                            onChanged: (val) {
+                              final targetMs = (val * _totalDuration.inMilliseconds).round();
+                              final ctrl = _segmentPlayer.activeController;
+                              ctrl?.seekTo(Duration(milliseconds: targetMs));
+                              if (_previewAudioPlayer != null) {
+                                _previewAudioPlayer!.seek(Duration(milliseconds: targetMs));
+                              }
+                            },
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                _formatDuration(_currentPosition),
+                                style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w500),
+                              ),
+                              Text(
+                                _formatDuration(_totalDuration),
+                                style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w500),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
