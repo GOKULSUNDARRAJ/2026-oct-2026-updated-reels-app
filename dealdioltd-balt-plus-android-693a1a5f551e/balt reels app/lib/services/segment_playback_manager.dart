@@ -100,7 +100,11 @@ class SegmentPlaybackManager {
   }
 
   Future<void> _initSingleMasterPlayer(String path) async {
-    _disposeAllControllers();
+    final oldPrimary = _primaryController;
+    final oldSecondary = _secondaryController;
+    _primaryController = null;
+    _secondaryController = null;
+
     final controller = VideoPlayerController.file(File(path));
     await controller.initialize();
     await controller.setLooping(true);
@@ -111,6 +115,9 @@ class SegmentPlaybackManager {
     _isUsingPrimary = true;
     activeControllerNotifier.value = controller;
     isBufferingNotifier.value = false;
+
+    _disposeController(oldPrimary);
+    _disposeController(oldSecondary);
   }
 
   Future<void> _startPlaybackFromSegment(int index) async {
@@ -206,47 +213,60 @@ class SegmentPlaybackManager {
     }
   }
 
+  bool _isTransitioning = false;
+
   void _handleSegmentCompletion() async {
-    final nextIndex = _activeSegmentIndex + 1;
+    if (_isTransitioning || _isDisposed) return;
+    _isTransitioning = true;
+    try {
+      final nextIndex = _activeSegmentIndex + 1;
 
-    // Check if next preloaded controller is ready
-    final preloaded = inactiveController;
-    if (nextIndex < _segments.length && preloaded != null && preloaded.value.isInitialized) {
-      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] ⚡ Seamlessly switching to preloaded segment $nextIndex');
+      // Check if next preloaded controller is ready
+      final preloaded = inactiveController;
+      if (nextIndex < _segments.length && preloaded != null && preloaded.value.isInitialized) {
+        debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] ⚡ Seamlessly switching to preloaded segment $nextIndex');
 
-      // 1. Start preloaded controller immediately (0ms delay)
-      if (_isPlaying) {
-        await preloaded.play();
-      }
+        final oldController = _isUsingPrimary ? _primaryController : _secondaryController;
 
-      // 2. Flip active player reference
-      _isUsingPrimary = !_isUsingPrimary;
-      _activeSegmentIndex = nextIndex;
-      activeControllerNotifier.value = preloaded;
+        // 1. Start preloaded controller immediately (0ms delay)
+        if (_isPlaying) {
+          await preloaded.play();
+        }
 
-      // 3. Attach position listener to the newly active player
-      _attachPositionListener(preloaded);
+        // 2. Flip active player reference
+        _isUsingPrimary = !_isUsingPrimary;
+        _activeSegmentIndex = nextIndex;
+        activeControllerNotifier.value = preloaded;
 
-      // 4. Check for next segment
-      _isPreloading = false;
-      _checkAndPreloadNextSegment();
-    } else if (nextIndex < _segments.length) {
-      // Next segment is ready in files but not preloaded yet, start it
-      await _startPlaybackFromSegment(nextIndex);
-    } else if (nextIndex < _totalExpectedSegments) {
-      // Next segment still rendering in background -> REPEAT / LOOP THE READY PORTION(S)!
-      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] 🔁 Segment $nextIndex not ready yet. Looping ready portion(s) back to segment 0...');
-      onLoop?.call();
-      await _startPlaybackFromSegment(0);
-    } else {
-      // Reached the end of all segments!
-      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] 🔁 Reached end of all segments. Looping full video back to segment 0...');
-      onLoop?.call();
-      if (_masterVideoPath != null && File(_masterVideoPath!).existsSync()) {
-        await _initSingleMasterPlayer(_masterVideoPath!);
-      } else {
+        // 3. Attach position listener to the newly active player
+        _attachPositionListener(preloaded);
+
+        // 4. Safely dispose old controller
+        _disposeController(oldController);
+
+        // 5. Check for next segment
+        _isPreloading = false;
+        _checkAndPreloadNextSegment();
+      } else if (nextIndex < _segments.length) {
+        // Next segment is ready in files but not preloaded yet, start it
+        await _startPlaybackFromSegment(nextIndex);
+      } else if (nextIndex < _totalExpectedSegments) {
+        // Next segment still rendering in background -> REPEAT / LOOP THE READY PORTION(S)!
+        debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] 🔁 Segment $nextIndex not ready yet. Looping ready portion(s) back to segment 0...');
+        onLoop?.call();
         await _startPlaybackFromSegment(0);
+      } else {
+        // Reached the end of all segments!
+        debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] 🔁 Reached end of all segments. Looping full video back to segment 0...');
+        onLoop?.call();
+        if (_masterVideoPath != null && File(_masterVideoPath!).existsSync()) {
+          await _initSingleMasterPlayer(_masterVideoPath!);
+        } else {
+          await _startPlaybackFromSegment(0);
+        }
       }
+    } finally {
+      _isTransitioning = false;
     }
   }
 
@@ -321,9 +341,11 @@ class SegmentPlaybackManager {
       try {
         c.pause().catchError((_) {});
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          try {
-            c.dispose();
-          } catch (_) {}
+          Future.delayed(const Duration(milliseconds: 200), () {
+            try {
+              c.dispose();
+            } catch (_) {}
+          });
         });
       } catch (_) {}
     }
