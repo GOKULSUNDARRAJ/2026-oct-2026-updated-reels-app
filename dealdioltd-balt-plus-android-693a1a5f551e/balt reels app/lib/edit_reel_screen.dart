@@ -5149,11 +5149,10 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     // Determine initial segment/master path if already ready
     final readySegments = RenderManager.instance.readySegments;
     final masterPath = RenderManager.instance.preparedFinalPath;
+    final firstReady = readySegments.whereType<String>().where((s) => File(s).existsSync()).firstOrNull;
     final String initialPath = (masterPath != null && File(masterPath).existsSync())
         ? masterPath
-        : (readySegments.isNotEmpty && File(readySegments.first).existsSync())
-            ? readySegments.first
-            : (_videoClips.isNotEmpty ? (_videoClips.first.mediaPath ?? widget.mediaPath ?? '') : (widget.mediaPath ?? ''));
+        : (firstReady ?? (_videoClips.isNotEmpty ? (_videoClips.first.mediaPath ?? widget.mediaPath ?? '') : (widget.mediaPath ?? '')));
 
     debugPrint('LOGCAT_DEBUG_FOR_EDIT: [Next] 🚀 Instant Next: Opening Publish screen immediately with initialPath: $initialPath (Ready: ${readySegments.length}/${_videoClips.length})');
 

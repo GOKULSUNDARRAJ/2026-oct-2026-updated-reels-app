@@ -226,14 +226,14 @@ class RenderManager {
   Future<File> Function(StickerSnapshot sticker, int index, double width, double height)? rasterizeEmojiHook;
 
   final ValueNotifier<RenderStatus> statusNotifier = ValueNotifier(const RenderStatus());
-  final ValueNotifier<List<String>> readySegmentsNotifier = ValueNotifier<List<String>>([]);
+  final ValueNotifier<List<String?>> readySegmentsNotifier = ValueNotifier<List<String?>>([]);
   final ValueNotifier<int> totalExpectedSegmentsNotifier = ValueNotifier<int>(0);
-  final List<String> _readySegmentsList = [];
+  final List<String?> _readySegmentsList = [];
 
   RenderStatus get status => statusNotifier.value;
   bool get isFinalReady => status.isReady && _cache.isValidCachedFile(status.finalPreparedPath);
   String? get preparedFinalPath => isFinalReady ? status.finalPreparedPath : null;
-  List<String> get readySegments => readySegmentsNotifier.value;
+  List<String?> get readySegments => readySegmentsNotifier.value;
   int get totalExpectedSegments => totalExpectedSegmentsNotifier.value;
 
   void _initQueue() {
@@ -353,10 +353,11 @@ class RenderManager {
         clipHashes.add(clipHash);
         transitionInfo.add('${clip.transitionType ?? 0}_${clip.transitionDuration ?? 0.0}');
 
+        final int clipIndex = i;
         segmentFutures.add(() async {
           final cachedSegment = await _cache.getCachedClipSegment(clipHash);
           if (cachedSegment != null) {
-            _emitReadySegment(cachedSegment);
+            _emitReadySegment(cachedSegment, clipIndex);
             return cachedSegment;
           }
           final outputPath = await _cache.getClipCachePath(clipHash);
@@ -373,7 +374,7 @@ class RenderManager {
           if (!success || version != _currentVersion) {
             return null;
           }
-          _emitReadySegment(outputPath);
+          _emitReadySegment(outputPath, clipIndex);
           return outputPath;
         }());
       }
@@ -990,11 +991,15 @@ class RenderManager {
     }
   }
 
-  void _emitReadySegment(String path) {
-    if (!_readySegmentsList.contains(path) && File(path).existsSync()) {
-      _readySegmentsList.add(path);
-      readySegmentsNotifier.value = List<String>.from(_readySegmentsList);
-      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] 🟢 Emitted ready segment ${_readySegmentsList.length}/${totalExpectedSegmentsNotifier.value}: $path');
+  void _emitReadySegment(String path, int clipIndex) {
+    if (File(path).existsSync()) {
+      while (_readySegmentsList.length <= clipIndex) {
+        _readySegmentsList.add(null);
+      }
+      _readySegmentsList[clipIndex] = path;
+      readySegmentsNotifier.value = List<String?>.from(_readySegmentsList);
+      final validCount = _readySegmentsList.where((s) => s != null).length;
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] 🟢 Emitted ready segment for clip $clipIndex ($validCount/${totalExpectedSegmentsNotifier.value}): $path');
     }
   }
 
@@ -1002,11 +1007,11 @@ class RenderManager {
   Future<String?> getOrAwaitFirstSegment({Duration timeout = const Duration(seconds: 4)}) async {
     _debounceTimer?.cancel();
     if (isFinalReady) return status.finalPreparedPath;
-    if (_readySegmentsList.isNotEmpty) return _readySegmentsList.first;
+    if (_readySegmentsList.isNotEmpty && _readySegmentsList.first != null) return _readySegmentsList.first;
 
     final completer = Completer<String?>();
     void listener() {
-      if (readySegmentsNotifier.value.isNotEmpty && !completer.isCompleted) {
+      if (readySegmentsNotifier.value.isNotEmpty && readySegmentsNotifier.value.first != null && !completer.isCompleted) {
         completer.complete(readySegmentsNotifier.value.first);
       }
     }
@@ -1015,7 +1020,7 @@ class RenderManager {
     _startBackgroundPipeline();
 
     return completer.future.timeout(timeout, onTimeout: () {
-      return _readySegmentsList.isNotEmpty ? _readySegmentsList.first : null;
+      return (_readySegmentsList.isNotEmpty && _readySegmentsList.first != null) ? _readySegmentsList.first : null;
     }).whenComplete(() {
       readySegmentsNotifier.removeListener(listener);
     });

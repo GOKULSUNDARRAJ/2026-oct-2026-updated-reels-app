@@ -312,11 +312,12 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     final readyList = RenderManager.instance.readySegments;
     final masterPath = RenderManager.instance.preparedFinalPath;
 
-    final initialList = <String>[];
-    if (readyList.isNotEmpty) {
-      initialList.addAll(readyList);
-    } else if (widget.mediaPath.isNotEmpty && File(widget.mediaPath).existsSync()) {
-      initialList.add(widget.mediaPath);
+    final initialList = List<String?>.filled(totalClips, null);
+    for (int i = 0; i < readyList.length && i < totalClips; i++) {
+      initialList[i] = readyList[i];
+    }
+    if (initialList[0] == null && widget.mediaPath.isNotEmpty && File(widget.mediaPath).existsSync()) {
+      initialList[0] = widget.mediaPath;
     }
 
     await _segmentPlayer.initialize(
@@ -1749,9 +1750,9 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     final isMuted = widget.isMuted;
     final alsoShareToFeed = _alsoShareToFeed;
     final selectedLocation = _selectedLocation;
-
+    final firstReady = RenderManager.instance.readySegments.whereType<String>().firstOrNull;
     final String initialRenderedPath = RenderManager.instance.preparedFinalPath ??
-        (RenderManager.instance.readySegments.isNotEmpty ? RenderManager.instance.readySegments.first : mediaPath);
+        (firstReady ?? mediaPath);
 
     final prefs = await SharedPreferences.getInstance();
     final currentShopName = prefs.getString('userName') ?? 'balt.user';
@@ -1891,7 +1892,10 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
           actualPathToUpload = master;
         } else {
           // Emergency Fallback: If RenderManager has ready segments, stitch them immediately
-          final readySegs = RenderManager.instance.readySegments.where((s) => File(s).existsSync() && File(s).lengthSync() > 1000).toList();
+          final readySegs = RenderManager.instance.readySegments
+              .whereType<String>()
+              .where((s) => File(s).existsSync() && File(s).lengthSync() > 1000)
+              .toList();
           if (readySegs.isNotEmpty) {
             final tempDir = await getTemporaryDirectory();
             final fallbackPath = '${tempDir.path}/stitched_full_${DateTime.now().millisecondsSinceEpoch}.mp4';
@@ -3259,18 +3263,17 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
 
   bool _isClipReady(int index) {
     if (index < 0 || index >= _videoClipsData.length) return false;
-    final isMasterReady = _isActuallyVideo &&
-        _segmentPlayer.masterVideoPath != null &&
-        File(_segmentPlayer.masterVideoPath!).existsSync();
-    if (isMasterReady) return true;
-
-    final int readyCount = _isActuallyVideo ? _segmentPlayer.totalSegments : _videoClipsData.length;
-    if (index < readyCount) return true;
-
-    if (index == 0) {
-      if (_segmentPlayer.totalSegments > 0) return true;
-      final clip = _videoClipsData[0];
-      if (clip['isVideo'] != true) return true;
+    final clip = _videoClipsData[index];
+    if (clip['isVideo'] != true) {
+      return true;
+    }
+    final readySegments = RenderManager.instance.readySegments;
+    if (index < readySegments.length && readySegments[index] != null && File(readySegments[index]!).existsSync()) {
+      return true;
+    }
+    final segmentPath = _segmentPlayer.getSegmentPath(index);
+    if (segmentPath != null && File(segmentPath).existsSync()) {
+      return true;
     }
     return false;
   }
@@ -3308,13 +3311,12 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
   bool get _isActuallyVideo {
     if (!widget.isVideo) return false;
     if (_videoClipsData.isNotEmpty) {
-      final anyVideo = _videoClipsData.any((c) {
+      return _videoClipsData.any((c) {
         final isVid = c['isVideo'] == true;
         final path = (c['mediaPath'] ?? c['mockUrl'] ?? '').toString().toLowerCase();
         final isImg = path.endsWith('.jpg') || path.endsWith('.jpeg') || path.endsWith('.png') || path.endsWith('.webp');
         return isVid || (!isImg && path.isNotEmpty && (path.endsWith('.mp4') || path.endsWith('.mov') || path.endsWith('.mkv')));
       });
-      return anyVideo;
     }
     final path = widget.mediaPath.toLowerCase();
     final isImg = path.endsWith('.jpg') || path.endsWith('.jpeg') || path.endsWith('.png') || path.endsWith('.webp');
@@ -3373,14 +3375,15 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     final readyList = RenderManager.instance.readySegments;
     final masterPath = RenderManager.instance.preparedFinalPath;
 
-    final initialList = <String>[];
-    if (readyList.isNotEmpty) {
-      initialList.addAll(readyList);
-    } else if (widget.mediaPath.isNotEmpty && File(widget.mediaPath).existsSync()) {
-      initialList.add(widget.mediaPath);
+    final initialList = List<String?>.filled(totalClips, null);
+    for (int i = 0; i < readyList.length && i < totalClips; i++) {
+      initialList[i] = readyList[i];
+    }
+    if (initialList[0] == null && widget.mediaPath.isNotEmpty && File(widget.mediaPath).existsSync()) {
+      initialList[0] = widget.mediaPath;
     }
 
-    debugPrint('[ReelPreviewLogcat] Initializing _segmentPlayer with ${initialList.length} segments, total expected: $totalClips');
+    debugPrint('[ReelPreviewLogcat] Initializing _segmentPlayer with total expected: $totalClips');
     await _segmentPlayer.initialize(
       initialSegments: initialList,
       totalExpectedSegments: totalClips,

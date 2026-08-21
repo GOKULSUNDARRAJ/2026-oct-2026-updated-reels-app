@@ -7,7 +7,6 @@ import 'render_manager.dart';
 /// Manages seamless progressive playback of chunked/segmented video files
 /// using a dual-player preloading pool to eliminate black screens and frame drops.
 class SegmentPlaybackManager {
-  final List<String> _segments = [];
   int _activeSegmentIndex = 0;
   int _totalExpectedSegments = 0;
 
@@ -36,57 +35,45 @@ class SegmentPlaybackManager {
   bool get isPlaying => _isPlaying;
   String? get masterVideoPath => _masterVideoPath;
 
+  List<String?> _segments = [];
+
+  String? getSegmentPath(int index) {
+    if (index >= 0 && index < _segments.length) {
+      return _segments[index];
+    }
+    return null;
+  }
+
   /// Initialize playback with existing ready segments or first segment
   Future<void> initialize({
-    required List<String> initialSegments,
+    required List<String?> initialSegments,
     int totalExpectedSegments = 1,
     String? masterPath,
   }) async {
     _totalExpectedSegments = totalExpectedSegments;
     _masterVideoPath = masterPath;
-    _segments.clear();
-    _segments.addAll(initialSegments.where((s) => s.isNotEmpty && File(s).existsSync()));
+    _segments = List<String?>.filled(totalExpectedSegments, null);
+    for (int i = 0; i < initialSegments.length && i < totalExpectedSegments; i++) {
+      _segments[i] = initialSegments[i];
+    }
 
-    debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] Initializing with ${_segments.length}/$_totalExpectedSegments segments');
+    debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] Initializing with ${_segments.where((s) => s != null).length}/$_totalExpectedSegments segments');
 
     // Listen to RenderManager for real-time completed segments
     RenderManager.instance.readySegmentsNotifier.addListener(_onNewSegmentsReady);
     RenderManager.instance.statusNotifier.addListener(_onRenderStatusChanged);
-
-    if (_masterVideoPath != null && File(_masterVideoPath!).existsSync()) {
-      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] Master full video already ready: $_masterVideoPath');
-      await _initSingleMasterPlayer(_masterVideoPath!);
-      return;
-    }
-
-    if (_segments.isNotEmpty) {
-      await _startPlaybackFromSegment(0);
-    } else {
-      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] No segments ready yet, waiting for RenderManager...');
-      isBufferingNotifier.value = true;
-    }
   }
 
   void _onNewSegmentsReady() {
     if (_isDisposed) return;
     final readyList = RenderManager.instance.readySegmentsNotifier.value;
-    for (final seg in readyList) {
-      if (!_segments.contains(seg) && File(seg).existsSync()) {
-        _segments.add(seg);
-        debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] Appended newly rendered segment (${_segments.length}/$_totalExpectedSegments): $seg');
+    while (_segments.length < readyList.length) {
+      _segments.add(null);
+    }
+    for (int i = 0; i < readyList.length && i < _segments.length; i++) {
+      if (readyList[i] != null && File(readyList[i]!).existsSync()) {
+        _segments[i] = readyList[i];
       }
-    }
-
-    // If we were waiting for the first segment to start playing
-    if (activeController == null && _segments.isNotEmpty) {
-      _startPlaybackFromSegment(0);
-    }
-
-    // If active controller is waiting for the next segment at the boundary
-    if (_isBufferingNextSegment && _segments.length > _activeSegmentIndex + 1) {
-      _isBufferingNextSegment = false;
-      isBufferingNotifier.value = false;
-      _preloadNextAndTransition();
     }
   }
 
@@ -123,8 +110,13 @@ class SegmentPlaybackManager {
   Future<void> _startPlaybackFromSegment(int index) async {
     if (index >= _segments.length || _isDisposed) return;
 
-    _activeSegmentIndex = index;
     final path = _segments[index];
+    if (path == null || !File(path).existsSync()) {
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] Segment index $index is not available yet.');
+      return;
+    }
+
+    _activeSegmentIndex = index;
     debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] Starting segment index $index: $path');
 
     final controller = VideoPlayerController.file(File(path));
@@ -185,6 +177,8 @@ class SegmentPlaybackManager {
 
     if (nextIndex < _segments.length) {
       final nextPath = _segments[nextIndex];
+      if (nextPath == null || !File(nextPath).existsSync()) return;
+
       _isPreloading = true;
       debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] Preloading next segment $nextIndex: $nextPath');
 
@@ -275,18 +269,19 @@ class SegmentPlaybackManager {
 
   Future<void> seekToSegmentAndOffset(int segmentIndex, int offsetMs, {int globalTargetMs = 0}) async {
     if (_isDisposed) return;
-    if (_masterVideoPath != null && File(_masterVideoPath!).existsSync() && _primaryController != null) {
-      await _primaryController!.seekTo(Duration(milliseconds: globalTargetMs > 0 ? globalTargetMs : offsetMs));
+    if (segmentIndex < 0 || segmentIndex >= _segments.length) return;
+
+    final path = _segments[segmentIndex];
+    if (path == null || !File(path).existsSync()) {
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] Segment $segmentIndex path is not available yet');
       return;
     }
 
-    if (segmentIndex >= _segments.length) return;
-
     if (_activeSegmentIndex == segmentIndex && activeController != null && activeController!.value.isInitialized) {
       await activeController!.seekTo(Duration(milliseconds: offsetMs));
+      if (_isPlaying) await activeController!.play();
     } else {
       _activeSegmentIndex = segmentIndex;
-      final path = _segments[segmentIndex];
       final controller = VideoPlayerController.file(File(path));
       await controller.initialize();
       if (_isDisposed) {
