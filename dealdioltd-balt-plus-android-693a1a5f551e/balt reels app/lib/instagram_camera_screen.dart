@@ -717,8 +717,10 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
                   // Right Done Button
                   GestureDetector(
                     onTap: () {
-                      _cameraAudioPlayer?.stop();
-                      final double songDurationSeconds = 30.0;
+                      _cameraAudioPlayer?.pause().catchError((_) {});
+                      final double songDurationSeconds = _audioDuration > Duration.zero
+                          ? _audioDuration.inMilliseconds / 1000.0
+                          : 30.0;
                       final double cropStartSec = _audioTrimStart * songDurationSeconds;
 
                       final updated = Map<String, dynamic>.from(song);

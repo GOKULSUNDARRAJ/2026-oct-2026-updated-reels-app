@@ -625,7 +625,143 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   bool _isScrubbing = false;
   bool _isProgrammaticScroll = false;
   AudioPlayer? _catalogPlayer;
-  bool _isSeekingCatalog = false;
+  void _setupCatalogPlayerListeners(AudioPlayer player) {
+    player.setAudioContext(AudioContext(
+      android: const AudioContextAndroid(
+        contentType: AndroidContentType.music,
+        usageType: AndroidUsageType.media,
+        audioFocus: AndroidAudioFocus.none,
+      ),
+      iOS: AudioContextIOS(
+        category: AVAudioSessionCategory.ambient,
+        options: const {},
+      ),
+    )).catchError((_) {});
+
+    player.onDurationChanged.listen((dur) {
+      if (!_isDisposed) {
+        setState(() {
+          _audioDuration = dur;
+        });
+      }
+    });
+
+    player.onPositionChanged.listen((pos) {
+      if (!_isDisposed) {
+        setState(() {
+          _audioCurrentPosition = pos;
+        });
+
+        // Loop audio within trimmer crop window
+        if (_isAudioTrimmerOpen && _audioDuration > Duration.zero) {
+          final durationLimitMs = _videoController?.value.duration.inMilliseconds ?? 15000;
+          final int maxStartMs = (_audioDuration.inMilliseconds - durationLimitMs).clamp(0, _audioDuration.inMilliseconds);
+          final int startMs = (_audioTrimStart * _audioDuration.inMilliseconds).round().clamp(0, maxStartMs);
+          final endMs = startMs + durationLimitMs;
+          
+          if (!_isSeekingCatalog) {
+            if (pos.inMilliseconds >= endMs || pos.inMilliseconds < startMs - 200) {
+              debugPrint('LOGCAT_DEBUG_Music: Loop boundary hit! Seeking to startMs: $startMs ms');
+              _isSeekingCatalog = true;
+              
+              final bool isInactive = player.state == PlayerState.completed || player.state == PlayerState.stopped;
+              if (isInactive && _selectedAudioUrl != null) {
+                () async {
+                  try {
+                    final cachedPath = await AudioCacheManager.instance.getCachedFilePath(_selectedAudioUrl!);
+                    if (cachedPath != null && File(cachedPath).existsSync()) {
+                      await player.play(DeviceFileSource(cachedPath));
+                    } else {
+                      await player.play(UrlSource(_selectedAudioUrl!));
+                    }
+                    await Future.delayed(const Duration(milliseconds: 120));
+                    await player.seek(Duration(milliseconds: startMs));
+                  } catch (e) {
+                    debugPrint('LOGCAT_DEBUG_Music: Loop re-play error: $e');
+                  }
+                  _isSeekingCatalog = false;
+                }();
+              } else {
+                player.seek(Duration(milliseconds: startMs)).then((_) {
+                  _isSeekingCatalog = false;
+                }).catchError((e) {
+                  _isSeekingCatalog = false;
+                  debugPrint('LOGCAT_DEBUG_Music: Loop seek error: $e');
+                });
+              }
+            }
+          }
+        }
+      }
+    });
+
+    player.onPlayerStateChanged.listen((state) {
+      if (!_isDisposed) {
+        debugPrint('LOGCAT_DEBUG_Music: catalogPlayer state changed to: $state');
+        setState(() {
+          _isMiniPlayerPlaying = state == PlayerState.playing;
+          if (state == PlayerState.playing || state == PlayerState.paused || state == PlayerState.completed) {
+            _isAudioLoading = false;
+          }
+        });
+        if (_musicSheetStateSetter != null) {
+          _musicSheetStateSetter!(() {});
+        }
+
+        // Auto-restart loop when song completes while trimmer is open
+        if (state == PlayerState.completed && _isAudioTrimmerOpen && _selectedAudioUrl != null && !_isSeekingCatalog) {
+          debugPrint('LOGCAT_DEBUG_Music: Song completed while trimmer open. Auto-restarting from trim start.');
+          final startMs = (_audioTrimStart * _audioDuration.inMilliseconds).round();
+          _isSeekingCatalog = true;
+          () async {
+            try {
+              final cachedPath = await AudioCacheManager.instance.getCachedFilePath(_selectedAudioUrl!);
+              if (cachedPath != null && File(cachedPath).existsSync()) {
+                await player.play(DeviceFileSource(cachedPath));
+              } else {
+                await player.play(UrlSource(_selectedAudioUrl!));
+              }
+              await Future.delayed(const Duration(milliseconds: 120));
+              await player.seek(Duration(milliseconds: startMs));
+            } catch (e) {
+              debugPrint('LOGCAT_DEBUG_Music: Auto-restart error: $e');
+            }
+            _isSeekingCatalog = false;
+          }();
+        }
+      }
+    });
+  }
+
+  void _preloadAudioClipSource(AudioClip clip) {
+    if (clip.isSourceSet || clip.isPlayerLoading) return;
+    final String url = clip.audioUrl;
+    if (url.isEmpty) return;
+
+    clip.isPlayerLoading = true;
+    AudioCacheManager.instance.getCachedFilePath(url).then((cachedPath) {
+      Source source;
+      if (cachedPath != null && File(cachedPath).existsSync()) {
+        source = DeviceFileSource(cachedPath);
+        clip.localPath = cachedPath;
+      } else if (url.startsWith('http')) {
+        source = UrlSource(url);
+      } else {
+        source = DeviceFileSource(url);
+      }
+
+      clip.audioPlayer.setSource(source).then((_) {
+        clip.isSourceSet = true;
+        clip.isPlayerLoading = false;
+        clip.audioPlayer.seek(clip.trimStart).catchError((_) {});
+        clip.audioPlayer.setVolume(clip.volume * (_isAudioTrackMuted ? 0.0 : 1.0)).catchError((_) {});
+      }).catchError((_) {
+        clip.isPlayerLoading = false;
+      });
+    }).catchError((_) {
+      clip.isPlayerLoading = false;
+    });
+  }
 
   @override
   void initState() {
@@ -646,113 +782,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       }
     });
     _catalogPlayer = AudioPlayer();
-    _catalogPlayer!.setAudioContext(AudioContext(
-      android: const AudioContextAndroid(
-        contentType: AndroidContentType.music,
-        usageType: AndroidUsageType.media,
-        audioFocus: AndroidAudioFocus.none,
-      ),
-      iOS: AudioContextIOS(
-        category: AVAudioSessionCategory.ambient,
-        options: const {},
-      ),
-    )).catchError((_) {});
-
-    _catalogPlayer!.onDurationChanged.listen((dur) {
-      if (!_isDisposed) {
-        setState(() {
-          _audioDuration = dur;
-        });
-      }
-    });
-
-    _catalogPlayer!.onPositionChanged.listen((pos) {
-      if (!_isDisposed) {
-        setState(() {
-          _audioCurrentPosition = pos;
-        });
-
-        // Loop audio within trimmer crop window
-        if (_isAudioTrimmerOpen && _audioDuration > Duration.zero) {
-          final durationLimitMs = _videoController?.value.duration.inMilliseconds ?? 15000;
-          final int maxStartMs = (_audioDuration.inMilliseconds - durationLimitMs).clamp(0, _audioDuration.inMilliseconds);
-          final int startMs = (_audioTrimStart * _audioDuration.inMilliseconds).round().clamp(0, maxStartMs);
-          final endMs = startMs + durationLimitMs;
-          
-          if (!_isSeekingCatalog) {
-            if (pos.inMilliseconds >= endMs || pos.inMilliseconds < startMs - 200) {
-              debugPrint('LOGCAT_DEBUG_Music: Loop boundary hit! Seeking to startMs: $startMs ms');
-              _isSeekingCatalog = true;
-              
-              final bool isInactive = _catalogPlayer!.state == PlayerState.completed || _catalogPlayer!.state == PlayerState.stopped;
-              if (isInactive && _selectedAudioUrl != null) {
-                // Player completed — must re-play source, seek() won't work
-                debugPrint('LOGCAT_DEBUG_Music: Player inactive (${ _catalogPlayer!.state}). Re-playing from $startMs ms.');
-                () async {
-                  try {
-                    final cachedPath = await AudioCacheManager.instance.getCachedFilePath(_selectedAudioUrl!);
-                    if (cachedPath != null && File(cachedPath).existsSync()) {
-                      await _catalogPlayer!.play(DeviceFileSource(cachedPath));
-                    } else {
-                      await _catalogPlayer!.play(UrlSource(_selectedAudioUrl!));
-                    }
-                    await Future.delayed(const Duration(milliseconds: 120));
-                    await _catalogPlayer!.seek(Duration(milliseconds: startMs));
-                  } catch (e) {
-                    debugPrint('LOGCAT_DEBUG_Music: Loop re-play error: $e');
-                  }
-                  _isSeekingCatalog = false;
-                }();
-              } else {
-                _catalogPlayer!.seek(Duration(milliseconds: startMs)).then((_) {
-                  _isSeekingCatalog = false;
-                }).catchError((e) {
-                  _isSeekingCatalog = false;
-                  debugPrint('LOGCAT_DEBUG_Music: Loop seek error: $e');
-                });
-              }
-            }
-          }
-        }
-      }
-    });
-
-    _catalogPlayer!.onPlayerStateChanged.listen((state) {
-      if (!_isDisposed) {
-        debugPrint('LOGCAT_DEBUG_Music: _catalogPlayer state changed to: $state');
-        setState(() {
-          _isMiniPlayerPlaying = state == PlayerState.playing;
-          if (state == PlayerState.playing || state == PlayerState.paused || state == PlayerState.completed) {
-            _isAudioLoading = false;
-          }
-        });
-        if (_musicSheetStateSetter != null) {
-          _musicSheetStateSetter!(() {});
-        }
-
-        // Auto-restart loop when song completes while trimmer is open
-        if (state == PlayerState.completed && _isAudioTrimmerOpen && _selectedAudioUrl != null && !_isSeekingCatalog) {
-          debugPrint('LOGCAT_DEBUG_Music: Song completed while trimmer open. Auto-restarting from trim start.');
-          final startMs = (_audioTrimStart * _audioDuration.inMilliseconds).round();
-          _isSeekingCatalog = true;
-          () async {
-            try {
-              final cachedPath = await AudioCacheManager.instance.getCachedFilePath(_selectedAudioUrl!);
-              if (cachedPath != null && File(cachedPath).existsSync()) {
-                await _catalogPlayer!.play(DeviceFileSource(cachedPath));
-              } else {
-                await _catalogPlayer!.play(UrlSource(_selectedAudioUrl!));
-              }
-              await Future.delayed(const Duration(milliseconds: 120));
-              await _catalogPlayer!.seek(Duration(milliseconds: startMs));
-            } catch (e) {
-              debugPrint('LOGCAT_DEBUG_Music: Auto-restart error: $e');
-            }
-            _isSeekingCatalog = false;
-          }();
-        }
-      }
-    });
+    _setupCatalogPlayerListeners(_catalogPlayer!);
 
     if (widget.initialDraft != null) {
       final draft = widget.initialDraft!;
@@ -837,21 +867,15 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             _selectedAudioName = ac.audioName;
           }
 
+          _preloadAudioClipSource(ac);
           if (!ac.isVoiceover && ac.audioUrl.isNotEmpty) {
             final localFile = ac.localPath != null ? File(ac.localPath!) : null;
             if (localFile == null || !localFile.existsSync()) {
-              ac.isDownloading = true;
               _getOrCreateCachedAudio(ac.audioUrl).then((path) {
-                setState(() {
+                if (mounted && path != null) {
                   ac.localPath = path;
-                  ac.isDownloading = false;
-                });
-                _syncAudioTracks();
-              }).catchError((_) {
-                setState(() {
-                  ac.isDownloading = false;
-                });
-              });
+                }
+              }).catchError((_) {});
             }
           }
         }
@@ -928,15 +952,14 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           ),
         )).catchError((_) {});
 
+        _preloadAudioClipSource(audioClip);
+
         if (audioClip.audioUrl.isNotEmpty) {
-          audioClip.isDownloading = true;
           _getOrCreateCachedAudio(audioClip.audioUrl).then((path) {
-            setState(() {
+            if (mounted && path != null) {
               audioClip.localPath = path;
-              audioClip.isDownloading = false;
-            });
-            _syncAudioTracks();
-          });
+            }
+          }).catchError((_) {});
         }
 
         _audioClips.add(audioClip);
@@ -1349,40 +1372,35 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     }
     debugPrint('LOGCAT_DEBUG_Music _playAudioClip requested. Clip ID: ${clip.id}, audioUrl: ${clip.audioUrl}, targetSourceMs: $targetSourceMs');
 
-    clip.audioPlayer.setAudioContext(AudioContext(
-      android: const AudioContextAndroid(
-        audioMode: AndroidAudioMode.normal,
-        stayAwake: false,
-        contentType: AndroidContentType.music,
-        usageType: AndroidUsageType.media,
-        audioFocus: AndroidAudioFocus.none,
-      ),
-      iOS: AudioContextIOS(
-        category: AVAudioSessionCategory.ambient,
-        options: const {},
-      ),
-    )).catchError((e) {
-      debugPrint('LOGCAT_DEBUG_Music setAudioContext error callback: $e');
-    });
-
     if (clip.isSourceSet) {
       if (!clip.isPlaying) {
+        clip.isPlaying = true;
         debugPrint('LOGCAT_DEBUG_Music Clip source already set. Resuming playback from: $targetSourceMs ms');
         clip.audioPlayer.setVolume(clip.volume * (_isAudioTrackMuted ? 0.0 : 1.0)).catchError((_) {});
-        clip.audioPlayer.seek(Duration(milliseconds: targetSourceMs)).catchError((_) {});
+        
+        final pos = await clip.audioPlayer.getCurrentPosition().catchError((_) => null);
+        if (pos == null || (pos.inMilliseconds - targetSourceMs).abs() > 200) {
+          await clip.audioPlayer.seek(Duration(milliseconds: targetSourceMs)).catchError((_) {});
+        }
         clip.audioPlayer.resume().then((_) {
-          clip.isPlaying = true;
           debugPrint('LOGCAT_DEBUG_Music Resumed clip successfully');
         }).catchError((e) {
+          clip.isPlaying = false;
           debugPrint('LOGCAT_DEBUG_Music Resume clip error callback: $e');
         });
       } else {
-        debugPrint('LOGCAT_DEBUG_Music Clip already playing. Seeking to: $targetSourceMs ms');
-        clip.audioPlayer.seek(Duration(milliseconds: targetSourceMs)).catchError((e) {
-          debugPrint('LOGCAT_DEBUG_Music Seek error callback: $e');
-        });
+        final pos = await clip.audioPlayer.getCurrentPosition().catchError((_) => null);
+        if (pos != null && (pos.inMilliseconds - targetSourceMs).abs() > 250) {
+          clip.audioPlayer.seek(Duration(milliseconds: targetSourceMs)).catchError((e) {
+            debugPrint('LOGCAT_DEBUG_Music Seek error callback: $e');
+          });
+        }
       }
     } else {
+      if (clip.isPlayerLoading) return;
+      clip.isPlayerLoading = true;
+      clip.isPlaying = true;
+
       String urlOrPath = (clip.localPath != null && File(clip.localPath!).existsSync())
           ? clip.localPath!
           : (clip.audioUrl.isNotEmpty ? clip.audioUrl : 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3');
@@ -1398,37 +1416,37 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         } else {
           debugPrint('LOGCAT_DEBUG_Music Cache miss! Playing directly from URL source: $urlOrPath');
           source = UrlSource(urlOrPath);
-          debugPrint('LOGCAT_DEBUG_Music Triggering AudioCacheManager to pre-cache timeline audio: $urlOrPath');
           AudioCacheManager.instance.preCacheTrack(urlOrPath).then((path) {
             if (path != null) {
-              debugPrint('LOGCAT_DEBUG_Music Pre-caching completed by AudioCacheManager. Path: $path');
+              clip.localPath = path;
             }
-          }).catchError((e) {
-            debugPrint('LOGCAT_DEBUG_Music Pre-caching error: $e');
-          });
+          }).catchError((_) {});
         }
       } else {
         debugPrint('LOGCAT_DEBUG_Music Playing local file: $urlOrPath');
         source = DeviceFileSource(urlOrPath);
       }
 
-      clip.isPlayerLoading = false;
-      clip.isDownloading = false;
-      clip.isSourceSet = true;
-      clip.isPlaying = true;
-
       try {
         debugPrint('LOGCAT_DEBUG_Music Setting source on player...');
         await clip.audioPlayer.setSource(source);
+        clip.isSourceSet = true;
+        clip.isPlayerLoading = false;
         await clip.audioPlayer.setVolume(clip.volume * (_isAudioTrackMuted ? 0.0 : 1.0));
         if (targetSourceMs > 0) {
           debugPrint('LOGCAT_DEBUG_Music Seeking to targetSourceMs: $targetSourceMs ms');
           await clip.audioPlayer.seek(Duration(milliseconds: targetSourceMs));
         }
-        debugPrint('LOGCAT_DEBUG_Music Playback starting...');
-        await clip.audioPlayer.resume();
-        debugPrint('LOGCAT_DEBUG_Music Playback started');
+        if (_isPlaying && !_isDisposed) {
+          debugPrint('LOGCAT_DEBUG_Music Playback starting...');
+          await clip.audioPlayer.resume();
+          debugPrint('LOGCAT_DEBUG_Music Playback started');
+        } else {
+          clip.isPlaying = false;
+        }
       } catch (e) {
+        clip.isPlayerLoading = false;
+        clip.isPlaying = false;
         debugPrint('LOGCAT_DEBUG_Music Error setting source or starting playback: $e');
       }
     }
@@ -3483,7 +3501,6 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                   // Top Right Done button
                   GestureDetector(
                     onTap: () {
-                      _catalogPlayer?.pause().catchError((_) {});
                       _trimScrollController.removeListener(_trimScrollListener);
                       
                       final double songDurationSeconds = _audioDuration == Duration.zero
@@ -3497,6 +3514,29 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                       final double cropDurationSec = remainingVideoSec > 0 ? remainingVideoSec : totalReelSec;
 
                       final clipId = 'audio_${DateTime.now().millisecondsSinceEpoch}';
+                      final targetTrimStart = Duration(milliseconds: (cropStartSec * 1000).round());
+
+                      // Transfer the already-buffered, ready _catalogPlayer instance
+                      AudioPlayer transferredPlayer;
+                      if (_catalogPlayer != null) {
+                        transferredPlayer = _catalogPlayer!;
+                        _catalogPlayer = AudioPlayer();
+                        _setupCatalogPlayerListeners(_catalogPlayer!);
+                      } else {
+                        transferredPlayer = AudioPlayer();
+                        transferredPlayer.setAudioContext(AudioContext(
+                          android: const AudioContextAndroid(
+                            contentType: AndroidContentType.music,
+                            usageType: AndroidUsageType.media,
+                            audioFocus: AndroidAudioFocus.none,
+                          ),
+                          iOS: AudioContextIOS(
+                            category: AVAudioSessionCategory.ambient,
+                            options: const {},
+                          ),
+                        )).catchError((_) {});
+                      }
+
                       final newClip = AudioClip(
                         id: clipId,
                         audioName: _selectedAudioName ?? 'Trimmed Audio',
@@ -3505,25 +3545,21 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                         audioUrl: _selectedAudioUrl!,
                         startTime: _playheadTime,
                         sourceDuration: _audioDuration == Duration.zero ? const Duration(seconds: 30) : _audioDuration,
-                        trimStart: Duration(milliseconds: (cropStartSec * 1000).round()),
+                        trimStart: targetTrimStart,
                         duration: Duration(milliseconds: (cropDurationSec * 1000).round()),
-                        audioPlayer: AudioPlayer(),
+                        audioPlayer: transferredPlayer,
                       );
 
-                      newClip.audioPlayer.setAudioContext(AudioContext(
-                        android: const AudioContextAndroid(
-                          contentType: AndroidContentType.music,
-                          usageType: AndroidUsageType.media,
-                          audioFocus: AndroidAudioFocus.none,
-                        ),
-                        iOS: AudioContextIOS(
-                          category: AVAudioSessionCategory.ambient,
-                          options: const {},
-                        ),
-                      )).catchError((_) {});
+                      newClip.isSourceSet = true;
+                      newClip.isDownloading = false;
+                      newClip.isPlayerLoading = false;
+                      newClip.isPlaying = false;
+
+                      // Pause and position at the exact selected trim start so it resumes instantly with 0ms delay
+                      transferredPlayer.pause().catchError((_) {});
+                      transferredPlayer.seek(targetTrimStart).catchError((_) {});
 
                       setState(() {
-                        newClip.isDownloading = false;
                         _audioClips.add(newClip);
                         _selectedAudioClipId = clipId;
                         _isAudioTrimmerOpen = false;
@@ -3534,15 +3570,10 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                       _syncAudioTracks();
 
                       _getOrCreateCachedAudio(_selectedAudioUrl!).then((localPath) {
-                        if (mounted) {
-                          setState(() {
-                            newClip.localPath = localPath;
-                          });
-                          _syncAudioTracks();
+                        if (mounted && localPath != null) {
+                          newClip.localPath = localPath;
                         }
-                      }).catchError((e) {
-                        _syncAudioTracks();
-                      });
+                      }).catchError((_) {});
                     },
                     child: const Text(
                       'Done',
