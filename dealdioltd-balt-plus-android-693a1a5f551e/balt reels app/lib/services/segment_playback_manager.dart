@@ -240,11 +240,13 @@ class SegmentPlaybackManager {
       await _startPlaybackFromSegment(0);
     } else {
       // Reached the end of all segments!
-      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] 🏁 Reached final end of all segments. Stopping playback.');
-      _isPlaying = false;
-      isPlayingNotifier.value = false;
-      await pause();
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [SegmentPlayer] 🔁 Reached end of all segments. Looping full video back to segment 0...');
       onLoop?.call();
+      if (_masterVideoPath != null && File(_masterVideoPath!).existsSync()) {
+        await _initSingleMasterPlayer(_masterVideoPath!);
+      } else {
+        await _startPlaybackFromSegment(0);
+      }
     }
   }
 
