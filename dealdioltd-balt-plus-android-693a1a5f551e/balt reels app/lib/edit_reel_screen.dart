@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 import 'package:http/http.dart' as http;
@@ -624,6 +625,8 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   late ScrollController _trimScrollController;
   bool _isScrubbing = false;
   bool _isProgrammaticScroll = false;
+  Ticker? _playbackTicker;
+  Duration _lastTickerElapsed = Duration.zero;
   AudioPlayer? _catalogPlayer;
   bool _isSeekingCatalog = false;
   void _setupCatalogPlayerListeners(AudioPlayer player) {
@@ -1846,6 +1849,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       setState(() {
         _isPlaying = false;
       });
+      _playbackTicker?.stop();
       _playbackTimer?.cancel();
       _videoController?.pause();
       _pauseAllAudioClips();
@@ -1870,40 +1874,67 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
       if (activeIsVideo) {
         _playActiveVideoClip();
-      } else {
-        _startPlaybackTimer();
       }
+      _startPlaybackTicker();
       _syncAudioTracks();
     }
     setState(() {});
   }
 
   Timer? _playbackTimer;
-  void _startPlaybackTimer() {
+  void _startPlaybackTicker() {
+    _playbackTicker?.stop();
+    _playbackTicker?.dispose();
     _playbackTimer?.cancel();
-    _playbackTimer = Timer.periodic(const Duration(milliseconds: 30), (timer) {
+    _lastTickerElapsed = Duration.zero;
+
+    _playbackTicker = createTicker((elapsed) {
       if (_isDisposed || !_isPlaying) {
-        timer.cancel();
-        return;
-      }
-      
-      final active = _getActiveClipAt(_playheadTime);
-      final VideoClip? clip = active['clip'];
-      final Duration clipStart = active['clipStart'];
-      if (clip != null && clip.isVideo) {
-        timer.cancel();
-        // Pass clearTransition:true so _playActiveVideoClip keeps the overlay alive
-        // for 2 render frames while the VideoPlayer warms up its surface.
-        _playActiveVideoClip(clearTransition: true);
+        _playbackTicker?.stop();
         return;
       }
 
-      setState(() {
-        _playheadTime += const Duration(milliseconds: 30);
+      final Duration delta = _lastTickerElapsed == Duration.zero ? Duration.zero : (elapsed - _lastTickerElapsed);
+      _lastTickerElapsed = elapsed;
+
+      final active = _getActiveClipAt(_playheadTime);
+      final VideoClip? clip = active['clip'];
+      final Duration clipStart = active['clipStart'];
+
+      if (clip == null) return;
+
+      if (clip.isVideo) {
+        if (_videoController != null && _videoController!.value.isInitialized) {
+          final int currentSourceMs = _videoController!.value.position.inMilliseconds;
+          final int trimStartMs = clip.trimStart.inMilliseconds;
+          final int trimEndMs = clip.trimEnd.inMilliseconds;
+
+          if (currentSourceMs >= trimEndMs - 15) {
+            final nextPlayhead = clipStart + clip.timelineDuration;
+            if (nextPlayhead >= _totalDuration) {
+              _playheadTime = Duration.zero;
+              _currentTime = _formatDuration(_playheadTime);
+              _syncTimelineScrollPosition();
+              _playActiveVideoClip(clearTransition: true);
+              _resetAudioTracksForLoop();
+            } else {
+              _playheadTime = nextPlayhead;
+              _playActiveVideoClip(clearTransition: true);
+              _syncAudioTracks();
+            }
+            return;
+          }
+
+          final elapsedInClipMs = ((currentSourceMs - trimStartMs) / clip.speed).round();
+          _playheadTime = clipStart + Duration(milliseconds: elapsedInClipMs);
+        }
+      } else {
+        _playheadTime += delta;
         if (_playheadTime >= _totalDuration) {
           if (_isVoiceRecording) {
             _playheadTime = _totalDuration;
             _pausePlayback();
+            return;
           } else {
             _playheadTime = Duration.zero;
             _resetAudioTracksForLoop();
@@ -1912,57 +1943,67 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           }
         }
 
-        final currentActive = _getActiveClipAt(_playheadTime);
-        final VideoClip? activeClipNow = currentActive['clip'];
-        if (activeClipNow != null && activeClipNow.id != _currentPlayingVideoClip?.id) {
-          _currentPlayingVideoClip = activeClipNow;
-          _selectedVideoClipId = activeClipNow.id;
-          _isFitMode = activeClipNow.isFitMode;
-          _videoOffset = activeClipNow.offset;
-          _videoScale = activeClipNow.scale;
-          _videoRotation = activeClipNow.rotation;
+        final nextActive = _getActiveClipAt(_playheadTime);
+        final VideoClip? nextClipNow = nextActive['clip'];
+        if (nextClipNow != null && nextClipNow.isVideo && nextClipNow.id != clip.id) {
+          _playActiveVideoClip(clearTransition: true);
+          return;
+        }
+      }
+
+      final currentActive = _getActiveClipAt(_playheadTime);
+      final VideoClip? activeClipNow = currentActive['clip'];
+      if (activeClipNow != null && activeClipNow.id != _currentPlayingVideoClip?.id) {
+        _currentPlayingVideoClip = activeClipNow;
+        _selectedVideoClipId = activeClipNow.id;
+        _isFitMode = activeClipNow.isFitMode;
+        _videoOffset = activeClipNow.offset;
+        _videoScale = activeClipNow.scale;
+        _videoRotation = activeClipNow.rotation;
+      }
+
+      final activeIndex = _videoClips.indexOf(clip);
+      if (activeIndex != -1 && activeIndex < _videoClips.length - 1) {
+        final nextClip = _videoClips[activeIndex + 1];
+        final double elapsedInClipMs = (_playheadTime - clipStart).inMilliseconds.toDouble();
+        final double msRemaining = clip.timelineDuration.inMilliseconds - elapsedInClipMs;
+
+        if (nextClip.isVideo && msRemaining <= 1500 && msRemaining > 0) {
+          _preloadNextVideoClip(nextClip);
         }
 
-        if (clip != null) {
-          final activeIndex = _videoClips.indexOf(clip);
-          if (activeIndex != -1 && activeIndex < _videoClips.length - 1) {
-            final nextClip = _videoClips[activeIndex + 1];
-            final double elapsedInClipMs = (_playheadTime - clipStart).inMilliseconds.toDouble();
-            final double msRemaining = clip.timelineDuration.inMilliseconds - elapsedInClipMs;
-
-            // Proactively preload next video clip so transition from image to video has 0ms delay
-            if (nextClip.isVideo && msRemaining <= 1500 && msRemaining > 0) {
-              _preloadNextVideoClip(nextClip);
-            }
-
-            if (nextClip.transition != null && nextClip.transition!.type != TransitionType.none) {
-              final double transDurMs = nextClip.transition!.durationSec * 1000.0;
-              if (msRemaining <= transDurMs && msRemaining > 0) {
-                _activeTransitionType = nextClip.transition!.type;
-                _transitionProgress = (1.0 - (msRemaining / transDurMs)).clamp(0.0, 1.0);
-              } else if (msRemaining <= 0 && nextClip.isVideo) {
-                // Image clip ended with a transition to a video.
-                // Keep overlay fully opaque and retain the transition type.
-                _activeTransitionType = nextClip.transition!.type;
-                _transitionProgress = 1.0;
-              } else {
-                _activeTransitionType = null;
-                _transitionProgress = 0.0;
-              }
-            } else {
-              _activeTransitionType = null;
-              _transitionProgress = 0.0;
-            }
+        if (nextClip.transition != null && nextClip.transition!.type != TransitionType.none) {
+          final double transDurMs = nextClip.transition!.durationSec * 1000.0;
+          if (msRemaining <= transDurMs && msRemaining > 0) {
+            _activeTransitionType = nextClip.transition!.type;
+            _transitionProgress = (1.0 - (msRemaining / transDurMs)).clamp(0.0, 1.0);
+          } else if (msRemaining <= 0 && nextClip.isVideo) {
+            _activeTransitionType = nextClip.transition!.type;
+            _transitionProgress = 1.0;
           } else {
             _activeTransitionType = null;
             _transitionProgress = 0.0;
           }
+        } else {
+          _activeTransitionType = null;
+          _transitionProgress = 0.0;
         }
-        _currentTime = _formatDuration(_playheadTime);
-      });
+      } else {
+        _activeTransitionType = null;
+        _transitionProgress = 0.0;
+      }
+
+      _currentTime = _formatDuration(_playheadTime);
       _syncAudioTracks();
       _syncTimelineScrollPosition();
+      setState(() {});
     });
+
+    _playbackTicker!.start();
+  }
+
+  void _startPlaybackTimer() {
+    _startPlaybackTicker();
   }
 
   void _startTransitionSmoothTimer(TransitionType type, double initialProgress, double durationMs) {
@@ -2672,6 +2713,8 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     _isDisposed = true;
     // Do NOT dispose RenderManager here: RenderManager must continue rendering segments for PublishReelScreen
     _slideController.dispose();
+    _playbackTicker?.stop();
+    _playbackTicker?.dispose();
     _playbackTimer?.cancel();
     _transitionSmoothTimer?.cancel();
     _timelineScrollController.dispose();
