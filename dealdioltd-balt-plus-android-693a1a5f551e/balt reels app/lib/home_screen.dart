@@ -7689,53 +7689,62 @@ bool checkIsFinalComposited(Map<String, dynamic>? data, {String? videoUrl}) {
 
 bool checkIsImageMedia(Map<String, dynamic>? data, {String? videoUrl}) {
   if (data == null) return false;
-  final String vUrl = (videoUrl != null && videoUrl.isNotEmpty)
-      ? videoUrl
-      : (data['videoUrl']?.toString() ?? '');
-  final String localVid = data['localVideoPath']?.toString() ?? data['localPath']?.toString() ?? '';
-
-  // If final composited video is already uploaded and available:
-  if (checkIsFinalComposited(data, videoUrl: vUrl)) return false;
-
-  if (vUrl.startsWith('http') && !vUrl.contains('BigBuckBunny')) return false;
-  if (localVid.isNotEmpty && File(localVid).existsSync() && (localVid.endsWith('.mp4') || localVid.endsWith('.mov') || localVid.endsWith('.mkv'))) {
-    return false;
-  }
-
   if (data['type'] == 'POST' || data['type'] == 'PHOTO' || data['type'] == 'IMAGE') return true;
-
-  final String localImg = data['localImagePath']?.toString() ?? '';
-  if (localImg.isNotEmpty && (File(localImg).existsSync() || localImg.startsWith('http'))) return true;
 
   final clips = data['videoClips'];
   if (clips is List && clips.isNotEmpty && clips.first is Map) {
     if (clips.first['isVideo'] == false) return true;
   }
 
+  final String vUrl = (videoUrl != null && videoUrl.isNotEmpty)
+      ? videoUrl
+      : (data['videoUrl']?.toString() ?? '');
+  final String localVid = data['localVideoPath']?.toString() ?? data['localPath']?.toString() ?? '';
+
+  if (localVid.endsWith('.mp4') || localVid.endsWith('.mov') || localVid.endsWith('.mkv') || localVid.contains('final_composited_') || localVid.contains('rendered_image_')) {
+    return false;
+  }
+  if (vUrl.endsWith('.mp4') || vUrl.endsWith('.mov') || vUrl.endsWith('.mkv') || (vUrl.startsWith('http') && !vUrl.toLowerCase().contains('.jpg') && !vUrl.toLowerCase().contains('.png') && !vUrl.toLowerCase().contains('.jpeg') && !vUrl.toLowerCase().contains('.webp') && !vUrl.contains('BigBuckBunny'))) {
+    return false;
+  }
+
+  final String localImg = data['localImagePath']?.toString() ?? '';
+  if (localImg.isNotEmpty) return true;
+
   final img = data['imageUrl']?.toString() ?? data['mediaPath']?.toString() ?? '';
-  if (img.isNotEmpty && !img.endsWith('.mp4')) return true;
+  if (img.isNotEmpty) return true;
 
   return false;
 }
 
 String resolveSourceVideo(Map<String, dynamic>? data) {
   if (data == null) return '';
+
+  bool isImgPath(String p) {
+    if (p.isEmpty) return false;
+    final lower = p.toLowerCase().split('?').first;
+    return lower.endsWith('.jpg') || lower.endsWith('.jpeg') || lower.endsWith('.png') || lower.endsWith('.webp') || lower.endsWith('.gif');
+  }
+
+  if (data['type'] == 'POST' || data['type'] == 'PHOTO' || data['type'] == 'IMAGE') return '';
+
   final clips = data['videoClips'];
   if (clips is List && clips.isNotEmpty) {
     final first = clips.first;
     if (first is Map) {
+      if (first['isVideo'] == false) return '';
       final p = first['mediaPath']?.toString() ?? first['path']?.toString() ?? first['localPath']?.toString() ?? '';
-      if (p.isNotEmpty && (File(p).existsSync() || p.startsWith('http'))) return p;
+      if (p.isNotEmpty && (File(p).existsSync() || p.startsWith('http')) && !isImgPath(p)) return p;
     }
   }
   final localVid = data['localVideoPath']?.toString() ?? '';
-  if (localVid.isNotEmpty && (File(localVid).existsSync() || localVid.startsWith('http'))) return localVid;
+  if (localVid.isNotEmpty && (File(localVid).existsSync() || localVid.startsWith('http')) && !isImgPath(localVid)) return localVid;
   final localPath = data['localPath']?.toString() ?? '';
-  if (localPath.isNotEmpty && (File(localPath).existsSync() || localPath.startsWith('http'))) return localPath;
+  if (localPath.isNotEmpty && (File(localPath).existsSync() || localPath.startsWith('http')) && !isImgPath(localPath)) return localPath;
   final mediaPath = data['mediaPath']?.toString() ?? '';
-  if (mediaPath.isNotEmpty && (File(mediaPath).existsSync() || mediaPath.startsWith('http')) && !mediaPath.endsWith('.jpg') && !mediaPath.endsWith('.png') && !mediaPath.endsWith('.jpeg') && !mediaPath.endsWith('.webp')) return mediaPath;
+  if (mediaPath.isNotEmpty && (File(mediaPath).existsSync() || mediaPath.startsWith('http')) && !isImgPath(mediaPath)) return mediaPath;
   final videoUrl = data['videoUrl']?.toString() ?? data['dealVideo']?.toString() ?? data['mediaUrl']?.toString() ?? data['video_url']?.toString() ?? '';
-  if (videoUrl.isNotEmpty) return videoUrl;
+  if (videoUrl.isNotEmpty && !isImgPath(videoUrl)) return videoUrl;
   return '';
 }
 
@@ -9584,28 +9593,33 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     debugPrint("LOGCAT_DEBUG_UPLOAD: [HomeFinal] mediaPath = ${post['mediaPath']}");
     debugPrint("LOGCAT_DEBUG_UPLOAD: [HomeFinal] localImagePath = ${post['localImagePath']}");
 
-    // Priority 1: Pending Image + Music
-    if (isImage && hasSelected && !isFinalComposited && (path.isEmpty || !isFinalComposited)) {
+    // Priority 1: Image media (Pending or Final, with or without music)
+    if (isImage) {
       final imagePath = resolveImagePath(post);
       final bool imageExists = imagePath.isNotEmpty && (File(imagePath).existsSync() || imagePath.startsWith('http'));
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] SCREEN = HOME");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] isImage = true");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] hasSelectedMusic = true");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] isFinalComposited = false");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] imagePath = $imagePath");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] imageExists = $imageExists");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] trimStartMs = $trimStartMs");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] musicVolume = $musicVol");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] displayingPendingImage = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMedia] SCREEN = HOME");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMedia] isImage = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMedia] hasSelectedMusic = $hasSelected");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMedia] isFinalComposited = $isFinalComposited");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMedia] imagePath = $imagePath");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMedia] imageExists = $imageExists");
 
-      _isPlayingWithExternalAudio = true;
-      await _initExternalAudio(post, trimStartMs);
-      _startImageLoopTimer(imageDurationMs, trimStartMs);
+      if (hasSelected && !isFinalComposited) {
+        _isPlayingWithExternalAudio = true;
+        _initExternalAudio(post, trimStartMs);
+        _startImageLoopTimer(imageDurationMs, trimStartMs);
+      } else {
+        _isPlayingWithExternalAudio = false;
+        _bgAudioPlayer?.stop();
+        _bgAudioPlayer?.dispose();
+        _bgAudioPlayer = null;
+      }
+
       if (mounted) {
         setState(() {
           _isInitialized = true;
         });
-        if (widget.isTabActive && _isVisible) {
+        if (widget.isTabActive && _isVisible && _isPlayingWithExternalAudio && _bgAudioPlayer != null) {
           FeedVideoManager.setActive(widget.videoUrl, null, audioPlayer: _bgAudioPlayer);
           _bgAudioPlayer?.resume();
         }
@@ -9981,7 +9995,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       );
     }
 
-    if (isPendingImageWithMusic) {
+    if (isImage) {
       final imgUrl = resolveImagePath(post);
       final cleanPath = imgUrl.startsWith('file://') ? imgUrl.replaceFirst('file://', '') : imgUrl;
       final bool hasLocal = cleanPath.isNotEmpty && File(cleanPath).existsSync();
@@ -10011,7 +10025,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       }
 
       return VisibilityDetector(
-        key: ValueKey('feed_vis_img_${widget.videoUrl}_${identityHashCode(this)}'),
+        key: ValueKey('feed_vis_img_${widget.videoUrl}_${post['id']}_${identityHashCode(this)}'),
         onVisibilityChanged: (visibilityInfo) {
           final visiblePercentage = visibilityInfo.visibleFraction * 100;
           if (visiblePercentage >= 35 && widget.isTabActive) {
