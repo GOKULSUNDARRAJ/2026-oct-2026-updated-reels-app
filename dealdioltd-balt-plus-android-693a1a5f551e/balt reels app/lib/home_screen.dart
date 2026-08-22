@@ -7876,6 +7876,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
   VideoPlayerController? _controller;
   AudioPlayer? _bgAudioPlayer;
   Timer? _imageLoopTimer;
+  Timer? _imageClipTimer;
   bool _isInitialized = false;
   bool _isSaved = false;
   bool _isLiked = false;
@@ -8488,14 +8489,63 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
   Future<void> _loadClipAtIndex(int index) async {
     if (index < 0 || index >= _videoClipsData.length) return;
+    _currentClipIndex = index;
     final clip = _videoClipsData[index];
-    final path = clip['mediaPath'] ??
+    final path = (clip['mediaPath'] ??
         clip['mockUrl'] ??
         widget.reelData['videoUrl'] ??
         widget.reelData['video_url'] ??
         widget.reelData['mediaUrl'] ??
-        '';
-    await _loadVideoFromUrlOrPath(path.toString(), clip);
+        '').toString();
+
+    final bool isFinal = checkIsFinalComposited(widget.reelData);
+    final bool isClipImage = !isFinal && (
+        (clip['isVideo'] == false) ||
+        path.toLowerCase().endsWith('.jpg') ||
+        path.toLowerCase().endsWith('.jpeg') ||
+        path.toLowerCase().endsWith('.png') ||
+        path.toLowerCase().endsWith('.webp')
+    );
+
+    if (isClipImage) {
+      _imageClipTimer?.cancel();
+      _controller?.removeListener(_videoListener);
+      _controller?.pause();
+      _controller?.dispose();
+      _controller = null;
+
+      final int trimStart = (clip['trimStartMs'] as num?)?.toInt() ?? 0;
+      final int trimEnd = (clip['trimEndMs'] as num?)?.toInt() ?? ((clip['sourceDurationMs'] as num?)?.toInt() ?? 5000);
+      final double speed = (clip['speed'] as num?)?.toDouble() ?? 1.0;
+      final int rawDur = (trimEnd > trimStart) ? (trimEnd - trimStart) : 5000;
+      final int durMs = ((rawDur > 0 ? rawDur : 5000) / (speed > 0 ? speed : 1.0)).round();
+
+      if (mounted) {
+        setState(() {
+          _isInitialized = true;
+        });
+      }
+
+      _imageClipTimer = Timer(Duration(milliseconds: durMs), () {
+        if (mounted && _videoClipsData.length > 1 && !checkIsFinalComposited(widget.reelData)) {
+          _currentClipIndex = (_currentClipIndex + 1) % _videoClipsData.length;
+          if (_currentClipIndex == 0 && _isPlayingWithExternalAudio && _bgAudioPlayer != null) {
+            final int musicStartMs = _resolveMusicTrimStartMs();
+            _bgAudioPlayer!.seek(Duration(milliseconds: musicStartMs)).then((_) {
+              if (widget.isFocused && !_userPaused && mounted && _bgAudioPlayer != null) {
+                _bgAudioPlayer!.resume();
+              }
+            });
+          }
+          _loadClipAtIndex(_currentClipIndex);
+        }
+      });
+      return;
+    }
+
+    _imageClipTimer?.cancel();
+    _imageClipTimer = null;
+    await _loadVideoFromUrlOrPath(path, clip);
   }
 
   Future<void> _loadVideoFromUrlOrPath(String path, Map<String, dynamic>? clipData) async {
@@ -8930,6 +8980,61 @@ class _ReelPlayerState extends State<ReelPlayer> {
           ),
         ),
       );
+    } else if (_videoClipsData.isNotEmpty && _currentClipIndex < _videoClipsData.length) {
+      final currentClip = _videoClipsData[_currentClipIndex];
+      final currentPath = (currentClip['mediaPath'] ?? currentClip['mockUrl'] ?? '').toString();
+      final bool isClipImage = (currentClip['isVideo'] == false) ||
+          currentPath.toLowerCase().endsWith('.jpg') ||
+          currentPath.toLowerCase().endsWith('.jpeg') ||
+          currentPath.toLowerCase().endsWith('.png') ||
+          currentPath.toLowerCase().endsWith('.webp');
+
+      if (isClipImage && currentPath.isNotEmpty) {
+        mediaContent = Center(
+          child: File(currentPath).existsSync()
+              ? Image.file(
+                  File(currentPath),
+                  fit: isFitMode ? BoxFit.contain : BoxFit.cover,
+                  width: double.infinity,
+                  height: double.infinity,
+                  errorBuilder: (_, __, ___) => Container(color: Colors.black),
+                )
+              : (currentPath.startsWith('http')
+                  ? CachedNetworkImage(
+                      imageUrl: currentPath,
+                      fit: isFitMode ? BoxFit.contain : BoxFit.cover,
+                      width: double.infinity,
+                      height: double.infinity,
+                    )
+                  : Container(color: Colors.black)),
+        );
+      } else {
+        mediaContent = Stack(
+          alignment: Alignment.center,
+          children: [
+            if (imageUrl != null && imageUrl.toString().startsWith('http'))
+              Positioned.fill(
+                child: CachedNetworkImage(
+                  imageUrl: imageUrl.toString(),
+                  fit: isFitMode ? BoxFit.contain : BoxFit.cover,
+                  memCacheWidth: 1080,
+                  placeholder: (context, url) => Container(color: Colors.black),
+                  errorWidget: (context, url, error) => Container(color: Colors.black),
+                ),
+              ),
+            const Center(
+              child: SizedBox(
+                width: 28,
+                height: 28,
+                child: CircularProgressIndicator(
+                  valueColor: AlwaysStoppedAnimation<Color>(Colors.white38),
+                  strokeWidth: 2,
+                ),
+              ),
+            ),
+          ],
+        );
+      }
     } else {
       mediaContent = Stack(
         alignment: Alignment.center,
