@@ -632,7 +632,7 @@ class RenderManager {
     if (isImageClip) {
       fallbackCmd = '-loop 1 -framerate 30 -t $durationSec -i "$inputPath" -f lavfi -t $durationSec -i anullsrc=r=44100:cl=stereo -map 0:v -map 1:a -vf "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,fps=30,settb=AVTB,format=yuv420p" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -avoid_negative_ts make_zero -movflags +faststart -shortest -threads 0 -preset ultrafast -tune fastdecode -crf 26 -y "$tempOutputPath"';
     } else {
-      fallbackCmd = '-ss $startSec -accurate_seek -i "$inputPath" -t $durationSec -f lavfi -t $durationSec -i anullsrc=r=44100:cl=stereo -map 0:v -map 1:a -vf "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,fps=30,settb=AVTB,format=yuv420p" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -avoid_negative_ts make_zero -movflags +faststart -shortest -threads 0 -preset ultrafast -tune fastdecode -crf 26 -y "$tempOutputPath"';
+      fallbackCmd = '-ss $startSec -accurate_seek -i "$inputPath" -t $durationSec -vf "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,fps=30,settb=AVTB,format=yuv420p" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -avoid_negative_ts make_zero -movflags +faststart -shortest -threads 0 -preset ultrafast -tune fastdecode -crf 26 -y "$tempOutputPath"';
     }
     final fallbackSession = await FFmpegKit.execute(fallbackCmd);
     job.sessionId = fallbackSession.getSessionId();

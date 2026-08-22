@@ -5182,18 +5182,15 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     // Ensure background rendering has the latest editor state
     _notifyRenderManager(immediate: true);
 
-    // Determine initial segment/master path if already ready
-    final readySegments = RenderManager.instance.readySegments;
-    final masterPath = RenderManager.instance.preparedFinalPath;
-    final firstReady = readySegments.whereType<String>().where((s) => File(s).existsSync()).firstOrNull;
-    final String initialPath = (masterPath != null && File(masterPath).existsSync())
-        ? masterPath
-        : (firstReady ?? (_videoClips.isNotEmpty ? (_videoClips.first.mediaPath ?? widget.mediaPath ?? '') : (widget.mediaPath ?? '')));
+    final String originalSourcePath = _videoClips.isNotEmpty ? (_videoClips.first.mediaPath ?? widget.mediaPath ?? '') : (widget.mediaPath ?? '');
 
-    debugPrint('LOGCAT_DEBUG_FOR_EDIT: [Next] 🚀 Instant Next: Opening Publish screen immediately with initialPath: $initialPath (Ready: ${readySegments.length}/${_videoClips.length})');
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] EDIT_TO_PREVIEW");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] videoPath = $originalSourcePath");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] exists = ${File(originalSourcePath).existsSync()}");
+    debugPrint('LOGCAT_DEBUG_FOR_EDIT: [Next] 🚀 Instant Next: Opening Publish screen immediately with originalSourcePath: $originalSourcePath');
 
     // Open PublishReelScreen IMMEDIATELY (0ms delay, no dialogs)
-    navigateToPublish(initialPath);
+    navigateToPublish(originalSourcePath);
   }
 
   void _showLogDialog(BuildContext context, String logText) {

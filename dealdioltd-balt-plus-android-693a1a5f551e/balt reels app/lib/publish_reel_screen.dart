@@ -110,6 +110,9 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     if (rawClips != null && rawClips.isNotEmpty) {
       _videoClipsData = List<Map<String, dynamic>>.from(rawClips);
     }
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] PREVIEW_SOURCE");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] videoPath = ${widget.mediaPath}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] exists = ${File(widget.mediaPath).existsSync()}");
     // Do NOT autoplay video or audio — keep static cover until user explicitly taps to preview!
     _fetchAdminTemplatesAndMenuData();
   }
@@ -3474,6 +3477,11 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     }
 
     debugPrint('[ReelPreviewLogcat] Initializing _segmentPlayer with ${initialList.where((s) => s != null).length}/$totalClips video segments (hasMusic: $hasMusic)');
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] PREVIEW");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] source = ${initialList[0] ?? widget.mediaPath}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] initialized = true");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] volume = $effectiveVideoVol");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] isPlaying = true");
     await _segmentPlayer.initialize(
       initialSegments: initialList,
       totalExpectedSegments: totalClips,

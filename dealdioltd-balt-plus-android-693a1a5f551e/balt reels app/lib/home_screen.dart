@@ -8334,6 +8334,12 @@ class _ReelPlayerState extends State<ReelPlayer> {
       final double videoVol = resolveVideoVolume(widget.reelData);
       await _controller!.setVolume(videoVol);
 
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] REELS_PENDING");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] source = $path");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] initialized = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] volume = $videoVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] isPlaying = true");
+
       // DO NOT seek the video controller to the music trimStartMs!
       // Only seek video if a specific video clip has a start trim!
       final int videoTrimStartMs = (clipData?['trimStartMs'] as num?)?.toInt() ?? 0;
@@ -9431,6 +9437,12 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
 
       // ALWAYS set the resolved video volume for video controller!
       await _controller!.setVolume(videoVol);
+
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] HOME_PENDING");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] source = $path");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] initialized = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] volume = $videoVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] isPlaying = true");
 
       if (hasSelected && !isFinalComposited) {
         _isPlayingWithExternalAudio = true;
