@@ -5089,10 +5089,31 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
     final double editVideoVolume = _isMuted ? 0.0 : (_videoClips.isNotEmpty ? _videoClips.first.volume : 1.0);
     final double editMusicVolume = _audioClips.isNotEmpty ? _audioClips.first.volume : 1.0;
+    final int editImageDurationMs = _totalDuration.inMilliseconds > 0 ? _totalDuration.inMilliseconds : 7000;
+    final int editTrimDurationMs = (trimEndMs > trimStartMs) ? (trimEndMs - trimStartMs) : editImageDurationMs;
 
     debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] EDIT");
     debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] videoVolume = $editVideoVolume");
     debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] musicVolume = $editMusicVolume");
+
+    final bool isActuallyVideo = _videoClips.isNotEmpty
+        ? _videoClips.any((c) => c.isVideo)
+        : (widget.mediaPath != null &&
+            !widget.mediaPath!.toLowerCase().endsWith('.jpg') &&
+            !widget.mediaPath!.toLowerCase().endsWith('.png') &&
+            !widget.mediaPath!.toLowerCase().endsWith('.jpeg') &&
+            !widget.mediaPath!.toLowerCase().endsWith('.webp'));
+
+    final bool hasSelectedMusicInEdit = _audioClips.isNotEmpty || (audioUrl != null && audioUrl.isNotEmpty) || (audioPath != null && audioPath.isNotEmpty);
+    if (!isActuallyVideo && hasSelectedMusicInEdit) {
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] hasSelectedMusic = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] audioUrl = ${audioUrl ?? 'none'}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] audioPath = ${audioPath ?? 'none'}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] trimStartMs = $trimStartMs");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] trimDurationMs = $editTrimDurationMs");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] musicVolume = $editMusicVolume");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] imageDurationMs = $editImageDurationMs");
+    }
 
     void navigateToPublish(String finalOutputPath) {
       if (!mounted) return;
@@ -5101,16 +5122,11 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         MaterialPageRoute(
           builder: (context) => PublishReelScreen(
             mediaPath: finalOutputPath,
-            isVideo: _videoClips.isNotEmpty
-                ? _videoClips.any((c) => c.isVideo)
-                : (widget.mediaPath != null &&
-                    !widget.mediaPath!.toLowerCase().endsWith('.jpg') &&
-                    !widget.mediaPath!.toLowerCase().endsWith('.png') &&
-                    !widget.mediaPath!.toLowerCase().endsWith('.jpeg') &&
-                    !widget.mediaPath!.toLowerCase().endsWith('.webp')),
+            isVideo: isActuallyVideo,
             isMuted: _isMuted,
             videoVolume: editVideoVolume,
             musicVolume: editMusicVolume,
+            imageDurationMs: editImageDurationMs,
             filterName: _selectedFilterName,
             audioTitle: audioTitle,
             audioUrl: audioUrl,

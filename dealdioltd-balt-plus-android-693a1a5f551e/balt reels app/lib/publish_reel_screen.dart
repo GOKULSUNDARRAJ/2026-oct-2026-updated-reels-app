@@ -36,6 +36,7 @@ class PublishReelScreen extends StatefulWidget {
   final bool isMuted;
   final double videoVolume;
   final double musicVolume;
+  final int imageDurationMs;
   final String? coverPath;
   final Uint8List? thumbnailBytes;
 
@@ -56,6 +57,7 @@ class PublishReelScreen extends StatefulWidget {
     this.isMuted = false,
     this.videoVolume = 1.0,
     this.musicVolume = 1.0,
+    this.imageDurationMs = 7000,
     this.coverPath,
     this.thumbnailBytes,
   });
@@ -1790,6 +1792,8 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       'stickers': stickers,
       'trimStartMs': trimStartMs,
       'trimEndMs': trimEndMs,
+      'imageDurationMs': widget.imageDurationMs,
+      'trimDurationMs': (trimEndMs > trimStartMs) ? (trimEndMs - trimStartMs) : widget.imageDurationMs,
       'isMuted': isMuted,
       'videoVolume': widget.videoVolume,
       'musicVolume': widget.musicVolume,
@@ -1841,6 +1845,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       stickers: stickers,
       trimStartMs: trimStartMs,
       trimEndMs: trimEndMs,
+      imageDurationMs: widget.imageDurationMs,
       isMuted: isMuted,
       videoVolume: widget.videoVolume,
       musicVolume: widget.musicVolume,

@@ -43,6 +43,7 @@ class UploadTaskInfo {
   final List<String>? stickers;
   final int? trimStartMs;
   final int? trimEndMs;
+  final int? imageDurationMs;
   final bool? isMuted;
   final double? videoVolume;
   final double? musicVolume;
@@ -75,6 +76,7 @@ class UploadTaskInfo {
     this.stickers,
     this.trimStartMs,
     this.trimEndMs,
+    this.imageDurationMs,
     this.isMuted,
     this.videoVolume,
     this.musicVolume,
@@ -94,6 +96,7 @@ class UploadTaskInfo {
     String? errorMessage,
     double? videoVolume,
     double? musicVolume,
+    int? imageDurationMs,
   }) {
     final t = UploadTaskInfo(
       id: id,
@@ -115,6 +118,7 @@ class UploadTaskInfo {
       stickers: stickers,
       trimStartMs: trimStartMs,
       trimEndMs: trimEndMs,
+      imageDurationMs: imageDurationMs ?? this.imageDurationMs,
       isMuted: isMuted,
       videoVolume: videoVolume ?? this.videoVolume,
       musicVolume: musicVolume ?? this.musicVolume,
@@ -154,6 +158,7 @@ class UploadTaskInfo {
       'stickers': stickers,
       'trimStartMs': trimStartMs,
       'trimEndMs': trimEndMs,
+      'imageDurationMs': imageDurationMs,
       'isMuted': isMuted,
       'videoVolume': videoVolume,
       'musicVolume': musicVolume,
@@ -194,6 +199,7 @@ class UploadTaskInfo {
       stickers: json['stickers'] != null ? List<String>.from(json['stickers']) : null,
       trimStartMs: (json['trimStartMs'] as num?)?.toInt(),
       trimEndMs: (json['trimEndMs'] as num?)?.toInt(),
+      imageDurationMs: (json['imageDurationMs'] as num?)?.toInt(),
       isMuted: json['isMuted'] == true,
       videoVolume: (json['videoVolume'] as num?)?.toDouble(),
       musicVolume: (json['musicVolume'] as num?)?.toDouble(),
@@ -482,10 +488,14 @@ class ReelUploadManager {
         }
       }
 
-      // Audio Compositing / Music Muxing Phase (Video + Selected Music)
+      // Audio Compositing / Music Muxing Phase (Video + Selected Music OR Image + Selected Music)
       if (task.isVideo && actualPathToUpload.isNotEmpty && File(actualPathToUpload).existsSync()) {
         actualPathToUpload = await _compositeVideoWithMusic(task, actualPathToUpload);
+      } else if (!task.isVideo && hasSelectedMusic(task) && actualPathToUpload.isNotEmpty && File(actualPathToUpload).existsSync()) {
+        actualPathToUpload = await _renderImageWithMusic(task, actualPathToUpload);
       }
+
+      final bool isRenderedVideo = actualPathToUpload.endsWith('.mp4');
 
       // 2. Firebase Storage Upload Phase
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelUpload] uploadingRenderedFile = $actualPathToUpload");
@@ -508,12 +518,14 @@ class ReelUploadManager {
         final uniqueFileName = "${cleanShopName}_${timestamp}_$originalName";
         debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Generated uniqueFileName: $uniqueFileName");
 
+        final mediaContentType = (task.isVideo || isRenderedVideo) ? 'video/mp4' : 'image/jpeg';
+
         final videoUploadFuture = () async {
           try {
             final storageRef = FirebaseStorage.instanceFor(bucket: 'thirai-tv.firebasestorage.app').ref().child('reels/$uniqueFileName');
             final uploadTask = storageRef.putFile(
               file,
-              SettableMetadata(contentType: task.isVideo ? 'video/mp4' : 'image/jpeg', cacheControl: 'public, max-age=31536000'),
+              SettableMetadata(contentType: mediaContentType, cacheControl: 'public, max-age=31536000'),
             );
             _runningStorageTasks[task.id] = uploadTask;
 
@@ -549,7 +561,7 @@ class ReelUploadManager {
               final fallbackRef = FirebaseStorage.instance.ref().child('reels/$uniqueFileName');
               final uploadTask = fallbackRef.putFile(
                 file,
-                SettableMetadata(contentType: task.isVideo ? 'video/mp4' : 'image/jpeg', cacheControl: 'public, max-age=31536000'),
+                SettableMetadata(contentType: mediaContentType, cacheControl: 'public, max-age=31536000'),
               );
               await uploadTask;
               final fallbackUrl = await fallbackRef.getDownloadURL();
@@ -564,7 +576,7 @@ class ReelUploadManager {
 
         final thumbUploadFuture = () async {
           String? coverToUpload = task.customCoverPath;
-          if ((coverToUpload == null || !File(coverToUpload).existsSync()) && task.isVideo && actualPathToUpload.isNotEmpty && File(actualPathToUpload).existsSync()) {
+          if ((coverToUpload == null || !File(coverToUpload).existsSync()) && (task.isVideo || isRenderedVideo) && actualPathToUpload.isNotEmpty && File(actualPathToUpload).existsSync()) {
             try {
               final tempDir = await getTemporaryDirectory();
               final autoThumbPath = '${tempDir.path}/auto_thumb_${cleanShopName}_$timestamp.jpg';
@@ -579,44 +591,43 @@ class ReelUploadManager {
                   coverToUpload = autoThumbPath;
                 }
               }
-            } catch (_) {}
+            } catch (err) {
+              debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Auto-thumbnail extraction failed: $err");
+            }
           }
 
           if (coverToUpload != null && File(coverToUpload).existsSync()) {
-            final thumbFileName = "thumb_${cleanShopName}_$timestamp.jpg";
             try {
-              final thumbRef = FirebaseStorage.instanceFor(bucket: 'thirai-tv.firebasestorage.app').ref().child('reels_covers/$thumbFileName');
-              final thumbTask = await thumbRef.putFile(File(coverToUpload), SettableMetadata(contentType: 'image/jpeg', cacheControl: 'public, max-age=31536000'));
-              final thumbUrl = await thumbTask.ref.getDownloadURL();
-              debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Thumbnail uploaded: $thumbUrl");
-              return thumbUrl;
-            } catch (e) {
-              try {
-                final fallbackRef = FirebaseStorage.instance.ref().child('reels_covers/$thumbFileName');
-                final thumbTask = await fallbackRef.putFile(File(coverToUpload), SettableMetadata(contentType: 'image/jpeg', cacheControl: 'public, max-age=31536000'));
-                final fallbackThumb = await thumbTask.ref.getDownloadURL();
-                debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Fallback thumbnail uploaded: $fallbackThumb");
-                return fallbackThumb;
-              } catch (_) {
-                return null;
-              }
+              final thumbFile = File(coverToUpload);
+              final thumbFileName = "thumb_${cleanShopName}_${timestamp}_${coverToUpload.split('/').last}";
+              final storageRef = FirebaseStorage.instanceFor(bucket: 'thirai-tv.firebasestorage.app').ref().child('reels/thumbnails/$thumbFileName');
+              final uploadTask = storageRef.putFile(
+                thumbFile,
+                SettableMetadata(contentType: 'image/jpeg', cacheControl: 'public, max-age=31536000'),
+              );
+              await uploadTask;
+              final tUrl = await storageRef.getDownloadURL();
+              debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Thumbnail uploaded: $tUrl");
+              return tUrl;
+            } catch (thumbErr) {
+              debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Thumbnail upload failed: $thumbErr");
+              return null;
             }
           }
           return null;
         }();
 
-        final results = await Future.wait([videoUploadFuture, thumbUploadFuture]);
-        uploadedMediaUrl = results[0] ?? actualPathToUpload;
-        thumbUrl = results[1];
-        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelUpload] finalUrl = $uploadedMediaUrl");
+        final uploadResults = await Future.wait([videoUploadFuture, thumbUploadFuture]);
+        uploadedMediaUrl = uploadResults[0] ?? actualPathToUpload;
+        thumbUrl = uploadResults[1];
+        _runningStorageTasks.remove(task.id);
       }
 
-      // 3. Publishing Metadata Phase
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [Publish] Publishing metadata to backend...");
+      // 3. Backend Sync Phase (MongoDB)
       task = task.copyWith(
         status: UploadStatus.publishing,
         progress: 0.90,
-        statusMessage: 'Publishing your reel...',
+        statusMessage: 'Posting to your feed...',
       );
       _updateTask(task);
 
@@ -637,13 +648,15 @@ class ReelUploadManager {
           ? (hasAudio ? (task.audioTitle ?? 'Original Audio') : null)
           : (task.audioTitle ?? (hasAudio ? 'Original Audio' : 'Original Sound - $currentShopName'));
 
+      final bool isVideoOrRenderedImage = task.isVideo || isRenderedVideo;
+
       final newFeedItem = {
         'id': task.feedItemId,
-        'type': task.isVideo ? 'REEL' : 'POST',
-        'videoUrl': task.isVideo ? uploadedMediaUrl : null,
-        'localVideoPath': task.isVideo ? (actualPathToUpload.isNotEmpty ? actualPathToUpload : uploadedMediaUrl) : null,
-        'localImagePath': task.isVideo ? null : actualPathToUpload,
-        'imageUrl': task.isVideo ? ((thumbUrl != null && thumbUrl.isNotEmpty) ? thumbUrl : (task.customCoverPath ?? '')) : uploadedMediaUrl,
+        'type': isVideoOrRenderedImage ? 'REEL' : 'POST',
+        'videoUrl': isVideoOrRenderedImage ? uploadedMediaUrl : null,
+        'localVideoPath': isVideoOrRenderedImage ? (actualPathToUpload.isNotEmpty ? actualPathToUpload : uploadedMediaUrl) : null,
+        'localImagePath': isVideoOrRenderedImage ? null : actualPathToUpload,
+        'imageUrl': isVideoOrRenderedImage ? ((thumbUrl != null && thumbUrl.isNotEmpty) ? thumbUrl : (task.customCoverPath ?? '')) : uploadedMediaUrl,
         'username': currentShopName,
         'userName': currentShopName,
         'email': myShopEmail,
@@ -664,7 +677,11 @@ class ReelUploadManager {
         'stickers': task.stickers,
         'trimStartMs': task.trimStartMs,
         'trimEndMs': task.trimEndMs,
+        'imageDurationMs': task.imageDurationMs,
+        'trimDurationMs': (task.trimEndMs != null && task.trimStartMs != null && task.trimEndMs! > task.trimStartMs!) ? (task.trimEndMs! - task.trimStartMs!) : task.imageDurationMs,
         'isMuted': task.isMuted,
+        'videoVolume': task.videoVolume,
+        'musicVolume': task.musicVolume,
         'alsoShareToFeed': task.alsoShareToFeed,
         'likes': '0',
         'comments': '0',
@@ -682,6 +699,12 @@ class ReelUploadManager {
         if (task.isDealEnabled && task.selectedDeal != null) 'buyProduct': task.selectedDeal!['buyProduct'],
         if (task.isDealEnabled && task.selectedDeal != null) 'getProduct': task.selectedDeal!['getProduct'],
       };
+
+      if (!task.isVideo && hasSelectedMusic(task)) {
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] MODE = FINAL");
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] finalUrl = $uploadedMediaUrl");
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] externalAudioDisposed = true");
+      }
 
       bool backendSaved = false;
       try {
@@ -835,6 +858,65 @@ class ReelUploadManager {
       }
     }
     return false;
+  }
+
+  Future<String> _renderImageWithMusic(UploadTaskInfo task, String imagePath) async {
+    try {
+      final tempDir = await getTemporaryDirectory();
+      final int imageDurationMs = task.imageDurationMs ?? (task.trimEndMs != null && task.trimStartMs != null && task.trimEndMs! > task.trimStartMs! ? task.trimEndMs! - task.trimStartMs! : 7000);
+      final double durationSec = (imageDurationMs / 1000.0).clamp(1.0, 60.0);
+      final int musicStartMs = task.trimStartMs ?? 0;
+      final double musicStartSec = (musicStartMs / 1000.0).clamp(0.0, 999999.0);
+      final double musicVolume = task.musicVolume ?? 1.0;
+
+      String? resolvedMusicPath;
+      if (task.audioClips != null && task.audioClips!.isNotEmpty) {
+        final firstClip = task.audioClips!.first;
+        final clipLocal = firstClip['localPath']?.toString() ?? firstClip['audioPath']?.toString();
+        final clipUrl = firstClip['audioUrl']?.toString();
+        if (clipLocal != null && clipLocal.isNotEmpty && File(clipLocal).existsSync() && clipLocal != imagePath) {
+          resolvedMusicPath = clipLocal;
+        } else if (clipUrl != null && clipUrl.isNotEmpty && clipUrl.startsWith('http')) {
+          resolvedMusicPath = await _downloadMusicFile(clipUrl, tempDir.path);
+        }
+      }
+
+      if (resolvedMusicPath == null || !File(resolvedMusicPath).existsSync()) {
+        if (task.audioPath != null && task.audioPath!.isNotEmpty && File(task.audioPath!).existsSync() && task.audioPath != imagePath) {
+          resolvedMusicPath = task.audioPath;
+        } else if (task.audioUrl != null && task.audioUrl!.isNotEmpty && task.audioUrl!.startsWith('http')) {
+          resolvedMusicPath = await _downloadMusicFile(task.audioUrl!, tempDir.path);
+        }
+      }
+
+      if (resolvedMusicPath == null || !File(resolvedMusicPath).existsSync()) {
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] Could not resolve music file for image reel, falling back to raw image");
+        return imagePath;
+      }
+
+      final String compositedOutputFile = '${tempDir.path}/final_composited_image_${task.feedItemId}_${DateTime.now().millisecondsSinceEpoch}.mp4';
+
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] MODE = FINAL_RENDER");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] Rendering image to video");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] Adding selected music");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] outputFile = $compositedOutputFile");
+
+      final ffmpegCmd = '-y -loop 1 -t $durationSec -i "$imagePath" -ss $musicStartSec -t $durationSec -i "$resolvedMusicPath" -filter_complex "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1[v];[1:a]volume=$musicVolume[a]" -map "[v]" -map "[a]" -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -b:a 192k -shortest "$compositedOutputFile"';
+
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] Executing FFmpeg command: $ffmpegCmd");
+      final session = await FFmpegKit.execute(ffmpegCmd);
+      final returnCode = await session.getReturnCode();
+
+      if (File(compositedOutputFile).existsSync() && File(compositedOutputFile).lengthSync() > 1000) {
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] renderCompleted = true");
+        return compositedOutputFile;
+      } else {
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] FFmpeg rendering returned code $returnCode, falling back to raw image");
+      }
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] Error rendering image with music: $e");
+    }
+    return imagePath;
   }
 
   Future<String> _compositeVideoWithMusic(UploadTaskInfo task, String rawVideoPath) async {
