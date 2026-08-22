@@ -1832,8 +1832,52 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       if (isDealEnabled && selectedDeal != null) 'dealPrice': selectedDeal['price'],
       if (isDealEnabled && selectedDeal != null) 'dealExpiry': selectedDeal['dealExpiry'],
       if (isDealEnabled && selectedDeal != null) 'buyProduct': selectedDeal['buyProduct'],
-      if (isDealEnabled && selectedDeal != null) 'getProduct': selectedDeal['getProduct'],
     };
+
+    final bool isFinalComposited = checkIsFinalComposited(initialFeedItem);
+    final String resolvedSource = resolveSourceVideo(initialFeedItem);
+    final bool sourceExists = resolvedSource.isNotEmpty && (File(resolvedSource).existsSync() || resolvedSource.startsWith('http'));
+    final int trimStart = trimStartMs;
+    final int trimDur = (trimEndMs > trimStartMs) ? (trimEndMs - trimStartMs) : widget.imageDurationMs;
+    final double videoVol = widget.videoVolume;
+    final double musicVol = widget.musicVolume;
+
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPost] SHARE_CREATED");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPost] postId = $feedItemId");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPost] mediaType = ${isVideo ? 'REEL' : 'POST'}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPost] isVideo = $isVideo");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPost] hasSelectedMusic = $hasAudio");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPost] isFinalComposited = $isFinalComposited");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPost] videoUrl = ${initialFeedItem['videoUrl']}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPost] mediaPath = $mediaPath");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPost] localVideoPath = ${initialFeedItem['localVideoPath']}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPost] videoClips = $cleanVideoClips");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPost] audioUrl = $audioUrl");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPost] audioPath = $audioPath");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPost] audioClips = $audioClips");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPost] trimStartMs = $trimStart");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPost] trimDurationMs = $trimDur");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPost] videoVolume = $videoVol");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPost] musicVolume = $musicVol");
+
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicState] SHARE");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicState] pendingPostId = $feedItemId");
+
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicState]");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: --------------------------------");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: postId = $feedItemId");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: isVideo = $isVideo");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: hasSelectedMusic = $hasAudio");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: isFinalComposited = $isFinalComposited");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: sourcePath = $resolvedSource");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: sourceExists = $sourceExists");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: videoUrl = ${initialFeedItem['videoUrl']}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: audioUrl = $audioUrl");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: trimStartMs = $trimStart");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: trimDurationMs = $trimDur");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: videoVolume = $videoVol");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: musicVolume = $musicVol");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: --------------------------------");
 
     // Pre-insert into local_shared_reels immediately so Home/Reels screen has it on arrival
     try {

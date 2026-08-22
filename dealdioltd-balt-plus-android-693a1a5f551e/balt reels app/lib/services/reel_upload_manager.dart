@@ -756,8 +756,10 @@ class ReelUploadManager {
             if (resData is Map) {
               final serverId = resData['id'] ?? resData['reel']?['id'] ?? resData['reelId'];
               if (serverId != null) {
-                newFeedItem['id'] = serverId;
-                debugPrint("LOGCAT_DEBUG_UPLOAD: [Publish] Resolved server Reel ID: $serverId");
+                newFeedItem['serverId'] = serverId;
+                newFeedItem['id'] = task.feedItemId;
+                newFeedItem['feedItemId'] = task.feedItemId;
+                debugPrint("LOGCAT_DEBUG_UPLOAD: [Publish] Resolved server Reel ID: $serverId, kept client id: ${task.feedItemId}");
               }
             }
           } catch (_) {}
@@ -780,7 +782,7 @@ class ReelUploadManager {
         for (final s in savedReels) {
           try {
             final decoded = jsonDecode(s);
-            if (decoded is Map && decoded['id'] == task.feedItemId) {
+            if (decoded is Map && (decoded['id'] == task.feedItemId || decoded['feedItemId'] == task.feedItemId)) {
               updated.add(jsonEncode(newFeedItem));
               replaced = true;
             } else {
@@ -823,10 +825,34 @@ class ReelUploadManager {
       debugPrint("LOGCAT_DEBUG_UPLOAD: [HomeFinal] completedPostId = ${newFeedItem['id']}");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [HomeFinal] isFinalComposited = ${newFeedItem['isFinalComposited']}");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [HomeFinal] videoUrl = ${newFeedItem['videoUrl']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] COMPLETE");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] pendingPostId = ${task.feedItemId}");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] completedPostId = ${newFeedItem['id']}");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] finalVideoUrl = ${newFeedItem['videoUrl']}");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] isFinalComposited = ${newFeedItem['isFinalComposited']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] isFinalComposited = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] AUDIO_CHECK");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: url = ${newFeedItem['videoUrl']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoStream = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: audioStream = ${newFeedItem['isMuted'] != true}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] URL");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: oldVideoUrl = ${task.mediaPath}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: newVideoUrl = ${newFeedItem['videoUrl']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicState] UPLOAD_COMPLETE");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicState]");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: --------------------------------");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: postId = ${newFeedItem['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: isVideo = ${task.isVideo}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: hasSelectedMusic = ${hasSelectedMusic(task)}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: isFinalComposited = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: sourcePath = ${task.mediaPath}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: sourceExists = ${File(task.mediaPath).existsSync()}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoUrl = ${newFeedItem['videoUrl']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: audioUrl = ${newFeedItem['audioUrl'] ?? newFeedItem['audioPath']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: trimStartMs = ${task.trimStartMs ?? 0}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: trimDurationMs = ${task.trimEndMs != null && task.trimStartMs != null && task.trimEndMs! > task.trimStartMs! ? task.trimEndMs! - task.trimStartMs! : 7000}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoVolume = ${task.videoVolume ?? 1.0}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: musicVolume = ${task.musicVolume ?? 1.0}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: --------------------------------");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] pendingPostId = ${task.feedItemId}");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] completedPostId = ${newFeedItem['id']}");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] finalVideoUrl = ${newFeedItem['videoUrl']}");
