@@ -291,6 +291,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
     try {
       final prefs = await SharedPreferences.getInstance();
+      // Purge any stale signature or generic URL filters
+      await prefs.remove('deleted_reel_signatures');
+      await prefs.remove('deleted_reel_urls');
+
       final currentUser = user ?? FirebaseAuth.instance.currentUser;
 
       // 1. Load cached state for instant visual feedback
@@ -469,20 +473,11 @@ class _HomeScreenState extends State<HomeScreen> {
     final name = _profileName.isNotEmpty ? _profileName : (prefs.getString('userName') ?? '');
 
     final deletedIds = (prefs.getStringList('deleted_reel_ids') ?? []).toSet();
-    final deletedUrls = (prefs.getStringList('deleted_reel_urls') ?? []).toSet();
-    final deletedSigs = (prefs.getStringList('deleted_reel_signatures') ?? []).toSet();
 
     bool isDeletedItem(Map<String, dynamic> item) {
-      final id = item['id']?.toString();
-      if (id != null && deletedIds.contains(id)) return true;
-      final vUrl = item['videoUrl']?.toString();
-      if (vUrl != null && vUrl.isNotEmpty && deletedUrls.contains(vUrl)) return true;
-      final lPath = item['localVideoPath']?.toString();
-      if (lPath != null && lPath.isNotEmpty && deletedUrls.contains(lPath)) return true;
-      final iUrl = item['imageUrl']?.toString();
-      if (iUrl != null && iUrl.isNotEmpty && deletedUrls.contains(iUrl)) return true;
-      final sig = "${item['username'] ?? item['userName']}_${item['caption']}";
-      if (deletedSigs.contains(sig)) return true;
+      if (item['isLocal'] == true) return false;
+      final id = item['id']?.toString().trim();
+      if (id != null && id.isNotEmpty && deletedIds.contains(id)) return true;
       return false;
     }
 
@@ -531,15 +526,11 @@ class _HomeScreenState extends State<HomeScreen> {
         final List<Map<String, dynamic>> parsedPosts = [];
 
         for (final item in rawMedia) {
-          final itemId = item['id']?.toString();
+          final itemId = item['id']?.toString().trim();
           final videoUrl = item['videoUrl'] ?? item['dealVideo'] ?? item['mediaUrl'] ?? '';
           final imageUrl = item['imageUrl'] ?? item['productImage'] ?? item['dealImage'] ?? '';
-          final sig = "${item['userName'] ?? item['username']}_${item['caption']}";
 
-          if (itemId != null && deletedIds.contains(itemId)) continue;
-          if (videoUrl.isNotEmpty && deletedUrls.contains(videoUrl)) continue;
-          if (imageUrl.isNotEmpty && deletedUrls.contains(imageUrl)) continue;
-          if (deletedSigs.contains(sig)) continue;
+          if (itemId != null && itemId.isNotEmpty && deletedIds.contains(itemId)) continue;
 
           final rawType = (item['type'] ?? 'REEL').toString().toUpperCase();
           final isPost = rawType == 'POST' || rawType == 'POSE' || rawType == 'PHOTO';
@@ -2170,20 +2161,11 @@ class _HomeScreenState extends State<HomeScreen> {
       final feedJson = prefs.getString('cached_home_feed_json');
       final followingJson = prefs.getString('cached_following_restaurants');
       final deletedIds = (prefs.getStringList('deleted_reel_ids') ?? []).toSet();
-      final deletedUrls = (prefs.getStringList('deleted_reel_urls') ?? []).toSet();
-      final deletedSigs = (prefs.getStringList('deleted_reel_signatures') ?? []).toSet();
 
       bool isDeletedItem(Map<String, dynamic> item) {
-        final id = item['id']?.toString();
-        if (id != null && deletedIds.contains(id)) return true;
-        final vUrl = item['videoUrl']?.toString();
-        if (vUrl != null && vUrl.isNotEmpty && deletedUrls.contains(vUrl)) return true;
-        final lPath = item['localVideoPath']?.toString();
-        if (lPath != null && lPath.isNotEmpty && deletedUrls.contains(lPath)) return true;
-        final iUrl = item['imageUrl']?.toString();
-        if (iUrl != null && iUrl.isNotEmpty && deletedUrls.contains(iUrl)) return true;
-        final sig = "${item['username'] ?? item['userName']}_${item['caption']}";
-        if (deletedSigs.contains(sig)) return true;
+        if (item['isLocal'] == true) return false;
+        final id = item['id']?.toString().trim();
+        if (id != null && id.isNotEmpty && deletedIds.contains(id)) return true;
         return false;
       }
 
@@ -2318,17 +2300,18 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void removePostFromFeed(String id, [Map<String, dynamic>? postMap]) {
-    final vUrl = postMap?['videoUrl']?.toString();
-    final iUrl = postMap?['imageUrl']?.toString();
-    final lPath = postMap?['localVideoPath']?.toString();
-    final sig = postMap != null ? "${postMap['username'] ?? postMap['userName']}_${postMap['caption']}" : '';
+    final cleanId = id.trim();
+    if (cleanId.isEmpty && postMap == null) return;
+    final lPath = postMap?['localVideoPath']?.toString().trim();
+
+    debugPrint("================ LOCAL REMOVE ================");
+    debugPrint("[TARGET ID]        : $cleanId");
+    debugPrint("[ALL IDS BEFORE]   : ${_reelsData.map((r) => r['id']).toList()}");
 
     bool isTarget(Map<String, dynamic> item) {
-      if (item['id']?.toString() == id) return true;
-      if (vUrl != null && vUrl.isNotEmpty && item['videoUrl']?.toString() == vUrl) return true;
-      if (lPath != null && lPath.isNotEmpty && item['localVideoPath']?.toString() == lPath) return true;
-      if (iUrl != null && iUrl.isNotEmpty && item['imageUrl']?.toString() == iUrl) return true;
-      if (sig.isNotEmpty && "${item['username'] ?? item['userName']}_${item['caption']}" == sig) return true;
+      final itemId = item['id']?.toString().trim();
+      if (cleanId.isNotEmpty && itemId != null && itemId == cleanId) return true;
+      if (lPath != null && lPath.isNotEmpty && item['localVideoPath']?.toString().trim() == lPath) return true;
       return false;
     }
 
@@ -2339,6 +2322,11 @@ class _HomeScreenState extends State<HomeScreen> {
       _profileReels.removeWhere(isTarget);
       _profilePosts.removeWhere(isTarget);
     });
+
+    debugPrint("[ALL IDS AFTER]    : ${_reelsData.map((r) => r['id']).toList()}");
+    debugPrint("[REMAINING REELS]  : ${_reelsData.length}");
+    debugPrint("==============================================");
+
     try {
       SharedPreferences.getInstance().then((prefs) {
         prefs.setString('cached_reels_json', jsonEncode(_reelsData));
@@ -2469,35 +2457,21 @@ class _HomeScreenState extends State<HomeScreen> {
       
       final prefs = await SharedPreferences.getInstance();
       final deletedIds = (prefs.getStringList('deleted_reel_ids') ?? []).toSet();
-      final deletedUrls = (prefs.getStringList('deleted_reel_urls') ?? []).toSet();
-      final deletedSigs = (prefs.getStringList('deleted_reel_signatures') ?? []).toSet();
 
       bool isDeletedItem(Map<String, dynamic> item) {
         if (item['isLocal'] == true) return false;
-        final id = item['id']?.toString();
+        final id = item['id']?.toString().trim();
         if (id != null && id.isNotEmpty && deletedIds.contains(id)) return true;
-        final vUrl = item['videoUrl']?.toString();
-        if (vUrl != null && vUrl.isNotEmpty && deletedUrls.contains(vUrl)) return true;
-        final lPath = item['localVideoPath']?.toString();
-        if (lPath != null && lPath.isNotEmpty && deletedUrls.contains(lPath)) return true;
-        final iUrl = item['imageUrl']?.toString();
-        if (iUrl != null && iUrl.isNotEmpty && deletedUrls.contains(iUrl)) return true;
-        final sig = "${item['username'] ?? item['userName']}_${item['caption']}";
-        if (deletedSigs.contains(sig) && (item['caption'] != null && item['caption'].toString().isNotEmpty)) return true;
         return false;
       }
 
       final List<Map<String, dynamic>> apiItems = [];
       for (final item in rawFeed) {
-        final itemId = item['id']?.toString();
+        final itemId = item['id']?.toString().trim();
         final videoUrl = item['videoUrl'] ?? item['dealVideo'] ?? item['mediaUrl'];
         final imageUrl = item['imageUrl'] ?? item['productImage'] ?? item['dealImage'];
-        final sig = "${item['userName'] ?? item['username']}_${item['caption']}";
 
-        if (itemId != null && deletedIds.contains(itemId)) continue;
-        if (videoUrl != null && deletedUrls.contains(videoUrl.toString())) continue;
-        if (imageUrl != null && deletedUrls.contains(imageUrl.toString())) continue;
-        if (deletedSigs.contains(sig)) continue;
+        if (itemId != null && itemId.isNotEmpty && deletedIds.contains(itemId)) continue;
 
         final rawType = (item['type'] ?? item['productType'] ?? 'REEL').toString().toUpperCase();
         final isPost = rawType == 'POST' || rawType == 'POSE' || rawType == 'PHOTO';
@@ -5278,19 +5252,52 @@ void showGlobalPostOptionsSheet(BuildContext context, Map<String, dynamic> post,
               onTap: () async {
                 Navigator.pop(ctx);
                 final id = post['id'];
-                final idStr = id?.toString() ?? '';
-                final videoUrl = post['videoUrl']?.toString();
-                final imageUrl = post['imageUrl']?.toString();
-                final localVideoPath = post['localVideoPath']?.toString();
-                final signature = "${post['username'] ?? post['userName'] ?? ''}_${post['caption'] ?? ''}";
+                final idStr = id?.toString().trim() ?? '';
+                final videoUrl = post['videoUrl']?.toString().trim() ?? '';
+                final localVideoPath = post['localVideoPath']?.toString().trim() ?? '';
 
-                HomeScreen.globalDeletedPostNotifier.value = idStr.isNotEmpty ? idStr : signature;
+                if (idStr.isEmpty && localVideoPath.isEmpty) {
+                  debugPrint("[REEL DELETE ERROR] Missing reelId for selected Reel");
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Cannot delete Reel: Missing ID')),
+                  );
+                  return;
+                }
+
+                debugPrint("================ REEL DELETE ================");
+                debugPrint("[SELECTED REEL ID] : $idStr");
+                debugPrint("[OWNER UID]        : ${post['uid'] ?? post['userId'] ?? FirebaseAuth.instance.currentUser?.uid}");
+                debugPrint("[REEL URL]         : $videoUrl");
+                debugPrint("[DELETE REQUEST]   : ${ApiConfig.baseUrl}/user/reels/$idStr");
+
+                // 1. Send API DELETE requests to backend
+                if (idStr.isNotEmpty) {
+                  try {
+                    final prefs = await SharedPreferences.getInstance();
+                    final token = prefs.getString('auth_token') ?? prefs.getString('jwtToken');
+                    final headers = {
+                      if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+                    };
+
+                    final response = await http.delete(
+                      Uri.parse('${ApiConfig.baseUrl}/user/reels/$idStr'),
+                      headers: headers,
+                    ).catchError((_) => http.Response('', 500));
+                    http.delete(Uri.parse('${ApiConfig.baseUrl}/reels/$idStr'), headers: headers).catchError((_) => http.Response('', 500));
+                    http.delete(Uri.parse('${ApiConfig.baseUrl}/user/delete-reel/$idStr'), headers: headers).catchError((_) => http.Response('', 500));
+                    debugPrint("[DELETE RESPONSE]  : ${response.statusCode}");
+                  } catch (e) {
+                    debugPrint("API delete error: $e");
+                  }
+                }
+
+                // 2. Remove ONLY matching item from memory lists on HomeScreen State
+                HomeScreen.globalDeletedPostNotifier.value = idStr;
 
                 if (onDeleteCallback != null) {
                   onDeleteCallback();
                 }
 
-                // Purge deleted post from memory lists on HomeScreen State if mounted
                 try {
                   final homeState = context.findAncestorStateOfType<_HomeScreenState>();
                   if (homeState != null) {
@@ -5298,49 +5305,27 @@ void showGlobalPostOptionsSheet(BuildContext context, Map<String, dynamic> post,
                   }
                 } catch (_) {}
 
-                // Remove from SharedPreferences local cache and permanently mark as deleted
+                // 3. Remove from SharedPreferences local cache matching ONLY this unique ID or unique local path
                 try {
                   final prefs = await SharedPreferences.getInstance();
 
-                  // 1. Deleted IDs
-                  final deletedIds = prefs.getStringList('deleted_reel_ids') ?? [];
-                  if (idStr.isNotEmpty && !deletedIds.contains(idStr)) {
-                    deletedIds.add(idStr);
-                    await prefs.setStringList('deleted_reel_ids', deletedIds);
-                  }
-
-                  // 2. Deleted URLs (video, image, local path)
-                  final deletedUrls = prefs.getStringList('deleted_reel_urls') ?? [];
-                  if (videoUrl != null && videoUrl.isNotEmpty && !deletedUrls.contains(videoUrl)) {
-                    deletedUrls.add(videoUrl);
-                  }
-                  if (imageUrl != null && imageUrl.isNotEmpty && !deletedUrls.contains(imageUrl)) {
-                    deletedUrls.add(imageUrl);
-                  }
-                  if (localVideoPath != null && localVideoPath.isNotEmpty && !deletedUrls.contains(localVideoPath)) {
-                    deletedUrls.add(localVideoPath);
-                  }
-                  await prefs.setStringList('deleted_reel_urls', deletedUrls);
-
-                  // 3. Deleted Signatures (username + caption)
-                  if (signature.isNotEmpty) {
-                    final deletedSigs = prefs.getStringList('deleted_reel_signatures') ?? [];
-                    if (!deletedSigs.contains(signature)) {
-                      deletedSigs.add(signature);
-                      await prefs.setStringList('deleted_reel_signatures', deletedSigs);
+                  // Add unique ID to deleted IDs list
+                  if (idStr.isNotEmpty) {
+                    final deletedIds = prefs.getStringList('deleted_reel_ids') ?? [];
+                    if (!deletedIds.contains(idStr)) {
+                      deletedIds.add(idStr);
+                      await prefs.setStringList('deleted_reel_ids', deletedIds);
                     }
                   }
 
                   bool isThisTarget(Map<String, dynamic> item) {
-                    if (idStr.isNotEmpty && item['id']?.toString() == idStr) return true;
-                    if (videoUrl != null && videoUrl.isNotEmpty && item['videoUrl']?.toString() == videoUrl) return true;
-                    if (localVideoPath != null && localVideoPath.isNotEmpty && item['localVideoPath']?.toString() == localVideoPath) return true;
-                    if (imageUrl != null && imageUrl.isNotEmpty && item['imageUrl']?.toString() == imageUrl) return true;
-                    if (signature.isNotEmpty && "${item['username'] ?? item['userName']}_${item['caption']}" == signature) return true;
+                    final itemId = item['id']?.toString().trim();
+                    if (idStr.isNotEmpty && itemId != null && itemId == idStr) return true;
+                    if (localVideoPath.isNotEmpty && item['localVideoPath']?.toString().trim() == localVideoPath) return true;
                     return false;
                   }
 
-                  // 4. Clean local_shared_reels
+                  // Clean local_shared_reels
                   final localReelsStrings = prefs.getStringList('local_shared_reels') ?? [];
                   final updatedLocal = localReelsStrings.where((str) {
                     try {
@@ -5352,7 +5337,7 @@ void showGlobalPostOptionsSheet(BuildContext context, Map<String, dynamic> post,
                   }).toList();
                   await prefs.setStringList('local_shared_reels', updatedLocal);
 
-                  // 5. Clean cached_reels_json
+                  // Clean cached_reels_json
                   final cachedReels = prefs.getString('cached_reels_json');
                   if (cachedReels != null && cachedReels.isNotEmpty) {
                     final List<dynamic> decoded = jsonDecode(cachedReels);
@@ -5360,7 +5345,7 @@ void showGlobalPostOptionsSheet(BuildContext context, Map<String, dynamic> post,
                     await prefs.setString('cached_reels_json', jsonEncode(filtered));
                   }
 
-                  // 6. Clean cached_home_feed_json
+                  // Clean cached_home_feed_json
                   final cachedFeed = prefs.getString('cached_home_feed_json');
                   if (cachedFeed != null && cachedFeed.isNotEmpty) {
                     final List<dynamic> decoded = jsonDecode(cachedFeed);
@@ -5368,7 +5353,7 @@ void showGlobalPostOptionsSheet(BuildContext context, Map<String, dynamic> post,
                     await prefs.setString('cached_home_feed_json', jsonEncode(filtered));
                   }
 
-                  // 7. Clean all cached profile feeds
+                  // Clean cached profile feeds
                   final allKeys = prefs.getKeys();
                   for (final k in allKeys) {
                     if (k.startsWith('cached_profile_reels_') || k.startsWith('cached_profile_posts_')) {
@@ -5383,33 +5368,17 @@ void showGlobalPostOptionsSheet(BuildContext context, Map<String, dynamic> post,
                     }
                   }
 
-                  debugPrint("Post $idStr permanently deleted and purged from all cache!");
+                  debugPrint("[LOCAL REMOVE]     : $idStr");
+                  debugPrint("==============================================");
                 } catch (e) {
                   debugPrint("Error clearing post from SharedPreferences: $e");
                 }
 
                 // Remove cached video file from disk
-                if (videoUrl != null && videoUrl.startsWith('http')) {
+                if (videoUrl.isNotEmpty && videoUrl.startsWith('http')) {
                   try {
                     await ReelsCacheManager.instance.removeFile(videoUrl);
                   } catch (_) {}
-                }
-
-                // Send API DELETE requests to backend
-                if (id != null) {
-                  try {
-                    final prefs = await SharedPreferences.getInstance();
-                    final token = prefs.getString('auth_token') ?? prefs.getString('jwtToken');
-                    final headers = {
-                      if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
-                    };
-
-                    http.delete(Uri.parse('${ApiConfig.baseUrl}/user/reels/$id'), headers: headers).catchError((_) => http.Response('', 500));
-                    http.delete(Uri.parse('${ApiConfig.baseUrl}/reels/$id'), headers: headers).catchError((_) => http.Response('', 500));
-                    http.delete(Uri.parse('${ApiConfig.baseUrl}/user/delete-reel/$id'), headers: headers).catchError((_) => http.Response('', 500));
-                  } catch (e) {
-                    debugPrint("API delete error: $e");
-                  }
                 }
 
                 ScaffoldMessenger.of(context).showSnackBar(
