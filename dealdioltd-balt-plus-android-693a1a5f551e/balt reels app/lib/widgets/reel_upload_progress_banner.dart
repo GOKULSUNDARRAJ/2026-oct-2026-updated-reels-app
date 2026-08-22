@@ -1,6 +1,10 @@
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../home_screen.dart';
+import '../login_screen.dart';
 import '../services/reel_upload_manager.dart';
 
 class ReelUploadProgressBanner extends StatelessWidget {
@@ -76,7 +80,9 @@ class _UploadItemCard extends StatelessWidget {
         color: const Color(0xFF121418),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: isFailed ? Colors.redAccent.withOpacity(0.6) : (isCompleted ? Colors.greenAccent.withOpacity(0.5) : Colors.white12),
+          color: isFailed
+              ? Colors.redAccent.withOpacity(0.6)
+              : (isCompleted ? Colors.greenAccent.withOpacity(0.5) : Colors.white12),
           width: 1.0,
         ),
         boxShadow: const [
@@ -87,81 +93,156 @@ class _UploadItemCard extends StatelessWidget {
           ),
         ],
       ),
-      child: InkWell(
-        onTap: isFailed ? () => ReelUploadManager.instance.retryUpload(task.id) : null,
-        borderRadius: BorderRadius.circular(12),
-        child: Row(
-          children: [
-            // Left: Reel 9:16 Thumbnail
-            _buildThumbnail(),
-            const SizedBox(width: 12),
+      child: Row(
+        children: [
+          // Left: Reel 9:16 Thumbnail
+          _buildThumbnail(),
+          const SizedBox(width: 12),
 
-            // Middle & Right: Status Text and Real-time Progress Bar
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          task.statusMessage,
-                          style: TextStyle(
-                            color: isFailed
-                                ? Colors.redAccent
-                                : (isCompleted ? Colors.greenAccent : Colors.white),
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+          // Middle & Right: Status Text and Real-time Progress Bar / Logout Action
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        isFailed ? 'Upload failed' : task.statusMessage,
+                        style: TextStyle(
+                          color: isFailed
+                              ? Colors.redAccent
+                              : (isCompleted ? Colors.greenAccent : Colors.white),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
                         ),
-                      ),
-                      if (isCompleted)
-                        const Icon(Icons.check_circle_rounded, color: Colors.greenAccent, size: 16)
-                      else if (isFailed)
-                        const Icon(Icons.replay_rounded, color: Colors.redAccent, size: 18)
-                      else
-                        Text(
-                          '${(task.progress * 100).clamp(0, 100).toInt()}%',
-                          style: const TextStyle(
-                            color: Colors.white70,
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-
-                  // Horizontal Instagram-style Progress Bar
-                  if (!isCompleted && !isFailed)
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(3),
-                      child: SizedBox(
-                        height: 3.5,
-                        child: TweenAnimationBuilder<double>(
-                          duration: const Duration(milliseconds: 250),
-                          curve: Curves.easeOut,
-                          tween: Tween<double>(
-                            begin: 0.0,
-                            end: task.progress.clamp(0.0, 1.0),
-                          ),
-                          builder: (context, animatedValue, _) {
-                            return LinearProgressIndicator(
-                              value: animatedValue,
-                              backgroundColor: const Color(0xFF2C2C2E),
-                              valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFFE9610B)),
-                            );
-                          },
-                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
+                    if (isCompleted)
+                      const Icon(Icons.check_circle_rounded, color: Colors.greenAccent, size: 16)
+                    else if (isFailed)
+                      const _LogoutButton()
+                    else
+                      Text(
+                        '${(task.progress * 100).clamp(0, 100).toInt()}%',
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                  ],
+                ),
+                if (!isCompleted && !isFailed) ...[
+                  const SizedBox(height: 8),
+                  // Horizontal Instagram-style Progress Bar
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(3),
+                    child: SizedBox(
+                      height: 3.5,
+                      child: TweenAnimationBuilder<double>(
+                        duration: const Duration(milliseconds: 250),
+                        curve: Curves.easeOut,
+                        tween: Tween<double>(
+                          begin: 0.0,
+                          end: task.progress.clamp(0.0, 1.0),
+                        ),
+                        builder: (context, animatedValue, _) {
+                          return LinearProgressIndicator(
+                            value: animatedValue,
+                            backgroundColor: const Color(0xFF2C2C2E),
+                            valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFFE9610B)),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
                 ],
-              ),
+              ],
             ),
-          ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LogoutButton extends StatefulWidget {
+  const _LogoutButton();
+
+  @override
+  State<_LogoutButton> createState() => _LogoutButtonState();
+}
+
+class _LogoutButtonState extends State<_LogoutButton> {
+  bool _isLoggingOut = false;
+
+  Future<void> _handleLogout() async {
+    if (_isLoggingOut) return;
+    setState(() => _isLoggingOut = true);
+
+    try {
+      // 1. Stop any active / background upload tasks and clear upload manager
+      ReelUploadManager.instance.cancelAllUploads();
+
+      // 2. Clear authentication / session data and local cache
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.clear();
+      await ReelsCacheManager.instance.emptyCache();
+
+      // 3. Sign out from Firebase
+      await FirebaseAuth.instance.signOut();
+
+      // 4. Clear global notifiers
+      HomeScreen.newPostNotifier.value = null;
+      HomeScreen.globalDeletedPostNotifier.value = null;
+    } catch (e) {
+      debugPrint("[UploadBanner] Logout error: $e");
+    }
+
+    if (!mounted) return;
+
+    // 5. Navigate to Login screen
+    Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const LoginScreen(initialIsSignUp: false)),
+      (route) => false,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: _isLoggingOut ? null : _handleLogout,
+        borderRadius: BorderRadius.circular(6),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: Colors.redAccent.withOpacity(0.15),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: Colors.redAccent.withOpacity(0.5), width: 1),
+          ),
+          child: _isLoggingOut
+              ? const SizedBox(
+                  width: 12,
+                  height: 12,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    valueColor: AlwaysStoppedAnimation<Color>(Colors.redAccent),
+                  ),
+                )
+              : const Text(
+                  'Logout',
+                  style: TextStyle(
+                    color: Colors.redAccent,
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
         ),
       ),
     );

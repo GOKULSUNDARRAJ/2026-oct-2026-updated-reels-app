@@ -172,6 +172,16 @@ class ReelUploadManager {
     _removeTask(taskId);
   }
 
+  void cancelAllUploads() {
+    for (final taskId in _runningStorageTasks.keys.toList()) {
+      try {
+        _runningStorageTasks[taskId]?.cancel();
+      } catch (_) {}
+    }
+    _runningStorageTasks.clear();
+    activeUploadsNotifier.value = [];
+  }
+
   void dismissCompleted(String taskId) {
     _removeTask(taskId);
   }
@@ -536,7 +546,7 @@ class ReelUploadManager {
       task = task.copyWith(
         status: UploadStatus.failed,
         errorMessage: e.toString(),
-        statusMessage: 'Upload failed. Tap to retry.',
+        statusMessage: 'Upload failed',
       );
       _updateTask(task);
     }
