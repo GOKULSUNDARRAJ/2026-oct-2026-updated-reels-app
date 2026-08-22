@@ -7920,37 +7920,36 @@ class _ReelPlayerState extends State<ReelPlayer> {
     final String localVideoPath = widget.reelData['localVideoPath']?.toString() ?? widget.reelData['localPath']?.toString() ?? '';
     final bool isFinalComposited = (videoUrl.startsWith('http') && !videoUrl.contains('BigBuckBunny')) || localVideoPath.contains('final_composited_');
     final bool isMuted = widget.reelData['isMuted'] == true;
+    final double videoVol = isMuted ? 0.0 : 1.0;
 
     if (isVideo && hasSelected && !isFinalComposited) {
-      // MODE 1: Pending Video + Selected Music
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] isVideo = true");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] hasSelectedMusic = true");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] isFinalComposited = false");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] AUDIO_MODE = EXTERNAL_MUSIC");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] videoVolume = 0.0");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] externalAudio = true");
+      // MODE 1: Pending Video + Selected Music (Both tracks play simultaneously!)
+      final int musicStartMs = _resolveMusicTrimStartMs();
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] SCREEN = REELS");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] MODE = PENDING");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] videoVolume = $videoVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] externalMusic = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] trimStartMs = $musicStartMs");
 
       _isPlayingWithExternalAudio = true;
       _setupExternalAudioPlayer();
     } else if (isVideo && !hasSelected) {
       // MODE 2: Video WITHOUT Selected Music (Original Video Audio)
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] isVideo = true");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] hasSelectedMusic = false");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] isFinalComposited = $isFinalComposited");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] AUDIO_MODE = ORIGINAL_VIDEO_AUDIO");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] videoVolume = ${isMuted ? 0.0 : 1.0}");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] externalAudio = false");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] SCREEN = REELS");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] MODE = ORIGINAL_ONLY");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] videoVolume = $videoVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] externalMusic = false");
 
       _isPlayingWithExternalAudio = false;
       _bgAudioPlayer?.stop();
       _bgAudioPlayer?.dispose();
       _bgAudioPlayer = null;
     } else if (isFinalComposited) {
-      // MODE 3: Final Composited Video
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] isFinalComposited = true");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] AUDIO_MODE = EMBEDDED_AUDIO");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] videoVolume = ${isMuted ? 0.0 : 1.0}");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] externalAudio = false");
+      // MODE 3: Final Composited Video (Contains embedded mixed audio)
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] MODE = FINAL");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] externalAudioPlayer = disposed");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] embeddedMixedAudio = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] videoVolume = $videoVol");
 
       _isPlayingWithExternalAudio = false;
       _bgAudioPlayer?.stop();
@@ -8099,19 +8098,9 @@ class _ReelPlayerState extends State<ReelPlayer> {
         await _controller!.setPlaybackSpeed(speed);
       }
 
-      final bool isVideo = widget.reelData['type'] != 'POST';
-      final bool hasSelected = checkHasSelectedMusic(widget.reelData);
-      final bool isFinalComposited = (path.startsWith('http') && !path.contains('BigBuckBunny')) || path.contains('final_composited_');
       final bool isMuted = widget.reelData['isMuted'] == true;
-
-      if (isVideo && hasSelected && !isFinalComposited) {
-        // Pending video with selected music -> mute raw camera video
-        await _controller!.setVolume(0.0);
-      } else {
-        // Normal video (with original audio) OR final composited video -> Keep original video audio / full volume
-        final vol = isMuted ? 0.0 : ((clipData?['volume'] as num?)?.toDouble() ?? 1.0);
-        await _controller!.setVolume(vol);
-      }
+      final vol = isMuted ? 0.0 : ((clipData?['volume'] as num?)?.toDouble() ?? 1.0);
+      await _controller!.setVolume(vol);
 
       // DO NOT seek the video controller to the music trimStartMs!
       // Only seek video if a specific video clip has a start trim!
@@ -9050,30 +9039,29 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     final bool hasSelected = checkHasSelectedMusic(post);
     final bool isFinalComposited = path.startsWith('http') || path.contains('final_composited_');
     final bool isMuted = post['isMuted'] == true;
+    final double videoVol = isMuted ? 0.0 : 1.0;
     final int trimStartMs = (post['trimStartMs'] as num?)?.toInt() ?? 0;
 
     if (isVideo && hasSelected && !isFinalComposited) {
-      // MODE 1: Pending Video + Selected Music
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] isVideo = true");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] hasSelectedMusic = true");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] isFinalComposited = false");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] AUDIO_MODE = EXTERNAL_MUSIC");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] videoVolume = 0.0");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] externalAudio = true");
+      // MODE 1: Pending Video + Selected Music (Both tracks play simultaneously!)
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] SCREEN = HOME");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] MODE = PENDING");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] videoVolume = $videoVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] externalMusic = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] Starting original video audio");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] Starting selected music");
     } else if (isVideo && !hasSelected) {
       // MODE 2: Video WITHOUT Selected Music (Original Video Audio)
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] isVideo = true");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] hasSelectedMusic = false");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] isFinalComposited = $isFinalComposited");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] AUDIO_MODE = ORIGINAL_VIDEO_AUDIO");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] videoVolume = ${isMuted ? 0.0 : 1.0}");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] externalAudio = false");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] SCREEN = HOME");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] MODE = ORIGINAL_ONLY");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] videoVolume = $videoVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] externalMusic = false");
     } else if (isFinalComposited) {
-      // MODE 3: Final Composited Video
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] isFinalComposited = true");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] AUDIO_MODE = EMBEDDED_AUDIO");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] videoVolume = ${isMuted ? 0.0 : 1.0}");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] externalAudio = false");
+      // MODE 3: Final Composited Video (Contains embedded mixed audio)
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] MODE = FINAL");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] externalAudioPlayer = disposed");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] embeddedMixedAudio = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] videoVolume = $videoVol");
     }
 
     if (path.startsWith('http')) {
@@ -9107,7 +9095,6 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
 
     try {
       await _controller!.initialize();
-      final double videoVol = (hasSelected && !isFinalComposited) ? 0.0 : (isMuted ? 0.0 : 1.0);
       await _controller!.setVolume(videoVol);
       _controller!.setLooping(true);
       _controller!.addListener(_videoListener);

@@ -33,6 +33,9 @@ class SegmentPlaybackManager {
   bool _isPlaying = true;
   bool _isDisposed = false;
 
+  bool _isMuted = false;
+  double _videoVolume = 1.0;
+
   VoidCallback? onLoop;
 
   VideoPlayerController? get activeController => _activeController;
@@ -66,7 +69,7 @@ class SegmentPlaybackManager {
       debugPrint('[ReelPreviewLogcat] ⚡ Preloading next segment $nextIndex: $path');
       final ctrl = VideoPlayerController.file(File(path));
       await ctrl.initialize();
-      await ctrl.setVolume(_hasBackgroundAudio ? 0.0 : 1.0);
+      await ctrl.setVolume(_isMuted ? 0.0 : _videoVolume);
       await ctrl.setLooping(false);
 
       if (_isDisposed || currentOp != _preloadOpId || _activeSegmentIndex != currentActive) {
@@ -93,6 +96,8 @@ class SegmentPlaybackManager {
     int totalExpectedSegments = 1,
     String? masterPath,
     bool hasBackgroundAudio = false,
+    bool isMuted = false,
+    double videoVolume = 1.0,
   }) async {
     _isDisposed = false;
     _isPlaying = true;
@@ -102,6 +107,8 @@ class SegmentPlaybackManager {
     _totalExpectedSegments = totalExpectedSegments;
     _masterVideoPath = masterPath;
     _hasBackgroundAudio = hasBackgroundAudio;
+    _isMuted = isMuted;
+    _videoVolume = videoVolume;
     _disposeAll();
 
     _segments = List<String?>.filled(totalExpectedSegments, null);
@@ -109,7 +116,7 @@ class SegmentPlaybackManager {
       _segments[i] = initialSegments[i];
     }
 
-    debugPrint('[ReelPreviewLogcat] Initializing SegmentPlaybackManager with ${_segments.where((s) => s != null).length}/$_totalExpectedSegments segments (hasBackgroundAudio: $hasBackgroundAudio)');
+    debugPrint('[ReelPreviewLogcat] Initializing SegmentPlaybackManager with ${_segments.where((s) => s != null).length}/$_totalExpectedSegments segments (hasBackgroundAudio: $hasBackgroundAudio, isMuted: $isMuted, videoVolume: $videoVolume)');
 
     RenderManager.instance.readySegmentsNotifier.addListener(_onNewSegmentsReady);
     RenderManager.instance.statusNotifier.addListener(_onRenderStatusChanged);
@@ -173,7 +180,7 @@ class SegmentPlaybackManager {
       debugPrint('[ReelPreviewLogcat] Initializing on-demand controller for segment $segmentIndex: $path');
       ctrl = VideoPlayerController.file(File(path));
       await ctrl.initialize();
-      await ctrl.setVolume(_hasBackgroundAudio ? 0.0 : 1.0);
+      await ctrl.setVolume(_isMuted ? 0.0 : _videoVolume);
       await ctrl.setLooping(false);
 
       if (_isDisposed || currentSeekId != _seekOpId) {

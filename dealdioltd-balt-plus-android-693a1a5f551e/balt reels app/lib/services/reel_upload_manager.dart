@@ -843,7 +843,7 @@ class ReelUploadManager {
       String? resolvedMusicPath;
       int musicStartMs = task.trimStartMs ?? 0;
       double musicVolume = 1.0;
-      double videoVolume = isMuted ? 0.0 : (hasMusic ? 0.0 : 1.0);
+      double videoVolume = isMuted ? 0.0 : 1.0;
 
       if (hasMusic) {
         if (task.audioClips != null && task.audioClips!.isNotEmpty) {
@@ -880,11 +880,16 @@ class ReelUploadManager {
 
       String ffmpegCmd;
       if (resolvedMusicPath != null && File(resolvedMusicPath).existsSync()) {
-        // Replace audio with selected music track
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] MODE = FINAL_RENDER");
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] originalAudio = ${videoVolume > 0}");
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] selectedMusic = true");
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] mixingAudioTracks = ${videoVolume > 0}");
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] outputFile = $compositedOutputFile");
+
         if (videoVolume == 0.0) {
           ffmpegCmd = '-y -i "$rawVideoPath" -ss $musicStartSec -i "$resolvedMusicPath" -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 192k -shortest "$compositedOutputFile"';
         } else {
-          ffmpegCmd = '-y -i "$rawVideoPath" -ss $musicStartSec -i "$resolvedMusicPath" -filter_complex "[0:a]volume=$videoVolume[a0];[1:a]volume=$musicVolume[a1];[a0][a1]amix=inputs=2:duration=first[aout]" -map 0:v:0 -map "[aout]" -c:v copy -c:a aac -b:a 192k -shortest "$compositedOutputFile"';
+          ffmpegCmd = '-y -i "$rawVideoPath" -ss $musicStartSec -i "$resolvedMusicPath" -filter_complex "[0:a]volume=$videoVolume[a0];[1:a]volume=$musicVolume[a1];[a0][a1]amix=inputs=2:duration=first:dropout_transition=0[aout]" -map 0:v:0 -map "[aout]" -c:v copy -c:a aac -b:a 192k -shortest "$compositedOutputFile"';
         }
       } else if (isMuted) {
         ffmpegCmd = '-y -i "$rawVideoPath" -an -c:v copy "$compositedOutputFile"';

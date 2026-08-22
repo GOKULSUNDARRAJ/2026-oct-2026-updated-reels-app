@@ -3417,12 +3417,26 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         (widget.audioClips != null && widget.audioClips!.isNotEmpty) ||
         (widget.audioTitle != null && widget.audioTitle!.isNotEmpty);
 
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] SCREEN = PREVIEW");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] hasSelectedMusic = $hasMusic");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] videoVolume = ${widget.isMuted ? 0.0 : 1.0}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] musicVolume = 1.0");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] trimStartMs = ${widget.trimStartMs}");
+    if (widget.isVideo) {
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] Starting original video audio");
+    }
+    if (hasMusic) {
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] Starting selected music");
+    }
+
     debugPrint('[ReelPreviewLogcat] Initializing _segmentPlayer with ${initialList.where((s) => s != null).length}/$totalClips video segments (hasMusic: $hasMusic)');
     await _segmentPlayer.initialize(
       initialSegments: initialList,
       totalExpectedSegments: totalClips,
       masterPath: masterPath,
       hasBackgroundAudio: hasMusic,
+      isMuted: widget.isMuted,
+      videoVolume: 1.0,
     );
 
     if (_videoClipsData.isNotEmpty && _videoClipsData[0]['isVideo'] == true) {
