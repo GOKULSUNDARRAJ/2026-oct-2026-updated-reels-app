@@ -5092,6 +5092,9 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     final int editImageDurationMs = _totalDuration.inMilliseconds > 0 ? _totalDuration.inMilliseconds : 7000;
     final int editTrimDurationMs = (trimEndMs > trimStartMs) ? (trimEndMs - trimStartMs) : editImageDurationMs;
 
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoAudioSync] EDIT");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoAudioSync] videoVolume = $editVideoVolume");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoAudioSync] musicVolume = $editMusicVolume");
     debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] EDIT");
     debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] videoVolume = $editVideoVolume");
     debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] musicVolume = $editMusicVolume");

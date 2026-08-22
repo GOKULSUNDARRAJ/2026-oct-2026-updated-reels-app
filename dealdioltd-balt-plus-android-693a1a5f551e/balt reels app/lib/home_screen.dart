@@ -8081,6 +8081,11 @@ class _ReelPlayerState extends State<ReelPlayer> {
       _isPlayingWithExternalAudio = true;
       _setupExternalAudioPlayerForImage(musicStartMs, imageDurationMs, musicVol);
     } else if (isVideo && hasSelected && !isFinalComposited) {
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoAudioSync] REELS_PENDING");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoAudioSync] videoVolume = $videoVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoAudioSync] musicVolume = $musicVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoAudioSync] originalVideoAudio = ${videoVol > 0 ? 'ENABLED' : 'DISABLED'}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoAudioSync] hasVideoAudioTrack = true");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] REELS_PENDING");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] videoVolume = $videoVol");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] musicVolume = $musicVol");
@@ -8125,8 +8130,6 @@ class _ReelPlayerState extends State<ReelPlayer> {
       final player = AudioPlayer();
       await player.setAudioContext(AudioContext(
         android: const AudioContextAndroid(
-          isSpeakerphoneOn: true,
-          stayAwake: true,
           contentType: AndroidContentType.music,
           usageType: AndroidUsageType.media,
           audioFocus: AndroidAudioFocus.none,
@@ -8204,8 +8207,6 @@ class _ReelPlayerState extends State<ReelPlayer> {
       final player = AudioPlayer();
       await player.setAudioContext(AudioContext(
         android: const AudioContextAndroid(
-          isSpeakerphoneOn: true,
-          stayAwake: true,
           contentType: AndroidContentType.music,
           usageType: AndroidUsageType.media,
           audioFocus: AndroidAudioFocus.none,
@@ -9376,6 +9377,11 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     // Priority 2: Final Video / Video Player
     if (isVideo && hasSelected && !isFinalComposited) {
       // MODE 1: Pending Video + Selected Music (Both tracks play simultaneously!)
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoAudioSync] HOME_PENDING");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoAudioSync] videoVolume = $videoVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoAudioSync] musicVolume = $musicVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoAudioSync] originalVideoAudio = ${videoVol > 0 ? 'ENABLED' : 'DISABLED'}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoAudioSync] hasVideoAudioTrack = ${path.isNotEmpty && (path.endsWith('.mp4') || path.startsWith('http'))}");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] HOME_PENDING");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] videoVolume = $videoVol");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] musicVolume = $musicVol");
@@ -9466,8 +9472,6 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       final player = AudioPlayer();
       await player.setAudioContext(AudioContext(
         android: const AudioContextAndroid(
-          isSpeakerphoneOn: true,
-          stayAwake: true,
           contentType: AndroidContentType.music,
           usageType: AndroidUsageType.media,
           audioFocus: AndroidAudioFocus.none,

@@ -327,10 +327,18 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       initialList[0] = widget.mediaPath;
     }
 
+    final bool hasMusic = (widget.audioUrl != null && widget.audioUrl!.isNotEmpty) ||
+        (widget.audioPath != null && widget.audioPath!.isNotEmpty) ||
+        (widget.audioClips != null && widget.audioClips!.isNotEmpty) ||
+        (widget.audioTitle != null && widget.audioTitle!.isNotEmpty);
+
     await _segmentPlayer.initialize(
       initialSegments: initialList,
       totalExpectedSegments: totalClips,
       masterPath: masterPath,
+      videoVolume: widget.videoVolume,
+      isMuted: widget.isMuted,
+      hasBackgroundAudio: hasMusic,
     );
 
     if (mounted) {
@@ -3449,6 +3457,10 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     final double effectiveVideoVol = widget.isMuted ? 0.0 : widget.videoVolume;
     final double effectiveMusicVol = widget.musicVolume;
 
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoAudioSync] PREVIEW");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoAudioSync] videoVolume = $effectiveVideoVol");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoAudioSync] musicVolume = $effectiveMusicVol");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoAudioSync] originalVideoAudio = ${effectiveVideoVol > 0 ? 'ENABLED' : 'DISABLED'}");
     debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] SCREEN = PREVIEW");
     debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] hasSelectedMusic = $hasMusic");
     debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] videoVolume = $effectiveVideoVol");
@@ -3552,8 +3564,6 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         try {
           await player.setAudioContext(AudioContext(
             android: const AudioContextAndroid(
-              isSpeakerphoneOn: true,
-              stayAwake: true,
               contentType: AndroidContentType.music,
               usageType: AndroidUsageType.media,
               audioFocus: AndroidAudioFocus.none,
