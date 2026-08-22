@@ -7880,6 +7880,9 @@ class _ReelPlayerState extends State<ReelPlayer> {
   AudioPlayer? _bgAudioPlayer;
   Timer? _imageLoopTimer;
   Timer? _imageClipTimer;
+  final ValueNotifier<double> _timelineProgressNotifier = ValueNotifier<double>(0.0);
+  DateTime? _imageClipStartTime;
+  Timer? _imageProgressTicker;
   bool _isInitialized = false;
   bool _isSaved = false;
   bool _isLiked = false;
@@ -8534,7 +8537,16 @@ class _ReelPlayerState extends State<ReelPlayer> {
         _syncPlaybackState();
       }
 
+      _imageClipStartTime = DateTime.now();
+      _imageProgressTicker?.cancel();
+      _imageProgressTicker = Timer.periodic(const Duration(milliseconds: 30), (_) {
+        if (!mounted || _currentClipIndex >= _videoClipsData.length) return;
+        _updateTimelineProgress();
+      });
+
       _imageClipTimer = Timer(Duration(milliseconds: durMs), () {
+        _imageProgressTicker?.cancel();
+        _imageProgressTicker = null;
         if (mounted && _videoClipsData.length > 1 && !checkIsFinalComposited(widget.reelData)) {
           _currentClipIndex = (_currentClipIndex + 1) % _videoClipsData.length;
           if (_currentClipIndex == 0 && _isPlayingWithExternalAudio && _bgAudioPlayer != null) {
@@ -8553,6 +8565,9 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
     _imageClipTimer?.cancel();
     _imageClipTimer = null;
+    _imageProgressTicker?.cancel();
+    _imageProgressTicker = null;
+    _imageClipStartTime = null;
     await _loadVideoFromUrlOrPath(path, clip);
   }
 
@@ -8650,8 +8665,59 @@ class _ReelPlayerState extends State<ReelPlayer> {
     }
   }
 
+  void _updateTimelineProgress() {
+    if (!mounted) return;
+    final bool isFinal = checkIsFinalComposited(widget.reelData);
+    if (isFinal || _videoClipsData.length <= 1) {
+      if (_controller != null && _controller!.value.isInitialized) {
+        final dur = _controller!.value.duration.inMilliseconds;
+        final pos = _controller!.value.position.inMilliseconds;
+        if (dur > 0) {
+          _timelineProgressNotifier.value = (pos / dur).clamp(0.0, 1.0);
+        }
+      }
+    } else {
+      int getClipDur(Map<String, dynamic>? c) {
+        if (c == null) return 5000;
+        final start = (c['trimStartMs'] as num?)?.toInt() ?? 0;
+        final end = (c['trimEndMs'] as num?)?.toInt() ?? 0;
+        final speed = (c['speed'] as num?)?.toDouble() ?? 1.0;
+        final rawDur = (c['sourceDurationMs'] as num?)?.toInt() ?? 5000;
+        final effectiveDur = (end > start) ? (end - start) : rawDur;
+        return ((effectiveDur > 0 ? effectiveDur : 1000) / (speed > 0 ? speed : 1.0)).round();
+      }
+
+      int totalTimelineMs = 0;
+      for (final c in _videoClipsData) {
+        totalTimelineMs += getClipDur(c);
+      }
+
+      int accumulatedPastMs = 0;
+      for (int i = 0; i < _currentClipIndex && i < _videoClipsData.length; i++) {
+        accumulatedPastMs += getClipDur(_videoClipsData[i]);
+      }
+
+      int clipElapsed = 0;
+      final currentClip = (_currentClipIndex < _videoClipsData.length) ? _videoClipsData[_currentClipIndex] : null;
+      final currentClipDur = getClipDur(currentClip);
+
+      if (_controller != null && _controller!.value.isInitialized) {
+        final int clipStartTrim = (currentClip?['trimStartMs'] as num?)?.toInt() ?? 0;
+        clipElapsed = (_controller!.value.position.inMilliseconds - clipStartTrim).clamp(0, currentClipDur);
+      } else if (_imageClipStartTime != null) {
+        clipElapsed = DateTime.now().difference(_imageClipStartTime!).inMilliseconds.clamp(0, currentClipDur);
+      }
+
+      final int totalCurrentPositionMs = accumulatedPastMs + clipElapsed;
+      if (totalTimelineMs > 0) {
+        _timelineProgressNotifier.value = (totalCurrentPositionMs / totalTimelineMs).clamp(0.0, 1.0);
+      }
+    }
+  }
+
   void _videoListener() {
     if (_controller != null && _controller!.value.isInitialized && mounted) {
+      _updateTimelineProgress();
       final reelId = widget.reelData['id']?.toString() ?? widget.key?.toString() ?? 'reel';
 
       // Sync background audio player with video position ONLY if this reel is active & focused
@@ -8782,6 +8848,11 @@ class _ReelPlayerState extends State<ReelPlayer> {
     _dealHideTimer?.cancel();
     _imageLoopTimer?.cancel();
     _imageLoopTimer = null;
+    _imageClipTimer?.cancel();
+    _imageClipTimer = null;
+    _imageProgressTicker?.cancel();
+    _imageProgressTicker = null;
+    _timelineProgressNotifier.dispose();
     _controller?.removeListener(_videoListener);
     _controller?.dispose();
     _controller = null;
@@ -9166,51 +9237,14 @@ class _ReelPlayerState extends State<ReelPlayer> {
               ),
 
             // Seek Progress Bar at the bottom of the video viewport
-            if (!isPost && _isInitialized && _controller != null)
+            if (!isPost)
               Positioned(
                 bottom: 0,
                 left: 0,
                 right: 0,
-                child: ValueListenableBuilder(
-                  valueListenable: _controller!,
-                  builder: (context, VideoPlayerValue value, child) {
-                    final int duration = value.duration.inMilliseconds;
-                    final int position = value.position.inMilliseconds;
-                    double progress = 0.0;
-
-                    if (_videoClipsData.length > 1 && !isFinal) {
-                      int getClipDur(Map<String, dynamic>? c) {
-                        if (c == null) return 5000;
-                        final start = (c['trimStartMs'] as num?)?.toInt() ?? 0;
-                        final end = (c['trimEndMs'] as num?)?.toInt() ?? 0;
-                        final speed = (c['speed'] as num?)?.toDouble() ?? 1.0;
-                        final rawDur = (c['sourceDurationMs'] as num?)?.toInt() ?? 5000;
-                        final effectiveDur = (end > start) ? (end - start) : rawDur;
-                        return ((effectiveDur > 0 ? effectiveDur : 1000) / (speed > 0 ? speed : 1.0)).round();
-                      }
-
-                      int totalTimelineMs = 0;
-                      for (final c in _videoClipsData) {
-                        totalTimelineMs += getClipDur(c);
-                      }
-
-                      int accumulatedPastMs = 0;
-                      for (int i = 0; i < _currentClipIndex && i < _videoClipsData.length; i++) {
-                        accumulatedPastMs += getClipDur(_videoClipsData[i]);
-                      }
-
-                      final currentClip = (_currentClipIndex < _videoClipsData.length) ? _videoClipsData[_currentClipIndex] : null;
-                      final int clipStartTrim = (currentClip?['trimStartMs'] as num?)?.toInt() ?? 0;
-                      final int clipElapsed = (position - clipStartTrim).clamp(0, getClipDur(currentClip));
-                      final int totalCurrentPositionMs = accumulatedPastMs + clipElapsed;
-
-                      if (totalTimelineMs > 0) {
-                        progress = totalCurrentPositionMs / totalTimelineMs;
-                      }
-                    } else if (duration > 0) {
-                      progress = position / duration;
-                    }
-
+                child: ValueListenableBuilder<double>(
+                  valueListenable: _timelineProgressNotifier,
+                  builder: (context, double progress, child) {
                     return Container(
                       height: 2, // Thin progress bar
                       width: double.infinity,
