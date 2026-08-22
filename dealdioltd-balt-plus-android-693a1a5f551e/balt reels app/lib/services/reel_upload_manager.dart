@@ -44,6 +44,8 @@ class UploadTaskInfo {
   final int? trimStartMs;
   final int? trimEndMs;
   final bool? isMuted;
+  final double? videoVolume;
+  final double? musicVolume;
   final bool alsoShareToFeed;
   final String? selectedLocation;
 
@@ -74,6 +76,8 @@ class UploadTaskInfo {
     this.trimStartMs,
     this.trimEndMs,
     this.isMuted,
+    this.videoVolume,
+    this.musicVolume,
     this.alsoShareToFeed = true,
     this.selectedLocation,
     this.progress = 0.0,
@@ -88,6 +92,8 @@ class UploadTaskInfo {
     UploadStatus? status,
     String? statusMessage,
     String? errorMessage,
+    double? videoVolume,
+    double? musicVolume,
   }) {
     final t = UploadTaskInfo(
       id: id,
@@ -110,6 +116,8 @@ class UploadTaskInfo {
       trimStartMs: trimStartMs,
       trimEndMs: trimEndMs,
       isMuted: isMuted,
+      videoVolume: videoVolume ?? this.videoVolume,
+      musicVolume: musicVolume ?? this.musicVolume,
       alsoShareToFeed: alsoShareToFeed,
       selectedLocation: selectedLocation,
       progress: progress ?? this.progress,
@@ -147,6 +155,8 @@ class UploadTaskInfo {
       'trimStartMs': trimStartMs,
       'trimEndMs': trimEndMs,
       'isMuted': isMuted,
+      'videoVolume': videoVolume,
+      'musicVolume': musicVolume,
       'alsoShareToFeed': alsoShareToFeed,
       'selectedLocation': selectedLocation,
       'progress': progress,
@@ -185,6 +195,8 @@ class UploadTaskInfo {
       trimStartMs: (json['trimStartMs'] as num?)?.toInt(),
       trimEndMs: (json['trimEndMs'] as num?)?.toInt(),
       isMuted: json['isMuted'] == true,
+      videoVolume: (json['videoVolume'] as num?)?.toDouble(),
+      musicVolume: (json['musicVolume'] as num?)?.toDouble(),
       alsoShareToFeed: json['alsoShareToFeed'] ?? true,
       selectedLocation: json['selectedLocation']?.toString(),
       progress: (json['progress'] as num?)?.toDouble() ?? 0.0,
@@ -842,8 +854,8 @@ class ReelUploadManager {
       // 1. Resolve local music file path & parameters
       String? resolvedMusicPath;
       int musicStartMs = task.trimStartMs ?? 0;
-      double musicVolume = 1.0;
-      double videoVolume = isMuted ? 0.0 : 1.0;
+      double musicVolume = task.musicVolume ?? 1.0;
+      double videoVolume = isMuted ? 0.0 : (task.videoVolume ?? 1.0);
 
       if (hasMusic) {
         if (task.audioClips != null && task.audioClips!.isNotEmpty) {
@@ -851,7 +863,9 @@ class ReelUploadManager {
           final clipLocal = firstClip['localPath']?.toString() ?? firstClip['audioPath']?.toString();
           final clipUrl = firstClip['audioUrl']?.toString();
           musicStartMs = (firstClip['trimStartMs'] as num?)?.toInt() ?? musicStartMs;
-          musicVolume = (firstClip['volume'] as num?)?.toDouble() ?? musicVolume;
+          if (task.musicVolume == null && firstClip['volume'] != null) {
+            musicVolume = (firstClip['volume'] as num?)?.toDouble() ?? musicVolume;
+          }
 
           if (clipLocal != null && clipLocal.isNotEmpty && File(clipLocal).existsSync() && clipLocal != rawVideoPath) {
             resolvedMusicPath = clipLocal;
@@ -869,7 +883,17 @@ class ReelUploadManager {
         }
       }
 
+      if (task.videoClips != null && task.videoClips!.isNotEmpty && !isMuted && task.videoVolume == null) {
+        final firstClip = task.videoClips!.first;
+        if (firstClip['volume'] != null) {
+          videoVolume = (firstClip['volume'] as num?)?.toDouble() ?? videoVolume;
+        }
+      }
+
       final double musicStartSec = (musicStartMs / 1000.0).clamp(0.0, 999999.0);
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] FINAL_RENDER");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] videoVolume = $videoVolume");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] musicVolume = $musicVolume");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] musicInput = ${resolvedMusicPath ?? 'none'}");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] musicStart = ${musicStartMs}ms ($musicStartSec s)");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] musicDuration = 0ms (auto -shortest)");

@@ -34,6 +34,8 @@ class PublishReelScreen extends StatefulWidget {
   final int trimStartMs;
   final int trimEndMs;
   final bool isMuted;
+  final double videoVolume;
+  final double musicVolume;
   final String? coverPath;
   final Uint8List? thumbnailBytes;
 
@@ -52,6 +54,8 @@ class PublishReelScreen extends StatefulWidget {
     this.trimStartMs = 0,
     this.trimEndMs = 0,
     this.isMuted = false,
+    this.videoVolume = 1.0,
+    this.musicVolume = 1.0,
     this.coverPath,
     this.thumbnailBytes,
   });
@@ -297,7 +301,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
               : (File(urlStr).existsSync() ? DeviceFileSource(urlStr) : UrlSource('https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3'));
 
           await _previewAudioPlayer!.play(source, position: Duration(milliseconds: trimStartMs));
-          await _previewAudioPlayer!.setVolume(1.0);
+          await _previewAudioPlayer!.setVolume(widget.musicVolume);
           _previewAudioPlayer!.setReleaseMode(ReleaseMode.loop);
         } catch (e) {
           print('Preview audio init error: $e');
@@ -386,7 +390,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       // Volume
       final bool isLocalRender = _isCompiledVideoLoaded || path.contains('final_output') || path.contains('code_cache');
       final isMuted = widget.isMuted;
-      final vol = isLocalRender ? 1.0 : (isMuted ? 0.0 : ((clipData?['volume'] as num?)?.toDouble() ?? 1.0));
+      final vol = isLocalRender ? widget.videoVolume : (isMuted ? 0.0 : ((clipData?['volume'] as num?)?.toDouble() ?? widget.videoVolume));
       await _videoPlayerController!.setVolume(vol);
 
       // Trim start
@@ -495,6 +499,8 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
           trimStartMs: widget.trimStartMs,
           trimEndMs: widget.trimEndMs,
           isMuted: widget.isMuted,
+          videoVolume: widget.videoVolume,
+          musicVolume: widget.musicVolume,
         ),
       ),
     );
@@ -1785,6 +1791,8 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       'trimStartMs': trimStartMs,
       'trimEndMs': trimEndMs,
       'isMuted': isMuted,
+      'videoVolume': widget.videoVolume,
+      'musicVolume': widget.musicVolume,
       'alsoShareToFeed': alsoShareToFeed,
       'likes': '0',
       'comments': '0',
@@ -1834,6 +1842,8 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       trimStartMs: trimStartMs,
       trimEndMs: trimEndMs,
       isMuted: isMuted,
+      videoVolume: widget.videoVolume,
+      musicVolume: widget.musicVolume,
       alsoShareToFeed: alsoShareToFeed,
       selectedLocation: selectedLocation,
     );
@@ -3220,6 +3230,8 @@ class ReelVideoPreviewScreen extends StatefulWidget {
   final int trimStartMs;
   final int trimEndMs;
   final bool isMuted;
+  final double videoVolume;
+  final double musicVolume;
 
   const ReelVideoPreviewScreen({
     super.key,
@@ -3236,6 +3248,8 @@ class ReelVideoPreviewScreen extends StatefulWidget {
     this.trimStartMs = 0,
     this.trimEndMs = 0,
     this.isMuted = false,
+    this.videoVolume = 1.0,
+    this.musicVolume = 1.0,
   });
 
   @override
@@ -3417,10 +3431,13 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         (widget.audioClips != null && widget.audioClips!.isNotEmpty) ||
         (widget.audioTitle != null && widget.audioTitle!.isNotEmpty);
 
+    final double effectiveVideoVol = widget.isMuted ? 0.0 : widget.videoVolume;
+    final double effectiveMusicVol = widget.musicVolume;
+
     debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] SCREEN = PREVIEW");
     debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] hasSelectedMusic = $hasMusic");
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] videoVolume = ${widget.isMuted ? 0.0 : 1.0}");
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] musicVolume = 1.0");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] videoVolume = $effectiveVideoVol");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] musicVolume = $effectiveMusicVol");
     debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] trimStartMs = ${widget.trimStartMs}");
     if (widget.isVideo) {
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] Starting original video audio");
@@ -3436,7 +3453,7 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
       masterPath: masterPath,
       hasBackgroundAudio: hasMusic,
       isMuted: widget.isMuted,
-      videoVolume: 1.0,
+      videoVolume: widget.videoVolume,
     );
 
     if (_videoClipsData.isNotEmpty && _videoClipsData[0]['isVideo'] == true) {
@@ -3645,7 +3662,7 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
           });
           _audioSubscriptions.add(s2);
 
-          await player.setVolume(1.0).catchError((_) {});
+          await player.setVolume(widget.musicVolume).catchError((_) {});
           await player.setReleaseMode(ReleaseMode.stop).catchError((_) {});
           await player.setSource(source).catchError((e) {
             debugPrint('[ReelPreviewLogcat] Single player setSource error: $e');

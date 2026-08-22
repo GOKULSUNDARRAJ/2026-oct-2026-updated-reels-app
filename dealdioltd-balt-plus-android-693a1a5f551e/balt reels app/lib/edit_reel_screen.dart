@@ -5087,6 +5087,13 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       trimEndMs = (firstAudio.trimStart + firstAudio.duration).inMilliseconds;
     }
 
+    final double editVideoVolume = _isMuted ? 0.0 : (_videoClips.isNotEmpty ? _videoClips.first.volume : 1.0);
+    final double editMusicVolume = _audioClips.isNotEmpty ? _audioClips.first.volume : 1.0;
+
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] EDIT");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] videoVolume = $editVideoVolume");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] musicVolume = $editMusicVolume");
+
     void navigateToPublish(String finalOutputPath) {
       if (!mounted) return;
       _pausePlayback();
@@ -5102,6 +5109,8 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                     !widget.mediaPath!.toLowerCase().endsWith('.jpeg') &&
                     !widget.mediaPath!.toLowerCase().endsWith('.webp')),
             isMuted: _isMuted,
+            videoVolume: editVideoVolume,
+            musicVolume: editMusicVolume,
             filterName: _selectedFilterName,
             audioTitle: audioTitle,
             audioUrl: audioUrl,

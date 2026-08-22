@@ -7580,6 +7580,32 @@ bool checkHasSelectedMusic(Map<String, dynamic>? data) {
   return false;
 }
 
+/// Central reliable volume resolvers for Video (original audio) and Music
+double resolveVideoVolume(Map<String, dynamic>? data) {
+  if (data == null) return 1.0;
+  if (data['isMuted'] == true) return 0.0;
+  final raw = data['videoVolume'] ?? data['originalAudioVolume'];
+  if (raw is num) return raw.toDouble().clamp(0.0, 1.0);
+  final clips = data['videoClips'];
+  if (clips is List && clips.isNotEmpty && clips.first is Map) {
+    final v = clips.first['volume'];
+    if (v is num) return v.toDouble().clamp(0.0, 1.0);
+  }
+  return 1.0;
+}
+
+double resolveMusicVolume(Map<String, dynamic>? data) {
+  if (data == null) return 1.0;
+  final raw = data['musicVolume'] ?? data['selectedMusicVolume'] ?? data['audioVolume'];
+  if (raw is num) return raw.toDouble().clamp(0.0, 1.0);
+  final clips = data['audioClips'];
+  if (clips is List && clips.isNotEmpty && clips.first is Map) {
+    final v = clips.first['volume'];
+    if (v is num) return v.toDouble().clamp(0.0, 1.0);
+  }
+  return 1.0;
+}
+
 /// Single Source of Truth Audio Manager for Reels
 class ReelAudioManager {
   static String? _activeReelId;
@@ -7919,12 +7945,15 @@ class _ReelPlayerState extends State<ReelPlayer> {
     final String videoUrl = widget.reelData['videoUrl']?.toString() ?? '';
     final String localVideoPath = widget.reelData['localVideoPath']?.toString() ?? widget.reelData['localPath']?.toString() ?? '';
     final bool isFinalComposited = (videoUrl.startsWith('http') && !videoUrl.contains('BigBuckBunny')) || localVideoPath.contains('final_composited_');
-    final bool isMuted = widget.reelData['isMuted'] == true;
-    final double videoVol = isMuted ? 0.0 : 1.0;
+    final double videoVol = resolveVideoVolume(widget.reelData);
+    final double musicVol = resolveMusicVolume(widget.reelData);
 
     if (isVideo && hasSelected && !isFinalComposited) {
       // MODE 1: Pending Video + Selected Music (Both tracks play simultaneously!)
       final int musicStartMs = _resolveMusicTrimStartMs();
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] REELS_PENDING");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] videoVolume = $videoVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] musicVolume = $musicVol");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] SCREEN = REELS");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] MODE = PENDING");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] videoVolume = $videoVol");
@@ -7961,6 +7990,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
   Future<void> _setupExternalAudioPlayer() async {
     final int musicStartMs = _resolveMusicTrimStartMs();
     final int musicEndMs = _resolveMusicTrimEndMs();
+    final double musicVol = resolveMusicVolume(widget.reelData);
 
     debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] hasSelectedMusic = true");
     debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] audioUrl = ${widget.reelData['audioUrl'] ?? widget.reelData['audioPath'] ?? 'none'}");
@@ -8007,7 +8037,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
         await player.setSource(source);
         debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] Audio source loaded");
-        await player.setVolume(1.0);
+        await player.setVolume(musicVol);
         await player.setReleaseMode(ReleaseMode.stop);
 
         debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] Seeking audio to ${musicStartMs}ms");
@@ -8098,9 +8128,8 @@ class _ReelPlayerState extends State<ReelPlayer> {
         await _controller!.setPlaybackSpeed(speed);
       }
 
-      final bool isMuted = widget.reelData['isMuted'] == true;
-      final vol = isMuted ? 0.0 : ((clipData?['volume'] as num?)?.toDouble() ?? 1.0);
-      await _controller!.setVolume(vol);
+      final double videoVol = resolveVideoVolume(widget.reelData);
+      await _controller!.setVolume(videoVol);
 
       // DO NOT seek the video controller to the music trimStartMs!
       // Only seek video if a specific video clip has a start trim!
@@ -9038,12 +9067,15 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     final bool isVideo = true;
     final bool hasSelected = checkHasSelectedMusic(post);
     final bool isFinalComposited = path.startsWith('http') || path.contains('final_composited_');
-    final bool isMuted = post['isMuted'] == true;
-    final double videoVol = isMuted ? 0.0 : 1.0;
+    final double videoVol = resolveVideoVolume(post);
+    final double musicVol = resolveMusicVolume(post);
     final int trimStartMs = (post['trimStartMs'] as num?)?.toInt() ?? 0;
 
     if (isVideo && hasSelected && !isFinalComposited) {
       // MODE 1: Pending Video + Selected Music (Both tracks play simultaneously!)
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] HOME_PENDING");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] videoVolume = $videoVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] musicVolume = $musicVol");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] SCREEN = HOME");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] MODE = PENDING");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] videoVolume = $videoVol");
@@ -9166,8 +9198,9 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
           source = UrlSource(src);
         }
 
+        final double musicVol = resolveMusicVolume(post);
         await player.setSource(source);
-        await player.setVolume(1.0);
+        await player.setVolume(musicVol);
         await player.setReleaseMode(ReleaseMode.loop);
 
         if (trimStartMs > 0) {
@@ -9328,13 +9361,15 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
               right: 12,
               child: GestureDetector(
                 onTap: () {
+                  final post = widget.post ?? {};
                   if (_isPlayingWithExternalAudio && _bgAudioPlayer != null) {
                     setState(() {
                       final currentVol = _bgAudioPlayer!.volume;
                       if (currentVol > 0.0) {
                         _bgAudioPlayer!.setVolume(0.0);
                       } else {
-                        _bgAudioPlayer!.setVolume(1.0);
+                        final savedVol = resolveMusicVolume(post);
+                        _bgAudioPlayer!.setVolume(savedVol > 0 ? savedVol : 1.0);
                       }
                     });
                   } else if (_controller != null) {
@@ -9343,7 +9378,8 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
                       if (currentVol > 0.0) {
                         _controller!.setVolume(0.0);
                       } else {
-                        _controller!.setVolume(1.0);
+                        final savedVol = resolveVideoVolume(post);
+                        _controller!.setVolume(savedVol > 0 ? savedVol : 1.0);
                       }
                     });
                   }
