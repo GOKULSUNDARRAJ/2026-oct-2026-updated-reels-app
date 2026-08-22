@@ -93,56 +93,71 @@ class _UploadItemCard extends StatelessWidget {
           ),
         ],
       ),
-      child: Row(
-        children: [
-          // Left: Reel 9:16 Thumbnail
-          _buildThumbnail(),
-          const SizedBox(width: 12),
+      child: InkWell(
+        onTap: isFailed
+            ? () {
+                debugPrint("LOGCAT_DEBUG_UPLOAD: [Retry] Card tapped for retry taskId: ${task.id}");
+                ReelUploadManager.instance.retryUpload(task.id);
+              }
+            : null,
+        borderRadius: BorderRadius.circular(10),
+        child: Row(
+          children: [
+            // Left: Reel 9:16 Thumbnail
+            _buildThumbnail(),
+            const SizedBox(width: 12),
 
-          // Middle & Right: Status Text and Real-time Progress Bar / Logout Action
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        isFailed ? 'Upload failed' : task.statusMessage,
-                        style: TextStyle(
-                          color: isFailed
-                              ? Colors.redAccent
-                              : (isCompleted ? Colors.greenAccent : Colors.white),
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    if (isCompleted)
-                      const Icon(Icons.check_circle_rounded, color: Colors.greenAccent, size: 16)
-                    else if (isFailed)
-                      const _LogoutButton()
-                    else
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            '${(task.progress * 100).clamp(0, 100).toInt()}%',
-                            style: const TextStyle(
-                              color: Colors.white70,
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                            ),
+            // Middle & Right: Status Text and Real-time Progress Bar / Retry Action
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          isFailed ? 'Upload failed. Tap to retry.' : task.statusMessage,
+                          style: TextStyle(
+                            color: isFailed
+                                ? Colors.redAccent
+                                : (isCompleted ? Colors.greenAccent : Colors.white),
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
                           ),
-                          const SizedBox(width: 8),
-                          _CancelUploadButton(task: task),
-                        ],
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                  ],
-                ),
+                      if (isCompleted)
+                        const Icon(Icons.check_circle_rounded, color: Colors.greenAccent, size: 16)
+                      else if (isFailed)
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _RetryUploadButton(task: task),
+                            const SizedBox(width: 6),
+                            _CancelUploadButton(task: task),
+                          ],
+                        )
+                      else
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '${(task.progress * 100).clamp(0, 100).toInt()}%',
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            _CancelUploadButton(task: task),
+                          ],
+                        ),
+                    ],
+                  ),
                 if (!isCompleted && !isFailed) ...[
                   const SizedBox(height: 8),
                   // Horizontal Instagram-style Progress Bar
@@ -172,6 +187,49 @@ class _UploadItemCard extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    ),
+    );
+  }
+}
+
+class _RetryUploadButton extends StatelessWidget {
+  final UploadTaskInfo task;
+  const _RetryUploadButton({required this.task});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: () {
+          debugPrint("LOGCAT_DEBUG_UPLOAD: [Retry] User clicked Retry button on upload banner for taskId: ${task.id}");
+          ReelUploadManager.instance.retryUpload(task.id);
+        },
+        borderRadius: BorderRadius.circular(6),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: const Color(0xFFE9610B).withOpacity(0.15),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: const Color(0xFFE9610B), width: 0.9),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: const [
+              Icon(Icons.refresh_rounded, color: Color(0xFFE9610B), size: 13),
+              SizedBox(width: 3),
+              Text(
+                'Retry',
+                style: TextStyle(
+                  color: Color(0xFFE9610B),
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
