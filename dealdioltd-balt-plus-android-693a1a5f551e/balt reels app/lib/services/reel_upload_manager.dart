@@ -1003,31 +1003,74 @@ class ReelUploadManager {
   Future<String> _concatVideoClipsFallback(UploadTaskInfo task) async {
     try {
       final tempDir = await getTemporaryDirectory();
-      final concatListFile = File('${tempDir.path}/concat_list_${task.feedItemId}_${DateTime.now().millisecondsSinceEpoch}.txt');
       final outputFile = '${tempDir.path}/concat_fallback_${task.feedItemId}_${DateTime.now().millisecondsSinceEpoch}.mp4';
+      final List<String> normalizedSegments = [];
 
-      final lines = <String>[];
-      if (task.videoClips != null) {
-        for (final c in task.videoClips!) {
-          if (c is Map) {
-            final p = c['mediaPath']?.toString() ?? c['path']?.toString() ?? c['localPath']?.toString();
-            if (p != null && p.isNotEmpty && File(p).existsSync()) {
-              lines.add("file '$p'");
+      if (task.videoClips != null && task.videoClips!.isNotEmpty) {
+        for (int i = 0; i < task.videoClips!.length; i++) {
+          final c = task.videoClips![i];
+          if (c is! Map) continue;
+          final p = c['mediaPath']?.toString() ?? c['path']?.toString() ?? c['localPath']?.toString() ?? '';
+          if (p.isEmpty || !File(p).existsSync()) continue;
+
+          final bool isImage = p.toLowerCase().endsWith('.jpg') ||
+              p.toLowerCase().endsWith('.jpeg') ||
+              p.toLowerCase().endsWith('.png') ||
+              p.toLowerCase().endsWith('.webp') ||
+              c['isVideo'] == false;
+
+          final double trimStartSec = ((c['trimStartMs'] as num?)?.toDouble() ?? 0.0) / 1000.0;
+          final double trimEndSec = ((c['trimEndMs'] as num?)?.toDouble() ?? 0.0) / 1000.0;
+          final double speed = (c['speed'] as num?)?.toDouble() ?? 1.0;
+          final double vol = (c['volume'] as num?)?.toDouble() ?? 1.0;
+          final double rawDurSec = ((c['sourceDurationMs'] as num?)?.toDouble() ?? 5000.0) / 1000.0;
+          double effectiveDurSec = (trimEndSec > trimStartSec) ? (trimEndSec - trimStartSec) : rawDurSec;
+          if (effectiveDurSec <= 0.1) effectiveDurSec = 5.0;
+          effectiveDurSec = effectiveDurSec / (speed > 0 ? speed : 1.0);
+
+          final String segPath = '${tempDir.path}/norm_seg_${task.feedItemId}_${i}_${DateTime.now().millisecondsSinceEpoch}.mp4';
+
+          String cmd;
+          if (isImage) {
+            cmd = '-y -loop 1 -framerate 30 -t ${effectiveDurSec.toStringAsFixed(3)} -i "$p" -f lavfi -t ${effectiveDurSec.toStringAsFixed(3)} -i anullsrc=r=44100:cl=stereo -map 0:v -map 1:a -vf "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,fps=30,settb=AVTB,format=yuv420p" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -preset ultrafast -crf 23 "$segPath"';
+          } else {
+            cmd = '-y -ss ${trimStartSec.toStringAsFixed(3)} -accurate_seek -i "$p" -t ${effectiveDurSec.toStringAsFixed(3)} -vf "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,fps=30,settb=AVTB,format=yuv420p" -af "aformat=sample_rates=44100:channel_layouts=stereo,volume=$vol" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -avoid_negative_ts make_zero -movflags +faststart -preset ultrafast -crf 23 "$segPath"';
+          }
+
+          debugPrint("LOGCAT_DEBUG_UPLOAD: [MultiClipConcat] Normalizing clip $i: $cmd");
+          var session = await FFmpegKit.execute(cmd);
+          var code = await session.getReturnCode();
+
+          if (code == null || !code.isValueSuccess() || !File(segPath).existsSync() || File(segPath).lengthSync() < 1000) {
+            // Fallback for video if source had no audio track: supply silent stereo audio
+            if (!isImage) {
+              final silentAudioCmd = '-y -ss ${trimStartSec.toStringAsFixed(3)} -accurate_seek -i "$p" -f lavfi -t ${effectiveDurSec.toStringAsFixed(3)} -i anullsrc=r=44100:cl=stereo -map 0:v -map 1:a -t ${effectiveDurSec.toStringAsFixed(3)} -vf "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,fps=30,settb=AVTB,format=yuv420p" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -avoid_negative_ts make_zero -movflags +faststart -preset ultrafast -crf 23 "$segPath"';
+              session = await FFmpegKit.execute(silentAudioCmd);
+              code = await session.getReturnCode();
             }
+          }
+
+          if (File(segPath).existsSync() && File(segPath).lengthSync() > 1000) {
+            normalizedSegments.add(segPath);
           }
         }
       }
 
-      if (lines.length > 1) {
-        await concatListFile.writeAsString(lines.join('\n'));
-        final ffmpegCmd = '-y -f concat -safe 0 -i "${concatListFile.path}" -c copy "$outputFile"';
-        debugPrint("LOGCAT_DEBUG_UPLOAD: [MultiClipConcat] Executing concat fallback: $ffmpegCmd");
+      if (normalizedSegments.length > 1) {
+        final concatListFile = File('${tempDir.path}/concat_list_${task.feedItemId}_${DateTime.now().millisecondsSinceEpoch}.txt');
+        final lines = normalizedSegments.map((s) => "file '$s'").join('\n');
+        await concatListFile.writeAsString(lines);
+
+        final ffmpegCmd = '-y -f concat -safe 0 -i "${concatListFile.path}" -c copy -movflags +faststart "$outputFile"';
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [MultiClipConcat] Merging ${normalizedSegments.length} clips: $ffmpegCmd");
         final session = await FFmpegKit.execute(ffmpegCmd);
         final returnCode = await session.getReturnCode();
         if (returnCode != null && returnCode.isValueSuccess() && File(outputFile).existsSync() && File(outputFile).lengthSync() > 1000) {
-          debugPrint("LOGCAT_DEBUG_UPLOAD: [MultiClipConcat] Successfully concatenated ${lines.length} clips to $outputFile");
+          debugPrint("LOGCAT_DEBUG_UPLOAD: [MultiClipConcat] Successfully concatenated ${normalizedSegments.length} clips into $outputFile (${File(outputFile).lengthSync()} bytes)");
           return outputFile;
         }
+      } else if (normalizedSegments.length == 1) {
+        return normalizedSegments.first;
       }
     } catch (e) {
       debugPrint("LOGCAT_DEBUG_UPLOAD: [MultiClipConcat] Concat fallback error: $e");
