@@ -7880,6 +7880,39 @@ class _ReelPlayerState extends State<ReelPlayer> {
     return count.toString();
   }
 
+  int _resolveMusicTrimStartMs() {
+    final rawClips = widget.reelData['audioClips'];
+    if (rawClips is List && rawClips.isNotEmpty) {
+      final first = rawClips.first;
+      if (first is Map) {
+        final ms = (first['trimStartMs'] as num?)?.toInt() 
+            ?? (first['audioStartPosition'] as num?)?.toInt() 
+            ?? (first['audioStartMs'] as num?)?.toInt()
+            ?? (first['startPositionMs'] as num?)?.toInt();
+        if (ms != null && ms > 0) return ms;
+      }
+    }
+    final ms = (widget.reelData['trimStartMs'] as num?)?.toInt() 
+        ?? (widget.reelData['audioStartPosition'] as num?)?.toInt() 
+        ?? (widget.reelData['audioStartMs'] as num?)?.toInt() 
+        ?? (widget.reelData['startPositionMs'] as num?)?.toInt()
+        ?? 0;
+    return ms;
+  }
+
+  int _resolveMusicTrimEndMs() {
+    final rawClips = widget.reelData['audioClips'];
+    if (rawClips is List && rawClips.isNotEmpty) {
+      final first = rawClips.first;
+      if (first is Map) {
+        final ms = (first['trimEndMs'] as num?)?.toInt() ?? (first['audioEndMs'] as num?)?.toInt();
+        if (ms != null && ms > 0) return ms;
+      }
+    }
+    final ms = (widget.reelData['trimEndMs'] as num?)?.toInt() ?? 0;
+    return ms;
+  }
+
   void _initializeAudio() async {
     final bool isVideo = widget.reelData['type'] != 'POST';
     final bool hasSelected = checkHasSelectedMusic(widget.reelData);
@@ -7927,7 +7960,14 @@ class _ReelPlayerState extends State<ReelPlayer> {
   }
 
   Future<void> _setupExternalAudioPlayer() async {
-    final int trimStartMs = (widget.reelData['trimStartMs'] as num?)?.toInt() ?? 0;
+    final int musicStartMs = _resolveMusicTrimStartMs();
+    final int musicEndMs = _resolveMusicTrimEndMs();
+
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] hasSelectedMusic = true");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] audioUrl = ${widget.reelData['audioUrl'] ?? widget.reelData['audioPath'] ?? 'none'}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] trimStartMs = $musicStartMs");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] trimEndMs = $musicEndMs");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] Loading selected music");
 
     try {
       final player = AudioPlayer();
@@ -7967,25 +8007,31 @@ class _ReelPlayerState extends State<ReelPlayer> {
         }
 
         await player.setSource(source);
-        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelPendingAudio] Audio loaded from $src");
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] Audio source loaded");
         await player.setVolume(1.0);
-        await player.setReleaseMode(ReleaseMode.loop);
+        await player.setReleaseMode(ReleaseMode.stop);
 
-        if (trimStartMs > 0) {
-          debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelPendingAudio] Seeking to trimStartMs = $trimStartMs");
-          await player.seek(Duration(milliseconds: trimStartMs));
-        }
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] Seeking audio to ${musicStartMs}ms");
+        await player.seek(Duration(milliseconds: musicStartMs));
+
+        final currentPos = await player.getCurrentPosition();
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] Audio position after seek = ${currentPos?.inMilliseconds ?? musicStartMs}ms");
 
         if (mounted) {
           _bgAudioPlayer = player;
           if (widget.isFocused && !_userPaused) {
-            debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelPendingAudio] Audio PLAY");
+            debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] Starting video");
+            if (_isInitialized && _controller != null && !_controller!.value.isPlaying) {
+              _controller!.play();
+            }
+            debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] Starting external music");
+            await player.resume();
             _syncPlaybackState();
           }
         }
       }
     } catch (e) {
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelPendingAudio] Audio init error: $e");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] Audio init error: $e");
     }
   }
 
@@ -8067,9 +8113,13 @@ class _ReelPlayerState extends State<ReelPlayer> {
         await _controller!.setVolume(vol);
       }
 
-      final trimStartMs = (clipData?['trimStartMs'] as num?)?.toInt() ?? (widget.reelData['trimStartMs'] as num?)?.toInt() ?? 0;
-      if (trimStartMs > 0) {
-        await _controller!.seekTo(Duration(milliseconds: trimStartMs));
+      // DO NOT seek the video controller to the music trimStartMs!
+      // Only seek video if a specific video clip has a start trim!
+      final int videoTrimStartMs = (clipData?['trimStartMs'] as num?)?.toInt() ?? 0;
+      if (videoTrimStartMs > 0) {
+        await _controller!.seekTo(Duration(milliseconds: videoTrimStartMs));
+      } else {
+        await _controller!.seekTo(Duration.zero);
       }
 
       if (widget.isFocused && mounted && !_userPaused) {
@@ -8111,10 +8161,10 @@ class _ReelPlayerState extends State<ReelPlayer> {
       final bool hasLocalCompiledFile = localPath != null && localPath.toString().isNotEmpty && File(localPath.toString()).existsSync();
 
       final clipData = _videoClipsData.isNotEmpty ? _videoClipsData[_currentClipIndex] : null;
-      final trimStartMs = (clipData?['trimStartMs'] as num?)?.toInt() ?? (widget.reelData['trimStartMs'] as num?)?.toInt() ?? 0;
-      final trimEndMs = (clipData?['trimEndMs'] as num?)?.toInt() ?? (widget.reelData['trimEndMs'] as num?)?.toInt() ?? 0;
+      final int videoTrimStartMs = (clipData?['trimStartMs'] as num?)?.toInt() ?? 0;
+      final int videoTrimEndMs = (clipData?['trimEndMs'] as num?)?.toInt() ?? 0;
 
-      final isAtEnd = (trimEndMs > 0 && _controller!.value.position.inMilliseconds >= trimEndMs) ||
+      final isAtEnd = (videoTrimEndMs > 0 && _controller!.value.position.inMilliseconds >= videoTrimEndMs) ||
           (_controller!.value.position >= _controller!.value.duration);
 
       if (isAtEnd) {
@@ -8122,16 +8172,18 @@ class _ReelPlayerState extends State<ReelPlayer> {
           _currentClipIndex = (_currentClipIndex + 1) % _videoClipsData.length;
           _loadClipAtIndex(_currentClipIndex);
         } else {
-          _controller!.seekTo(Duration(milliseconds: hasLocalCompiledFile ? 0 : trimStartMs)).then((_) {
+          // Loop video back to start
+          _controller!.seekTo(Duration(milliseconds: hasLocalCompiledFile ? 0 : videoTrimStartMs)).then((_) {
             if (widget.isFocused && !_userPaused && mounted && _controller != null) {
               _controller!.play();
             }
           });
 
-          // Restart external audio from trimStartMs on video loop!
+          // Restart external audio from music trimStartMs (e.g. 15000ms) on video loop!
           if (_isPlayingWithExternalAudio && _bgAudioPlayer != null) {
-            _bgAudioPlayer!.seek(Duration(milliseconds: trimStartMs)).then((_) {
-              if (widget.isFocused && !_userPaused && mounted) {
+            final int musicStartMs = _resolveMusicTrimStartMs();
+            _bgAudioPlayer!.seek(Duration(milliseconds: musicStartMs)).then((_) {
+              if (widget.isFocused && !_userPaused && mounted && _bgAudioPlayer != null) {
                 _bgAudioPlayer!.resume();
               }
             });
