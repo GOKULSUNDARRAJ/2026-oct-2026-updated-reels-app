@@ -803,16 +803,35 @@ class ReelUploadManager {
     }
   }
 
-  Future<String> _compositeVideoWithMusic(UploadTaskInfo task, String rawVideoPath) async {
-    final bool hasAudio = (task.audioUrl != null && task.audioUrl!.isNotEmpty) ||
-        (task.audioPath != null && task.audioPath!.isNotEmpty) ||
-        (task.audioClips != null && task.audioClips!.isNotEmpty) ||
-        (task.audioTitle != null && task.audioTitle!.isNotEmpty);
+  bool hasSelectedMusic(UploadTaskInfo task) {
+    if (task.audioClips != null && task.audioClips!.isNotEmpty) {
+      for (final c in task.audioClips!) {
+        if (c is Map) {
+          final src = c['localPath']?.toString() ?? c['audioPath']?.toString() ?? c['audioUrl']?.toString();
+          if (src != null && src.trim().isNotEmpty && src != task.mediaPath) {
+            return true;
+          }
+        }
+      }
+    }
+    if (task.audioUrl != null && task.audioUrl!.trim().isNotEmpty && task.audioUrl!.trim().startsWith('http')) {
+      return true;
+    }
+    if (task.audioPath != null && task.audioPath!.trim().isNotEmpty && task.audioPath != task.mediaPath) {
+      if (File(task.audioPath!.trim()).existsSync()) {
+        return true;
+      }
+    }
+    return false;
+  }
 
+  Future<String> _compositeVideoWithMusic(UploadTaskInfo task, String rawVideoPath) async {
+    final bool hasMusic = hasSelectedMusic(task);
     final bool isMuted = task.isMuted == true;
 
     // If no custom audio was selected and video is not muted, return raw video directly
-    if (!hasAudio && !isMuted) {
+    if (!hasMusic && !isMuted) {
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] Video-only reel without selected music: preserving original video audio directly");
       return rawVideoPath;
     }
 
@@ -824,29 +843,29 @@ class ReelUploadManager {
       String? resolvedMusicPath;
       int musicStartMs = task.trimStartMs ?? 0;
       double musicVolume = 1.0;
-      double videoVolume = (isMuted || hasAudio) ? 0.0 : 1.0;
+      double videoVolume = isMuted ? 0.0 : (hasMusic ? 0.0 : 1.0);
 
-      if (task.audioClips != null && task.audioClips!.isNotEmpty) {
-        final firstClip = task.audioClips!.first;
-        final clipLocal = firstClip['localPath']?.toString() ?? firstClip['audioPath']?.toString();
-        final clipUrl = firstClip['audioUrl']?.toString();
-        musicStartMs = (firstClip['trimStartMs'] as num?)?.toInt() ?? musicStartMs;
-        musicVolume = (firstClip['volume'] as num?)?.toDouble() ?? musicVolume;
+      if (hasMusic) {
+        if (task.audioClips != null && task.audioClips!.isNotEmpty) {
+          final firstClip = task.audioClips!.first;
+          final clipLocal = firstClip['localPath']?.toString() ?? firstClip['audioPath']?.toString();
+          final clipUrl = firstClip['audioUrl']?.toString();
+          musicStartMs = (firstClip['trimStartMs'] as num?)?.toInt() ?? musicStartMs;
+          musicVolume = (firstClip['volume'] as num?)?.toDouble() ?? musicVolume;
 
-        if (clipLocal != null && clipLocal.isNotEmpty && File(clipLocal).existsSync()) {
-          resolvedMusicPath = clipLocal;
-        } else if (clipUrl != null && clipUrl.isNotEmpty) {
-          resolvedMusicPath = await _downloadMusicFile(clipUrl, tempDir.path);
+          if (clipLocal != null && clipLocal.isNotEmpty && File(clipLocal).existsSync() && clipLocal != rawVideoPath) {
+            resolvedMusicPath = clipLocal;
+          } else if (clipUrl != null && clipUrl.isNotEmpty && clipUrl.startsWith('http')) {
+            resolvedMusicPath = await _downloadMusicFile(clipUrl, tempDir.path);
+          }
         }
-      }
 
-      if (resolvedMusicPath == null || !File(resolvedMusicPath).existsSync()) {
-        if (task.audioPath != null && task.audioPath!.isNotEmpty && File(task.audioPath!).existsSync()) {
-          resolvedMusicPath = task.audioPath;
-        } else if (task.audioUrl != null && task.audioUrl!.isNotEmpty) {
-          resolvedMusicPath = await _downloadMusicFile(task.audioUrl!, tempDir.path);
-        } else if (task.audioTitle != null && task.audioTitle!.isNotEmpty) {
-          resolvedMusicPath = await _downloadMusicFile('https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3', tempDir.path);
+        if (resolvedMusicPath == null || !File(resolvedMusicPath).existsSync()) {
+          if (task.audioPath != null && task.audioPath!.isNotEmpty && File(task.audioPath!).existsSync() && task.audioPath != rawVideoPath && task.audioPath != task.mediaPath) {
+            resolvedMusicPath = task.audioPath;
+          } else if (task.audioUrl != null && task.audioUrl!.isNotEmpty && task.audioUrl!.startsWith('http')) {
+            resolvedMusicPath = await _downloadMusicFile(task.audioUrl!, tempDir.path);
+          }
         }
       }
 

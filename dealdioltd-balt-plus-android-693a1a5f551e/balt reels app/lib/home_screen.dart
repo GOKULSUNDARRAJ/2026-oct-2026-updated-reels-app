@@ -7544,6 +7544,42 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
   }
 }
 
+/// Central reliable check for whether a post/reel contains an actual selected music track
+bool checkHasSelectedMusic(Map<String, dynamic>? data) {
+  if (data == null) return false;
+
+  final dynamic rawClips = data['audioClips'];
+  if (rawClips is List && rawClips.isNotEmpty) {
+    for (final c in rawClips) {
+      if (c is Map) {
+        final src = c['localPath']?.toString() ?? c['audioPath']?.toString() ?? c['audioUrl']?.toString();
+        final vPath = data['localVideoPath']?.toString() ?? data['videoUrl']?.toString() ?? data['mediaPath']?.toString();
+        if (src != null && src.trim().isNotEmpty && src.trim() != vPath?.trim()) {
+          return true;
+        }
+      }
+    }
+  }
+
+  final String? audioUrl = data['audioUrl']?.toString();
+  if (audioUrl != null && audioUrl.trim().isNotEmpty && audioUrl.trim().startsWith('http')) {
+    return true;
+  }
+
+  final String? audioPath = data['audioPath']?.toString();
+  final String? vPath = data['localVideoPath']?.toString() ?? data['videoUrl']?.toString() ?? data['mediaPath']?.toString();
+  if (audioPath != null && audioPath.trim().isNotEmpty) {
+    if (vPath != null && audioPath.trim() == vPath.trim()) {
+      return false;
+    }
+    if (File(audioPath.trim()).existsSync()) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 /// Single Source of Truth Audio Manager for Reels
 class ReelAudioManager {
   static String? _activeReelId;
@@ -7655,22 +7691,6 @@ class _ReelPlayerState extends State<ReelPlayer> {
   bool _hideDealOverlayFor5Sec = false;
   Timer? _dealHideTimer;
   bool _isPlayingWithExternalAudio = false;
-
-  bool _hasValidMusic() {
-    final rawUrl = widget.reelData['audioUrl'] ?? widget.reelData['audioPath'];
-    if (rawUrl != null && rawUrl.toString().trim().isNotEmpty) {
-      return true;
-    }
-    final rawClips = widget.reelData['audioClips'] as List<dynamic>?;
-    if (rawClips != null && rawClips.isNotEmpty) {
-      return true;
-    }
-    final audioTitle = widget.reelData['audioTitle'] ?? widget.reelData['musicName'];
-    if (audioTitle != null && audioTitle.toString().trim().isNotEmpty) {
-      return true;
-    }
-    return false;
-  }
 
   void _syncPlaybackState() {
     final reelId = widget.reelData['id']?.toString() ?? widget.key?.toString() ?? 'reel';
@@ -7832,6 +7852,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
       try {
         final prefs = await SharedPreferences.getInstance();
         await prefs.setBool('liked_reel_$reelId', _isLiked);
+
         widget.reelData['isLiked'] = _isLiked;
         widget.reelData['likes'] = _likesCount.toString();
         
@@ -7860,36 +7881,53 @@ class _ReelPlayerState extends State<ReelPlayer> {
   }
 
   void _initializeAudio() async {
-    final String? audioUrl = widget.reelData['audioUrl'] ?? widget.reelData['audioPath'];
-    final String? audioPath = widget.reelData['audioPath'] ?? widget.reelData['audioUrl'];
-    final List<dynamic>? audioClips = widget.reelData['audioClips'] as List<dynamic>?;
-    final String? audioTitle = widget.reelData['audioTitle'] ?? widget.reelData['musicName'];
-    final int trimStartMs = (widget.reelData['trimStartMs'] as num?)?.toInt() ?? 0;
-
-    final bool hasMusic = (audioUrl != null && audioUrl.toString().trim().isNotEmpty) ||
-        (audioPath != null && audioPath.toString().trim().isNotEmpty) ||
-        (audioClips != null && audioClips.isNotEmpty) ||
-        (audioTitle != null && audioTitle.toString().trim().isNotEmpty);
-
+    final bool isVideo = widget.reelData['type'] != 'POST';
+    final bool hasSelected = checkHasSelectedMusic(widget.reelData);
     final String videoUrl = widget.reelData['videoUrl']?.toString() ?? '';
     final String localVideoPath = widget.reelData['localVideoPath']?.toString() ?? widget.reelData['localPath']?.toString() ?? '';
     final bool isFinalComposited = (videoUrl.startsWith('http') && !videoUrl.contains('BigBuckBunny')) || localVideoPath.contains('final_composited_');
-    final bool needsExternalAudio = hasMusic && !isFinalComposited;
+    final bool isMuted = widget.reelData['isMuted'] == true;
 
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelPendingAudio] feedItemId = ${widget.reelData['id']}");
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelPendingAudio] isVideo = true");
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelPendingAudio] hasMusic = $hasMusic");
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelPendingAudio] isFinalComposited = $isFinalComposited");
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelPendingAudio] audioUrl = ${audioUrl ?? 'none'}");
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelPendingAudio] audioPath = ${audioPath ?? 'none'}");
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelPendingAudio] trimStartMs = $trimStartMs");
+    if (isVideo && hasSelected && !isFinalComposited) {
+      // MODE 1: Pending Video + Selected Music
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] isVideo = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] hasSelectedMusic = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] isFinalComposited = false");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] AUDIO_MODE = EXTERNAL_MUSIC");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] videoVolume = 0.0");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] externalAudio = true");
 
-    if (!needsExternalAudio) {
-      return;
+      _isPlayingWithExternalAudio = true;
+      _setupExternalAudioPlayer();
+    } else if (isVideo && !hasSelected) {
+      // MODE 2: Video WITHOUT Selected Music (Original Video Audio)
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] isVideo = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] hasSelectedMusic = false");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] isFinalComposited = $isFinalComposited");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] AUDIO_MODE = ORIGINAL_VIDEO_AUDIO");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] videoVolume = ${isMuted ? 0.0 : 1.0}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] externalAudio = false");
+
+      _isPlayingWithExternalAudio = false;
+      _bgAudioPlayer?.stop();
+      _bgAudioPlayer?.dispose();
+      _bgAudioPlayer = null;
+    } else if (isFinalComposited) {
+      // MODE 3: Final Composited Video
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] isFinalComposited = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] AUDIO_MODE = EMBEDDED_AUDIO");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] videoVolume = ${isMuted ? 0.0 : 1.0}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] externalAudio = false");
+
+      _isPlayingWithExternalAudio = false;
+      _bgAudioPlayer?.stop();
+      _bgAudioPlayer?.dispose();
+      _bgAudioPlayer = null;
     }
+  }
 
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelPendingAudio] Initializing external AudioPlayer");
-    _isPlayingWithExternalAudio = true;
+  Future<void> _setupExternalAudioPlayer() async {
+    final int trimStartMs = (widget.reelData['trimStartMs'] as num?)?.toInt() ?? 0;
 
     try {
       final player = AudioPlayer();
@@ -7908,31 +7946,28 @@ class _ReelPlayerState extends State<ReelPlayer> {
       ));
 
       String? soundSource;
-      if (audioClips != null && audioClips.isNotEmpty) {
-        final first = audioClips.first;
+      final rawClips = widget.reelData['audioClips'];
+      if (rawClips is List && rawClips.isNotEmpty) {
+        final first = rawClips.first;
         if (first is Map) {
           soundSource = first['localPath']?.toString() ?? first['audioPath']?.toString() ?? first['audioUrl']?.toString();
         }
       }
-      soundSource ??= audioPath ?? audioUrl;
-      if (soundSource == null || soundSource.isEmpty) {
-        if (audioTitle != null && audioTitle.toString().isNotEmpty) {
-          soundSource = 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3';
-        }
-      }
+      soundSource ??= widget.reelData['audioPath']?.toString() ?? widget.reelData['audioUrl']?.toString();
 
-      if (soundSource != null && soundSource.isNotEmpty) {
+      if (soundSource != null && soundSource.trim().isNotEmpty) {
+        final src = soundSource.trim();
         Source source;
-        if (soundSource.startsWith('http')) {
-          source = UrlSource(soundSource);
-        } else if (File(soundSource).existsSync()) {
-          source = DeviceFileSource(soundSource);
+        if (src.startsWith('http')) {
+          source = UrlSource(src);
+        } else if (File(src).existsSync()) {
+          source = DeviceFileSource(src);
         } else {
-          source = UrlSource(soundSource);
+          source = UrlSource(src);
         }
 
         await player.setSource(source);
-        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelPendingAudio] Audio loaded");
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelPendingAudio] Audio loaded from $src");
         await player.setVolume(1.0);
         await player.setReleaseMode(ReleaseMode.loop);
 
@@ -8018,23 +8053,16 @@ class _ReelPlayerState extends State<ReelPlayer> {
         await _controller!.setPlaybackSpeed(speed);
       }
 
-      final String? audioUrl = widget.reelData['audioUrl'] ?? widget.reelData['audioPath'];
-      final String? audioPath = widget.reelData['audioPath'] ?? widget.reelData['audioUrl'];
-      final List<dynamic>? audioClips = widget.reelData['audioClips'] as List<dynamic>?;
-      final String? audioTitle = widget.reelData['audioTitle'] ?? widget.reelData['musicName'];
-      final bool hasAudio = (audioUrl != null && audioUrl.toString().trim().isNotEmpty) ||
-          (audioPath != null && audioPath.toString().trim().isNotEmpty) ||
-          (audioClips != null && audioClips.isNotEmpty) ||
-          (audioTitle != null && audioTitle.toString().trim().isNotEmpty);
-
+      final bool isVideo = widget.reelData['type'] != 'POST';
+      final bool hasSelected = checkHasSelectedMusic(widget.reelData);
       final bool isFinalComposited = (path.startsWith('http') && !path.contains('BigBuckBunny')) || path.contains('final_composited_');
       final bool isMuted = widget.reelData['isMuted'] == true;
-      final bool needsExternalAudio = hasAudio && !isFinalComposited;
 
-      if (needsExternalAudio) {
-        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelPendingAudio] Video muted");
+      if (isVideo && hasSelected && !isFinalComposited) {
+        // Pending video with selected music -> mute raw camera video
         await _controller!.setVolume(0.0);
       } else {
+        // Normal video (with original audio) OR final composited video -> Keep original video audio / full volume
         final vol = isMuted ? 0.0 : ((clipData?['volume'] as num?)?.toDouble() ?? 1.0);
         await _controller!.setVolume(vol);
       }
@@ -8966,35 +8994,34 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
   void _initController() async {
     final path = widget.videoUrl;
     final post = widget.post ?? {};
-    final String? audioUrl = post['audioUrl'] ?? post['audioPath'];
-    final String? audioPath = post['audioPath'] ?? post['audioUrl'];
-    final List<dynamic>? audioClips = post['audioClips'] as List<dynamic>?;
-    final String? audioTitle = post['audioTitle'] ?? post['musicName'];
-    final int trimStartMs = (post['trimStartMs'] as num?)?.toInt() ?? 0;
-    final int trimEndMs = (post['trimEndMs'] as num?)?.toInt() ?? 0;
-    final bool isMuted = post['isMuted'] == true;
-
-    final bool hasMusic = (audioUrl != null && audioUrl.toString().trim().isNotEmpty) ||
-        (audioPath != null && audioPath.toString().trim().isNotEmpty) ||
-        (audioClips != null && audioClips.isNotEmpty) ||
-        (audioTitle != null && audioTitle.toString().trim().isNotEmpty);
-
+    final bool isVideo = true;
+    final bool hasSelected = checkHasSelectedMusic(post);
     final bool isFinalComposited = path.startsWith('http') || path.contains('final_composited_');
-    final bool needsExternalAudio = hasMusic && !isFinalComposited;
+    final bool isMuted = post['isMuted'] == true;
+    final int trimStartMs = (post['trimStartMs'] as num?)?.toInt() ?? 0;
 
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] feedItemId = ${post['id']}");
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] isVideo = true");
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] hasMusic = $hasMusic");
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] audioUrl = ${audioUrl ?? 'none'}");
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] audioPath = ${audioPath ?? 'none'}");
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] songId = ${post['songId'] ?? post['audioId'] ?? audioTitle ?? 'none'}");
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] trimStartMs = $trimStartMs");
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] trimDurationMs = ${trimEndMs > 0 ? trimEndMs - trimStartMs : 0}");
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] videoVolume = ${needsExternalAudio ? 0.0 : (isMuted ? 0.0 : 1.0)}");
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] musicVolume = 1.0");
-
-    if (needsExternalAudio) {
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] Starting Video + External Music");
+    if (isVideo && hasSelected && !isFinalComposited) {
+      // MODE 1: Pending Video + Selected Music
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] isVideo = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] hasSelectedMusic = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] isFinalComposited = false");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] AUDIO_MODE = EXTERNAL_MUSIC");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] videoVolume = 0.0");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] externalAudio = true");
+    } else if (isVideo && !hasSelected) {
+      // MODE 2: Video WITHOUT Selected Music (Original Video Audio)
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] isVideo = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] hasSelectedMusic = false");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] isFinalComposited = $isFinalComposited");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] AUDIO_MODE = ORIGINAL_VIDEO_AUDIO");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] videoVolume = ${isMuted ? 0.0 : 1.0}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] externalAudio = false");
+    } else if (isFinalComposited) {
+      // MODE 3: Final Composited Video
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] isFinalComposited = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] AUDIO_MODE = EMBEDDED_AUDIO");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] videoVolume = ${isMuted ? 0.0 : 1.0}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelAudio] externalAudio = false");
     }
 
     if (path.startsWith('http')) {
@@ -9028,13 +9055,19 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
 
     try {
       await _controller!.initialize();
-      await _controller!.setVolume(needsExternalAudio ? 0.0 : (isMuted ? 0.0 : 1.0));
+      final double videoVol = (hasSelected && !isFinalComposited) ? 0.0 : (isMuted ? 0.0 : 1.0);
+      await _controller!.setVolume(videoVol);
       _controller!.setLooping(true);
       _controller!.addListener(_videoListener);
 
-      if (needsExternalAudio) {
+      if (hasSelected && !isFinalComposited) {
         _isPlayingWithExternalAudio = true;
         _initExternalAudio(post, trimStartMs);
+      } else {
+        _isPlayingWithExternalAudio = false;
+        _bgAudioPlayer?.stop();
+        _bgAudioPlayer?.dispose();
+        _bgAudioPlayer = null;
       }
 
       if (mounted) {
@@ -9073,32 +9106,25 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       ));
 
       String? soundSource;
-      final List<dynamic>? audioClips = post['audioClips'] as List<dynamic>?;
-      if (audioClips != null && audioClips.isNotEmpty) {
+      final dynamic audioClips = post['audioClips'];
+      if (audioClips is List && audioClips.isNotEmpty) {
         final first = audioClips.first;
         if (first is Map) {
           soundSource = first['localPath']?.toString() ?? first['audioPath']?.toString() ?? first['audioUrl']?.toString();
         }
       }
 
-      if (soundSource == null || soundSource.isEmpty) {
-        soundSource = post['audioPath']?.toString() ?? post['audioUrl']?.toString();
-      }
+      soundSource ??= post['audioPath']?.toString() ?? post['audioUrl']?.toString();
 
-      if (soundSource == null || soundSource.isEmpty) {
-        if (post['audioTitle'] != null && post['audioTitle'].toString().isNotEmpty) {
-          soundSource = 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3';
-        }
-      }
-
-      if (soundSource != null && soundSource.isNotEmpty) {
+      if (soundSource != null && soundSource.trim().isNotEmpty) {
+        final src = soundSource.trim();
         Source source;
-        if (soundSource.startsWith('http')) {
-          source = UrlSource(soundSource);
-        } else if (File(soundSource).existsSync()) {
-          source = DeviceFileSource(soundSource);
+        if (src.startsWith('http')) {
+          source = UrlSource(src);
+        } else if (File(src).existsSync()) {
+          source = DeviceFileSource(src);
         } else {
-          source = UrlSource(soundSource);
+          source = UrlSource(src);
         }
 
         await player.setSource(source);
