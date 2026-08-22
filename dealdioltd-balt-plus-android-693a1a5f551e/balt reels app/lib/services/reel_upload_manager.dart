@@ -508,7 +508,8 @@ class ReelUploadManager {
       }
 
       // Audio Compositing / Music Muxing Phase (Video + Selected Music OR Image + Selected Music)
-      if (task.isVideo && actualPathToUpload.isNotEmpty && File(actualPathToUpload).existsSync()) {
+      final bool isRenderedVideoBeforeMux = actualPathToUpload.endsWith('.mp4');
+      if ((task.isVideo || isRenderedVideoBeforeMux || hasMultipleClips) && actualPathToUpload.isNotEmpty && File(actualPathToUpload).existsSync()) {
         actualPathToUpload = await _compositeVideoWithMusic(task, actualPathToUpload);
       } else if (!task.isVideo && hasSelectedMusic(task) && actualPathToUpload.isNotEmpty && File(actualPathToUpload).existsSync()) {
         actualPathToUpload = await _renderImageWithMusic(task, actualPathToUpload);
@@ -667,7 +668,7 @@ class ReelUploadManager {
           ? (hasAudio ? (task.audioTitle ?? 'Original Audio') : null)
           : (task.audioTitle ?? (hasAudio ? 'Original Audio' : 'Original Sound - $currentShopName'));
 
-      final bool isVideoOrRenderedImage = task.isVideo || isRenderedVideo;
+      final bool isVideoOrRenderedImage = task.isVideo || isRenderedVideo || hasMultipleClips;
 
       final newFeedItem = {
         'id': task.feedItemId,

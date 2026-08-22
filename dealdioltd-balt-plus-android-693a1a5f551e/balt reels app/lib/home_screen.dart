@@ -7702,15 +7702,15 @@ bool checkIsImageMedia(Map<String, dynamic>? data, {String? videoUrl}) {
     return false;
   }
 
-  if (data['type'] == 'POST' || data['type'] == 'PHOTO' || data['type'] == 'IMAGE') return true;
-
   final clips = data['videoClips'];
   if (clips is List && clips.isNotEmpty) {
+    if (clips.length > 1) return false;
     final bool anyVideo = clips.any((c) => c is Map && c['isVideo'] == true);
     if (anyVideo) return false;
-    if (clips.length > 1) return false;
     if (clips.first is Map && clips.first['isVideo'] == false) return true;
   }
+
+  if (data['type'] == 'POST' || data['type'] == 'PHOTO' || data['type'] == 'IMAGE') return true;
 
   final String localImg = data['localImagePath']?.toString() ?? '';
   if (localImg.isNotEmpty && (data['type'] == 'POST' || data['type'] == 'PHOTO' || data['type'] == 'IMAGE')) return true;
@@ -8498,19 +8498,27 @@ class _ReelPlayerState extends State<ReelPlayer> {
     _currentClipIndex = index;
     final clip = _videoClipsData[index];
     final path = (clip['mediaPath'] ??
+        clip['path'] ??
+        clip['localPath'] ??
+        clip['imagePath'] ??
+        clip['localImagePath'] ??
         clip['mockUrl'] ??
+        clip['videoUrl'] ??
+        clip['video_url'] ??
+        clip['mediaUrl'] ??
         widget.reelData['videoUrl'] ??
         widget.reelData['video_url'] ??
         widget.reelData['mediaUrl'] ??
         '').toString();
 
     final bool isFinal = checkIsFinalComposited(widget.reelData);
+    final String cleanPath = path.startsWith('file://') ? path.replaceFirst('file://', '') : path;
     final bool isClipImage = !isFinal && (
         (clip['isVideo'] == false) ||
-        path.toLowerCase().endsWith('.jpg') ||
-        path.toLowerCase().endsWith('.jpeg') ||
-        path.toLowerCase().endsWith('.png') ||
-        path.toLowerCase().endsWith('.webp')
+        cleanPath.toLowerCase().endsWith('.jpg') ||
+        cleanPath.toLowerCase().endsWith('.jpeg') ||
+        cleanPath.toLowerCase().endsWith('.png') ||
+        cleanPath.toLowerCase().endsWith('.webp')
     );
 
     if (isClipImage) {
@@ -9074,26 +9082,33 @@ class _ReelPlayerState extends State<ReelPlayer> {
       );
     } else if (_videoClipsData.isNotEmpty && _currentClipIndex < _videoClipsData.length) {
       final currentClip = _videoClipsData[_currentClipIndex];
-      final currentPath = (currentClip['mediaPath'] ?? currentClip['mockUrl'] ?? '').toString();
+      final currentPath = (currentClip['mediaPath'] ??
+          currentClip['path'] ??
+          currentClip['localPath'] ??
+          currentClip['imagePath'] ??
+          currentClip['localImagePath'] ??
+          currentClip['mockUrl'] ??
+          '').toString();
+      final cleanClipPath = currentPath.startsWith('file://') ? currentPath.replaceFirst('file://', '') : currentPath;
       final bool isClipImage = (currentClip['isVideo'] == false) ||
-          currentPath.toLowerCase().endsWith('.jpg') ||
-          currentPath.toLowerCase().endsWith('.jpeg') ||
-          currentPath.toLowerCase().endsWith('.png') ||
-          currentPath.toLowerCase().endsWith('.webp');
+          cleanClipPath.toLowerCase().endsWith('.jpg') ||
+          cleanClipPath.toLowerCase().endsWith('.jpeg') ||
+          cleanClipPath.toLowerCase().endsWith('.png') ||
+          cleanClipPath.toLowerCase().endsWith('.webp');
 
-      if (isClipImage && currentPath.isNotEmpty) {
+      if (isClipImage && cleanClipPath.isNotEmpty) {
         mediaContent = Center(
-          child: File(currentPath).existsSync()
+          child: File(cleanClipPath).existsSync()
               ? Image.file(
-                  File(currentPath),
+                  File(cleanClipPath),
                   fit: isFitMode ? BoxFit.contain : BoxFit.cover,
                   width: double.infinity,
                   height: double.infinity,
                   errorBuilder: (_, __, ___) => Container(color: Colors.black),
                 )
-              : (currentPath.startsWith('http')
+              : (cleanClipPath.startsWith('http')
                   ? CachedNetworkImage(
-                      imageUrl: currentPath,
+                      imageUrl: cleanClipPath,
                       fit: isFitMode ? BoxFit.contain : BoxFit.cover,
                       width: double.infinity,
                       height: double.infinity,
@@ -9876,6 +9891,8 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     final path = (clip['mediaPath'] ??
         clip['path'] ??
         clip['localPath'] ??
+        clip['imagePath'] ??
+        clip['localImagePath'] ??
         clip['mockUrl'] ??
         clip['videoUrl'] ??
         clip['video_url'] ??
@@ -9885,12 +9902,13 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
         post['mediaUrl'] ??
         '').toString();
 
+    final String cleanPath = path.startsWith('file://') ? path.replaceFirst('file://', '') : path;
     final bool isClipImage = !isFinal && (
         (clip['isVideo'] == false) ||
-        path.toLowerCase().endsWith('.jpg') ||
-        path.toLowerCase().endsWith('.jpeg') ||
-        path.toLowerCase().endsWith('.png') ||
-        path.toLowerCase().endsWith('.webp')
+        cleanPath.toLowerCase().endsWith('.jpg') ||
+        cleanPath.toLowerCase().endsWith('.jpeg') ||
+        cleanPath.toLowerCase().endsWith('.png') ||
+        cleanPath.toLowerCase().endsWith('.webp')
     );
 
     if (isClipImage) {
@@ -10181,14 +10199,17 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     final currentClipPath = (currentClipData?['mediaPath'] ??
         currentClipData?['path'] ??
         currentClipData?['localPath'] ??
+        currentClipData?['imagePath'] ??
+        currentClipData?['localImagePath'] ??
         currentClipData?['mockUrl'] ??
         '').toString();
+    final cleanCurrentClipPath = currentClipPath.startsWith('file://') ? currentClipPath.replaceFirst('file://', '') : currentClipPath;
     final bool isCurrentClipImage = isMultiClipPending && (
         (currentClipData?['isVideo'] == false) ||
-        currentClipPath.toLowerCase().endsWith('.jpg') ||
-        currentClipPath.toLowerCase().endsWith('.jpeg') ||
-        currentClipPath.toLowerCase().endsWith('.png') ||
-        currentClipPath.toLowerCase().endsWith('.webp')
+        cleanCurrentClipPath.toLowerCase().endsWith('.jpg') ||
+        cleanCurrentClipPath.toLowerCase().endsWith('.jpeg') ||
+        cleanCurrentClipPath.toLowerCase().endsWith('.png') ||
+        cleanCurrentClipPath.toLowerCase().endsWith('.webp')
     );
 
     if (!_isInitialized || (_controller == null && !isImage && !isCurrentClipImage)) {

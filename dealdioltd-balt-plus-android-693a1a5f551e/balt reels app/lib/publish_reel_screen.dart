@@ -1816,13 +1816,16 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                 : (initialRenderedPath.isNotEmpty ? initialRenderedPath : '')))
         : '';
 
+    final bool isMultiClip = cleanVideoClips != null && cleanVideoClips.length > 1;
+    final bool effectiveIsReel = isVideo || isMultiClip;
+
     final initialFeedItem = {
       'id': feedItemId,
-      'type': isVideo ? 'REEL' : 'POST',
-      'videoUrl': isVideo ? (initialRenderedPath.startsWith('http') ? initialRenderedPath : null) : null,
-      'localVideoPath': isVideo ? initialRenderedPath : null,
-      'localImagePath': isVideo ? null : (resolvedLocalImage.isNotEmpty ? resolvedLocalImage : (mediaPath.isNotEmpty ? mediaPath : initialRenderedPath)),
-      'imageUrl': isVideo ? (customCoverPath ?? '') : (resolvedLocalImage.isNotEmpty ? resolvedLocalImage : (mediaPath.isNotEmpty ? mediaPath : initialRenderedPath)),
+      'type': effectiveIsReel ? 'REEL' : 'POST',
+      'videoUrl': effectiveIsReel ? (initialRenderedPath.startsWith('http') ? initialRenderedPath : (mediaPath.startsWith('http') ? mediaPath : null)) : null,
+      'localVideoPath': effectiveIsReel ? (initialRenderedPath.isNotEmpty ? initialRenderedPath : mediaPath) : null,
+      'localImagePath': effectiveIsReel ? null : (resolvedLocalImage.isNotEmpty ? resolvedLocalImage : (mediaPath.isNotEmpty ? mediaPath : initialRenderedPath)),
+      'imageUrl': effectiveIsReel ? (customCoverPath ?? '') : (resolvedLocalImage.isNotEmpty ? resolvedLocalImage : (mediaPath.isNotEmpty ? mediaPath : initialRenderedPath)),
       'mediaPath': mediaPath,
       'coverPath': widget.coverPath,
       'username': currentShopName,
@@ -1951,7 +1954,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       id: 'upload_${feedItemId}',
       feedItemId: feedItemId,
       mediaPath: mediaPath,
-      isVideo: isVideo,
+      isVideo: effectiveIsReel,
       customCoverPath: customCoverPath,
       thumbnailBytes: _thumbnailBytes,
       captionText: captionText,
@@ -2180,13 +2183,15 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
         : (audioTitle ?? (hasAudio ? 'Original Audio' : 'Original Sound - $currentShopName'));
 
     final String myShopEmail = prefs.getString('userEmail') ?? '';
+    final bool isMultiClip = (videoClips != null && videoClips.length > 1) || (actualPathToUpload.isNotEmpty && actualPathToUpload.endsWith('.mp4'));
+    final bool effectiveIsReel = isVideo || isMultiClip;
     final newFeedItem = {
       'id': feedItemId,
-      'type': isVideo ? 'REEL' : 'POST',
-      'videoUrl': isVideo ? uploadedMediaUrl : null,
-      'localVideoPath': isVideo ? (actualPathToUpload.isNotEmpty ? actualPathToUpload : uploadedMediaUrl) : null,
-      'localImagePath': isVideo ? null : actualPathToUpload,
-      'imageUrl': isVideo ? ((thumbUrl != null && thumbUrl.isNotEmpty) ? thumbUrl : (customCoverPath ?? '')) : uploadedMediaUrl,
+      'type': effectiveIsReel ? 'REEL' : 'POST',
+      'videoUrl': effectiveIsReel ? uploadedMediaUrl : null,
+      'localVideoPath': effectiveIsReel ? (actualPathToUpload.isNotEmpty ? actualPathToUpload : uploadedMediaUrl) : null,
+      'localImagePath': effectiveIsReel ? null : actualPathToUpload,
+      'imageUrl': effectiveIsReel ? ((thumbUrl != null && thumbUrl.isNotEmpty) ? thumbUrl : (customCoverPath ?? '')) : uploadedMediaUrl,
       'username': currentShopName,
       'userName': currentShopName,
       'email': myShopEmail,
