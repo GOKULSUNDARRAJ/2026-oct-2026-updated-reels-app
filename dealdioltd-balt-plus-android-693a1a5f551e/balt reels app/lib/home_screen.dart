@@ -7651,6 +7651,25 @@ int resolveImageDurationMs(Map<String, dynamic>? data) {
   return 7000;
 }
 
+int resolveMusicTrimDurationMs(Map<String, dynamic>? data) {
+  if (data == null) return 7000;
+  final rawClips = data['audioClips'];
+  if (rawClips is List && rawClips.isNotEmpty && rawClips.first is Map) {
+    final first = rawClips.first;
+    final start = (first['trimStartMs'] as num?)?.toInt() ?? 0;
+    final end = (first['trimEndMs'] as num?)?.toInt() ?? 0;
+    if (end > start) return end - start;
+    final dur = (first['durationMs'] as num?)?.toInt();
+    if (dur != null && dur > 0) return dur;
+  }
+  final start = (data['trimStartMs'] as num?)?.toInt() ?? 0;
+  final end = (data['trimEndMs'] as num?)?.toInt() ?? 0;
+  if (end > start) return end - start;
+  final trimDur = (data['trimDurationMs'] as num?)?.toInt();
+  if (trimDur != null && trimDur > 0) return trimDur;
+  return resolveImageDurationMs(data);
+}
+
 bool checkIsFinalComposited(Map<String, dynamic>? data, {String? videoUrl}) {
   if (data == null) return false;
   if (data['isFinalComposited'] == true) return true;
@@ -7852,6 +7871,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
   bool _hideDealOverlayFor5Sec = false;
   Timer? _dealHideTimer;
   bool _isPlayingWithExternalAudio = false;
+  StreamSubscription<Duration>? _audioPosSub;
 
   void _syncPlaybackState() {
     final reelId = widget.reelData['id']?.toString() ?? widget.key?.toString() ?? 'reel';
@@ -8084,6 +8104,8 @@ class _ReelPlayerState extends State<ReelPlayer> {
     final double musicVol = resolveMusicVolume(widget.reelData);
     final int imageDurationMs = resolveImageDurationMs(widget.reelData);
     final int musicStartMs = _resolveMusicTrimStartMs();
+    final int musicDurationMs = resolveMusicTrimDurationMs(widget.reelData);
+    final int musicStopAtMs = musicStartMs + musicDurationMs;
 
     if (isImage && hasSelected && !isFinalComposited) {
       final imagePath = resolveImagePath(widget.reelData);
@@ -8103,6 +8125,12 @@ class _ReelPlayerState extends State<ReelPlayer> {
     } else if (isVideo && hasSelected && !isFinalComposited) {
       final String sourcePath = resolveSourceVideo(widget.reelData);
       final bool sourceExists = sourcePath.isNotEmpty && (File(sourcePath).existsSync() || sourcePath.startsWith('http'));
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] REELS");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] videoVolume = $videoVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] musicVolume = $musicVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] trimStartMs = $musicStartMs");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] trimDurationMs = $musicDurationMs");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] musicStopAtMs = $musicStopAtMs");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] SCREEN = REELS");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] isVideo = true");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] hasSelectedMusic = true");
@@ -8223,13 +8251,15 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
   Future<void> _setupExternalAudioPlayer() async {
     final int musicStartMs = _resolveMusicTrimStartMs();
-    final int musicEndMs = _resolveMusicTrimEndMs();
+    final int musicDurationMs = resolveMusicTrimDurationMs(widget.reelData);
+    final int musicStopAtMs = musicStartMs + musicDurationMs;
     final double musicVol = resolveMusicVolume(widget.reelData);
 
     debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] hasSelectedMusic = true");
     debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] audioUrl = ${widget.reelData['audioUrl'] ?? widget.reelData['audioPath'] ?? 'none'}");
     debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] trimStartMs = $musicStartMs");
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] trimEndMs = $musicEndMs");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] trimDurationMs = $musicDurationMs");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] musicStopAtMs = $musicStopAtMs");
     debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] Loading selected music");
 
     try {
@@ -8274,6 +8304,14 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
         debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] Seeking audio to ${musicStartMs}ms");
         await player.seek(Duration(milliseconds: musicStartMs));
+
+        _audioPosSub?.cancel();
+        _audioPosSub = player.onPositionChanged.listen((pos) {
+          if (pos.inMilliseconds >= musicStopAtMs) {
+            player.pause();
+            player.seek(Duration(milliseconds: musicStartMs));
+          }
+        });
 
         final currentPos = await player.getCurrentPosition();
         debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] Audio position after seek = ${currentPos?.inMilliseconds ?? musicStartMs}ms");
@@ -8375,7 +8413,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
       // DO NOT seek the video controller to the music trimStartMs!
       // Only seek video if a specific video clip has a start trim!
       final int videoTrimStartMs = (clipData?['trimStartMs'] as num?)?.toInt() ?? 0;
-      if (videoTrimStartMs > 0) {
+      if (!isFinal && videoTrimStartMs > 0) {
         await _controller!.seekTo(Duration(milliseconds: videoTrimStartMs));
       } else {
         await _controller!.seekTo(Duration.zero);
@@ -8383,6 +8421,16 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
       if (widget.isFocused && mounted && !_userPaused) {
         await _controller!.play();
+      }
+
+      if (isFinal) {
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] finalUrl = $path");
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] isFinalComposited = true");
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] audioPlayerStopped = true");
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] pendingControllerDisposed = true");
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] finalControllerInitialized = true");
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] finalControllerVolume = $videoVol");
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] finalControllerPlaying = ${_controller!.value.isPlaying}");
       }
 
       if (mounted) {
@@ -8418,21 +8466,22 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
       final localPath = widget.reelData['localVideoPath'] ?? widget.reelData['localPath'];
       final bool hasLocalCompiledFile = localPath != null && localPath.toString().isNotEmpty && File(localPath.toString()).existsSync();
+      final bool isFinal = checkIsFinalComposited(widget.reelData);
 
       final clipData = _videoClipsData.isNotEmpty ? _videoClipsData[_currentClipIndex] : null;
       final int videoTrimStartMs = (clipData?['trimStartMs'] as num?)?.toInt() ?? 0;
       final int videoTrimEndMs = (clipData?['trimEndMs'] as num?)?.toInt() ?? 0;
 
-      final isAtEnd = (videoTrimEndMs > 0 && _controller!.value.position.inMilliseconds >= videoTrimEndMs) ||
+      final isAtEnd = (!isFinal && videoTrimEndMs > 0 && _controller!.value.position.inMilliseconds >= videoTrimEndMs) ||
           (_controller!.value.position >= _controller!.value.duration);
 
       if (isAtEnd) {
-        if (_videoClipsData.length > 1 && !hasLocalCompiledFile) {
+        if (_videoClipsData.length > 1 && !hasLocalCompiledFile && !isFinal) {
           _currentClipIndex = (_currentClipIndex + 1) % _videoClipsData.length;
           _loadClipAtIndex(_currentClipIndex);
         } else {
           // Loop video back to start
-          _controller!.seekTo(Duration(milliseconds: hasLocalCompiledFile ? 0 : videoTrimStartMs)).then((_) {
+          _controller!.seekTo(Duration(milliseconds: (hasLocalCompiledFile || isFinal) ? 0 : videoTrimStartMs)).then((_) {
             if (widget.isFocused && !_userPaused && mounted && _controller != null) {
               _controller!.play();
             }
@@ -8471,6 +8520,13 @@ class _ReelPlayerState extends State<ReelPlayer> {
     final newUrl = widget.reelData['videoUrl']?.toString() ?? '';
 
     if (wasPending && isNowFinal && (newUrl != oldUrl || _isPlayingWithExternalAudio || _bgAudioPlayer != null)) {
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] pendingPostId = ${oldWidget.reelData['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] completedPostId = ${widget.reelData['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] finalVideoUrl = $newUrl");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] isFinalComposited = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] ReelPlayer update");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] isFinal = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] finalUrl = $newUrl");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] SCREEN = REELS");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] finalUrl = $newUrl");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] isFinalComposited = true");
@@ -8478,6 +8534,8 @@ class _ReelPlayerState extends State<ReelPlayer> {
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] disposing pending VideoPlayer");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] initializing final VideoPlayer");
 
+      _audioPosSub?.cancel();
+      _audioPosSub = null;
       _isPlayingWithExternalAudio = false;
       _bgAudioPlayer?.stop();
       _bgAudioPlayer?.dispose();
@@ -8507,6 +8565,8 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
   @override
   void dispose() {
+    _audioPosSub?.cancel();
+    _audioPosSub = null;
     _dealHideTimer?.cancel();
     _imageLoopTimer?.cancel();
     _imageLoopTimer = null;
@@ -9295,6 +9355,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
   bool _isInitialized = false;
   bool _isVisible = false;
   bool _isPlayingWithExternalAudio = false;
+  StreamSubscription<Duration>? _audioPosSub;
 
   @override
   void initState() {
@@ -9316,6 +9377,8 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       debugPrint("LOGCAT_DEBUG_UPLOAD: [HomeFinal] disposing pending AudioPlayer");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [HomeFinal] initializing final VideoPlayerController");
 
+      _audioPosSub?.cancel();
+      _audioPosSub = null;
       _isPlayingWithExternalAudio = false;
       _imageLoopTimer?.cancel();
       _imageLoopTimer = null;
@@ -9332,6 +9395,8 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     }
 
     if (oldWidget.videoUrl != widget.videoUrl || oldWidget.post?['id'] != widget.post?['id']) {
+      _audioPosSub?.cancel();
+      _audioPosSub = null;
       _isPlayingWithExternalAudio = false;
       _imageLoopTimer?.cancel();
       _imageLoopTimer = null;
@@ -9388,6 +9453,8 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     final double videoVol = resolveVideoVolume(post);
     final double musicVol = resolveMusicVolume(post);
     final int trimStartMs = (post['trimStartMs'] as num?)?.toInt() ?? 0;
+    final int trimDurationMs = resolveMusicTrimDurationMs(post);
+    final int musicStopAtMs = trimStartMs + trimDurationMs;
     final int imageDurationMs = resolveImageDurationMs(post);
 
     debugPrint("LOGCAT_DEBUG_UPLOAD: [HomeFinal] postId = ${post['id']}");
@@ -9431,6 +9498,12 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     if (isVideo && hasSelected && !isFinalComposited) {
       // MODE 1: Pending Video + Selected Music (Both tracks play simultaneously!)
       final bool sourceExists = path.isNotEmpty && (File(path).existsSync() || path.startsWith('http'));
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] HOME");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] videoVolume = $videoVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] musicVolume = $musicVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] trimStartMs = $trimStartMs");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] trimDurationMs = $trimDurationMs");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] musicStopAtMs = $musicStopAtMs");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] SCREEN = HOME");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] isVideo = true");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] hasSelectedMusic = true");
@@ -9535,6 +9608,10 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
   }
 
   Future<void> _initExternalAudio(Map<String, dynamic> post, int trimStartMs) async {
+    final int trimDurationMs = resolveMusicTrimDurationMs(post);
+    final int musicStopAtMs = trimStartMs + trimDurationMs;
+    final double musicVol = resolveMusicVolume(post);
+
     try {
       final player = AudioPlayer();
       await player.setAudioContext(AudioContext(
@@ -9572,14 +9649,21 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
           source = UrlSource(src);
         }
 
-        final double musicVol = resolveMusicVolume(post);
         await player.setSource(source);
         await player.setVolume(musicVol);
-        await player.setReleaseMode(ReleaseMode.loop);
+        await player.setReleaseMode(ReleaseMode.stop);
 
         if (trimStartMs > 0) {
           await player.seek(Duration(milliseconds: trimStartMs));
         }
+
+        _audioPosSub?.cancel();
+        _audioPosSub = player.onPositionChanged.listen((pos) {
+          if (pos.inMilliseconds >= musicStopAtMs) {
+            player.pause();
+            player.seek(Duration(milliseconds: trimStartMs));
+          }
+        });
 
         if (_isVisible && widget.isTabActive && (_controller == null || _controller!.value.isPlaying)) {
           await player.resume();
@@ -9598,6 +9682,11 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
         } else if (!_controller!.value.isPlaying && _bgAudioPlayer!.state == PlayerState.playing) {
           _bgAudioPlayer!.pause();
         }
+        // Check if video looped back to start
+        if (_controller!.value.position < const Duration(milliseconds: 200)) {
+          final int trimStartMs = (widget.post?['trimStartMs'] as num?)?.toInt() ?? 0;
+          _bgAudioPlayer!.seek(Duration(milliseconds: trimStartMs));
+        }
       }
     }
   }
@@ -9607,6 +9696,8 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     if (FeedVideoManager.isActive(widget.videoUrl)) {
       FeedVideoManager.stopAll();
     }
+    _audioPosSub?.cancel();
+    _audioPosSub = null;
     _imageLoopTimer?.cancel();
     _imageLoopTimer = null;
     _controller?.removeListener(_videoListener);
