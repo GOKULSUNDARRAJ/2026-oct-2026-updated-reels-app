@@ -150,11 +150,13 @@ class ReelUploadManager {
   }
 
   Future<void> startUpload(UploadTaskInfo task) async {
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [Start] Starting upload for task: ${task.id}, feedItemId: ${task.feedItemId}, isVideo: ${task.isVideo}");
     _updateTask(task);
     _executeUpload(task);
   }
 
   Future<void> retryUpload(String taskId) async {
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [Retry] Retrying upload for taskId: $taskId");
     final task = activeUploads.firstWhere((t) => t.id == taskId, orElse: () => throw 'Task not found');
     final retried = task.copyWith(
       status: UploadStatus.preparing,
@@ -167,12 +169,14 @@ class ReelUploadManager {
   }
 
   void cancelUpload(String taskId) {
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [Cancel] Cancelling upload for taskId: $taskId");
     _runningStorageTasks[taskId]?.cancel();
     _runningStorageTasks.remove(taskId);
     _removeTask(taskId);
   }
 
   void cancelAllUploads() {
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [CancelAll] Cancelling all ${_runningStorageTasks.length} running storage uploads");
     for (final taskId in _runningStorageTasks.keys.toList()) {
       try {
         _runningStorageTasks[taskId]?.cancel();
@@ -183,11 +187,13 @@ class ReelUploadManager {
   }
 
   void dismissCompleted(String taskId) {
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [Dismiss] Dismissing completed task: $taskId");
     _removeTask(taskId);
   }
 
   Future<void> _executeUpload(UploadTaskInfo task) async {
     const int notifId = 999;
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [Execute] Starting _executeUpload for feedItemId: ${task.feedItemId}");
     try {
       final prefs = await SharedPreferences.getInstance();
       final currentShopName = prefs.getString('userName') ?? 'balt.user';
@@ -284,6 +290,7 @@ class ReelUploadManager {
       }
 
       // 2. Firebase Storage Upload Phase
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Starting Firebase Storage upload for $actualPathToUpload");
       task = task.copyWith(
         status: UploadStatus.uploading,
         progress: 0.20,
@@ -300,6 +307,7 @@ class ReelUploadManager {
         final cleanShopName = currentShopName.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_');
         final originalName = actualPathToUpload.split('/').last;
         final uniqueFileName = "${cleanShopName}_${timestamp}_$originalName";
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Generated uniqueFileName: $uniqueFileName");
 
         final videoUploadFuture = () async {
           try {
@@ -333,8 +341,11 @@ class ReelUploadManager {
             });
 
             await uploadTask;
-            return await storageRef.getDownloadURL();
+            final downloadUrl = await storageRef.getDownloadURL();
+            debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Media uploaded successfully: $downloadUrl");
+            return downloadUrl;
           } catch (fbErr) {
+            debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Primary bucket error: $fbErr, trying fallback");
             try {
               final fallbackRef = FirebaseStorage.instance.ref().child('reels/$uniqueFileName');
               final uploadTask = fallbackRef.putFile(
@@ -342,8 +353,11 @@ class ReelUploadManager {
                 SettableMetadata(contentType: task.isVideo ? 'video/mp4' : 'image/jpeg', cacheControl: 'public, max-age=31536000'),
               );
               await uploadTask;
-              return await fallbackRef.getDownloadURL();
-            } catch (_) {
+              final fallbackUrl = await fallbackRef.getDownloadURL();
+              debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Fallback media uploaded: $fallbackUrl");
+              return fallbackUrl;
+            } catch (err2) {
+              debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Fallback bucket error: $err2");
               return null;
             }
           }
@@ -374,12 +388,16 @@ class ReelUploadManager {
             try {
               final thumbRef = FirebaseStorage.instanceFor(bucket: 'thirai-tv.firebasestorage.app').ref().child('reels_covers/$thumbFileName');
               final thumbTask = await thumbRef.putFile(File(coverToUpload), SettableMetadata(contentType: 'image/jpeg', cacheControl: 'public, max-age=31536000'));
-              return await thumbTask.ref.getDownloadURL();
+              final thumbUrl = await thumbTask.ref.getDownloadURL();
+              debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Thumbnail uploaded: $thumbUrl");
+              return thumbUrl;
             } catch (e) {
               try {
                 final fallbackRef = FirebaseStorage.instance.ref().child('reels_covers/$thumbFileName');
                 final thumbTask = await fallbackRef.putFile(File(coverToUpload), SettableMetadata(contentType: 'image/jpeg', cacheControl: 'public, max-age=31536000'));
-                return await thumbTask.ref.getDownloadURL();
+                final fallbackThumb = await thumbTask.ref.getDownloadURL();
+                debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Fallback thumbnail uploaded: $fallbackThumb");
+                return fallbackThumb;
               } catch (_) {
                 return null;
               }
@@ -394,6 +412,7 @@ class ReelUploadManager {
       }
 
       // 3. Publishing Metadata Phase
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [Publish] Publishing metadata to backend...");
       task = task.copyWith(
         status: UploadStatus.publishing,
         progress: 0.90,
@@ -467,11 +486,13 @@ class ReelUploadManager {
       bool backendSaved = false;
       try {
         final shareUrl = '${ApiConfig.baseUrl}/user/share-reel';
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [Publish] POST $shareUrl");
         final response = await http.post(
           Uri.parse(shareUrl),
           headers: {'Content-Type': 'application/json'},
           body: jsonEncode(newFeedItem),
         ).timeout(const Duration(seconds: 25));
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [Publish] Backend share-reel response status: ${response.statusCode}");
         if (response.statusCode == 200 || response.statusCode == 201) {
           backendSaved = true;
           try {
@@ -480,14 +501,15 @@ class ReelUploadManager {
               final serverId = resData['id'] ?? resData['reel']?['id'] ?? resData['reelId'];
               if (serverId != null) {
                 newFeedItem['id'] = serverId;
+                debugPrint("LOGCAT_DEBUG_UPLOAD: [Publish] Resolved server Reel ID: $serverId");
               }
             }
           } catch (_) {}
         } else {
-          debugPrint("[ReelUploadManager] Backend share-reel returned status ${response.statusCode}: ${response.body}");
+          debugPrint("LOGCAT_DEBUG_UPLOAD: [Publish] Backend error: ${response.statusCode}: ${response.body}");
         }
       } catch (e) {
-        debugPrint("[ReelUploadManager] API share error: $e");
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [Publish] API share exception: $e");
       }
 
       if (!backendSaved) {
@@ -519,6 +541,7 @@ class ReelUploadManager {
       } catch (_) {}
 
       // 4. Completed Phase
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [Complete] Reel upload finished successfully for feedItemId: ${newFeedItem['id']}");
       task = task.copyWith(
         status: UploadStatus.completed,
         progress: 1.0,
@@ -542,7 +565,7 @@ class ReelUploadManager {
         dismissCompleted(task.id);
       });
     } catch (e) {
-      debugPrint('[ReelUploadManager] Upload failed: $e');
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [Failed] Upload failed: $e");
       task = task.copyWith(
         status: UploadStatus.failed,
         errorMessage: e.toString(),

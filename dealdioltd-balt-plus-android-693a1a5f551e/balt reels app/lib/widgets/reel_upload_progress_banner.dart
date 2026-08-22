@@ -184,10 +184,9 @@ class _LogoutButtonState extends State<_LogoutButton> {
     if (_isLoggingOut) return;
     setState(() => _isLoggingOut = true);
 
-    debugPrint("================ UPLOAD FAILED -> LOGOUT ================");
-    debugPrint("[ACTION]          : User initiated Logout from failed upload banner");
-    debugPrint("[CANCEL UPLOADS]  : Stopping all running background/storage tasks");
-    debugPrint("[FIREBASE SIGN]   : Signing out currentUser: ${FirebaseAuth.instance.currentUser?.email}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [Logout] User tapped Logout from failed upload banner");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [Logout] Stopping active uploads and clearing upload manager");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [Logout] Signing out currentUser: ${FirebaseAuth.instance.currentUser?.email}");
 
     try {
       // 1. Stop any active / background upload tasks and clear upload manager
@@ -204,10 +203,9 @@ class _LogoutButtonState extends State<_LogoutButton> {
       // 4. Clear global notifiers
       HomeScreen.newPostNotifier.value = null;
       HomeScreen.globalDeletedPostNotifier.value = null;
-      debugPrint("[SESSION CLEAR]   : Session & cache cleared successfully");
-      debugPrint("=========================================================");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [Logout] Session & cache cleared successfully");
     } catch (e) {
-      debugPrint("[UploadBanner] Logout error: $e");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [Logout] Error during logout: $e");
     }
 
     if (!mounted) return;
