@@ -33,6 +33,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:google_fonts/google_fonts.dart' hide Config;
 import 'widgets/reel_upload_progress_banner.dart';
+import 'services/reel_upload_manager.dart';
 class ReelsCacheManager {
   static const key = 'reelsCacheKey';
   static final CacheManager instance = CacheManager(
@@ -297,7 +298,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
       final currentUser = user ?? FirebaseAuth.instance.currentUser;
 
-      // 1. Load cached state for instant visual feedback
+      // 1. Load cached state for instant visual feedback & restore active upload banner
+      await ReelUploadManager.instance.restorePersistedUploads();
       await _loadUserRole();
       await _loadCachedFeedAndReels();
 

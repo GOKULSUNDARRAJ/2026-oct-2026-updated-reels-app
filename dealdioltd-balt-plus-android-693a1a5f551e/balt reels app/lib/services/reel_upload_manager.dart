@@ -120,11 +120,87 @@ class UploadTaskInfo {
     );
     return t;
   }
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'feedItemId': feedItemId,
+      'mediaPath': mediaPath,
+      'isVideo': isVideo,
+      'customCoverPath': customCoverPath,
+      'captionText': captionText,
+      'isDealEnabled': isDealEnabled,
+      'selectedDeal': selectedDeal,
+      'audioTitle': audioTitle,
+      'audioUrl': audioUrl,
+      'audioPath': audioPath,
+      'filterName': filterName,
+      'videoClips': videoClips != null ? videoClips!.map((c) {
+        final m = Map<String, dynamic>.from(c);
+        m.remove('thumbnailBytes');
+        m.remove('rawBytes');
+        m.remove('bytes');
+        return m;
+      }).toList() : null,
+      'textClips': textClips,
+      'audioClips': audioClips,
+      'stickers': stickers,
+      'trimStartMs': trimStartMs,
+      'trimEndMs': trimEndMs,
+      'isMuted': isMuted,
+      'alsoShareToFeed': alsoShareToFeed,
+      'selectedLocation': selectedLocation,
+      'progress': progress,
+      'status': status.name,
+      'statusMessage': statusMessage,
+      'errorMessage': errorMessage,
+      'timestamp': timestamp.toIso8601String(),
+    };
+  }
+
+  factory UploadTaskInfo.fromJson(Map<String, dynamic> json) {
+    UploadStatus parseStatus(String? s) {
+      for (final val in UploadStatus.values) {
+        if (val.name == s) return val;
+      }
+      return UploadStatus.failed;
+    }
+
+    return UploadTaskInfo(
+      id: json['id']?.toString() ?? '',
+      feedItemId: json['feedItemId'],
+      mediaPath: json['mediaPath']?.toString() ?? '',
+      isVideo: json['isVideo'] == true,
+      customCoverPath: json['customCoverPath']?.toString(),
+      captionText: json['captionText']?.toString() ?? '',
+      isDealEnabled: json['isDealEnabled'] == true,
+      selectedDeal: json['selectedDeal'] != null ? Map<String, dynamic>.from(json['selectedDeal']) : null,
+      audioTitle: json['audioTitle']?.toString(),
+      audioUrl: json['audioUrl']?.toString(),
+      audioPath: json['audioPath']?.toString(),
+      filterName: json['filterName']?.toString(),
+      videoClips: json['videoClips'] != null ? List<Map<String, dynamic>>.from(json['videoClips']) : null,
+      textClips: json['textClips'] != null ? List<Map<String, dynamic>>.from(json['textClips']) : null,
+      audioClips: json['audioClips'] != null ? List<Map<String, dynamic>>.from(json['audioClips']) : null,
+      stickers: json['stickers'] != null ? List<String>.from(json['stickers']) : null,
+      trimStartMs: (json['trimStartMs'] as num?)?.toInt(),
+      trimEndMs: (json['trimEndMs'] as num?)?.toInt(),
+      isMuted: json['isMuted'] == true,
+      alsoShareToFeed: json['alsoShareToFeed'] ?? true,
+      selectedLocation: json['selectedLocation']?.toString(),
+      progress: (json['progress'] as num?)?.toDouble() ?? 0.0,
+      status: parseStatus(json['status']?.toString()),
+      statusMessage: json['statusMessage']?.toString() ?? 'Upload failed',
+      errorMessage: json['errorMessage']?.toString(),
+      timestamp: DateTime.tryParse(json['timestamp']?.toString() ?? '') ?? DateTime.now(),
+    );
+  }
 }
 
 class ReelUploadManager {
   static final ReelUploadManager instance = ReelUploadManager._();
-  ReelUploadManager._();
+  ReelUploadManager._() {
+    restorePersistedUploads();
+  }
   factory ReelUploadManager() => instance;
 
   final ValueNotifier<List<UploadTaskInfo>> activeUploadsNotifier = ValueNotifier([]);
@@ -141,12 +217,63 @@ class ReelUploadManager {
       list.insert(0, updated);
     }
     activeUploadsNotifier.value = list;
+    _persistTasks();
   }
 
   void _removeTask(String taskId) {
     final list = List<UploadTaskInfo>.from(activeUploadsNotifier.value);
     list.removeWhere((t) => t.id == taskId);
     activeUploadsNotifier.value = list;
+    _persistTasks();
+  }
+
+  Future<void> _persistTasks() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final tasksToSave = activeUploadsNotifier.value
+          .where((t) => t.status != UploadStatus.completed)
+          .map((t) => t.toJson())
+          .toList();
+      if (tasksToSave.isNotEmpty) {
+        await prefs.setString('persisted_upload_tasks', jsonEncode(tasksToSave));
+      } else {
+        await prefs.remove('persisted_upload_tasks');
+      }
+    } catch (_) {}
+  }
+
+  Future<void> restorePersistedUploads() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedStr = prefs.getString('persisted_upload_tasks');
+      if (savedStr != null && savedStr.isNotEmpty) {
+        final List<dynamic> decoded = jsonDecode(savedStr);
+        final List<UploadTaskInfo> restored = [];
+
+        for (final item in decoded) {
+          try {
+            final task = UploadTaskInfo.fromJson(Map<String, dynamic>.from(item));
+            // If the upload was in-progress when the app closed, mark it as failed so user sees it with Logout action
+            if (task.status == UploadStatus.preparing ||
+                task.status == UploadStatus.uploading ||
+                task.status == UploadStatus.publishing) {
+              task.status = UploadStatus.failed;
+              task.statusMessage = 'Upload failed';
+            }
+            restored.add(task);
+          } catch (e) {
+            debugPrint("LOGCAT_DEBUG_UPLOAD: [Restore] Error parsing task: $e");
+          }
+        }
+
+        if (restored.isNotEmpty) {
+          debugPrint("LOGCAT_DEBUG_UPLOAD: [Restore] Restored ${restored.length} upload tasks from disk");
+          activeUploadsNotifier.value = restored;
+        }
+      }
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [Restore] Error restoring tasks: $e");
+    }
   }
 
   Future<void> startUpload(UploadTaskInfo task) async {
