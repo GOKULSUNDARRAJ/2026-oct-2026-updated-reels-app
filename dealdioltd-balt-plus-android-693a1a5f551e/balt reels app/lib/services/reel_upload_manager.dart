@@ -1055,9 +1055,9 @@ class ReelUploadManager {
         debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] outputFile = $compositedOutputFile");
 
         if (videoVolume == 0.0) {
-          ffmpegCmd = '-y -i "$rawVideoPath" -ss $musicStartSec -i "$resolvedMusicPath" -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 192k -shortest "$compositedOutputFile"';
+          ffmpegCmd = '-y -i "$rawVideoPath" -ss $musicStartSec -i "$resolvedMusicPath" -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 192k -ar 44100 -ac 2 -shortest "$compositedOutputFile"';
         } else {
-          ffmpegCmd = '-y -i "$rawVideoPath" -ss $musicStartSec -i "$resolvedMusicPath" -filter_complex "[0:a]volume=$videoVolume[a0];[1:a]volume=$musicVolume[a1];[a0][a1]amix=inputs=2:duration=first:dropout_transition=0[aout]" -map 0:v:0 -map "[aout]" -c:v copy -c:a aac -b:a 192k -shortest "$compositedOutputFile"';
+          ffmpegCmd = '-y -i "$rawVideoPath" -ss $musicStartSec -i "$resolvedMusicPath" -filter_complex "[0:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=$videoVolume[a0];[1:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=$musicVolume[a1];[a0][a1]amix=inputs=2:duration=first:dropout_transition=0[aout]" -map 0:v:0 -map "[aout]" -c:v copy -c:a aac -b:a 192k -ar 44100 -ac 2 -shortest "$compositedOutputFile"';
         }
       } else if (isMuted) {
         ffmpegCmd = '-y -i "$rawVideoPath" -an -c:v copy "$compositedOutputFile"';
@@ -1066,8 +1066,16 @@ class ReelUploadManager {
       }
 
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] Executing FFmpeg command: $ffmpegCmd");
-      final session = await FFmpegKit.execute(ffmpegCmd);
-      final returnCode = await session.getReturnCode();
+      var session = await FFmpegKit.execute(ffmpegCmd);
+      var returnCode = await session.getReturnCode();
+
+      // If mixing failed (e.g. rawVideo had no audio stream for [0:a]), fallback to music-only audio track
+      if ((returnCode == null || !returnCode.isValueSuccess()) && resolvedMusicPath != null && File(resolvedMusicPath).existsSync()) {
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] Dual-audio mix failed (code: $returnCode), falling back to music-only audio track");
+        final fallbackCmd = '-y -i "$rawVideoPath" -ss $musicStartSec -i "$resolvedMusicPath" -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 192k -ar 44100 -ac 2 -shortest "$compositedOutputFile"';
+        session = await FFmpegKit.execute(fallbackCmd);
+        returnCode = await session.getReturnCode();
+      }
 
       if (File(compositedOutputFile).existsSync() && File(compositedOutputFile).lengthSync() > 1000) {
         debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] outputFile = $compositedOutputFile (${File(compositedOutputFile).lengthSync()} bytes)");

@@ -8509,13 +8509,13 @@ class _ReelPlayerState extends State<ReelPlayer> {
         await _controller!.setPlaybackSpeed(speed);
       }
 
-      final double videoVol = resolveVideoVolume(widget.reelData);
-      await _controller!.setVolume(videoVol);
+      final double effectiveControllerVol = isFinal ? 1.0 : resolveVideoVolume(widget.reelData);
+      await _controller!.setVolume(effectiveControllerVol);
 
       debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] REELS_PENDING");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] source = $path");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] initialized = true");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] volume = $videoVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] volume = $effectiveControllerVol");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] isPlaying = true");
 
       // DO NOT seek the video controller to the music trimStartMs!
@@ -8537,7 +8537,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
         debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] audioPlayerStopped = true");
         debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] pendingControllerDisposed = true");
         debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] finalControllerInitialized = true");
-        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] finalControllerVolume = $videoVol");
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] finalControllerVolume = $effectiveControllerVol");
         debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] finalControllerPlaying = ${_controller!.value.isPlaying}");
       }
 
@@ -9776,13 +9776,14 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       _controller!.setLooping(true);
       _controller!.addListener(_videoListener);
 
-      // ALWAYS set the resolved video volume for video controller!
-      await _controller!.setVolume(videoVol);
+      // Set volume: 1.0 for final composited video (levels already mixed by FFmpeg) or resolved videoVol for pending
+      final double effectiveControllerVol = isFinalComposited ? 1.0 : videoVol;
+      await _controller!.setVolume(effectiveControllerVol);
 
       debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] HOME_PENDING");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] source = $path");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] initialized = true");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] volume = $videoVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] volume = $effectiveControllerVol");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] isPlaying = true");
 
       if (mounted) {
