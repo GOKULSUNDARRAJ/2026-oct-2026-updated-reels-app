@@ -8448,29 +8448,35 @@ class _ReelPlayerState extends State<ReelPlayer> {
   Future<void> _initializeVideo() async {
     final bool isFinal = checkIsFinalComposited(widget.reelData);
     final localVid = widget.reelData['localVideoPath']?.toString() ?? '';
-    final bool hasCompiledFile = localVid.isNotEmpty &&
+    final bool hasLocalFile = localVid.isNotEmpty &&
+        !localVid.startsWith('http') &&
         File(localVid).existsSync() &&
-        File(localVid).lengthSync() > 1000 &&
-        (localVid.contains('final_composited_') || localVid.contains('concat_') || localVid.contains('master_'));
+        File(localVid).lengthSync() > 1000;
 
     String rawPath = '';
     
-    if (hasCompiledFile) {
-      rawPath = localVid;
-    } else if (isFinal && widget.reelData['videoUrl'] != null && widget.reelData['videoUrl'].toString().isNotEmpty) {
-      rawPath = widget.reelData['videoUrl'].toString();
-    } else if (_videoClipsData.length > 1 && !isFinal) {
+    if (isFinal) {
+      if (hasLocalFile) {
+        rawPath = localVid;
+      } else if (widget.reelData['videoUrl'] != null && widget.reelData['videoUrl'].toString().isNotEmpty) {
+        rawPath = widget.reelData['videoUrl'].toString();
+      }
+    } else if (_videoClipsData.length > 1) {
       await _loadClipAtIndex(_currentClipIndex);
       return;
     } else {
-      final resolved = resolveSourceVideo(widget.reelData);
-      rawPath = resolved.isNotEmpty
-          ? resolved
-          : (widget.reelData['videoUrl'] ??
-              widget.reelData['video_url'] ??
-              widget.reelData['mediaUrl'] ??
-              widget.reelData['video'] ??
-              '');
+      if (hasLocalFile) {
+        rawPath = localVid;
+      } else {
+        final resolved = resolveSourceVideo(widget.reelData);
+        rawPath = resolved.isNotEmpty
+            ? resolved
+            : (widget.reelData['videoUrl'] ??
+                widget.reelData['video_url'] ??
+                widget.reelData['mediaUrl'] ??
+                widget.reelData['video'] ??
+                '');
+      }
     }
 
     if (rawPath.isNotEmpty) {
@@ -8497,12 +8503,12 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
     final bool isFinal = checkIsFinalComposited(widget.reelData);
     final localVid = widget.reelData['localVideoPath']?.toString() ?? '';
-    final bool hasCompiledFile = localVid.isNotEmpty &&
+    final bool hasLocalFile = localVid.isNotEmpty &&
+        !localVid.startsWith('http') &&
         File(localVid).existsSync() &&
-        File(localVid).lengthSync() > 1000 &&
-        (localVid.contains('final_composited_') || localVid.contains('concat_') || localVid.contains('master_'));
+        File(localVid).lengthSync() > 1000;
 
-    if (hasCompiledFile) {
+    if (isFinal && hasLocalFile) {
       path = localVid;
     } else if (!isFinal) {
       if (_videoClipsData.length <= 1) {
@@ -8528,8 +8534,9 @@ class _ReelPlayerState extends State<ReelPlayer> {
         }
       }
 
+      final bool isMultiClipPending = _videoClipsData.length > 1 && !isFinal;
       await _controller!.initialize();
-      _controller!.setLooping(true);
+      _controller!.setLooping(!isMultiClipPending);
       _controller!.addListener(_videoListener);
 
       final speed = (clipData?['speed'] as num?)?.toDouble() ?? 1.0;
@@ -8600,11 +8607,6 @@ class _ReelPlayerState extends State<ReelPlayer> {
         }
       }
 
-      final localPath = widget.reelData['localVideoPath'] ?? widget.reelData['localPath'];
-      final bool hasLocalCompiledFile = localPath != null &&
-          localPath.toString().isNotEmpty &&
-          File(localPath.toString()).existsSync() &&
-          (localPath.toString().contains('final_composited_') || localPath.toString().contains('concat_') || localPath.toString().contains('master_'));
       final bool isFinal = checkIsFinalComposited(widget.reelData);
 
       final clipData = _videoClipsData.isNotEmpty ? _videoClipsData[_currentClipIndex] : null;
@@ -8612,15 +8614,23 @@ class _ReelPlayerState extends State<ReelPlayer> {
       final int videoTrimEndMs = (clipData?['trimEndMs'] as num?)?.toInt() ?? 0;
 
       final isAtEnd = (!isFinal && videoTrimEndMs > 0 && _controller!.value.position.inMilliseconds >= videoTrimEndMs) ||
-          (_controller!.value.position >= _controller!.value.duration);
+          (_controller!.value.position >= _controller!.value.duration && _controller!.value.duration > Duration.zero);
 
       if (isAtEnd) {
-        if (_videoClipsData.length > 1 && !hasLocalCompiledFile && !isFinal) {
+        if (_videoClipsData.length > 1 && !isFinal) {
           _currentClipIndex = (_currentClipIndex + 1) % _videoClipsData.length;
+          if (_currentClipIndex == 0 && _isPlayingWithExternalAudio && _bgAudioPlayer != null) {
+            final int musicStartMs = _resolveMusicTrimStartMs();
+            _bgAudioPlayer!.seek(Duration(milliseconds: musicStartMs)).then((_) {
+              if (widget.isFocused && !_userPaused && mounted && _bgAudioPlayer != null) {
+                _bgAudioPlayer!.resume();
+              }
+            });
+          }
           _loadClipAtIndex(_currentClipIndex);
         } else {
           // Loop video back to start
-          _controller!.seekTo(Duration(milliseconds: (hasLocalCompiledFile || isFinal) ? 0 : videoTrimStartMs)).then((_) {
+          _controller!.seekTo(Duration(milliseconds: isFinal ? 0 : videoTrimStartMs)).then((_) {
             if (widget.isFocused && !_userPaused && mounted && _controller != null) {
               _controller!.play();
             }
