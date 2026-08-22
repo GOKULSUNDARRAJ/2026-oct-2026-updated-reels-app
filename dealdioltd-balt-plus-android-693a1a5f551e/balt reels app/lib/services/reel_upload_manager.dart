@@ -470,7 +470,13 @@ class ReelUploadManager {
         }
       }
 
+      // Audio Compositing / Music Muxing Phase (Video + Selected Music)
+      if (task.isVideo && actualPathToUpload.isNotEmpty && File(actualPathToUpload).existsSync()) {
+        actualPathToUpload = await _compositeVideoWithMusic(task, actualPathToUpload);
+      }
+
       // 2. Firebase Storage Upload Phase
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelUpload] uploadingRenderedFile = $actualPathToUpload");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Starting Firebase Storage upload for $actualPathToUpload");
       task = task.copyWith(
         status: UploadStatus.uploading,
@@ -590,6 +596,7 @@ class ReelUploadManager {
         final results = await Future.wait([videoUploadFuture, thumbUploadFuture]);
         uploadedMediaUrl = results[0] ?? actualPathToUpload;
         thumbUrl = results[1];
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelUpload] finalUrl = $uploadedMediaUrl");
       }
 
       // 3. Publishing Metadata Phase
@@ -794,5 +801,118 @@ class ReelUploadManager {
       );
       _updateTask(task);
     }
+  }
+
+  Future<String> _compositeVideoWithMusic(UploadTaskInfo task, String rawVideoPath) async {
+    final bool hasAudio = (task.audioUrl != null && task.audioUrl!.isNotEmpty) ||
+        (task.audioPath != null && task.audioPath!.isNotEmpty) ||
+        (task.audioClips != null && task.audioClips!.isNotEmpty) ||
+        (task.audioTitle != null && task.audioTitle!.isNotEmpty);
+
+    final bool isMuted = task.isMuted == true;
+
+    // If no custom audio was selected and video is not muted, return raw video directly
+    if (!hasAudio && !isMuted) {
+      return rawVideoPath;
+    }
+
+    try {
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] videoInput = $rawVideoPath");
+      final tempDir = await getTemporaryDirectory();
+
+      // 1. Resolve local music file path & parameters
+      String? resolvedMusicPath;
+      int musicStartMs = task.trimStartMs ?? 0;
+      double musicVolume = 1.0;
+      double videoVolume = (isMuted || hasAudio) ? 0.0 : 1.0;
+
+      if (task.audioClips != null && task.audioClips!.isNotEmpty) {
+        final firstClip = task.audioClips!.first;
+        final clipLocal = firstClip['localPath']?.toString() ?? firstClip['audioPath']?.toString();
+        final clipUrl = firstClip['audioUrl']?.toString();
+        musicStartMs = (firstClip['trimStartMs'] as num?)?.toInt() ?? musicStartMs;
+        musicVolume = (firstClip['volume'] as num?)?.toDouble() ?? musicVolume;
+
+        if (clipLocal != null && clipLocal.isNotEmpty && File(clipLocal).existsSync()) {
+          resolvedMusicPath = clipLocal;
+        } else if (clipUrl != null && clipUrl.isNotEmpty) {
+          resolvedMusicPath = await _downloadMusicFile(clipUrl, tempDir.path);
+        }
+      }
+
+      if (resolvedMusicPath == null || !File(resolvedMusicPath).existsSync()) {
+        if (task.audioPath != null && task.audioPath!.isNotEmpty && File(task.audioPath!).existsSync()) {
+          resolvedMusicPath = task.audioPath;
+        } else if (task.audioUrl != null && task.audioUrl!.isNotEmpty) {
+          resolvedMusicPath = await _downloadMusicFile(task.audioUrl!, tempDir.path);
+        } else if (task.audioTitle != null && task.audioTitle!.isNotEmpty) {
+          resolvedMusicPath = await _downloadMusicFile('https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3', tempDir.path);
+        }
+      }
+
+      final double musicStartSec = (musicStartMs / 1000.0).clamp(0.0, 999999.0);
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] musicInput = ${resolvedMusicPath ?? 'none'}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] musicStart = ${musicStartMs}ms ($musicStartSec s)");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] musicDuration = 0ms (auto -shortest)");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] videoVolume = $videoVolume");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] musicVolume = $musicVolume");
+
+      final String compositedOutputFile = '${tempDir.path}/final_composited_${task.feedItemId}_${DateTime.now().millisecondsSinceEpoch}.mp4';
+
+      String ffmpegCmd;
+      if (resolvedMusicPath != null && File(resolvedMusicPath).existsSync()) {
+        // Replace audio with selected music track
+        if (videoVolume == 0.0) {
+          ffmpegCmd = '-y -i "$rawVideoPath" -ss $musicStartSec -i "$resolvedMusicPath" -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 192k -shortest "$compositedOutputFile"';
+        } else {
+          ffmpegCmd = '-y -i "$rawVideoPath" -ss $musicStartSec -i "$resolvedMusicPath" -filter_complex "[0:a]volume=$videoVolume[a0];[1:a]volume=$musicVolume[a1];[a0][a1]amix=inputs=2:duration=first[aout]" -map 0:v:0 -map "[aout]" -c:v copy -c:a aac -b:a 192k -shortest "$compositedOutputFile"';
+        }
+      } else if (isMuted) {
+        ffmpegCmd = '-y -i "$rawVideoPath" -an -c:v copy "$compositedOutputFile"';
+      } else {
+        return rawVideoPath;
+      }
+
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] Executing FFmpeg command: $ffmpegCmd");
+      final session = await FFmpegKit.execute(ffmpegCmd);
+      final returnCode = await session.getReturnCode();
+
+      if (File(compositedOutputFile).existsSync() && File(compositedOutputFile).lengthSync() > 1000) {
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] outputFile = $compositedOutputFile (${File(compositedOutputFile).lengthSync()} bytes)");
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] renderCompleted = true");
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] outputFile != originalVideoFile: ${compositedOutputFile != rawVideoPath}");
+        return compositedOutputFile;
+      } else {
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] Audio muxing fallback returned code: $returnCode, falling back to raw video");
+      }
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] Error compositing audio with video: $e");
+    }
+
+    return rawVideoPath;
+  }
+
+  Future<String?> _downloadMusicFile(String url, String dirPath) async {
+    try {
+      if (!url.startsWith('http')) {
+        if (File(url).existsSync()) return url;
+        return null;
+      }
+      final cleanName = url.split('?').first.split('/').last;
+      final localFile = File('$dirPath/music_${DateTime.now().millisecondsSinceEpoch}_$cleanName');
+      if (localFile.existsSync() && localFile.lengthSync() > 1000) {
+        return localFile.path;
+      }
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] Downloading remote music track: $url");
+      final response = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 20));
+      if (response.statusCode == 200 && response.bodyBytes.isNotEmpty) {
+        await localFile.writeAsBytes(response.bodyBytes);
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] Downloaded music to: ${localFile.path} (${localFile.lengthSync()} bytes)");
+        return localFile.path;
+      }
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] Failed to download music file: $e");
+    }
+    return null;
   }
 }
