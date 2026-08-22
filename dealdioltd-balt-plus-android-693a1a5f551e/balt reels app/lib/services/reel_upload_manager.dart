@@ -658,6 +658,7 @@ class ReelUploadManager {
         'localImagePath': task.mediaPath.isNotEmpty ? task.mediaPath : actualPathToUpload,
         'mediaPath': task.mediaPath,
         'imageUrl': isVideoOrRenderedImage ? ((thumbUrl != null && thumbUrl.isNotEmpty) ? thumbUrl : (task.customCoverPath ?? (task.mediaPath.isNotEmpty ? task.mediaPath : ''))) : uploadedMediaUrl,
+        'isFinalComposited': isVideoOrRenderedImage,
         'username': currentShopName,
         'userName': currentShopName,
         'email': myShopEmail,
@@ -818,6 +819,10 @@ class ReelUploadManager {
       );
 
       // Notify HomeScreen
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [HomeFinal] pendingPostId = ${task.feedItemId}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [HomeFinal] completedPostId = ${newFeedItem['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [HomeFinal] isFinalComposited = ${newFeedItem['isFinalComposited']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [HomeFinal] videoUrl = ${newFeedItem['videoUrl']}");
       HomeScreen.newPostNotifier.value = newFeedItem;
 
       // Auto-dismiss the completed card after 3.5 seconds
