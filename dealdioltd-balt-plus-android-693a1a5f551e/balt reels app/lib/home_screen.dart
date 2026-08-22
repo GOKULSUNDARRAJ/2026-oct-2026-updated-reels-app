@@ -8824,6 +8824,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
   @override
   Widget build(BuildContext context) {
+    final bool isFinal = checkIsFinalComposited(widget.reelData);
     final bool isImage = checkIsImageMedia(widget.reelData);
     final isPost = isImage;
     String captionText = widget.reelData['caption']?.toString() ?? '';
@@ -9058,9 +9059,40 @@ class _ReelPlayerState extends State<ReelPlayer> {
                     final int duration = value.duration.inMilliseconds;
                     final int position = value.position.inMilliseconds;
                     double progress = 0.0;
-                    if (duration > 0) {
+
+                    if (_videoClipsData.length > 1 && !isFinal) {
+                      int getClipDur(Map<String, dynamic>? c) {
+                        if (c == null) return 5000;
+                        final start = (c['trimStartMs'] as num?)?.toInt() ?? 0;
+                        final end = (c['trimEndMs'] as num?)?.toInt() ?? 0;
+                        final speed = (c['speed'] as num?)?.toDouble() ?? 1.0;
+                        final rawDur = (c['sourceDurationMs'] as num?)?.toInt() ?? 5000;
+                        final effectiveDur = (end > start) ? (end - start) : rawDur;
+                        return ((effectiveDur > 0 ? effectiveDur : 1000) / (speed > 0 ? speed : 1.0)).round();
+                      }
+
+                      int totalTimelineMs = 0;
+                      for (final c in _videoClipsData) {
+                        totalTimelineMs += getClipDur(c);
+                      }
+
+                      int accumulatedPastMs = 0;
+                      for (int i = 0; i < _currentClipIndex && i < _videoClipsData.length; i++) {
+                        accumulatedPastMs += getClipDur(_videoClipsData[i]);
+                      }
+
+                      final currentClip = (_currentClipIndex < _videoClipsData.length) ? _videoClipsData[_currentClipIndex] : null;
+                      final int clipStartTrim = (currentClip?['trimStartMs'] as num?)?.toInt() ?? 0;
+                      final int clipElapsed = (position - clipStartTrim).clamp(0, getClipDur(currentClip));
+                      final int totalCurrentPositionMs = accumulatedPastMs + clipElapsed;
+
+                      if (totalTimelineMs > 0) {
+                        progress = totalCurrentPositionMs / totalTimelineMs;
+                      }
+                    } else if (duration > 0) {
                       progress = position / duration;
                     }
+
                     return Container(
                       height: 2, // Thin progress bar
                       width: double.infinity,
