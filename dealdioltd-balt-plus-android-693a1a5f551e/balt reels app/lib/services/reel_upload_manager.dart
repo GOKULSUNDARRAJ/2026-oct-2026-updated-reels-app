@@ -487,10 +487,41 @@ class ReelUploadManager {
       try {
         final shareUrl = '${ApiConfig.baseUrl}/user/share-reel';
         debugPrint("LOGCAT_DEBUG_UPLOAD: [Publish] POST $shareUrl");
+
+        // Sanitize payload for backend (strip out local byte buffers, Uint8Lists, etc.)
+        final backendPayload = Map<String, dynamic>.from(newFeedItem);
+        if (backendPayload['videoClips'] is List) {
+          backendPayload['videoClips'] = (backendPayload['videoClips'] as List).map((clip) {
+            if (clip is Map) {
+              final c = Map<String, dynamic>.from(clip);
+              c.remove('thumbnailBytes');
+              c.remove('rawBytes');
+              c.remove('bytes');
+              return c;
+            }
+            return clip;
+          }).toList();
+        }
+        if (backendPayload['audioClips'] is List) {
+          backendPayload['audioClips'] = (backendPayload['audioClips'] as List).map((clip) {
+            if (clip is Map) {
+              final c = Map<String, dynamic>.from(clip);
+              c.remove('bytes');
+              c.remove('waveform');
+              return c;
+            }
+            return clip;
+          }).toList();
+        }
+        backendPayload.remove('thumbnailBytes');
+
+        final encodedBody = jsonEncode(backendPayload);
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [Publish] Payload size: ${encodedBody.length} bytes");
+
         final response = await http.post(
           Uri.parse(shareUrl),
           headers: {'Content-Type': 'application/json'},
-          body: jsonEncode(newFeedItem),
+          body: encodedBody,
         ).timeout(const Duration(seconds: 25));
         debugPrint("LOGCAT_DEBUG_UPLOAD: [Publish] Backend share-reel response status: ${response.statusCode}");
         if (response.statusCode == 200 || response.statusCode == 201) {

@@ -1754,6 +1754,14 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
 
     final int feedItemId = DateTime.now().millisecondsSinceEpoch;
     final String myShopEmail = prefs.getString('userEmail') ?? '';
+    final cleanVideoClips = videoClips?.map((c) {
+      final map = Map<String, dynamic>.from(c);
+      map.remove('thumbnailBytes');
+      map.remove('rawBytes');
+      map.remove('bytes');
+      return map;
+    }).toList();
+
     final initialFeedItem = {
       'id': feedItemId,
       'type': isVideo ? 'REEL' : 'POST',
@@ -1770,7 +1778,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       'audioUrl': audioUrl ?? audioPath,
       'audioPath': audioPath ?? audioUrl,
       'filterName': filterName,
-      'videoClips': videoClips,
+      'videoClips': cleanVideoClips,
       'textClips': textClips,
       'audioClips': audioClips,
       'stickers': stickers,
