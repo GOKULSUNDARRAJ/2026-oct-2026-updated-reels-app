@@ -1097,19 +1097,21 @@ class ReelUploadManager {
       String? resolvedMusicPath;
       int musicStartMs = task.trimStartMs ?? 0;
       double musicVolume = task.musicVolume ?? 1.0;
-      double videoVolume = isMuted ? 0.0 : (task.videoVolume ?? 1.0);
+      final bool hasRealVideo = task.isVideo && (task.videoClips == null || task.videoClips!.isEmpty || task.videoClips!.any((c) => c['isVideo'] == true));
+      double videoVolume = (isMuted || !hasRealVideo) ? 0.0 : (task.videoVolume ?? 1.0);
 
       if (hasMusic) {
         if (task.audioClips != null && task.audioClips!.isNotEmpty) {
           final firstClip = task.audioClips!.first;
-          final clipLocal = firstClip['localPath']?.toString() ?? firstClip['audioPath']?.toString();
+          String clipLocal = (firstClip['localPath'] ?? firstClip['audioPath'] ?? firstClip['path'] ?? '').toString();
+          if (clipLocal.startsWith('file://')) clipLocal = clipLocal.replaceFirst('file://', '');
           final clipUrl = firstClip['audioUrl']?.toString();
           musicStartMs = (firstClip['trimStartMs'] as num?)?.toInt() ?? musicStartMs;
           if (task.musicVolume == null && firstClip['volume'] != null) {
             musicVolume = (firstClip['volume'] as num?)?.toDouble() ?? musicVolume;
           }
 
-          if (clipLocal != null && clipLocal.isNotEmpty && File(clipLocal).existsSync() && clipLocal != rawVideoPath) {
+          if (clipLocal.isNotEmpty && File(clipLocal).existsSync() && clipLocal != rawVideoPath) {
             resolvedMusicPath = clipLocal;
           } else if (clipUrl != null && clipUrl.isNotEmpty && clipUrl.startsWith('http')) {
             resolvedMusicPath = await _downloadMusicFile(clipUrl, tempDir.path);
@@ -1117,15 +1119,17 @@ class ReelUploadManager {
         }
 
         if (resolvedMusicPath == null || !File(resolvedMusicPath).existsSync()) {
-          if (task.audioPath != null && task.audioPath!.isNotEmpty && File(task.audioPath!).existsSync() && task.audioPath != rawVideoPath && task.audioPath != task.mediaPath) {
-            resolvedMusicPath = task.audioPath;
+          String cleanAudio = (task.audioPath ?? '').toString();
+          if (cleanAudio.startsWith('file://')) cleanAudio = cleanAudio.replaceFirst('file://', '');
+          if (cleanAudio.isNotEmpty && File(cleanAudio).existsSync() && cleanAudio != rawVideoPath && cleanAudio != task.mediaPath) {
+            resolvedMusicPath = cleanAudio;
           } else if (task.audioUrl != null && task.audioUrl!.isNotEmpty && task.audioUrl!.startsWith('http')) {
             resolvedMusicPath = await _downloadMusicFile(task.audioUrl!, tempDir.path);
           }
         }
       }
 
-      if (task.videoClips != null && task.videoClips!.isNotEmpty && !isMuted && task.videoVolume == null) {
+      if (task.videoClips != null && task.videoClips!.isNotEmpty && !isMuted && hasRealVideo && task.videoVolume == null) {
         final firstClip = task.videoClips!.first;
         if (firstClip['volume'] != null) {
           videoVolume = (firstClip['volume'] as num?)?.toDouble() ?? videoVolume;

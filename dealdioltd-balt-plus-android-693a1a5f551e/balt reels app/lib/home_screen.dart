@@ -8436,7 +8436,9 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
         if (mounted) {
           _bgAudioPlayer = player;
+          final reelId = widget.reelData['id']?.toString() ?? widget.key?.toString() ?? 'reel';
           if (widget.isFocused && !_userPaused) {
+            ReelAudioManager.setActiveReel(reelId, bgPlayer: player);
             debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] Starting video");
             if (_isInitialized && _controller != null && !_controller!.value.isPlaying) {
               _controller!.play();
@@ -9812,6 +9814,17 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     }
 
     if (_videoClipsData.length > 1 && !isFinalComposited) {
+      final bool hasSelected = checkHasSelectedMusic(post);
+      final int trimStartMs = (post['trimStartMs'] as num?)?.toInt() ?? 0;
+      if (hasSelected) {
+        _isPlayingWithExternalAudio = true;
+        _initExternalAudio(post, trimStartMs);
+      } else {
+        _isPlayingWithExternalAudio = false;
+        _bgAudioPlayer?.stop();
+        _bgAudioPlayer?.dispose();
+        _bgAudioPlayer = null;
+      }
       await _loadClipAtIndex(_currentClipIndex);
       return;
     }

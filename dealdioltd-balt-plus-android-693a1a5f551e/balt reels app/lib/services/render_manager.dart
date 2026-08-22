@@ -939,9 +939,10 @@ class RenderManager {
       return false;
     }
 
+    final String singleStream = hasOriginalAudio ? '[a0]' : '[a1]';
     final String finalFilterGraph = totalMixInputs > 1
         ? '$filterGraph;$mixInputs amix=inputs=$totalMixInputs:duration=first[a]'
-        : (filterGraph.isNotEmpty ? '$filterGraph;[a0]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]' : '[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]');
+        : '$filterGraph;$singleStream aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]';
 
     final mixCmd = '$inputs -filter_complex "$finalFilterGraph" -map 0:v -map "[a]" -c:v copy -c:a aac -b:a 128k -ar 44100 -ac 2 -avoid_negative_ts make_zero -movflags +faststart -preset superfast -y "$tempOutputPath"';
     final session = await FFmpegKit.execute(mixCmd);
