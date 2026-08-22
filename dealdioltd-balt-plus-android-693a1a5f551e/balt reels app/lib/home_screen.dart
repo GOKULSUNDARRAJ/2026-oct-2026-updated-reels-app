@@ -3090,7 +3090,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     final reelItem = _reelsData[index];
                     final reelId = reelItem['id']?.toString() ?? 'main_reel_$index';
                     return ReelPlayer(
-                      key: ValueKey(reelId),
+                      key: ValueKey('reel_${reelId}_${checkIsFinalComposited(reelItem) ? 'final' : 'pending'}_${reelItem['videoUrl'] ?? ''}'),
                       reelData: reelItem,
                       isFocused: !_isAddPageOpen && _activeNavIndex == 1 && _focusedReelIndex == index,
                       onDelete: () {
@@ -7308,9 +7308,9 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
     if (_isDealExpired(dealData)) {
       dealData['dealTitle'] = null;
     }
-    final localVid = post['localVideoPath']?.toString() ?? post['localPath']?.toString() ?? '';
-    final videoUrl = (localVid.isNotEmpty && File(localVid).existsSync())
-        ? localVid
+    final resolvedVid = resolveSourceVideo(post);
+    final videoUrl = resolvedVid.isNotEmpty
+        ? resolvedVid
         : (post['videoUrl']?.toString() ?? post['dealVideo']?.toString() ?? post['mediaUrl']?.toString() ?? post['video_url']?.toString() ?? '');
     final imageUrl = post['imageUrl']?.toString() ?? post['thumbnailUrl']?.toString() ?? post['thumbnail']?.toString() ?? post['coverUrl']?.toString() ?? post['localImagePath']?.toString() ?? '';
     final displayUserPhoto = userPhoto.isNotEmpty ? userPhoto : 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png';
@@ -7696,6 +7696,27 @@ bool checkIsImageMedia(Map<String, dynamic>? data, {String? videoUrl}) {
   return false;
 }
 
+String resolveSourceVideo(Map<String, dynamic>? data) {
+  if (data == null) return '';
+  final clips = data['videoClips'];
+  if (clips is List && clips.isNotEmpty) {
+    final first = clips.first;
+    if (first is Map) {
+      final p = first['mediaPath']?.toString() ?? first['path']?.toString() ?? first['localPath']?.toString() ?? '';
+      if (p.isNotEmpty && (File(p).existsSync() || p.startsWith('http'))) return p;
+    }
+  }
+  final localVid = data['localVideoPath']?.toString() ?? '';
+  if (localVid.isNotEmpty && (File(localVid).existsSync() || localVid.startsWith('http'))) return localVid;
+  final localPath = data['localPath']?.toString() ?? '';
+  if (localPath.isNotEmpty && (File(localPath).existsSync() || localPath.startsWith('http'))) return localPath;
+  final mediaPath = data['mediaPath']?.toString() ?? '';
+  if (mediaPath.isNotEmpty && (File(mediaPath).existsSync() || mediaPath.startsWith('http')) && !mediaPath.endsWith('.jpg') && !mediaPath.endsWith('.png') && !mediaPath.endsWith('.jpeg') && !mediaPath.endsWith('.webp')) return mediaPath;
+  final videoUrl = data['videoUrl']?.toString() ?? data['dealVideo']?.toString() ?? data['mediaUrl']?.toString() ?? data['video_url']?.toString() ?? '';
+  if (videoUrl.isNotEmpty) return videoUrl;
+  return '';
+}
+
 String resolveImagePath(Map<String, dynamic>? data) {
   if (data == null) return '';
   final local = data['localImagePath']?.toString() ?? '';
@@ -7884,7 +7905,6 @@ class _ReelPlayerState extends State<ReelPlayer> {
     });
   }
 
-  @override
   @override
   void initState() {
     super.initState();
@@ -8081,6 +8101,15 @@ class _ReelPlayerState extends State<ReelPlayer> {
       _isPlayingWithExternalAudio = true;
       _setupExternalAudioPlayerForImage(musicStartMs, imageDurationMs, musicVol);
     } else if (isVideo && hasSelected && !isFinalComposited) {
+      final String sourcePath = resolveSourceVideo(widget.reelData);
+      final bool sourceExists = sourcePath.isNotEmpty && (File(sourcePath).existsSync() || sourcePath.startsWith('http'));
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] SCREEN = REELS");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] isVideo = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] hasSelectedMusic = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] isFinalComposited = false");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] sourcePath = $sourcePath");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] sourceExists = $sourceExists");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] displayingSourceVideo = $sourceExists");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoAudioSync] REELS_PENDING");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoAudioSync] videoVolume = $videoVol");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoAudioSync] musicVolume = $musicVol");
@@ -8268,14 +8297,17 @@ class _ReelPlayerState extends State<ReelPlayer> {
   }
 
   Future<void> _initializeVideo() async {
-    final localPath = widget.reelData['localVideoPath'] ?? widget.reelData['localPath'];
-    final rawPath = (localPath != null && localPath.toString().isNotEmpty && File(localPath.toString()).existsSync())
-        ? localPath.toString()
-        : (widget.reelData['videoUrl'] ??
-            widget.reelData['video_url'] ??
-            widget.reelData['mediaUrl'] ??
-            widget.reelData['video'] ??
-            localPath);
+    final bool isFinal = checkIsFinalComposited(widget.reelData);
+    final String resolved = resolveSourceVideo(widget.reelData);
+    final rawPath = (isFinal && widget.reelData['videoUrl'] != null && widget.reelData['videoUrl'].toString().isNotEmpty)
+        ? widget.reelData['videoUrl'].toString()
+        : (resolved.isNotEmpty
+            ? resolved
+            : (widget.reelData['videoUrl'] ??
+                widget.reelData['video_url'] ??
+                widget.reelData['mediaUrl'] ??
+                widget.reelData['video'] ??
+                ''));
 
     if (rawPath != null && rawPath.toString().isNotEmpty) {
       await _loadVideoFromUrlOrPath(rawPath.toString(), null);
@@ -8299,11 +8331,11 @@ class _ReelPlayerState extends State<ReelPlayer> {
   Future<void> _loadVideoFromUrlOrPath(String path, Map<String, dynamic>? clipData) async {
     if (path.isEmpty) return;
 
-    final localPath = widget.reelData['localVideoPath'] ?? widget.reelData['localPath'];
-    if (localPath != null && localPath.toString().isNotEmpty) {
-      final localFile = File(localPath.toString());
-      if (localFile.existsSync()) {
-        path = localFile.path;
+    final bool isFinal = checkIsFinalComposited(widget.reelData);
+    if (!isFinal) {
+      final String resolved = resolveSourceVideo(widget.reelData);
+      if (resolved.isNotEmpty) {
+        path = resolved;
       }
     }
 
@@ -8433,25 +8465,34 @@ class _ReelPlayerState extends State<ReelPlayer> {
   @override
   void didUpdateWidget(covariant ReelPlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final bool wasLocal = !checkIsFinalComposited(oldWidget.reelData);
-    final bool isNowFinal = checkIsFinalComposited(widget.reelData);
+    final wasPending = !checkIsFinalComposited(oldWidget.reelData);
+    final isNowFinal = checkIsFinalComposited(widget.reelData);
+    final oldUrl = oldWidget.reelData['videoUrl']?.toString() ?? '';
+    final newUrl = widget.reelData['videoUrl']?.toString() ?? '';
 
-    if (wasLocal && isNowFinal && _isPlayingWithExternalAudio) {
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelPendingAudio] Upload completed");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelPendingAudio] Stopping external AudioPlayer");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelPendingAudio] Disposing external AudioPlayer");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelPendingAudio] Playing final composited video");
+    if (wasPending && isNowFinal && (newUrl != oldUrl || _isPlayingWithExternalAudio || _bgAudioPlayer != null)) {
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] SCREEN = REELS");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] finalUrl = $newUrl");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] isFinalComposited = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] stopping pending AudioPlayer");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] disposing pending VideoPlayer");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] initializing final VideoPlayer");
 
       _isPlayingWithExternalAudio = false;
       _bgAudioPlayer?.stop();
       _bgAudioPlayer?.dispose();
       _bgAudioPlayer = null;
+      _imageLoopTimer?.cancel();
+      _imageLoopTimer = null;
 
       _controller?.removeListener(_videoListener);
       _controller?.dispose();
       _controller = null;
       _isInitialized = false;
+
       _initializeVideo();
+      _initializeAudio();
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] final video initialized");
       return;
     }
 
@@ -9332,8 +9373,14 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
   }
 
   void _initController() async {
-    final path = widget.videoUrl;
     final post = widget.post ?? {};
+    String path = widget.videoUrl;
+    if (path.isEmpty || (!path.startsWith('http') && !File(path).existsSync())) {
+      final resolved = resolveSourceVideo(post);
+      if (resolved.isNotEmpty) {
+        path = resolved;
+      }
+    }
     final bool hasSelected = checkHasSelectedMusic(post);
     final bool isFinalComposited = checkIsFinalComposited(post, videoUrl: path);
     final bool isImage = checkIsImageMedia(post, videoUrl: path);
@@ -9383,6 +9430,14 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     // Priority 2: Final Video / Video Player
     if (isVideo && hasSelected && !isFinalComposited) {
       // MODE 1: Pending Video + Selected Music (Both tracks play simultaneously!)
+      final bool sourceExists = path.isNotEmpty && (File(path).existsSync() || path.startsWith('http'));
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] SCREEN = HOME");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] isVideo = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] hasSelectedMusic = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] isFinalComposited = false");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] sourcePath = $path");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] sourceExists = $sourceExists");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] displayingSourceVideo = $sourceExists");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoAudioSync] HOME_PENDING");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoAudioSync] videoVolume = $videoVol");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoAudioSync] musicVolume = $musicVol");
@@ -9923,7 +9978,7 @@ class _ProfileReelsPlayerScreenState extends State<ProfileReelsPlayerScreen> {
                   final reelItem = widget.reels[index];
                   final reelId = reelItem['id']?.toString() ?? 'profile_reel_$index';
                   return ReelPlayer(
-                    key: ValueKey(reelId),
+                    key: ValueKey('profile_reel_${reelId}_${checkIsFinalComposited(reelItem) ? 'final' : 'pending'}_${reelItem['videoUrl'] ?? ''}'),
                     reelData: reelItem,
                     isFocused: !_isAddPageOpen && _currentIndex == index,
                     onDelete: () {

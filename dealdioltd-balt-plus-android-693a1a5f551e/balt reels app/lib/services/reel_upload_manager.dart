@@ -823,6 +823,10 @@ class ReelUploadManager {
       debugPrint("LOGCAT_DEBUG_UPLOAD: [HomeFinal] completedPostId = ${newFeedItem['id']}");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [HomeFinal] isFinalComposited = ${newFeedItem['isFinalComposited']}");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [HomeFinal] videoUrl = ${newFeedItem['videoUrl']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] pendingPostId = ${task.feedItemId}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] completedPostId = ${newFeedItem['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] finalVideoUrl = ${newFeedItem['videoUrl']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] isFinalComposited = ${newFeedItem['isFinalComposited']}");
       HomeScreen.newPostNotifier.value = newFeedItem;
 
       // Auto-dismiss the completed card after 3.5 seconds
