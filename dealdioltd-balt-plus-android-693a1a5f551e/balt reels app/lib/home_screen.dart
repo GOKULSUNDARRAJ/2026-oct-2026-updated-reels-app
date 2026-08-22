@@ -56,7 +56,9 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  bool _isLoadingApi = false;
+  bool _isLoadingApi = true;
+  StreamSubscription<User?>? _authSubscription;
+  bool _isSessionInitializing = false;
   int _focusedReelIndex = 0;
   int _activeNavIndex = 0;
   bool _isAddPageOpen = false;
@@ -261,25 +263,135 @@ class _HomeScreenState extends State<HomeScreen> {
     _activeNavIndex = widget.initialNavIndex;
     _tabHistory.clear();
     _tabHistory.add(widget.initialNavIndex);
-    _loadUserRole();
     _feedPageController = PageController();
     HomeScreen.newPostNotifier.addListener(_handleNewPost);
     HomeScreen.globalDeletedPostNotifier.addListener(_handleGlobalDeletedPost);
     FeedPostFollowButton.globalFollowNotifier.addListener(_handleGlobalFollowStateChange);
-    _loadCachedFeedAndReels();
-    _fetchFeedFromApi();
-    _syncUserWithBackend();
-    _fetchRestaurants();
-    _fetchProfileStats();
-    _fetchUserReelsAndPosts();
     _loadCachedConversations();
     _startChatNotificationPolling();
     NotificationService().init();
-    if (_profileName.isNotEmpty) {
-      NotificationService().registerTokenForUser(_profileName);
-    }
     NotificationService.notificationTapNotifier.addListener(_handleNotificationTap);
     _refreshNotificationCount();
+
+    // Canonical session & feed initialization for App Startup, Auth Restoration, and Fresh Login
+    _initializeAuthenticatedSession();
+
+    _authSubscription = FirebaseAuth.instance.authStateChanges().listen((user) {
+      if (user != null && mounted) {
+        _initializeAuthenticatedSession(user: user);
+      }
+    });
+  }
+
+
+
+  Future<void> _initializeAuthenticatedSession({User? user}) async {
+    if (_isSessionInitializing) return;
+    _isSessionInitializing = true;
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final currentUser = user ?? FirebaseAuth.instance.currentUser;
+
+      // 1. Load cached state for instant visual feedback
+      await _loadUserRole();
+      await _loadCachedFeedAndReels();
+
+      if (_homeFeedData.isEmpty && _reelsData.isEmpty) {
+        if (mounted) {
+          setState(() {
+            _isLoadingApi = true;
+          });
+        }
+      }
+
+      // 2. Resolve complete identity from Firebase + Backend
+      String effectiveEmail = _profileEmail.isNotEmpty
+          ? _profileEmail
+          : (prefs.getString('userEmail') ?? currentUser?.email ?? '').trim();
+      String effectiveRole = _userRole.isNotEmpty
+          ? _userRole
+          : (prefs.getString('userRole') ?? 'user').trim();
+      String effectiveName = _profileName.isNotEmpty
+          ? _profileName
+          : (prefs.getString('userName') ?? prefs.getString('username') ?? '').trim();
+
+      // Check /auth/restaurants directory to verify shopowner role and username
+      if (effectiveEmail.isNotEmpty) {
+        try {
+          final restResponse = await http.get(Uri.parse('${ApiConfig.baseUrl}/auth/restaurants')).timeout(const Duration(seconds: 10));
+          if (restResponse.statusCode == 200) {
+            final Map<String, dynamic> data = json.decode(restResponse.body);
+            final List<dynamic> list = data['value'] ?? [];
+            final cleanEmail = effectiveEmail.toLowerCase();
+            final cleanPrefix = cleanEmail.split('@').first;
+
+            for (final r in list) {
+              final rEmail = (r['email'] ?? '').toString().trim().toLowerCase();
+              final rUser = (r['username'] ?? '').toString().trim().toLowerCase();
+              if ((rEmail.isNotEmpty && rEmail == cleanEmail) ||
+                  (rUser.isNotEmpty && (rUser == cleanPrefix || (effectiveName.isNotEmpty && rUser == effectiveName.toLowerCase())))) {
+                effectiveRole = 'shopowner';
+                if (r['username'] != null && r['username'].toString().isNotEmpty) {
+                  effectiveName = r['username'].toString().trim();
+                }
+                break;
+              }
+            }
+          }
+        } catch (e) {
+          debugPrint("LOGCAT_DEBUG: [InitSession] Restaurant lookup error: $e");
+        }
+      }
+
+      if (effectiveName.isEmpty && effectiveEmail.isNotEmpty) {
+        effectiveName = effectiveEmail.split('@').first;
+      }
+
+      if (mounted) {
+        setState(() {
+          _userRole = effectiveRole;
+          _profileRole = effectiveRole;
+          _profileEmail = effectiveEmail;
+          _profileName = effectiveName;
+        });
+      }
+
+      await prefs.setString('userRole', effectiveRole);
+      await prefs.setString('userEmail', effectiveEmail);
+      await prefs.setString('userName', effectiveName);
+
+      // 3. Auto-sync customer user with backend if regular user
+      if (effectiveRole != 'shopowner' && currentUser != null) {
+        _syncUserWithBackend();
+      }
+
+      // 4. Fetch profile stats to get latest server values
+      await _fetchProfileStats();
+
+      // 5. Fetch persistent feed from backend with resolved identity
+      await _fetchFeedFromApi(loadMore: false);
+
+      // 6. Fetch user-specific reels & posts for profile tab
+      await _fetchUserReelsAndPosts();
+
+      // 7. Fetch restaurant list for customer tab
+      _fetchRestaurants();
+
+      // 8. Register push notification token
+      if (effectiveName.isNotEmpty) {
+        NotificationService().registerTokenForUser(effectiveName);
+      }
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG: [InitSession] Error in _initializeAuthenticatedSession: $e");
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoadingApi = false;
+        });
+      }
+      _isSessionInitializing = false;
+    }
   }
 
   void _handleGlobalDeletedPost() {
@@ -1728,6 +1840,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _authSubscription?.cancel();
     _chatNotificationTimer?.cancel();
     NotificationService.notificationTapNotifier.removeListener(_handleNotificationTap);
     HomeScreen.newPostNotifier.removeListener(_handleNewPost);
@@ -2760,10 +2873,19 @@ class _HomeScreenState extends State<HomeScreen> {
           const ReelUploadProgressBanner(),
 
           // 2.5. Dynamic Post Feed Items (shared reels/posts)
-          if (_homeFeedData.isNotEmpty)
-            ..._homeFeedData.map((post) => _buildDynamicFeedPost(post)).toList(),
-
-          if (_homeFeedData.isEmpty)
+          if (_isLoadingApi && _homeFeedData.isEmpty)
+            Container(
+              height: 280,
+              alignment: Alignment.center,
+              child: const Center(
+                child: CircularProgressIndicator(
+                  color: Color(0xFF1E232C),
+                ),
+              ),
+            )
+          else if (_homeFeedData.isNotEmpty)
+            ..._homeFeedData.map((post) => _buildDynamicFeedPost(post)).toList()
+          else
             Container(
               height: 320,
               alignment: Alignment.center,
@@ -2895,29 +3017,37 @@ class _HomeScreenState extends State<HomeScreen> {
     return Stack(
       children: [
         // Vertical PageView of Reels
-        _reelsData.isEmpty
+        (_isLoadingApi && _reelsData.isEmpty)
             ? Container(
                 color: Colors.black,
                 alignment: Alignment.center,
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.movie_creation_outlined, size: 64, color: Colors.grey[800]),
-                    const SizedBox(height: 16),
-                    Text(
-                      _userRole == 'shopowner' ? 'No Reels Posted Yet' : 'No Reels available.',
-                      style: const TextStyle(color: Colors.white70, fontSize: 16, fontWeight: FontWeight.bold),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      _userRole == 'shopowner'
-                          ? 'Tap + to record and share your first reel!'
-                          : 'Tap + to record and share a new reel!',
-                      style: const TextStyle(color: Colors.white38, fontSize: 13),
-                    ),
-                  ],
+                child: const Center(
+                  child: CircularProgressIndicator(color: Colors.white),
                 ),
               )
+            : _reelsData.isEmpty
+                ? Container(
+                    color: Colors.black,
+                    alignment: Alignment.center,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.movie_creation_outlined, size: 64, color: Colors.grey[800]),
+                        const SizedBox(height: 16),
+                        Text(
+                          _userRole == 'shopowner' ? 'No Reels Posted Yet' : 'No Reels available.',
+                          style: const TextStyle(color: Colors.white70, fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          _userRole == 'shopowner'
+                              ? 'Tap + to record and share your first reel!'
+                              : 'Tap + to record and share a new reel!',
+                          style: const TextStyle(color: Colors.white38, fontSize: 13),
+                        ),
+                      ],
+                    ),
+                  )
             : RefreshIndicator(
                 onRefresh: () async {
                   await _fetchFeedFromApi(loadMore: false);
