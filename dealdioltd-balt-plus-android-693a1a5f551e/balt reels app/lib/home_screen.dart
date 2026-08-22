@@ -10006,8 +10006,6 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       oldController?.dispose();
     } catch (e) {
       debugPrint('FeedVideoPlayer error: $e');
-    }
-  }ng video player: $e");
       if (mounted) {
         setState(() {
           _isInitialized = false;
