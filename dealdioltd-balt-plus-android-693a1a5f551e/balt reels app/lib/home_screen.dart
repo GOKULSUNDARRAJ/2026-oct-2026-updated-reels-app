@@ -9785,16 +9785,6 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] volume = $videoVol");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] isPlaying = true");
 
-      if (hasSelected && !isFinalComposited) {
-        _isPlayingWithExternalAudio = true;
-        await _initExternalAudio(post, trimStartMs);
-      } else {
-        _isPlayingWithExternalAudio = false;
-        _bgAudioPlayer?.stop();
-        _bgAudioPlayer?.dispose();
-        _bgAudioPlayer = null;
-      }
-
       if (mounted) {
         setState(() {
           _isInitialized = true;
@@ -9807,8 +9797,17 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
         if (widget.isTabActive && _isVisible) {
           FeedVideoManager.setActive(widget.videoUrl, _controller, audioPlayer: _bgAudioPlayer);
           _controller?.play();
-          _bgAudioPlayer?.resume();
         }
+      }
+
+      if (hasSelected && !isFinalComposited) {
+        _isPlayingWithExternalAudio = true;
+        _initExternalAudio(post, trimStartMs);
+      } else {
+        _isPlayingWithExternalAudio = false;
+        _bgAudioPlayer?.stop();
+        _bgAudioPlayer?.dispose();
+        _bgAudioPlayer = null;
       }
     } catch (e) {
       debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] Error initializing video player: $e");
@@ -9846,10 +9845,22 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       if (rawClips is List && rawClips.isNotEmpty) {
         final first = rawClips.first;
         if (first is Map) {
-          soundSource = first['audioUrl']?.toString() ?? first['audioPath']?.toString() ?? first['path']?.toString();
+          final lp = first['localPath']?.toString() ?? first['audioPath']?.toString();
+          if (lp != null && lp.isNotEmpty && File(lp).existsSync()) {
+            soundSource = lp;
+          } else {
+            soundSource = first['audioUrl']?.toString() ?? first['path']?.toString();
+          }
         }
       }
-      soundSource ??= post['audioUrl']?.toString() ?? post['audioPath']?.toString() ?? post['soundUrl']?.toString();
+      if (soundSource == null || soundSource.isEmpty) {
+        final ap = post['audioPath']?.toString();
+        if (ap != null && ap.isNotEmpty && File(ap).existsSync()) {
+          soundSource = ap;
+        } else {
+          soundSource = post['audioUrl']?.toString() ?? post['soundUrl']?.toString();
+        }
+      }
 
       if (soundSource != null && soundSource.trim().isNotEmpty) {
         final src = soundSource.trim();
@@ -9878,7 +9889,8 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
           }
         });
 
-        if (_isVisible && widget.isTabActive && (_controller == null || _controller!.value.isPlaying)) {
+        if (mounted && _isVisible && widget.isTabActive && (_controller == null || _controller!.value.isPlaying)) {
+          FeedVideoManager.setActive(widget.videoUrl, _controller, audioPlayer: _bgAudioPlayer);
           await player.resume();
         }
       }
