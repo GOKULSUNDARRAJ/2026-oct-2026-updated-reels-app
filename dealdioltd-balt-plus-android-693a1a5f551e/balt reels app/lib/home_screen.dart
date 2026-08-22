@@ -7307,11 +7307,14 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
       dealData['dealTitle'] = null;
     }
     final bool isFinal = checkIsFinalComposited(post);
+    final String localVid = post['localVideoPath']?.toString() ?? '';
     final String rawVidUrl = post['videoUrl']?.toString() ?? post['dealVideo']?.toString() ?? post['mediaUrl']?.toString() ?? post['video_url']?.toString() ?? '';
     final String resolvedVid = resolveSourceVideo(post);
-    final String videoUrl = (isFinal && rawVidUrl.isNotEmpty)
-        ? rawVidUrl
-        : (resolvedVid.isNotEmpty ? resolvedVid : rawVidUrl);
+    final String videoUrl = (localVid.isNotEmpty && !localVid.startsWith('http') && File(localVid).existsSync() && File(localVid).lengthSync() > 1000)
+        ? localVid
+        : ((isFinal && rawVidUrl.isNotEmpty)
+            ? rawVidUrl
+            : (resolvedVid.isNotEmpty ? resolvedVid : rawVidUrl));
     final imageUrl = post['imageUrl']?.toString() ?? post['thumbnailUrl']?.toString() ?? post['thumbnail']?.toString() ?? post['coverUrl']?.toString() ?? post['localImagePath']?.toString() ?? '';
     final displayUserPhoto = userPhoto.isNotEmpty ? userPhoto : 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png';
 
@@ -7738,25 +7741,29 @@ String resolveSourceVideo(Map<String, dynamic>? data) {
 
 String resolveImagePath(Map<String, dynamic>? data) {
   if (data == null) return '';
-  final local = data['localImagePath']?.toString() ?? '';
-  if (local.isNotEmpty && (File(local).existsSync() || local.startsWith('http'))) return local;
 
-  final media = data['mediaPath']?.toString() ?? '';
-  if (media.isNotEmpty && (File(media).existsSync() || media.startsWith('http'))) return media;
-
-  final img = data['imageUrl']?.toString() ?? '';
-  if (img.isNotEmpty && (File(img).existsSync() || img.startsWith('http'))) return img;
-
-  final cover = data['coverPath']?.toString() ?? data['customCoverPath']?.toString() ?? '';
-  if (cover.isNotEmpty && (File(cover).existsSync() || cover.startsWith('http'))) return cover;
-
-  final clips = data['videoClips'];
-  if (clips is List && clips.isNotEmpty && clips.first is Map) {
-    final clipPath = clips.first['mediaPath']?.toString() ?? clips.first['mockUrl']?.toString() ?? '';
-    if (clipPath.isNotEmpty && (File(clipPath).existsSync() || clipPath.startsWith('http'))) return clipPath;
+  bool isImageFormat(String p) {
+    if (p.isEmpty) return false;
+    final lower = p.toLowerCase().split('?').first;
+    return lower.endsWith('.jpg') || lower.endsWith('.jpeg') || lower.endsWith('.png') || lower.endsWith('.webp') || lower.endsWith('.gif') || (!lower.endsWith('.mp4') && !lower.endsWith('.mov') && !lower.endsWith('.mkv') && !lower.endsWith('.webm'));
   }
 
-  return local.isNotEmpty ? local : (img.isNotEmpty ? img : media);
+  final local = data['localImagePath']?.toString() ?? '';
+  if (local.isNotEmpty && isImageFormat(local) && (File(local).existsSync() || local.startsWith('http'))) return local;
+
+  final cover = data['coverPath']?.toString() ?? data['customCoverPath']?.toString() ?? '';
+  if (cover.isNotEmpty && isImageFormat(cover) && (File(cover).existsSync() || cover.startsWith('http'))) return cover;
+
+  final img = data['imageUrl']?.toString() ?? '';
+  if (img.isNotEmpty && isImageFormat(img) && (File(img).existsSync() || img.startsWith('http'))) return img;
+
+  final thumb = data['thumbnailUrl']?.toString() ?? data['thumbnail']?.toString() ?? '';
+  if (thumb.isNotEmpty && isImageFormat(thumb) && (File(thumb).existsSync() || thumb.startsWith('http'))) return thumb;
+
+  final media = data['mediaPath']?.toString() ?? '';
+  if (media.isNotEmpty && isImageFormat(media) && (File(media).existsSync() || media.startsWith('http'))) return media;
+
+  return '';
 }
 
 /// Single Source of Truth Audio Manager for Reels
@@ -8380,19 +8387,26 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
   Future<void> _initializeVideo() async {
     final bool isFinal = checkIsFinalComposited(widget.reelData);
-    final String resolved = resolveSourceVideo(widget.reelData);
-    final rawPath = (isFinal && widget.reelData['videoUrl'] != null && widget.reelData['videoUrl'].toString().isNotEmpty)
-        ? widget.reelData['videoUrl'].toString()
-        : (resolved.isNotEmpty
-            ? resolved
-            : (widget.reelData['videoUrl'] ??
-                widget.reelData['video_url'] ??
-                widget.reelData['mediaUrl'] ??
-                widget.reelData['video'] ??
-                ''));
+    final localVid = widget.reelData['localVideoPath']?.toString() ?? '';
+    String rawPath = '';
+    
+    if (localVid.isNotEmpty && !localVid.startsWith('http') && File(localVid).existsSync() && File(localVid).lengthSync() > 1000) {
+      rawPath = localVid;
+    } else if (isFinal && widget.reelData['videoUrl'] != null && widget.reelData['videoUrl'].toString().isNotEmpty) {
+      rawPath = widget.reelData['videoUrl'].toString();
+    } else {
+      final resolved = resolveSourceVideo(widget.reelData);
+      rawPath = resolved.isNotEmpty
+          ? resolved
+          : (widget.reelData['videoUrl'] ??
+              widget.reelData['video_url'] ??
+              widget.reelData['mediaUrl'] ??
+              widget.reelData['video'] ??
+              '');
+    }
 
-    if (rawPath != null && rawPath.toString().isNotEmpty) {
-      await _loadVideoFromUrlOrPath(rawPath.toString(), null);
+    if (rawPath.isNotEmpty) {
+      await _loadVideoFromUrlOrPath(rawPath, null);
     } else if (_videoClipsData.isNotEmpty) {
       await _loadClipAtIndex(_currentClipIndex);
     }
@@ -8414,7 +8428,10 @@ class _ReelPlayerState extends State<ReelPlayer> {
     if (path.isEmpty) return;
 
     final bool isFinal = checkIsFinalComposited(widget.reelData);
-    if (!isFinal) {
+    final localVid = widget.reelData['localVideoPath']?.toString() ?? '';
+    if (localVid.isNotEmpty && !localVid.startsWith('http') && File(localVid).existsSync() && File(localVid).lengthSync() > 1000) {
+      path = localVid;
+    } else if (!isFinal) {
       final String resolved = resolveSourceVideo(widget.reelData);
       if (resolved.isNotEmpty) {
         path = resolved;
@@ -9484,12 +9501,23 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
   void _initController() async {
     final post = widget.post ?? {};
     final bool isFinalComposited = checkIsFinalComposited(post, videoUrl: widget.videoUrl);
-    String path = widget.videoUrl;
-    if (!isFinalComposited && (path.isEmpty || (!path.startsWith('http') && !File(path).existsSync()))) {
+    
+    // Check if we have a fast local file on this device first (0ms instant playback without buffering over internet!)
+    String path = '';
+    final localVid = post['localVideoPath']?.toString() ?? '';
+    if (localVid.isNotEmpty && !localVid.startsWith('http') && File(localVid).existsSync() && File(localVid).lengthSync() > 1000) {
+      path = localVid;
+    } else if (!isFinalComposited) {
       final resolved = resolveSourceVideo(post);
       if (resolved.isNotEmpty) {
         path = resolved;
       }
+    }
+    if (path.isEmpty) {
+      path = widget.videoUrl;
+    }
+    if (path.isEmpty) {
+      path = resolveSourceVideo(post);
     }
     final bool hasSelected = checkHasSelectedMusic(post);
     final bool isImage = checkIsImageMedia(post, videoUrl: path);
