@@ -1770,13 +1770,23 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       return map;
     }).toList();
 
+    final String resolvedLocalImage = (!isVideo)
+        ? (mediaPath.isNotEmpty && File(mediaPath).existsSync()
+            ? mediaPath
+            : (widget.coverPath != null && File(widget.coverPath!).existsSync()
+                ? widget.coverPath!
+                : (initialRenderedPath.isNotEmpty ? initialRenderedPath : '')))
+        : '';
+
     final initialFeedItem = {
       'id': feedItemId,
       'type': isVideo ? 'REEL' : 'POST',
       'videoUrl': isVideo ? (initialRenderedPath.startsWith('http') ? initialRenderedPath : null) : null,
       'localVideoPath': isVideo ? initialRenderedPath : null,
-      'localImagePath': isVideo ? null : initialRenderedPath,
-      'imageUrl': isVideo ? (customCoverPath ?? '') : initialRenderedPath,
+      'localImagePath': isVideo ? null : (resolvedLocalImage.isNotEmpty ? resolvedLocalImage : (mediaPath.isNotEmpty ? mediaPath : initialRenderedPath)),
+      'imageUrl': isVideo ? (customCoverPath ?? '') : (resolvedLocalImage.isNotEmpty ? resolvedLocalImage : (mediaPath.isNotEmpty ? mediaPath : initialRenderedPath)),
+      'mediaPath': mediaPath,
+      'coverPath': widget.coverPath,
       'username': currentShopName,
       'userName': currentShopName,
       'email': myShopEmail,

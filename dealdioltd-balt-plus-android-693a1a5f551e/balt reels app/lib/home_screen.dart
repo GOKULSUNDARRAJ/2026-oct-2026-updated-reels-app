@@ -7387,15 +7387,15 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
                         onTap: () {
                           _navigateToReelInTab(post);
                         },
-                        child: (post['localImagePath'] != null && post['localImagePath'].toString().isNotEmpty && File(post['localImagePath'].toString()).existsSync())
+                        child: (resolveImagePath(post).isNotEmpty && File(resolveImagePath(post)).existsSync())
                             ? Image.file(
-                                File(post['localImagePath'].toString()),
+                                File(resolveImagePath(post)),
                                 fit: BoxFit.cover,
                                 errorBuilder: (_, __, ___) => Container(color: Colors.grey[300]),
                               )
-                            : (imageUrl.isNotEmpty
+                            : (resolveImagePath(post).isNotEmpty && resolveImagePath(post).startsWith('http')
                                 ? CachedNetworkImage(
-                                    imageUrl: imageUrl,
+                                    imageUrl: resolveImagePath(post),
                                     fit: BoxFit.cover,
                                     memCacheWidth: 1080,
                                     placeholder: (context, url) => Container(
@@ -7628,6 +7628,59 @@ int resolveImageDurationMs(Map<String, dynamic>? data) {
   return 7000;
 }
 
+bool checkIsImageMedia(Map<String, dynamic>? data, {String? videoUrl}) {
+  if (data == null) return false;
+  final String vUrl = (videoUrl != null && videoUrl.isNotEmpty)
+      ? videoUrl
+      : (data['videoUrl']?.toString() ?? '');
+  final String localVid = data['localVideoPath']?.toString() ?? data['localPath']?.toString() ?? '';
+
+  // If final composited video is already uploaded and available:
+  final bool isFinalVideo = (vUrl.startsWith('http') && !vUrl.contains('BigBuckBunny')) || localVid.contains('final_composited_');
+  if (isFinalVideo) return false;
+
+  if (data['type'] == 'POST' || data['type'] == 'PHOTO' || data['type'] == 'IMAGE') return true;
+
+  final String localImg = data['localImagePath']?.toString() ?? '';
+  if (localImg.isNotEmpty && (File(localImg).existsSync() || localImg.startsWith('http'))) return true;
+
+  final clips = data['videoClips'];
+  if (clips is List && clips.isNotEmpty && clips.first is Map) {
+    if (clips.first['isVideo'] == false) return true;
+  }
+
+  final bool hasVideoFile = (localVid.isNotEmpty && File(localVid).existsSync() && (localVid.endsWith('.mp4') || localVid.endsWith('.mov') || localVid.endsWith('.mkv')));
+  if (!hasVideoFile && !vUrl.startsWith('http')) {
+    final img = data['imageUrl']?.toString() ?? data['mediaPath']?.toString() ?? '';
+    if (img.isNotEmpty) return true;
+  }
+
+  return false;
+}
+
+String resolveImagePath(Map<String, dynamic>? data) {
+  if (data == null) return '';
+  final local = data['localImagePath']?.toString() ?? '';
+  if (local.isNotEmpty && (File(local).existsSync() || local.startsWith('http'))) return local;
+
+  final media = data['mediaPath']?.toString() ?? '';
+  if (media.isNotEmpty && (File(media).existsSync() || media.startsWith('http'))) return media;
+
+  final img = data['imageUrl']?.toString() ?? '';
+  if (img.isNotEmpty && (File(img).existsSync() || img.startsWith('http'))) return img;
+
+  final cover = data['coverPath']?.toString() ?? data['customCoverPath']?.toString() ?? '';
+  if (cover.isNotEmpty && (File(cover).existsSync() || cover.startsWith('http'))) return cover;
+
+  final clips = data['videoClips'];
+  if (clips is List && clips.isNotEmpty && clips.first is Map) {
+    final clipPath = clips.first['mediaPath']?.toString() ?? clips.first['mockUrl']?.toString() ?? '';
+    if (clipPath.isNotEmpty && (File(clipPath).existsSync() || clipPath.startsWith('http'))) return clipPath;
+  }
+
+  return local.isNotEmpty ? local : (img.isNotEmpty ? img : media);
+}
+
 /// Single Source of Truth Audio Manager for Reels
 class ReelAudioManager {
   static String? _activeReelId;
@@ -7794,6 +7847,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
   }
 
   @override
+  @override
   void initState() {
     super.initState();
     _isLiked = widget.reelData['isLiked'] == true;
@@ -7807,7 +7861,8 @@ class _ReelPlayerState extends State<ReelPlayer> {
     if (rawClips != null && rawClips.isNotEmpty) {
       _videoClipsData = List<Map<String, dynamic>>.from(rawClips);
     }
-    if (widget.reelData['type'] != 'POST') {
+    final bool isImage = checkIsImageMedia(widget.reelData);
+    if (!isImage) {
       _initializeVideo();
     }
     _initializeAudio();
@@ -7963,8 +8018,8 @@ class _ReelPlayerState extends State<ReelPlayer> {
   }
 
   void _initializeAudio() async {
-    final bool isPost = widget.reelData['type'] == 'POST';
-    final bool isVideo = !isPost;
+    final bool isImage = checkIsImageMedia(widget.reelData);
+    final bool isVideo = !isImage;
     final bool hasSelected = checkHasSelectedMusic(widget.reelData);
     final String videoUrl = widget.reelData['videoUrl']?.toString() ?? '';
     final String localVideoPath = widget.reelData['localVideoPath']?.toString() ?? widget.reelData['localPath']?.toString() ?? '';
@@ -7974,11 +8029,19 @@ class _ReelPlayerState extends State<ReelPlayer> {
     final int imageDurationMs = resolveImageDurationMs(widget.reelData);
     final int musicStartMs = _resolveMusicTrimStartMs();
 
-    if (isPost && hasSelected && !isFinalComposited) {
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] SCREEN = REELS");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] MODE = PENDING");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] Starting external music");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] Seeking music to = ${musicStartMs}ms");
+    if (isImage && hasSelected && !isFinalComposited) {
+      final imagePath = resolveImagePath(widget.reelData);
+      final bool imageExists = imagePath.isNotEmpty && (File(imagePath).existsSync() || imagePath.startsWith('http'));
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] SCREEN = REELS");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] isImage = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] hasSelectedMusic = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] isFinalComposited = false");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] imagePath = $imagePath");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] imageExists = $imageExists");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] trimStartMs = $musicStartMs");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] musicVolume = $musicVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] displayingPendingImage = true");
+
       _isPlayingWithExternalAudio = true;
       _setupExternalAudioPlayerForImage(musicStartMs, imageDurationMs, musicVol);
     } else if (isVideo && hasSelected && !isFinalComposited) {
@@ -8470,7 +8533,8 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
   @override
   Widget build(BuildContext context) {
-    final isPost = widget.reelData['type'] == 'POST';
+    final bool isImage = checkIsImageMedia(widget.reelData);
+    final isPost = isImage;
     String captionText = widget.reelData['caption']?.toString() ?? '';
     final reelUsername = widget.reelData['username'] ?? widget.reelData['userName'] ?? widget.reelData['name'] ?? 'balt.user';
     final reelUserPhoto = widget.reelData['userPhoto'] ?? widget.reelData['user_photo'] ?? widget.reelData['profilePic'] ?? '';
@@ -8513,9 +8577,11 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
     Widget mediaContent;
 
-    if (isPost) {
-      final localImgPath = widget.reelData['localImagePath']?.toString() ?? '';
-      final hasLocalImg = localImgPath.isNotEmpty && File(localImgPath).existsSync();
+    if (isImage) {
+      final resolvedImgPath = resolveImagePath(widget.reelData);
+      final cleanImgPath = resolvedImgPath.startsWith('file://') ? resolvedImgPath.replaceFirst('file://', '') : resolvedImgPath;
+      final bool hasLocalImg = cleanImgPath.isNotEmpty && File(cleanImgPath).existsSync();
+      final bool hasHttpImg = cleanImgPath.startsWith('http');
 
       mediaContent = InteractiveViewer(
         minScale: 1.0,
@@ -8523,14 +8589,18 @@ class _ReelPlayerState extends State<ReelPlayer> {
         child: Center(
           child: hasLocalImg
               ? Image.file(
-                  File(localImgPath),
-                  fit: BoxFit.contain,
+                  File(cleanImgPath),
+                  fit: BoxFit.cover,
+                  width: double.infinity,
+                  height: double.infinity,
                   errorBuilder: (_, __, ___) => Container(color: Colors.black),
                 )
-              : (imageUrl != null && imageUrl.toString().startsWith('http')
+              : (hasHttpImg
                   ? CachedNetworkImage(
-                      imageUrl: imageUrl.toString(),
-                      fit: BoxFit.contain,
+                      imageUrl: cleanImgPath,
+                      fit: BoxFit.cover,
+                      width: double.infinity,
+                      height: double.infinity,
                       memCacheWidth: 1080,
                       placeholder: (context, url) => Container(
                         color: Colors.black,
@@ -8552,13 +8622,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
                         ),
                       ),
                     )
-                  : (imageUrl != null && File(imageUrl).existsSync()
-                      ? Image.file(
-                          File(imageUrl),
-                          fit: BoxFit.contain,
-                          errorBuilder: (_, __, ___) => Container(color: Colors.black),
-                        )
-                      : Container(color: Colors.black))),
+                  : Container(color: Colors.black)),
         ),
       );
     } else if (_isInitialized && _controller != null) {
@@ -9164,10 +9228,9 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     final bool isNowFinal = widget.videoUrl.startsWith('http') || widget.videoUrl.contains('final_composited_');
 
     if (wasLocal && isNowFinal && _isPlayingWithExternalAudio) {
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] Upload completed");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] Switching temporary playback -> final composited video");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] Stopping temporary audio");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] Final video contains music");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] Final media ready");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] stopping external AudioPlayer");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] switching pending Image -> final MP4");
 
       _isPlayingWithExternalAudio = false;
       _imageLoopTimer?.cancel();
@@ -9214,20 +9277,25 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     final post = widget.post ?? {};
     final bool hasSelected = checkHasSelectedMusic(post);
     final bool isFinalComposited = (path.startsWith('http') && !path.contains('BigBuckBunny')) || path.contains('final_composited_');
-    final bool isVideo = (post['type'] != 'POST' && (path.isNotEmpty || post['localVideoPath'] != null)) || isFinalComposited;
+    final bool isImage = checkIsImageMedia(post, videoUrl: path);
+    final bool isVideo = !isImage;
     final double videoVol = resolveVideoVolume(post);
     final double musicVol = resolveMusicVolume(post);
     final int trimStartMs = (post['trimStartMs'] as num?)?.toInt() ?? 0;
     final int imageDurationMs = resolveImageDurationMs(post);
 
-    if (!isVideo && hasSelected && !isFinalComposited) {
-      // MODE: Pending Image + Selected Music (Home Feed)
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] SCREEN = HOME");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] MODE = PENDING");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] Starting external music");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] Seeking music to = ${trimStartMs}ms");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] musicVolume = $musicVol");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] imageDurationMs = $imageDurationMs");
+    if (isImage && hasSelected && !isFinalComposited) {
+      final imagePath = resolveImagePath(post);
+      final bool imageExists = imagePath.isNotEmpty && (File(imagePath).existsSync() || imagePath.startsWith('http'));
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] SCREEN = HOME");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] isImage = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] hasSelectedMusic = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] isFinalComposited = false");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] imagePath = $imagePath");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] imageExists = $imageExists");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] trimStartMs = $trimStartMs");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] musicVolume = $musicVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] displayingPendingImage = true");
 
       _isPlayingWithExternalAudio = true;
       await _initExternalAudio(post, trimStartMs);
@@ -9261,50 +9329,43 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] MODE = ORIGINAL_ONLY");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] videoVolume = $videoVol");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] externalMusic = false");
-    } else if (isFinalComposited) {
-      // MODE 3: Final Composited Video (Contains embedded mixed audio)
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] Starting original video audio");
+    } else if (isVideo && isFinalComposited) {
+      // MODE 3: Final Composited Video (Video + Music Already Embedded into 1 stream)
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] MODE = FINAL");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] externalAudioPlayer = disposed");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] embeddedMixedAudio = true");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] videoVolume = $videoVol");
-    }
-
-    if (path.startsWith('http')) {
-      try {
-        final fileInfo = await ReelsCacheManager.instance.getFileFromCache(path);
-        if (fileInfo != null && fileInfo.file.existsSync()) {
-          _controller = VideoPlayerController.file(fileInfo.file);
-          debugPrint("Feed card loaded instantly from cache file: ${fileInfo.file.path}");
-        } else {
-          _controller = VideoPlayerController.networkUrl(Uri.parse(path));
-          ReelsCacheManager.instance.getSingleFile(path).catchError((e) {
-            debugPrint("Background cache error for feed card: $e");
-            return null as dynamic;
-          });
-        }
-      } catch (e) {
-        debugPrint("Cache check failed for Feed card, playing from network: $e");
-        _controller = VideoPlayerController.networkUrl(Uri.parse(path));
-      }
-    } else {
-      final localFile = File(path);
-      if (localFile.existsSync()) {
-        _controller = VideoPlayerController.file(localFile);
-      } else {
-        debugPrint("Local feed video file missing: $path, using network fallback");
-        _controller = VideoPlayerController.networkUrl(Uri.parse('https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4'));
-      }
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] Playing embedded video audio");
     }
 
     try {
+      if (path.isEmpty) {
+        if (mounted) setState(() => _isInitialized = false);
+        return;
+      }
+
+      if (path.startsWith('http')) {
+        _controller = VideoPlayerController.networkUrl(Uri.parse(path));
+      } else {
+        final file = File(path);
+        if (file.existsSync()) {
+          _controller = VideoPlayerController.file(file);
+        } else {
+          _controller = VideoPlayerController.networkUrl(Uri.parse('https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4'));
+        }
+      }
+
       await _controller!.initialize();
-      await _controller!.setVolume(videoVol);
       _controller!.setLooping(true);
       _controller!.addListener(_videoListener);
 
+      // ALWAYS set the resolved video volume for video controller!
+      await _controller!.setVolume(videoVol);
+
       if (hasSelected && !isFinalComposited) {
         _isPlayingWithExternalAudio = true;
-        _initExternalAudio(post, trimStartMs);
+        await _initExternalAudio(post, trimStartMs);
       } else {
         _isPlayingWithExternalAudio = false;
         _bgAudioPlayer?.stop();
@@ -9316,22 +9377,26 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
         setState(() {
           _isInitialized = true;
         });
+
         if (widget.isTabActive && _isVisible) {
-          FeedVideoManager.setActive(widget.videoUrl, _controller!, audioPlayer: _bgAudioPlayer);
-          _controller!.play();
+          FeedVideoManager.setActive(widget.videoUrl, _controller, audioPlayer: _bgAudioPlayer);
+          _controller?.play();
           _bgAudioPlayer?.resume();
         }
       }
     } catch (e) {
-      print('FeedVideoPlayerCard init error: $e');
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] Error initializing video player: $e");
+      if (mounted) {
+        setState(() {
+          _isInitialized = false;
+        });
+      }
     }
   }
 
   Future<void> _initExternalAudio(Map<String, dynamic> post, int trimStartMs) async {
     try {
       final player = AudioPlayer();
-      _bgAudioPlayer = player;
-
       await player.setAudioContext(AudioContext(
         android: const AudioContextAndroid(
           isSpeakerphoneOn: true,
@@ -9346,16 +9411,17 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
         ),
       ));
 
+      _bgAudioPlayer = player;
+
       String? soundSource;
-      final dynamic audioClips = post['audioClips'];
-      if (audioClips is List && audioClips.isNotEmpty) {
-        final first = audioClips.first;
+      final rawClips = post['audioClips'];
+      if (rawClips is List && rawClips.isNotEmpty) {
+        final first = rawClips.first;
         if (first is Map) {
-          soundSource = first['localPath']?.toString() ?? first['audioPath']?.toString() ?? first['audioUrl']?.toString();
+          soundSource = first['audioUrl']?.toString() ?? first['audioPath']?.toString() ?? first['path']?.toString();
         }
       }
-
-      soundSource ??= post['audioPath']?.toString() ?? post['audioUrl']?.toString();
+      soundSource ??= post['audioUrl']?.toString() ?? post['audioPath']?.toString() ?? post['soundUrl']?.toString();
 
       if (soundSource != null && soundSource.trim().isNotEmpty) {
         final src = soundSource.trim();
@@ -9416,10 +9482,11 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
   @override
   Widget build(BuildContext context) {
     final post = widget.post ?? {};
-    final bool isImagePost = post['type'] == 'POST' || (widget.videoUrl.isEmpty && (post['localImagePath'] != null || widget.imageUrl != null));
+    final bool isImage = checkIsImageMedia(post, videoUrl: widget.videoUrl);
+    final bool isFinalComposited = (widget.videoUrl.startsWith('http') && !widget.videoUrl.contains('BigBuckBunny')) || widget.videoUrl.contains('final_composited_');
 
-    if (!_isInitialized || (_controller == null && !isImagePost)) {
-      final imgUrl = widget.imageUrl ?? post['imageUrl'] ?? post['localImagePath'] ?? '';
+    if (!_isInitialized || (_controller == null && !isImage)) {
+      final imgUrl = resolveImagePath(post);
       Widget imageWidget;
       if (imgUrl.isNotEmpty) {
         if (imgUrl.startsWith('/') || imgUrl.startsWith('file:')) {
@@ -9458,24 +9525,31 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       );
     }
 
-    if (isImagePost && _controller == null) {
-      final imgUrl = widget.imageUrl ?? post['imageUrl'] ?? post['localImagePath'] ?? '';
+    if (isImage && !isFinalComposited) {
+      final imgUrl = resolveImagePath(post);
+      final cleanPath = imgUrl.startsWith('file://') ? imgUrl.replaceFirst('file://', '') : imgUrl;
+      final bool hasLocal = cleanPath.isNotEmpty && File(cleanPath).existsSync();
+      final bool hasHttp = cleanPath.startsWith('http');
+
       Widget imageWidget;
-      if (imgUrl.isNotEmpty) {
-        if (imgUrl.startsWith('/') || imgUrl.startsWith('file:')) {
-          final filePath = imgUrl.startsWith('file:') ? imgUrl.replaceFirst('file://', '') : imgUrl;
-          imageWidget = File(filePath).existsSync()
-              ? Image.file(File(filePath), fit: BoxFit.cover, errorBuilder: (_, __, ___) => Container(color: const Color(0xFF2C2C2E)))
-              : Container(color: const Color(0xFF2C2C2E));
-        } else {
-          imageWidget = CachedNetworkImage(
-            imageUrl: imgUrl,
-            fit: BoxFit.cover,
-            memCacheWidth: 1080,
-            placeholder: (context, url) => Container(color: const Color(0xFF2C2C2E)),
-            errorWidget: (context, url, error) => Container(color: const Color(0xFF2C2C2E)),
-          );
-        }
+      if (hasLocal) {
+        imageWidget = Image.file(
+          File(cleanPath),
+          fit: BoxFit.cover,
+          width: double.infinity,
+          height: double.infinity,
+          errorBuilder: (_, __, ___) => Container(color: const Color(0xFF2C2C2E)),
+        );
+      } else if (hasHttp) {
+        imageWidget = CachedNetworkImage(
+          imageUrl: cleanPath,
+          fit: BoxFit.cover,
+          width: double.infinity,
+          height: double.infinity,
+          memCacheWidth: 1080,
+          placeholder: (context, url) => Container(color: const Color(0xFF2C2C2E)),
+          errorWidget: (context, url, error) => Container(color: const Color(0xFF2C2C2E)),
+        );
       } else {
         imageWidget = Container(color: const Color(0xFF2C2C2E));
       }
@@ -9507,10 +9581,10 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
             }
           },
           child: Stack(
+            fit: StackFit.expand,
             alignment: Alignment.center,
             children: [
-              Positioned.fill(child: imageWidget),
-              // Floating Volume controller (Mute/Unmute speaker icon) at bottom right of image feed card
+              imageWidget,
               if (_isPlayingWithExternalAudio && _bgAudioPlayer != null)
                 Positioned(
                   bottom: 12,
