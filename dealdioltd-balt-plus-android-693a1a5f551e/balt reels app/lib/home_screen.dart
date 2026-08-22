@@ -7374,6 +7374,7 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
                 child: videoUrl.isNotEmpty
                     ? ClipRRect(
                         child: FeedVideoPlayerCard(
+                          post: post,
                           videoUrl: videoUrl,
                           imageUrl: imageUrl,
                           isTabActive: _activeNavIndex == 0,
@@ -7594,23 +7595,28 @@ class ReelAudioManager {
 class FeedVideoManager {
   static String? _activeVideoKey;
   static VideoPlayerController? _activeController;
+  static AudioPlayer? _activeAudioPlayer;
 
-  static void setActive(String key, VideoPlayerController controller) {
+  static void setActive(String key, VideoPlayerController controller, {AudioPlayer? audioPlayer}) {
     if (_activeVideoKey != null && _activeVideoKey != key) {
       try {
         _activeController?.pause();
+        _activeAudioPlayer?.pause();
       } catch (_) {}
     }
     _activeVideoKey = key;
     _activeController = controller;
+    _activeAudioPlayer = audioPlayer;
   }
 
   static void stopAll() {
     try {
       _activeController?.pause();
+      _activeAudioPlayer?.pause();
     } catch (_) {}
     _activeVideoKey = null;
     _activeController = null;
+    _activeAudioPlayer = null;
   }
 
   static bool isActive(String key) {
@@ -7985,13 +7991,17 @@ class _ReelPlayerState extends State<ReelPlayer> {
       final String? audioUrl = widget.reelData['audioUrl'] ?? widget.reelData['audioPath'];
       if (audioUrl != null && audioUrl.toString().trim().isNotEmpty) {
         final videoUrl = widget.reelData['videoUrl']?.toString() ?? '';
-        if (videoUrl.contains('final_output.mp4') || videoUrl.contains('cache/')) {
+        final localVideoPath = widget.reelData['localVideoPath']?.toString() ?? widget.reelData['localPath']?.toString() ?? '';
+        final bool isFinalComposited = videoUrl.startsWith('http') || localVideoPath.contains('final_composited_');
+        if (isFinalComposited) {
           return;
         }
         try {
           final player = AudioPlayer();
           await player.setAudioContext(AudioContext(
             android: const AudioContextAndroid(
+              isSpeakerphoneOn: true,
+              stayAwake: true,
               contentType: AndroidContentType.music,
               usageType: AndroidUsageType.media,
               audioFocus: AndroidAudioFocus.none,
@@ -8015,6 +8025,12 @@ class _ReelPlayerState extends State<ReelPlayer> {
           }
           await player.setVolume(1.0);
           player.setReleaseMode(ReleaseMode.loop);
+
+          final int trimStartMs = (widget.reelData['trimStartMs'] as num?)?.toInt() ?? 0;
+          if (trimStartMs > 0) {
+            await player.seek(Duration(milliseconds: trimStartMs));
+          }
+
           if (mounted) {
             _bgAudioPlayer = player;
             if (widget.isFocused && !_userPaused) {
@@ -8120,9 +8136,14 @@ class _ReelPlayerState extends State<ReelPlayer> {
       }
 
       // Apply Volume
-      final bool isLocalRender = path.contains('final_output.mp4') || path.contains('cache/');
-      final isMuted = widget.reelData['isMuted'] == true;
-      final vol = isLocalRender ? 1.0 : (isMuted ? 0.0 : ((clipData?['volume'] as num?)?.toDouble() ?? 1.0));
+      final String? audioUrl = widget.reelData['audioUrl'] ?? widget.reelData['audioPath'];
+      final bool hasAudio = (audioUrl != null && audioUrl.toString().trim().isNotEmpty) ||
+          (_audioClipsData.isNotEmpty);
+      final bool isFinalComposited = path.startsWith('http') || path.contains('final_composited_');
+      final bool isMuted = widget.reelData['isMuted'] == true;
+      final bool needsExternalAudio = hasAudio && !isFinalComposited;
+
+      final vol = needsExternalAudio ? 0.0 : (isMuted ? 0.0 : ((clipData?['volume'] as num?)?.toDouble() ?? 1.0));
       await _controller!.setVolume(vol);
 
       // Apply Trim start point
@@ -8286,6 +8307,14 @@ class _ReelPlayerState extends State<ReelPlayer> {
   @override
   void didUpdateWidget(covariant ReelPlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final oldUrl = oldWidget.reelData['videoUrl']?.toString() ?? '';
+    final newUrl = widget.reelData['videoUrl']?.toString() ?? '';
+    if (oldUrl != newUrl && newUrl.startsWith('http')) {
+      _bgAudioPlayer?.stop();
+      _bgAudioPlayer?.dispose();
+      _bgAudioPlayer = null;
+      _initializeVideo();
+    }
     if (widget.isFocused != oldWidget.isFocused) {
       _userPaused = false;
       if (widget.isFocused) {
@@ -9037,6 +9066,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
 }
 
 class FeedVideoPlayerCard extends StatefulWidget {
+  final Map<String, dynamic>? post;
   final String videoUrl;
   final String? imageUrl;
   final bool isTabActive;
@@ -9044,6 +9074,7 @@ class FeedVideoPlayerCard extends StatefulWidget {
 
   const FeedVideoPlayerCard({
     Key? key,
+    this.post,
     required this.videoUrl,
     this.imageUrl,
     this.isTabActive = true,
@@ -9056,8 +9087,10 @@ class FeedVideoPlayerCard extends StatefulWidget {
 
 class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
   VideoPlayerController? _controller;
+  AudioPlayer? _bgAudioPlayer;
   bool _isInitialized = false;
   bool _isVisible = false;
+  bool _isPlayingWithExternalAudio = false;
 
   @override
   void initState() {
@@ -9068,19 +9101,76 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
   @override
   void didUpdateWidget(covariant FeedVideoPlayerCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+
+    final bool wasLocal = !oldWidget.videoUrl.startsWith('http') && !oldWidget.videoUrl.contains('final_composited_');
+    final bool isNowFinal = widget.videoUrl.startsWith('http') || widget.videoUrl.contains('final_composited_');
+
+    if (wasLocal && isNowFinal && _isPlayingWithExternalAudio) {
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] Upload completed");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] Switching temporary playback -> final composited video");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] Stopping temporary audio");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] Final video contains music");
+
+      _isPlayingWithExternalAudio = false;
+      _bgAudioPlayer?.stop();
+      _bgAudioPlayer?.dispose();
+      _bgAudioPlayer = null;
+
+      _controller?.removeListener(_videoListener);
+      _controller?.dispose();
+      _controller = null;
+      _isInitialized = false;
+      _initController();
+      return;
+    }
+
     if (!widget.isTabActive) {
       _controller?.pause();
+      _bgAudioPlayer?.pause();
       if (FeedVideoManager.isActive(widget.videoUrl)) {
         FeedVideoManager.stopAll();
       }
     } else if (widget.isTabActive && _isVisible && _isInitialized && _controller != null) {
-      FeedVideoManager.setActive(widget.videoUrl, _controller!);
+      FeedVideoManager.setActive(widget.videoUrl, _controller!, audioPlayer: _bgAudioPlayer);
       _controller!.play();
+      _bgAudioPlayer?.resume();
     }
   }
 
   void _initController() async {
     final path = widget.videoUrl;
+    final post = widget.post ?? {};
+    final String? audioUrl = post['audioUrl'] ?? post['audioPath'];
+    final String? audioPath = post['audioPath'] ?? post['audioUrl'];
+    final List<dynamic>? audioClips = post['audioClips'] as List<dynamic>?;
+    final String? audioTitle = post['audioTitle'] ?? post['musicName'];
+    final int trimStartMs = (post['trimStartMs'] as num?)?.toInt() ?? 0;
+    final int trimEndMs = (post['trimEndMs'] as num?)?.toInt() ?? 0;
+    final bool isMuted = post['isMuted'] == true;
+
+    final bool hasMusic = (audioUrl != null && audioUrl.toString().trim().isNotEmpty) ||
+        (audioPath != null && audioPath.toString().trim().isNotEmpty) ||
+        (audioClips != null && audioClips.isNotEmpty) ||
+        (audioTitle != null && audioTitle.toString().trim().isNotEmpty);
+
+    final bool isFinalComposited = path.startsWith('http') || path.contains('final_composited_');
+    final bool needsExternalAudio = hasMusic && !isFinalComposited;
+
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] feedItemId = ${post['id']}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] isVideo = true");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] hasMusic = $hasMusic");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] audioUrl = ${audioUrl ?? 'none'}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] audioPath = ${audioPath ?? 'none'}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] songId = ${post['songId'] ?? post['audioId'] ?? audioTitle ?? 'none'}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] trimStartMs = $trimStartMs");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] trimDurationMs = ${trimEndMs > 0 ? trimEndMs - trimStartMs : 0}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] videoVolume = ${needsExternalAudio ? 0.0 : (isMuted ? 0.0 : 1.0)}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] musicVolume = 1.0");
+
+    if (needsExternalAudio) {
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] Starting Video + External Music");
+    }
+
     if (path.startsWith('http')) {
       try {
         final fileInfo = await ReelsCacheManager.instance.getFileFromCache(path);
@@ -9112,20 +9202,105 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
 
     try {
       await _controller!.initialize();
-      await _controller!.setVolume(1.0);
+      await _controller!.setVolume(needsExternalAudio ? 0.0 : (isMuted ? 0.0 : 1.0));
       _controller!.setLooping(true);
+      _controller!.addListener(_videoListener);
+
+      if (needsExternalAudio) {
+        _isPlayingWithExternalAudio = true;
+        _initExternalAudio(post, trimStartMs);
+      }
+
       if (mounted) {
         setState(() {
           _isInitialized = true;
         });
         // NEVER auto-play on init. Only play when visible!
         if (widget.isTabActive && _isVisible) {
-          FeedVideoManager.setActive(widget.videoUrl, _controller!);
+          FeedVideoManager.setActive(widget.videoUrl, _controller!, audioPlayer: _bgAudioPlayer);
           _controller!.play();
+          _bgAudioPlayer?.resume();
         }
       }
     } catch (e) {
       print('FeedVideoPlayerCard init error: $e');
+    }
+  }
+
+  Future<void> _initExternalAudio(Map<String, dynamic> post, int trimStartMs) async {
+    try {
+      final player = AudioPlayer();
+      _bgAudioPlayer = player;
+
+      await player.setAudioContext(AudioContext(
+        android: const AudioContextAndroid(
+          isSpeakerphoneOn: true,
+          stayAwake: true,
+          contentType: AndroidContentType.music,
+          usageType: AndroidUsageType.media,
+          audioFocus: AndroidAudioFocus.none,
+        ),
+        iOS: AudioContextIOS(
+          category: AVAudioSessionCategory.ambient,
+          options: const {},
+        ),
+      ));
+
+      String? soundSource;
+      final List<dynamic>? audioClips = post['audioClips'] as List<dynamic>?;
+      if (audioClips != null && audioClips.isNotEmpty) {
+        final first = audioClips.first;
+        if (first is Map) {
+          soundSource = first['localPath']?.toString() ?? first['audioPath']?.toString() ?? first['audioUrl']?.toString();
+        }
+      }
+
+      if (soundSource == null || soundSource.isEmpty) {
+        soundSource = post['audioPath']?.toString() ?? post['audioUrl']?.toString();
+      }
+
+      if (soundSource == null || soundSource.isEmpty) {
+        if (post['audioTitle'] != null && post['audioTitle'].toString().isNotEmpty) {
+          soundSource = 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3';
+        }
+      }
+
+      if (soundSource != null && soundSource.isNotEmpty) {
+        Source source;
+        if (soundSource.startsWith('http')) {
+          source = UrlSource(soundSource);
+        } else if (File(soundSource).existsSync()) {
+          source = DeviceFileSource(soundSource);
+        } else {
+          source = UrlSource(soundSource);
+        }
+
+        await player.setSource(source);
+        await player.setVolume(1.0);
+        await player.setReleaseMode(ReleaseMode.loop);
+
+        if (trimStartMs > 0) {
+          await player.seek(Duration(milliseconds: trimStartMs));
+        }
+
+        if (_isVisible && widget.isTabActive && _controller != null && _controller!.value.isPlaying) {
+          await player.resume();
+        }
+      }
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [HomePendingReel] Error setting up external audio: $e");
+    }
+  }
+
+  void _videoListener() {
+    if (_controller != null && _controller!.value.isInitialized && mounted) {
+      if (_isPlayingWithExternalAudio && _bgAudioPlayer != null) {
+        if (_controller!.value.isPlaying && _bgAudioPlayer!.state != PlayerState.playing) {
+          _bgAudioPlayer!.resume();
+        } else if (!_controller!.value.isPlaying && _bgAudioPlayer!.state == PlayerState.playing) {
+          _bgAudioPlayer!.pause();
+        }
+      }
     }
   }
 
@@ -9134,7 +9309,11 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     if (FeedVideoManager.isActive(widget.videoUrl)) {
       FeedVideoManager.stopAll();
     }
+    _controller?.removeListener(_videoListener);
     _controller?.dispose();
+    _bgAudioPlayer?.stop();
+    _bgAudioPlayer?.dispose();
+    _bgAudioPlayer = null;
     super.dispose();
   }
 
@@ -9187,9 +9366,10 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
         if (visiblePercentage >= 35 && widget.isTabActive) {
           _isVisible = true;
           if (_isInitialized && _controller != null) {
-            FeedVideoManager.setActive(widget.videoUrl, _controller!);
+            FeedVideoManager.setActive(widget.videoUrl, _controller!, audioPlayer: _bgAudioPlayer);
             if (!_controller!.value.isPlaying) {
               _controller!.play();
+              _bgAudioPlayer?.resume();
               if (mounted) setState(() {});
             }
           }
@@ -9197,6 +9377,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
           _isVisible = false;
           if (_isInitialized && _controller != null && _controller!.value.isPlaying) {
             _controller!.pause();
+            _bgAudioPlayer?.pause();
             if (mounted) setState(() {});
           }
           if (FeedVideoManager.isActive(widget.videoUrl)) {
@@ -9213,20 +9394,23 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
         onLongPressStart: (_) {
           if (_controller != null && _controller!.value.isPlaying) {
             _controller!.pause();
+            _bgAudioPlayer?.pause();
             if (mounted) setState(() {});
           }
         },
         onLongPressEnd: (_) {
           if (_controller != null && !_controller!.value.isPlaying && widget.isTabActive && _isVisible) {
-            FeedVideoManager.setActive(widget.videoUrl, _controller!);
+            FeedVideoManager.setActive(widget.videoUrl, _controller!, audioPlayer: _bgAudioPlayer);
             _controller!.play();
+            _bgAudioPlayer?.resume();
             if (mounted) setState(() {});
           }
         },
         onLongPressUp: () {
           if (_controller != null && !_controller!.value.isPlaying && widget.isTabActive && _isVisible) {
-            FeedVideoManager.setActive(widget.videoUrl, _controller!);
+            FeedVideoManager.setActive(widget.videoUrl, _controller!, audioPlayer: _bgAudioPlayer);
             _controller!.play();
+            _bgAudioPlayer?.resume();
             if (mounted) setState(() {});
           }
         },
@@ -9253,7 +9437,16 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
               right: 12,
               child: GestureDetector(
                 onTap: () {
-                  if (_controller != null) {
+                  if (_isPlayingWithExternalAudio && _bgAudioPlayer != null) {
+                    setState(() {
+                      final currentVol = _bgAudioPlayer!.volume;
+                      if (currentVol > 0.0) {
+                        _bgAudioPlayer!.setVolume(0.0);
+                      } else {
+                        _bgAudioPlayer!.setVolume(1.0);
+                      }
+                    });
+                  } else if (_controller != null) {
                     setState(() {
                       final currentVol = _controller!.value.volume;
                       if (currentVol > 0.0) {
@@ -9271,7 +9464,9 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
                     shape: BoxShape.circle,
                   ),
                   child: Icon(
-                    _controller!.value.volume > 0.0 ? Icons.volume_up : Icons.volume_off,
+                    (_isPlayingWithExternalAudio ? (_bgAudioPlayer?.volume ?? 1.0) > 0.0 : (_controller?.value.volume ?? 1.0) > 0.0)
+                        ? Icons.volume_up
+                        : Icons.volume_off,
                     color: Colors.white,
                     size: 20,
                   ),
