@@ -242,7 +242,12 @@ class ReelUploadManager {
     } catch (_) {}
   }
 
-  Future<void> restorePersistedUploads() async {
+  bool _hasRestoredOnInit = false;
+
+  Future<void> restorePersistedUploads({bool force = false}) async {
+    if (_hasRestoredOnInit && !force) return;
+    _hasRestoredOnInit = true;
+
     try {
       final prefs = await SharedPreferences.getInstance();
       final savedStr = prefs.getString('persisted_upload_tasks');
@@ -253,7 +258,13 @@ class ReelUploadManager {
         for (final item in decoded) {
           try {
             final task = UploadTaskInfo.fromJson(Map<String, dynamic>.from(item));
-            // If the upload was in-progress when the app closed, mark it as failed so user sees it with Logout action
+            // Do NOT overwrite if this task is already in memory and running
+            final inMemoryIdx = activeUploadsNotifier.value.indexWhere((t) => t.id == task.id);
+            if (inMemoryIdx >= 0) {
+              continue;
+            }
+
+            // On cold start: if upload was interrupted mid-way, show as failed with Retry option
             if (task.status == UploadStatus.preparing ||
                 task.status == UploadStatus.uploading ||
                 task.status == UploadStatus.publishing) {
@@ -268,7 +279,13 @@ class ReelUploadManager {
 
         if (restored.isNotEmpty) {
           debugPrint("LOGCAT_DEBUG_UPLOAD: [Restore] Restored ${restored.length} upload tasks from disk");
-          activeUploadsNotifier.value = restored;
+          final current = List<UploadTaskInfo>.from(activeUploadsNotifier.value);
+          for (final r in restored) {
+            if (!current.any((t) => t.id == r.id)) {
+              current.add(r);
+            }
+          }
+          activeUploadsNotifier.value = current;
         }
       }
     } catch (e) {
@@ -432,34 +449,18 @@ class ReelUploadManager {
       _updateTask(task);
 
       String actualPathToUpload = task.mediaPath;
-      if (task.isVideo) {
+      if (actualPathToUpload.isNotEmpty && File(actualPathToUpload).existsSync() && File(actualPathToUpload).lengthSync() > 1000) {
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [Prepare] Media path already valid: $actualPathToUpload (${File(actualPathToUpload).lengthSync()} bytes)");
+      } else if (task.isVideo) {
         if (RenderManager.instance.isFinalReady && RenderManager.instance.preparedFinalPath != null) {
           actualPathToUpload = RenderManager.instance.preparedFinalPath!;
-        } else {
-          final master = await RenderManager.instance.getOrAwaitFinalRender();
-          if (master != null && File(master).existsSync() && File(master).lengthSync() > 1000) {
-            actualPathToUpload = master;
-          } else {
-            final readySegs = RenderManager.instance.readySegments
-                .whereType<String>()
-                .where((s) => File(s).existsSync() && File(s).lengthSync() > 1000)
-                .toList();
-            if (readySegs.isNotEmpty) {
-              final tempDir = await getTemporaryDirectory();
-              final fallbackPath = '${tempDir.path}/stitched_full_${DateTime.now().millisecondsSinceEpoch}.mp4';
-              if (readySegs.length == 1) {
-                await File(readySegs.first).copy(fallbackPath);
-              } else {
-                final listFile = File('${fallbackPath}_list.txt');
-                await listFile.writeAsString(readySegs.map((p) => "file '${p.replaceAll("'", "'\\''")}'").join('\n'));
-                await FFmpegKit.execute('-f concat -safe 0 -i "${listFile.path}" -c copy -y "$fallbackPath"');
-                try { if (listFile.existsSync()) listFile.deleteSync(); } catch (_) {}
-              }
-              if (File(fallbackPath).existsSync() && File(fallbackPath).lengthSync() > 1000) {
-                actualPathToUpload = fallbackPath;
-              }
+        } else if (RenderManager.instance.statusNotifier.value.isProcessing) {
+          try {
+            final master = await RenderManager.instance.getOrAwaitFinalRender(timeout: const Duration(seconds: 10));
+            if (master != null && File(master).existsSync() && File(master).lengthSync() > 1000) {
+              actualPathToUpload = master;
             }
-          }
+          } catch (_) {}
         }
       }
 
