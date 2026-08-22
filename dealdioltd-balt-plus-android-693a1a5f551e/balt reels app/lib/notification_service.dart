@@ -495,4 +495,10 @@ class NotificationService {
       details,
     );
   }
+
+  Future<void> cancelNotification(int id) async {
+    try {
+      await _localNotifications.cancel(id);
+    } catch (_) {}
+  }
 }

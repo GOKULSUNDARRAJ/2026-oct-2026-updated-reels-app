@@ -168,22 +168,75 @@ class ReelUploadManager {
     _executeUpload(retried);
   }
 
+  final Set<String> _cancelledTaskIds = {};
+
+  bool isCancelled(String taskId) => _cancelledTaskIds.contains(taskId);
+
   void cancelUpload(String taskId) {
     debugPrint("LOGCAT_DEBUG_UPLOAD: [Cancel] Cancelling upload for taskId: $taskId");
+    _cancelledTaskIds.add(taskId);
     _runningStorageTasks[taskId]?.cancel();
     _runningStorageTasks.remove(taskId);
     _removeTask(taskId);
+    NotificationService().cancelNotification(999);
+  }
+
+  Future<void> cancelUploadAndPurgeLocal(String taskId, dynamic feedItemId) async {
+    cancelUpload(taskId);
+
+    final idStr = feedItemId?.toString() ?? '';
+    if (idStr.isNotEmpty) {
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [Cancel] Purging local reel item $idStr from feeds and cache");
+      try {
+        final prefs = await SharedPreferences.getInstance();
+
+        // 1. Remove from local_shared_reels
+        final localSaved = prefs.getStringList('local_shared_reels') ?? [];
+        final updatedLocal = localSaved.where((s) {
+          try {
+            final decoded = jsonDecode(s);
+            return decoded['id']?.toString() != idStr;
+          } catch (_) {
+            return true;
+          }
+        }).toList();
+        await prefs.setStringList('local_shared_reels', updatedLocal);
+
+        // 2. Remove from cached_home_feed_json
+        final cachedFeed = prefs.getString('cached_home_feed_json');
+        if (cachedFeed != null && cachedFeed.isNotEmpty) {
+          final List<dynamic> decoded = jsonDecode(cachedFeed);
+          final filtered = decoded.where((item) => item['id']?.toString() != idStr).toList();
+          await prefs.setString('cached_home_feed_json', jsonEncode(filtered));
+        }
+
+        // 3. Remove from cached_reels_json
+        final cachedReels = prefs.getString('cached_reels_json');
+        if (cachedReels != null && cachedReels.isNotEmpty) {
+          final List<dynamic> decoded = jsonDecode(cachedReels);
+          final filtered = decoded.where((item) => item['id']?.toString() != idStr).toList();
+          await prefs.setString('cached_reels_json', jsonEncode(filtered));
+        }
+      } catch (e) {
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [Cancel] Error cleaning cache: $e");
+      }
+
+      // 4. Notify HomeScreen to immediately remove from memory state
+      HomeScreen.globalDeletedPostNotifier.value = idStr;
+    }
   }
 
   void cancelAllUploads() {
     debugPrint("LOGCAT_DEBUG_UPLOAD: [CancelAll] Cancelling all ${_runningStorageTasks.length} running storage uploads");
     for (final taskId in _runningStorageTasks.keys.toList()) {
+      _cancelledTaskIds.add(taskId);
       try {
         _runningStorageTasks[taskId]?.cancel();
       } catch (_) {}
     }
     _runningStorageTasks.clear();
     activeUploadsNotifier.value = [];
+    NotificationService().cancelNotification(999);
   }
 
   void dismissCompleted(String taskId) {
@@ -572,6 +625,11 @@ class ReelUploadManager {
       } catch (_) {}
 
       // 4. Completed Phase
+      if (_cancelledTaskIds.contains(task.id)) {
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [Execute] Task ${task.id} cancelled before completion notify. Aborting.");
+        return;
+      }
+
       debugPrint("LOGCAT_DEBUG_UPLOAD: [Complete] Reel upload finished successfully for feedItemId: ${newFeedItem['id']}");
       task = task.copyWith(
         status: UploadStatus.completed,
@@ -596,6 +654,10 @@ class ReelUploadManager {
         dismissCompleted(task.id);
       });
     } catch (e) {
+      if (_cancelledTaskIds.contains(task.id)) {
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [Execute] Task ${task.id} was cancelled, ignoring failure.");
+        return;
+      }
       debugPrint("LOGCAT_DEBUG_UPLOAD: [Failed] Upload failed: $e");
       task = task.copyWith(
         status: UploadStatus.failed,

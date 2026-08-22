@@ -126,13 +126,20 @@ class _UploadItemCard extends StatelessWidget {
                     else if (isFailed)
                       const _LogoutButton()
                     else
-                      Text(
-                        '${(task.progress * 100).clamp(0, 100).toInt()}%',
-                        style: const TextStyle(
-                          color: Colors.white70,
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                        ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '${(task.progress * 100).clamp(0, 100).toInt()}%',
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          _CancelUploadButton(task: task),
+                        ],
                       ),
                   ],
                 ),
@@ -165,6 +172,48 @@ class _UploadItemCard extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _CancelUploadButton extends StatelessWidget {
+  final UploadTaskInfo task;
+  const _CancelUploadButton({required this.task});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: () {
+          debugPrint("LOGCAT_DEBUG_UPLOAD: [Cancel] User clicked Cancel button on upload banner for taskId: ${task.id}");
+          ReelUploadManager.instance.cancelUploadAndPurgeLocal(task.id, task.feedItemId);
+        },
+        borderRadius: BorderRadius.circular(6),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+          decoration: BoxDecoration(
+            color: Colors.white.withOpacity(0.08),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: Colors.white24, width: 0.8),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: const [
+              Icon(Icons.close_rounded, color: Colors.white70, size: 13),
+              SizedBox(width: 2),
+              Text(
+                'Cancel',
+                style: TextStyle(
+                  color: Colors.white70,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
