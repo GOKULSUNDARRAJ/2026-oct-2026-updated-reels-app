@@ -7705,15 +7705,18 @@ bool checkIsImageMedia(Map<String, dynamic>? data, {String? videoUrl}) {
   if (data['type'] == 'POST' || data['type'] == 'PHOTO' || data['type'] == 'IMAGE') return true;
 
   final clips = data['videoClips'];
-  if (clips is List && clips.isNotEmpty && clips.first is Map) {
-    if (clips.first['isVideo'] == false) return true;
+  if (clips is List && clips.isNotEmpty) {
+    final bool anyVideo = clips.any((c) => c is Map && c['isVideo'] == true);
+    if (anyVideo) return false;
+    if (clips.length > 1) return false;
+    if (clips.first is Map && clips.first['isVideo'] == false) return true;
   }
 
   final String localImg = data['localImagePath']?.toString() ?? '';
-  if (localImg.isNotEmpty) return true;
+  if (localImg.isNotEmpty && (data['type'] == 'POST' || data['type'] == 'PHOTO' || data['type'] == 'IMAGE')) return true;
 
-  final img = data['imageUrl']?.toString() ?? data['mediaPath']?.toString() ?? '';
-  if (img.isNotEmpty) return true;
+  final img = data['mediaPath']?.toString() ?? '';
+  if (img.isNotEmpty && (img.toLowerCase().endsWith('.jpg') || img.toLowerCase().endsWith('.jpeg') || img.toLowerCase().endsWith('.png') || img.toLowerCase().endsWith('.webp'))) return true;
 
   return false;
 }
@@ -8526,6 +8529,11 @@ class _ReelPlayerState extends State<ReelPlayer> {
         });
       }
 
+      if (_isPlayingWithExternalAudio && _bgAudioPlayer != null && widget.isFocused && !_userPaused) {
+        _bgAudioPlayer!.resume();
+        _syncPlaybackState();
+      }
+
       _imageClipTimer = Timer(Duration(milliseconds: durMs), () {
         if (mounted && _videoClipsData.length > 1 && !checkIsFinalComposited(widget.reelData)) {
           _currentClipIndex = (_currentClipIndex + 1) % _videoClipsData.length;
@@ -8614,6 +8622,11 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
       if (widget.isFocused && mounted && !_userPaused) {
         await _controller!.play();
+      }
+
+      if (_isPlayingWithExternalAudio && _bgAudioPlayer != null && widget.isFocused && !_userPaused) {
+        _bgAudioPlayer!.resume();
+        _syncPlaybackState();
       }
 
       if (isFinal) {
