@@ -7689,12 +7689,6 @@ bool checkIsFinalComposited(Map<String, dynamic>? data, {String? videoUrl}) {
 
 bool checkIsImageMedia(Map<String, dynamic>? data, {String? videoUrl}) {
   if (data == null) return false;
-  if (data['type'] == 'POST' || data['type'] == 'PHOTO' || data['type'] == 'IMAGE') return true;
-
-  final clips = data['videoClips'];
-  if (clips is List && clips.isNotEmpty && clips.first is Map) {
-    if (clips.first['isVideo'] == false) return true;
-  }
 
   final String vUrl = (videoUrl != null && videoUrl.isNotEmpty)
       ? videoUrl
@@ -7706,6 +7700,13 @@ bool checkIsImageMedia(Map<String, dynamic>? data, {String? videoUrl}) {
   }
   if (vUrl.endsWith('.mp4') || vUrl.endsWith('.mov') || vUrl.endsWith('.mkv') || (vUrl.startsWith('http') && !vUrl.toLowerCase().contains('.jpg') && !vUrl.toLowerCase().contains('.png') && !vUrl.toLowerCase().contains('.jpeg') && !vUrl.toLowerCase().contains('.webp') && !vUrl.contains('BigBuckBunny'))) {
     return false;
+  }
+
+  if (data['type'] == 'POST' || data['type'] == 'PHOTO' || data['type'] == 'IMAGE') return true;
+
+  final clips = data['videoClips'];
+  if (clips is List && clips.isNotEmpty && clips.first is Map) {
+    if (clips.first['isVideo'] == false) return true;
   }
 
   final String localImg = data['localImagePath']?.toString() ?? '';
@@ -8332,8 +8333,11 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
         if (mounted) {
           _bgAudioPlayer = player;
+          _isPlayingWithExternalAudio = true;
           _startImageLoopTimer(imageDurationMs, musicStartMs);
+          final reelId = widget.reelData['id']?.toString() ?? widget.key?.toString() ?? 'reel';
           if (widget.isFocused && !_userPaused) {
+            ReelAudioManager.setActiveReel(reelId, bgPlayer: player);
             await player.resume();
             _syncPlaybackState();
           }

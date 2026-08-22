@@ -963,7 +963,7 @@ class ReelUploadManager {
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] Adding selected music");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] outputFile = $compositedOutputFile");
 
-      final ffmpegCmd = '-y -loop 1 -t $durationSec -i "$imagePath" -ss $musicStartSec -t $durationSec -i "$resolvedMusicPath" -filter_complex "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1[v];[1:a]volume=$musicVolume[a]" -map "[v]" -map "[a]" -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -b:a 192k -shortest "$compositedOutputFile"';
+      final ffmpegCmd = '-y -loop 1 -t $durationSec -i "$imagePath" -ss $musicStartSec -t $durationSec -i "$resolvedMusicPath" -filter_complex "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1[v];[1:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=$musicVolume[a]" -map "[v]" -map "[a]" -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -b:a 192k -ar 44100 -ac 2 -shortest "$compositedOutputFile"';
 
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] Executing FFmpeg command: $ffmpegCmd");
       final session = await FFmpegKit.execute(ffmpegCmd);
