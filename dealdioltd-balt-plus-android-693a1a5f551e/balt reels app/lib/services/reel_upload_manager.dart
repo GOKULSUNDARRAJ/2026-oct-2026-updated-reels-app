@@ -467,7 +467,26 @@ class ReelUploadManager {
       _updateTask(task);
 
       String actualPathToUpload = task.mediaPath;
-      if (actualPathToUpload.isNotEmpty && File(actualPathToUpload).existsSync() && File(actualPathToUpload).lengthSync() > 1000) {
+      final bool hasMultipleClips = task.videoClips != null && task.videoClips!.length > 1;
+
+      if (hasMultipleClips) {
+        if (RenderManager.instance.isFinalReady && RenderManager.instance.preparedFinalPath != null) {
+          actualPathToUpload = RenderManager.instance.preparedFinalPath!;
+        } else {
+          try {
+            debugPrint("LOGCAT_DEBUG_UPLOAD: [Prepare] Awaiting multi-clip video render from RenderManager...");
+            final master = await RenderManager.instance.getOrAwaitFinalRender(timeout: const Duration(seconds: 15));
+            if (master != null && File(master).existsSync() && File(master).lengthSync() > 1000) {
+              actualPathToUpload = master;
+            }
+          } catch (e) {
+            debugPrint("LOGCAT_DEBUG_UPLOAD: [Prepare] Error awaiting RenderManager final render: $e");
+          }
+        }
+        if (!File(actualPathToUpload).existsSync() || actualPathToUpload == task.mediaPath) {
+          actualPathToUpload = await _concatVideoClipsFallback(task);
+        }
+      } else if (actualPathToUpload.isNotEmpty && File(actualPathToUpload).existsSync() && File(actualPathToUpload).lengthSync() > 1000) {
         debugPrint("LOGCAT_DEBUG_UPLOAD: [Prepare] Media path already valid: $actualPathToUpload (${File(actualPathToUpload).lengthSync()} bytes)");
       } else if (task.isVideo) {
         if (RenderManager.instance.isFinalReady && RenderManager.instance.preparedFinalPath != null) {
@@ -979,6 +998,41 @@ class ReelUploadManager {
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] Error rendering image with music: $e");
     }
     return imagePath;
+  }
+
+  Future<String> _concatVideoClipsFallback(UploadTaskInfo task) async {
+    try {
+      final tempDir = await getTemporaryDirectory();
+      final concatListFile = File('${tempDir.path}/concat_list_${task.feedItemId}_${DateTime.now().millisecondsSinceEpoch}.txt');
+      final outputFile = '${tempDir.path}/concat_fallback_${task.feedItemId}_${DateTime.now().millisecondsSinceEpoch}.mp4';
+
+      final lines = <String>[];
+      if (task.videoClips != null) {
+        for (final c in task.videoClips!) {
+          if (c is Map) {
+            final p = c['mediaPath']?.toString() ?? c['path']?.toString() ?? c['localPath']?.toString();
+            if (p != null && p.isNotEmpty && File(p).existsSync()) {
+              lines.add("file '$p'");
+            }
+          }
+        }
+      }
+
+      if (lines.length > 1) {
+        await concatListFile.writeAsString(lines.join('\n'));
+        final ffmpegCmd = '-y -f concat -safe 0 -i "${concatListFile.path}" -c copy "$outputFile"';
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [MultiClipConcat] Executing concat fallback: $ffmpegCmd");
+        final session = await FFmpegKit.execute(ffmpegCmd);
+        final returnCode = await session.getReturnCode();
+        if (returnCode != null && returnCode.isValueSuccess() && File(outputFile).existsSync() && File(outputFile).lengthSync() > 1000) {
+          debugPrint("LOGCAT_DEBUG_UPLOAD: [MultiClipConcat] Successfully concatenated ${lines.length} clips to $outputFile");
+          return outputFile;
+        }
+      }
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [MultiClipConcat] Concat fallback error: $e");
+    }
+    return task.mediaPath;
   }
 
   Future<String> _compositeVideoWithMusic(UploadTaskInfo task, String rawVideoPath) async {

@@ -8448,12 +8448,20 @@ class _ReelPlayerState extends State<ReelPlayer> {
   Future<void> _initializeVideo() async {
     final bool isFinal = checkIsFinalComposited(widget.reelData);
     final localVid = widget.reelData['localVideoPath']?.toString() ?? '';
+    final bool hasCompiledFile = localVid.isNotEmpty &&
+        File(localVid).existsSync() &&
+        File(localVid).lengthSync() > 1000 &&
+        (localVid.contains('final_composited_') || localVid.contains('concat_') || localVid.contains('master_'));
+
     String rawPath = '';
     
-    if (localVid.isNotEmpty && !localVid.startsWith('http') && File(localVid).existsSync() && File(localVid).lengthSync() > 1000) {
+    if (hasCompiledFile) {
       rawPath = localVid;
     } else if (isFinal && widget.reelData['videoUrl'] != null && widget.reelData['videoUrl'].toString().isNotEmpty) {
       rawPath = widget.reelData['videoUrl'].toString();
+    } else if (_videoClipsData.length > 1 && !isFinal) {
+      await _loadClipAtIndex(_currentClipIndex);
+      return;
     } else {
       final resolved = resolveSourceVideo(widget.reelData);
       rawPath = resolved.isNotEmpty
@@ -8489,12 +8497,19 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
     final bool isFinal = checkIsFinalComposited(widget.reelData);
     final localVid = widget.reelData['localVideoPath']?.toString() ?? '';
-    if (localVid.isNotEmpty && !localVid.startsWith('http') && File(localVid).existsSync() && File(localVid).lengthSync() > 1000) {
+    final bool hasCompiledFile = localVid.isNotEmpty &&
+        File(localVid).existsSync() &&
+        File(localVid).lengthSync() > 1000 &&
+        (localVid.contains('final_composited_') || localVid.contains('concat_') || localVid.contains('master_'));
+
+    if (hasCompiledFile) {
       path = localVid;
     } else if (!isFinal) {
-      final String resolved = resolveSourceVideo(widget.reelData);
-      if (resolved.isNotEmpty) {
-        path = resolved;
+      if (_videoClipsData.length <= 1) {
+        final String resolved = resolveSourceVideo(widget.reelData);
+        if (resolved.isNotEmpty) {
+          path = resolved;
+        }
       }
     }
 
@@ -8586,7 +8601,10 @@ class _ReelPlayerState extends State<ReelPlayer> {
       }
 
       final localPath = widget.reelData['localVideoPath'] ?? widget.reelData['localPath'];
-      final bool hasLocalCompiledFile = localPath != null && localPath.toString().isNotEmpty && File(localPath.toString()).existsSync();
+      final bool hasLocalCompiledFile = localPath != null &&
+          localPath.toString().isNotEmpty &&
+          File(localPath.toString()).existsSync() &&
+          (localPath.toString().contains('final_composited_') || localPath.toString().contains('concat_') || localPath.toString().contains('master_'));
       final bool isFinal = checkIsFinalComposited(widget.reelData);
 
       final clipData = _videoClipsData.isNotEmpty ? _videoClipsData[_currentClipIndex] : null;
