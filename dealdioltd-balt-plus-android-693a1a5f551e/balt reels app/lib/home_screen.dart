@@ -714,6 +714,10 @@ class _HomeScreenState extends State<HomeScreen> {
         });
         _fetchFollowingRestaurants();
         _fetchFollowersCount();
+        _fetchUserReelsAndPosts();
+        if (_homeFeedData.isEmpty || _reelsData.isEmpty) {
+          _fetchFeedFromApi(loadMore: false);
+        }
       }
     } catch (e) {
       debugPrint("Error fetching profile stats: $e");
@@ -2097,12 +2101,26 @@ class _HomeScreenState extends State<HomeScreen> {
         if (item['isLocal'] == true || item['localVideoPath'] != null || item['localImagePath'] != null) {
           return true;
         }
-        final uname = (item['username'] ?? item['userName'] ?? '').toString().trim().toLowerCase();
+        final uname = (item['username'] ?? item['userName'] ?? item['productAgentName'] ?? '').toString().trim().toLowerCase();
         final uemail = (item['email'] ?? item['userEmail'] ?? '').toString().trim().toLowerCase();
         final uagent = (item['productAgentName'] ?? '').toString().trim().toLowerCase();
+        final uid = (item['uid'] ?? item['userId'] ?? item['user_id'] ?? '').toString().trim().toLowerCase();
+        final myUid = (FirebaseAuth.instance.currentUser?.uid ?? prefs.getString('auth_token') ?? '').trim().toLowerCase();
+
         if (myShopName.isEmpty && myShopEmail.isEmpty) return true;
-        return (myShopName.isNotEmpty && (uname == myShopName.toLowerCase() || uagent == myShopName.toLowerCase())) ||
-            (myShopEmail.isNotEmpty && uemail == myShopEmail.toLowerCase());
+
+        final nameMatch = myShopName.isNotEmpty && (
+            uname == myShopName.toLowerCase() ||
+            uagent == myShopName.toLowerCase() ||
+            uname.replaceAll(' ', '') == myShopName.toLowerCase().replaceAll(' ', '')
+        );
+        final emailMatch = myShopEmail.isNotEmpty && (
+            uemail == myShopEmail.toLowerCase() ||
+            uname == myShopEmail.split('@').first.toLowerCase()
+        );
+        final uidMatch = uid.isNotEmpty && myUid.isNotEmpty && (uid == myUid);
+
+        return nameMatch || emailMatch || uidMatch;
       }
 
       if (reelsJson != null && reelsJson.isNotEmpty) {
@@ -2255,19 +2273,44 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     try {
+      final prefs = await SharedPreferences.getInstance();
+      final currentRole = (_userRole.isNotEmpty ? _userRole : (prefs.getString('userRole') ?? 'user')).trim().toLowerCase();
+      final isShop = currentRole == 'shopowner' || currentRole == 'shop' || currentRole == 'vendor';
+      final myShopName = _profileName.isNotEmpty
+          ? _profileName
+          : (prefs.getString('userName') ?? prefs.getString('username') ?? prefs.getString('userEmail')?.split('@').first ?? '');
+
       // Fetch shared reels from the Node server endpoint
       List<dynamic> backendReels = [];
       try {
-        final url = '${ApiConfig.baseUrl}/user/reels?limit=50&offset=$_reelsOffset';
-        debugPrint("LOGCAT_DEBUG: [HomeScreen] GET request to: $url");
-        final response = await http.get(Uri.parse(url));
-        debugPrint("LOGCAT_DEBUG: [HomeScreen] API response code: ${response.statusCode}");
-        if (response.statusCode == 200) {
-          backendReels = jsonDecode(response.body);
+        final globalUrl = '${ApiConfig.baseUrl}/user/reels?limit=50&offset=$_reelsOffset';
+        debugPrint("LOGCAT_DEBUG: [HomeScreen] GET request to: $globalUrl");
+        final globalResponse = await http.get(Uri.parse(globalUrl));
+        debugPrint("LOGCAT_DEBUG: [HomeScreen] API response code: ${globalResponse.statusCode}");
+        if (globalResponse.statusCode == 200) {
+          backendReels = jsonDecode(globalResponse.body);
           debugPrint("LOGCAT_DEBUG: [HomeScreen] Fetched ${backendReels.length} reels from server.");
-          debugPrint("LOGCAT_DEBUG: [HomeScreen] Server response body: ${response.body}");
-        } else {
-          debugPrint("LOGCAT_DEBUG: [HomeScreen] API call failed: ${response.body}");
+        }
+
+        // If shopowner, also fetch this shop's specific reels directly from backend database
+        if (isShop && myShopName.isNotEmpty && !loadMore) {
+          try {
+            final shopUrl = '${ApiConfig.baseUrl}/user/reels?limit=50&username=${Uri.encodeComponent(myShopName)}';
+            debugPrint("LOGCAT_DEBUG: [HomeScreen] GET shop specific reels: $shopUrl");
+            final shopResponse = await http.get(Uri.parse(shopUrl));
+            if (shopResponse.statusCode == 200) {
+              final List<dynamic> shopReels = jsonDecode(shopResponse.body);
+              final Set<dynamic> existingIds = backendReels.map((r) => r['id']).toSet();
+              for (final sr in shopReels) {
+                if (!existingIds.contains(sr['id'])) {
+                  backendReels.insert(0, sr);
+                  existingIds.add(sr['id']);
+                }
+              }
+            }
+          } catch (shopErr) {
+            debugPrint("LOGCAT_DEBUG: [HomeScreen] Error fetching shop specific reels: $shopErr");
+          }
         }
       } catch (err) {
         debugPrint("LOGCAT_DEBUG: [HomeScreen] Connection/Parsing error: $err");
@@ -2317,8 +2360,9 @@ class _HomeScreenState extends State<HomeScreen> {
       final deletedSigs = (prefs.getStringList('deleted_reel_signatures') ?? []).toSet();
 
       bool isDeletedItem(Map<String, dynamic> item) {
+        if (item['isLocal'] == true) return false;
         final id = item['id']?.toString();
-        if (id != null && deletedIds.contains(id)) return true;
+        if (id != null && id.isNotEmpty && deletedIds.contains(id)) return true;
         final vUrl = item['videoUrl']?.toString();
         if (vUrl != null && vUrl.isNotEmpty && deletedUrls.contains(vUrl)) return true;
         final lPath = item['localVideoPath']?.toString();
@@ -2326,7 +2370,7 @@ class _HomeScreenState extends State<HomeScreen> {
         final iUrl = item['imageUrl']?.toString();
         if (iUrl != null && iUrl.isNotEmpty && deletedUrls.contains(iUrl)) return true;
         final sig = "${item['username'] ?? item['userName']}_${item['caption']}";
-        if (deletedSigs.contains(sig)) return true;
+        if (deletedSigs.contains(sig) && (item['caption'] != null && item['caption'].toString().isNotEmpty)) return true;
         return false;
       }
 
@@ -2357,7 +2401,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
         final String? effectiveMusicName = isPost
             ? (hasAudio ? (musicName ?? 'Original Audio') : null)
-            : (musicName ?? (hasAudio ? 'Original Audio' : 'Original Sound - ${item['userName'] ?? 'Balt'}'));
+            : (musicName ?? (hasAudio ? 'Original Audio' : 'Original Sound - ${item['userName'] ?? item['username'] ?? 'Balt'}'));
 
         apiItems.add({
           'id': itemId,
@@ -2366,6 +2410,11 @@ class _HomeScreenState extends State<HomeScreen> {
           'imageUrl': imageUrl ?? 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_200/product/8e84d22af5a169fc.png',
           'localImagePath': localImagePath,
           'username': item['userName'] ?? item['username'] ?? item['productAgentName'] ?? 'balt.user',
+          'userName': item['userName'] ?? item['username'] ?? item['productAgentName'] ?? 'balt.user',
+          'email': item['email'] ?? item['userEmail'] ?? '',
+          'userEmail': item['userEmail'] ?? item['email'] ?? '',
+          'productAgentName': item['productAgentName'] ?? item['username'] ?? item['userName'] ?? '',
+          'uid': item['uid'] ?? item['userId'] ?? item['user_id'] ?? '',
           'caption': item['caption'] ?? item['productName'] ?? '',
           'musicName': effectiveMusicName,
           'audioUrl': audioUrl,
@@ -2380,6 +2429,12 @@ class _HomeScreenState extends State<HomeScreen> {
           'isLiked': item['isLiked'] == true || item['productFavourite'] == 1 || isLocallyLiked,
           'userPhoto': item['userPhoto'] ?? item['productAgentImage'],
           'location': item['location'],
+          'dealTitle': item['dealTitle'],
+          'dealDescription': item['dealDescription'],
+          'dealPrice': item['dealPrice'],
+          'dealExpiry': item['dealExpiry'],
+          'buyProduct': item['buyProduct'],
+          'getProduct': item['getProduct'],
           'createdAt': item['created_at'] ?? item['createdAt'] ?? item['timestamp'] ?? item['time'],
           'created_at': item['created_at'] ?? item['createdAt'] ?? item['timestamp'] ?? item['time'],
         });
@@ -2419,12 +2474,26 @@ class _HomeScreenState extends State<HomeScreen> {
             if (item['isLocal'] == true || item['localVideoPath'] != null || item['localImagePath'] != null) {
               return true;
             }
-            final uname = (item['username'] ?? item['userName'] ?? '').toString().trim().toLowerCase();
+            final uname = (item['username'] ?? item['userName'] ?? item['productAgentName'] ?? '').toString().trim().toLowerCase();
             final uemail = (item['email'] ?? item['userEmail'] ?? '').toString().trim().toLowerCase();
             final uagent = (item['productAgentName'] ?? '').toString().trim().toLowerCase();
+            final uid = (item['uid'] ?? item['userId'] ?? item['user_id'] ?? '').toString().trim().toLowerCase();
+            final myUid = (FirebaseAuth.instance.currentUser?.uid ?? prefs.getString('auth_token') ?? '').trim().toLowerCase();
+
             if (myShopName.isEmpty && myShopEmail.isEmpty) return true;
-            return (myShopName.isNotEmpty && (uname == myShopName.toLowerCase() || uagent == myShopName.toLowerCase())) ||
-                (myShopEmail.isNotEmpty && uemail == myShopEmail.toLowerCase());
+
+            final nameMatch = myShopName.isNotEmpty && (
+                uname == myShopName.toLowerCase() ||
+                uagent == myShopName.toLowerCase() ||
+                uname.replaceAll(' ', '') == myShopName.toLowerCase().replaceAll(' ', '')
+            );
+            final emailMatch = myShopEmail.isNotEmpty && (
+                uemail == myShopEmail.toLowerCase() ||
+                uname == myShopEmail.split('@').first.toLowerCase()
+            );
+            final uidMatch = uid.isNotEmpty && myUid.isNotEmpty && (uid == myUid);
+
+            return nameMatch || emailMatch || uidMatch;
           }
 
           if (loadMore) {
@@ -4251,18 +4320,18 @@ class _HomeScreenState extends State<HomeScreen> {
                         final prefs = await SharedPreferences.getInstance();
                         await prefs.clear();
                         await ReelsCacheManager.instance.emptyCache();
-                        final tempDir = await getTemporaryDirectory();
-                        if (tempDir.existsSync()) {
-                          try {
-                            tempDir.deleteSync(recursive: true);
-                          } catch (_) {}
-                        }
                         await FirebaseAuth.instance.signOut();
-                        debugPrint("LOGCAT_DEBUG: [Logout] Cleared all local cache, preferences, and disk storage.");
-                      } catch (e) {
-                        debugPrint("LOGCAT_DEBUG: [Logout] Cache clear error: $e");
-                      }
+                        HomeScreen.newPostNotifier.value = null;
+                        HomeScreen.globalDeletedPostNotifier.value = null;
+                      } catch (_) {}
                       if (!mounted) return;
+                      setState(() {
+                        _reelsData.clear();
+                        _homeFeedData.clear();
+                        _profileReels.clear();
+                        _profilePosts.clear();
+                        _followingRestaurants.clear();
+                      });
                       Navigator.pushAndRemoveUntil(
                         context,
                         MaterialPageRoute(builder: (_) => const LoginScreen(initialIsSignUp: false)),

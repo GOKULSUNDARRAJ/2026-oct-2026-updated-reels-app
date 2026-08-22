@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_storage/firebase_storage.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -417,7 +418,12 @@ class ReelUploadManager {
         'username': currentShopName,
         'userName': currentShopName,
         'email': myShopEmail,
+        'userEmail': myShopEmail,
         'productAgentName': currentShopName,
+        'uid': FirebaseAuth.instance.currentUser?.uid ?? '',
+        'userId': FirebaseAuth.instance.currentUser?.uid ?? '',
+        'createdAt': DateTime.now().toUtc().toIso8601String(),
+        'created_at': DateTime.now().toUtc().toIso8601String(),
         'caption': finalCaption,
         'musicName': effectiveMusicName,
         'audioUrl': task.audioUrl ?? task.audioPath,
@@ -434,6 +440,7 @@ class ReelUploadManager {
         'likes': '0',
         'comments': '0',
         'shares': '0',
+        'views': '0',
         'isLiked': false,
         'userPhoto': currentUserPhoto,
         'coverImage': prefs.getString('shopCoverImage') ?? '',
@@ -447,14 +454,16 @@ class ReelUploadManager {
         if (task.isDealEnabled && task.selectedDeal != null) 'getProduct': task.selectedDeal!['getProduct'],
       };
 
+      bool backendSaved = false;
       try {
         final shareUrl = '${ApiConfig.baseUrl}/user/share-reel';
         final response = await http.post(
           Uri.parse(shareUrl),
           headers: {'Content-Type': 'application/json'},
           body: jsonEncode(newFeedItem),
-        );
+        ).timeout(const Duration(seconds: 25));
         if (response.statusCode == 200 || response.statusCode == 201) {
+          backendSaved = true;
           try {
             final resData = jsonDecode(response.body);
             if (resData is Map) {
@@ -464,9 +473,15 @@ class ReelUploadManager {
               }
             }
           } catch (_) {}
+        } else {
+          debugPrint("[ReelUploadManager] Backend share-reel returned status ${response.statusCode}: ${response.body}");
         }
       } catch (e) {
-        debugPrint("API share error: $e");
+        debugPrint("[ReelUploadManager] API share error: $e");
+      }
+
+      if (!backendSaved) {
+        throw Exception('Failed to persist reel metadata to backend database');
       }
 
       // Update local storage
