@@ -5183,10 +5183,41 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     _notifyRenderManager(immediate: true);
 
     final String originalSourcePath = _videoClips.isNotEmpty ? (_videoClips.first.mediaPath ?? widget.mediaPath ?? '') : (widget.mediaPath ?? '');
+    final bool sourceExists = originalSourcePath.isNotEmpty && File(originalSourcePath).existsSync();
+    final bool hasSelectedMusic = hasSelectedMusicInEdit;
+
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicTrace] EDIT_TO_PREVIEW");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: videoPath = $originalSourcePath");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: videoExists = $sourceExists");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: hasSelectedMusic = $hasSelectedMusic");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: audioUrl = $audioUrl");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: audioPath = $audioPath");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: audioClips = $serializedAudioClips");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: trimStartMs = $trimStartMs");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: trimDurationMs = $editTrimDurationMs");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: videoVolume = $editVideoVolume");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: musicVolume = $editMusicVolume");
+
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicTrace]");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: STAGE = EDIT_TO_PREVIEW");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: postId = none");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: isVideo = $isActuallyVideo");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: hasSelectedMusic = $hasSelectedMusic");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: videoPath = $originalSourcePath");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: videoExists = $sourceExists");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: videoUrl = none");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: audioUrl = $audioUrl");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: audioPath = $audioPath");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: audioExists = ${(audioPath != null && File(audioPath).existsSync()) || (audioUrl != null && audioUrl.isNotEmpty)}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: trimStartMs = $trimStartMs");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: trimDurationMs = $editTrimDurationMs");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: videoVolume = $editVideoVolume");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: musicVolume = $editMusicVolume");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: isFinalComposited = false");
 
     debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] EDIT_TO_PREVIEW");
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] videoPath = $originalSourcePath");
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] exists = ${File(originalSourcePath).existsSync()}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: videoPath = $originalSourcePath");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: exists = $sourceExists");
     debugPrint('LOGCAT_DEBUG_FOR_EDIT: [Next] 🚀 Instant Next: Opening Publish screen immediately with originalSourcePath: $originalSourcePath');
 
     // Open PublishReelScreen IMMEDIATELY (0ms delay, no dialogs)

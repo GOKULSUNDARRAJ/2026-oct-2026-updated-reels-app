@@ -110,9 +110,36 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     if (rawClips != null && rawClips.isNotEmpty) {
       _videoClipsData = List<Map<String, dynamic>>.from(rawClips);
     }
+    final bool hasAudio = (widget.audioUrl != null && widget.audioUrl!.isNotEmpty) ||
+        (widget.audioPath != null && widget.audioPath!.isNotEmpty) ||
+        (widget.audioClips != null && widget.audioClips!.isNotEmpty);
+    final String previewVidPath = widget.mediaPath;
+    final bool previewVidExists = previewVidPath.isNotEmpty && File(previewVidPath).existsSync();
+
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicTrace] PREVIEW_SOURCE");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: videoPath = $previewVidPath");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: exists = $previewVidExists");
+
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicTrace]");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: STAGE = PREVIEW");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: postId = none");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: isVideo = ${widget.isVideo}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: hasSelectedMusic = $hasAudio");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: videoPath = $previewVidPath");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: videoExists = $previewVidExists");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: videoUrl = none");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: audioUrl = ${widget.audioUrl}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: audioPath = ${widget.audioPath}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: audioExists = ${(widget.audioPath != null && File(widget.audioPath!).existsSync()) || (widget.audioUrl != null && widget.audioUrl!.isNotEmpty)}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: trimStartMs = ${widget.trimStartMs}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: trimDurationMs = ${(widget.trimEndMs > widget.trimStartMs) ? (widget.trimEndMs - widget.trimStartMs) : widget.imageDurationMs}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: videoVolume = ${widget.videoVolume}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: musicVolume = ${widget.musicVolume}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: isFinalComposited = false");
+
     debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] PREVIEW_SOURCE");
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] videoPath = ${widget.mediaPath}");
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] exists = ${File(widget.mediaPath).existsSync()}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: videoPath = ${widget.mediaPath}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: exists = ${File(widget.mediaPath).existsSync()}");
     // Do NOT autoplay video or audio — keep static cover until user explicitly taps to preview!
     _fetchAdminTemplatesAndMenuData();
   }
@@ -1841,6 +1868,36 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     final int trimDur = (trimEndMs > trimStartMs) ? (trimEndMs - trimStartMs) : widget.imageDurationMs;
     final double videoVol = widget.videoVolume;
     final double musicVol = widget.musicVolume;
+
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicTrace] PREVIEW_TO_SHARE");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: videoPath = $mediaPath");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: hasSelectedMusic = $hasAudio");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: audioUrl = $audioUrl");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: audioPath = $audioPath");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: trimStartMs = $trimStart");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: trimDurationMs = $trimDur");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: videoVolume = $videoVol");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: musicVolume = $musicVol");
+
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicTrace] SHARE");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: pendingPostId = $feedItemId");
+
+    debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicTrace]");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: STAGE = SHARE");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: postId = $feedItemId");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: isVideo = $isVideo");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: hasSelectedMusic = $hasAudio");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: videoPath = $resolvedSource");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: videoExists = $sourceExists");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: videoUrl = ${initialFeedItem['videoUrl']}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: audioUrl = $audioUrl");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: audioPath = $audioPath");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: audioExists = ${(audioPath != null && File(audioPath).existsSync()) || (audioUrl != null && audioUrl.isNotEmpty)}");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: trimStartMs = $trimStart");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: trimDurationMs = $trimDur");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: videoVolume = $videoVol");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: musicVolume = $musicVol");
+    debugPrint("LOGCAT_DEBUG_UPLOAD: isFinalComposited = false");
 
     debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPost] SHARE_CREATED");
     debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPost] postId = $feedItemId");

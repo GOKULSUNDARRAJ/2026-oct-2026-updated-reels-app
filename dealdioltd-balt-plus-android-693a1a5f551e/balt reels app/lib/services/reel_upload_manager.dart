@@ -820,7 +820,29 @@ class ReelUploadManager {
         thumbnailBytes: notificationThumbBytes,
       );
 
-      // Notify HomeScreen
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicTrace] UPLOAD_COMPLETE");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: pendingPostId = ${task.feedItemId}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: completedPostId = ${newFeedItem['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: finalVideoUrl = ${newFeedItem['videoUrl']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: isFinalComposited = true");
+
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicTrace]");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: STAGE = UPLOAD_COMPLETE");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: postId = ${newFeedItem['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: isVideo = ${task.isVideo}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: hasSelectedMusic = ${hasSelectedMusic(task)}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoPath = ${task.mediaPath}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoExists = ${File(task.mediaPath).existsSync()}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoUrl = ${newFeedItem['videoUrl']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: audioUrl = ${newFeedItem['audioUrl'] ?? newFeedItem['audioPath']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: audioPath = ${newFeedItem['audioPath'] ?? newFeedItem['audioUrl']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: audioExists = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: trimStartMs = ${task.trimStartMs ?? 0}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: trimDurationMs = ${task.trimEndMs != null && task.trimStartMs != null && task.trimEndMs! > task.trimStartMs! ? task.trimEndMs! - task.trimStartMs! : 7000}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoVolume = ${task.videoVolume ?? 1.0}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: musicVolume = ${task.musicVolume ?? 1.0}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: isFinalComposited = true");
+
       debugPrint("LOGCAT_DEBUG_UPLOAD: [HomeFinal] pendingPostId = ${task.feedItemId}");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [HomeFinal] completedPostId = ${newFeedItem['id']}");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [HomeFinal] isFinalComposited = ${newFeedItem['isFinalComposited']}");

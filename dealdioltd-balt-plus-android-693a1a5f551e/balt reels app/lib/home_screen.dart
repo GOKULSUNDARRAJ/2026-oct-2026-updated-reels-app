@@ -8132,10 +8132,34 @@ class _ReelPlayerState extends State<ReelPlayer> {
     } else if (isVideo && hasSelected && !isFinalComposited) {
       final String sourcePath = resolveSourceVideo(widget.reelData);
       final bool sourceExists = sourcePath.isNotEmpty && (File(sourcePath).existsSync() || sourcePath.startsWith('http'));
+
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicTrace] REELS_PENDING");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: postId = ${widget.reelData['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: hasSelectedMusic = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: sourcePath = $sourcePath");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: sourceExists = $sourceExists");
+
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicTrace]");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: STAGE = REELS_PENDING");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: postId = ${widget.reelData['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: isVideo = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: hasSelectedMusic = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoPath = $sourcePath");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoExists = $sourceExists");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoUrl = ${widget.reelData['videoUrl']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: audioUrl = ${widget.reelData['audioUrl'] ?? widget.reelData['audioPath']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: audioPath = ${widget.reelData['audioPath'] ?? widget.reelData['audioUrl']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: audioExists = ${(widget.reelData['audioPath'] != null && File(widget.reelData['audioPath'].toString()).existsSync()) || (widget.reelData['audioUrl'] != null && widget.reelData['audioUrl'].toString().isNotEmpty)}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: trimStartMs = $musicStartMs");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: trimDurationMs = $musicDurationMs");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoVolume = $videoVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: musicVolume = $musicVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: isFinalComposited = false");
+
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicSource] REELS_PENDING");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicSource] postId = ${widget.reelData['id']}");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicSource] sourcePath = $sourcePath");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicSource] sourceExists = $sourceExists");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: postId = ${widget.reelData['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: sourcePath = $sourcePath");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: sourceExists = $sourceExists");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicState] REELS");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicState] postId = ${widget.reelData['id']}");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicState]");
@@ -8197,6 +8221,29 @@ class _ReelPlayerState extends State<ReelPlayer> {
       _imageLoopTimer?.cancel();
       _imageLoopTimer = null;
     } else if (isFinalComposited) {
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicTrace] REELS_FINAL");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: postId = ${widget.reelData['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: hasSelectedMusic = $hasSelected");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoUrl = ${widget.reelData['videoUrl']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: isFinalComposited = true");
+
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicTrace]");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: STAGE = REELS_FINAL");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: postId = ${widget.reelData['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: isVideo = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: hasSelectedMusic = $hasSelected");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoPath = ${widget.reelData['localVideoPath'] ?? widget.reelData['mediaPath']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoExists = ${widget.reelData['localVideoPath'] != null && File(widget.reelData['localVideoPath'].toString()).existsSync()}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoUrl = ${widget.reelData['videoUrl']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: audioUrl = ${widget.reelData['audioUrl'] ?? widget.reelData['audioPath']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: audioPath = ${widget.reelData['audioPath'] ?? widget.reelData['audioUrl']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: audioExists = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: trimStartMs = $musicStartMs");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: trimDurationMs = $musicDurationMs");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoVolume = $videoVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: musicVolume = $musicVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: isFinalComposited = true");
+
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] REELS");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] postId = ${widget.reelData['id']}");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] videoUrl = ${widget.reelData['videoUrl']}");
@@ -9571,6 +9618,30 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       // MODE 1: Pending Video + Selected Music (Both tracks play simultaneously!)
       final String sourcePath = resolveSourceVideo(post);
       final bool sourceExists = sourcePath.isNotEmpty && (File(sourcePath).existsSync() || sourcePath.startsWith('http'));
+
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicTrace] HOME_PENDING");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: postId = ${post['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: hasSelectedMusic = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: sourcePath = $sourcePath");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: sourceExists = $sourceExists");
+
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicTrace]");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: STAGE = HOME_PENDING");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: postId = ${post['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: isVideo = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: hasSelectedMusic = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoPath = $sourcePath");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoExists = $sourceExists");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoUrl = $path");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: audioUrl = ${post['audioUrl'] ?? post['audioPath']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: audioPath = ${post['audioPath'] ?? post['audioUrl']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: audioExists = ${(post['audioPath'] != null && File(post['audioPath'].toString()).existsSync()) || (post['audioUrl'] != null && post['audioUrl'].toString().isNotEmpty)}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: trimStartMs = $trimStartMs");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: trimDurationMs = $trimDurationMs");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoVolume = $videoVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: musicVolume = $musicVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: isFinalComposited = false");
+
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicSource] HOME_PENDING");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicSource] postId = ${post['id']}");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicSource] sourcePath = $sourcePath");
@@ -9629,6 +9700,29 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] Starting original video audio");
     } else if (isVideo && isFinalComposited) {
       // MODE 3: Final Composited Video (Video + Music Already Embedded into 1 stream)
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicTrace] HOME_FINAL");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: postId = ${post['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: hasSelectedMusic = $hasSelected");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoUrl = $path");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: isFinalComposited = true");
+
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicTrace]");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: STAGE = HOME_FINAL");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: postId = ${post['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: isVideo = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: hasSelectedMusic = $hasSelected");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoPath = ${post['localVideoPath'] ?? post['mediaPath']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoExists = ${post['localVideoPath'] != null && File(post['localVideoPath'].toString()).existsSync()}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoUrl = $path");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: audioUrl = ${post['audioUrl'] ?? post['audioPath']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: audioPath = ${post['audioPath'] ?? post['audioUrl']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: audioExists = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: trimStartMs = $trimStartMs");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: trimDurationMs = $trimDurationMs");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoVolume = $videoVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: musicVolume = $musicVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: isFinalComposited = true");
+
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] HOME");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] postId = ${post['id']}");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] videoUrl = $path");
@@ -9648,6 +9742,8 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       debugPrint("LOGCAT_DEBUG_UPLOAD: trimStartMs = $trimStartMs");
       debugPrint("LOGCAT_DEBUG_UPLOAD: trimDurationMs = $trimDurationMs");
       debugPrint("LOGCAT_DEBUG_UPLOAD: videoVolume = $videoVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: musicVolume = $musicVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: --------------------------------");
       debugPrint("LOGCAT_DEBUG_UPLOAD: musicVolume = $musicVol");
       debugPrint("LOGCAT_DEBUG_UPLOAD: --------------------------------");
 
