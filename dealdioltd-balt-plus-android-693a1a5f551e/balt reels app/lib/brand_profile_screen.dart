@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -138,6 +139,70 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
     _initializeFollowStatus();
     _fetchBrandMedia();
     FeedPostFollowButton.globalFollowNotifier.addListener(_onGlobalFollowChanged);
+    HomeScreen.globalDeletedPostNotifier.addListener(_onGlobalDeletedPost);
+  }
+
+  void _onGlobalDeletedPost() {
+    final deletedId = HomeScreen.globalDeletedPostNotifier.value;
+    if (deletedId != null && deletedId.isNotEmpty && mounted) {
+      setState(() {
+        _userReels.removeWhere((r) => r['id']?.toString().trim() == deletedId.trim() ||
+            r['localVideoPath']?.toString().trim() == deletedId.trim() ||
+            r['localImagePath']?.toString().trim() == deletedId.trim());
+        _userPosts.removeWhere((p) => p['id']?.toString().trim() == deletedId.trim() ||
+            p['localVideoPath']?.toString().trim() == deletedId.trim() ||
+            p['localImagePath']?.toString().trim() == deletedId.trim());
+      });
+    }
+  }
+
+  bool _isSamePost(Map<String, dynamic> a, Map<String, dynamic> b) {
+    final idA = a['id']?.toString().trim();
+    final idB = b['id']?.toString().trim();
+    if (idA != null && idB != null && idA.isNotEmpty && idB.isNotEmpty && idA == idB) return true;
+
+    final sIdA = a['serverId']?.toString().trim();
+    final sIdB = b['serverId']?.toString().trim();
+    if (sIdA != null && sIdA.isNotEmpty && (sIdA == idB || sIdA == sIdB)) return true;
+    if (sIdB != null && sIdB.isNotEmpty && (sIdB == idA || sIdB == sIdA)) return true;
+
+    final fIdA = a['feedItemId']?.toString().trim();
+    final fIdB = b['feedItemId']?.toString().trim();
+    if (fIdA != null && fIdA.isNotEmpty && (fIdA == idB || fIdA == fIdB || fIdA == sIdB)) return true;
+    if (fIdB != null && fIdB.isNotEmpty && (fIdB == idA || fIdB == fIdA || fIdB == sIdA)) return true;
+
+    // Match optimistic local post with confirmed server post by unique uploaded HTTP media URL
+    final vidA = (a['videoUrl'] ?? a['dealVideo'] ?? a['mediaUrl'])?.toString().trim();
+    final vidB = (b['videoUrl'] ?? b['dealVideo'] ?? b['mediaUrl'])?.toString().trim();
+    if (vidA != null && vidB != null && vidA.isNotEmpty && vidB.isNotEmpty && vidA.startsWith('http') && !isGenericMediaUrl(vidA) && vidA == vidB) {
+      return true;
+    }
+
+    final imgA = (a['imageUrl'] ?? a['productImage'] ?? a['dealImage'] ?? a['thumbnailUrl'] ?? a['coverUrl'])?.toString().trim();
+    final imgB = (b['imageUrl'] ?? b['productImage'] ?? b['dealImage'] ?? b['thumbnailUrl'] ?? b['coverUrl'])?.toString().trim();
+    if (imgA != null && imgB != null && imgA.isNotEmpty && imgB.isNotEmpty && imgA.startsWith('http') && !isGenericMediaUrl(imgA) && imgA == imgB) {
+      return true;
+    }
+
+    return false;
+  }
+
+  List<Map<String, dynamic>> _deduplicateMediaList(List<Map<String, dynamic>> list) {
+    final List<Map<String, dynamic>> result = [];
+    for (final item in list) {
+      final existingIndex = result.indexWhere((r) => _isSamePost(r, item));
+      if (existingIndex == -1) {
+        result.add(item);
+      } else {
+        // Merge richer local fields if available
+        final existing = result[existingIndex];
+        if (item['localVideoPath'] != null && existing['localVideoPath'] == null) existing['localVideoPath'] = item['localVideoPath'];
+        if (item['localImagePath'] != null && existing['localImagePath'] == null) existing['localImagePath'] = item['localImagePath'];
+        if (item['videoClips'] != null && existing['videoClips'] == null) existing['videoClips'] = item['videoClips'];
+        if (item['audioClips'] != null && existing['audioClips'] == null) existing['audioClips'] = item['audioClips'];
+      }
+    }
+    return result;
   }
 
   Future<void> _loadCachedBrandMedia() async {
@@ -147,16 +212,54 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
       final cachedReelsJson = prefs.getString('cached_brand_reels_$brandKey');
       final cachedPostsJson = prefs.getString('cached_brand_posts_$brandKey');
       final cachedLogo = prefs.getString('cached_brand_logo_$brandKey');
+      final rawDeleted = prefs.getStringList('deleted_reel_ids') ?? [];
+      final deletedIds = rawDeleted.where((k) => !isGenericMediaUrl(k) && !k.contains('_')).toSet();
+
+      bool isDeleted(Map<String, dynamic> m) {
+        final id = m['id']?.toString().trim();
+        if (id != null && id.isNotEmpty && deletedIds.contains(id)) return true;
+        final serverId = m['serverId']?.toString().trim();
+        if (serverId != null && serverId.isNotEmpty && deletedIds.contains(serverId)) return true;
+        final feedItemId = m['feedItemId']?.toString().trim();
+        if (feedItemId != null && feedItemId.isNotEmpty && deletedIds.contains(feedItemId)) return true;
+        return false;
+      }
 
       List<Map<String, dynamic>> cachedReels = [];
       List<Map<String, dynamic>> cachedPosts = [];
 
       if (cachedReelsJson != null && cachedReelsJson.isNotEmpty) {
-        cachedReels = List<Map<String, dynamic>>.from(jsonDecode(cachedReelsJson));
+        final List<dynamic> dec = jsonDecode(cachedReelsJson);
+        cachedReels = dec.map((e) => Map<String, dynamic>.from(e as Map)).where((m) => !isDeleted(m)).toList();
       }
       if (cachedPostsJson != null && cachedPostsJson.isNotEmpty) {
-        cachedPosts = List<Map<String, dynamic>>.from(jsonDecode(cachedPostsJson));
+        final List<dynamic> dec = jsonDecode(cachedPostsJson);
+        cachedPosts = dec.map((e) => Map<String, dynamic>.from(e as Map)).where((m) => !isDeleted(m)).toList();
       }
+
+      final localSaved = prefs.getStringList('local_shared_reels') ?? [];
+      for (final s in localSaved) {
+        try {
+          final m = jsonDecode(s) as Map<String, dynamic>;
+          if (isDeleted(m)) continue;
+          final u = (m['username'] ?? m['userName'] ?? '').toString().trim().toLowerCase();
+          if (u == brandKey) {
+            final isPost = m['type'] == 'POST' || m['type'] == 'PHOTO' || m['type'] == 'IMAGE';
+            if (isPost) {
+              if (!cachedPosts.any((p) => _isSamePost(p, m))) {
+                cachedPosts.insert(0, m);
+              }
+            } else {
+              if (!cachedReels.any((r) => _isSamePost(r, m))) {
+                cachedReels.insert(0, m);
+              }
+            }
+          }
+        } catch (_) {}
+      }
+
+      cachedReels = _deduplicateMediaList(cachedReels);
+      cachedPosts = _deduplicateMediaList(cachedPosts);
 
       if (mounted && (cachedReels.isNotEmpty || cachedPosts.isNotEmpty)) {
         debugPrint("LOGCAT_DEBUG: [BrandProfile] Loaded ${cachedReels.length} reels instantly from local cache for ${widget.brandName}");
@@ -176,6 +279,20 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
 
   Future<void> _fetchBrandMedia() async {
     try {
+      final prefs = await SharedPreferences.getInstance();
+      final rawDeleted = prefs.getStringList('deleted_reel_ids') ?? [];
+      final deletedIds = rawDeleted.toSet();
+
+      bool isDeleted(Map<String, dynamic> m) {
+        final id = m['id']?.toString().trim();
+        if (id != null && id.isNotEmpty && deletedIds.contains(id)) return true;
+        final serverId = m['serverId']?.toString().trim();
+        if (serverId != null && serverId.isNotEmpty && deletedIds.contains(serverId)) return true;
+        final feedItemId = m['feedItemId']?.toString().trim();
+        if (feedItemId != null && feedItemId.isNotEmpty && deletedIds.contains(feedItemId)) return true;
+        return false;
+      }
+
       final url = '${ApiConfig.baseUrl}/user/reels?limit=50&username=${Uri.encodeComponent(widget.brandName)}';
       final response = await http.get(Uri.parse(url));
       if (response.statusCode == 200) {
@@ -184,59 +301,114 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
         final List<Map<String, dynamic>> parsedPosts = [];
         String? foundUserPhoto;
 
+        final localSaved = prefs.getStringList('local_shared_reels') ?? [];
+        final List<Map<String, dynamic>> localSavedItems = [];
+        for (final s in localSaved) {
+          try {
+            final m = jsonDecode(s) as Map<String, dynamic>;
+            final mid = m['id']?.toString().trim();
+            if (!isDeleted(m) && (mid == null || !deletedIds.contains(mid))) {
+              localSavedItems.add(m);
+            }
+          } catch (_) {}
+        }
+
         for (final item in rawMedia) {
+          final itemId = item['id']?.toString().trim();
+          if (itemId != null && itemId.isNotEmpty && deletedIds.contains(itemId)) continue;
+          if (item is Map && isDeleted(Map<String, dynamic>.from(item))) continue;
+
           final rawType = (item['type'] ?? 'REEL').toString().toUpperCase();
-          final isPost = rawType == 'POST' || rawType == 'POSE' || rawType == 'PHOTO';
-          final videoUrl = item['videoUrl'] ?? item['dealVideo'] ?? item['mediaUrl'] ?? '';
-          final imageUrl = item['imageUrl'] ?? item['productImage'] ?? item['dealImage'] ?? '';
+          final videoUrl = (item['videoUrl'] ?? item['dealVideo'] ?? item['mediaUrl'] ?? '').toString().trim();
+          final imageUrl = (item['imageUrl'] ?? item['productImage'] ?? item['dealImage'] ?? '').toString().trim();
+          final bool hasValidVideo = videoUrl.isNotEmpty && (videoUrl.startsWith('http') || videoUrl.endsWith('.mp4'));
+          final isPost = rawType == 'POST' || rawType == 'POSE' || rawType == 'PHOTO' || !hasValidVideo;
           final uPhoto = (item['userPhoto'] ?? item['user_photo'] ?? item['authorPhoto'] ?? '').toString();
 
           if (uPhoto.isNotEmpty && uPhoto.startsWith('http') && !uPhoto.contains('photo-1568901346375') && foundUserPhoto == null) {
             foundUserPhoto = uPhoto;
           }
 
-          final mediaItem = {
-            'id': item['id'],
-            'type': isPost ? 'POST' : 'REEL',
-            'videoUrl': videoUrl,
-            'imageUrl': imageUrl,
-            'caption': item['caption'] ?? '',
-            'username': item['userName'] ?? item['username'] ?? widget.brandName,
-            'userPhoto': uPhoto.isNotEmpty ? uPhoto : widget.brandLogo,
-            'musicName': item['musicName'] ?? 'Original Sound',
-            'likes': item['likesCount'] ?? item['likes'] ?? '0',
-            'comments': item['commentsCount'] ?? item['comments'] ?? '0',
-            'shares': item['sharesCount'] ?? item['shares'] ?? '0',
-            'views': item['viewsCount'] ?? item['views'] ?? '0',
-          };
+          final Map<String, dynamic> mediaItem = Map<String, dynamic>.from(item is Map ? item : {});
+          mediaItem['id'] = item['id'];
+          mediaItem['type'] = isPost ? 'POST' : 'REEL';
+          mediaItem['videoUrl'] = isPost ? null : videoUrl;
+          mediaItem['imageUrl'] = imageUrl;
+          mediaItem['caption'] = item['caption'] ?? '';
+          mediaItem['username'] = item['userName'] ?? item['username'] ?? widget.brandName;
+          mediaItem['userPhoto'] = uPhoto.isNotEmpty ? uPhoto : widget.brandLogo;
+          mediaItem['musicName'] = item['musicName'] ?? 'Original Sound';
+          mediaItem['likes'] = item['likesCount'] ?? item['likes'] ?? '0';
+          mediaItem['comments'] = item['commentsCount'] ?? item['comments'] ?? '0';
+          mediaItem['shares'] = item['sharesCount'] ?? item['shares'] ?? '0';
+          mediaItem['views'] = item['viewsCount'] ?? item['views'] ?? '0';
+
+          // Enrich with local metadata if available
+          for (final l in localSavedItems) {
+            if (_isSamePost(l, mediaItem)) {
+              if (l['localVideoPath'] != null) mediaItem['localVideoPath'] = l['localVideoPath'];
+              if (l['localImagePath'] != null) mediaItem['localImagePath'] = l['localImagePath'];
+              if (l['videoClips'] != null) mediaItem['videoClips'] = l['videoClips'];
+              if (l['audioClips'] != null) mediaItem['audioClips'] = l['audioClips'];
+              if (l['isFinalComposited'] != null) mediaItem['isFinalComposited'] = l['isFinalComposited'];
+              break;
+            }
+          }
 
           if (isPost) {
-            parsedPosts.add(mediaItem);
+            if (!parsedPosts.any((p) => _isSamePost(p, mediaItem))) {
+              parsedPosts.add(mediaItem);
+            }
           } else {
-            parsedReels.add(mediaItem);
+            if (!parsedReels.any((r) => _isSamePost(r, mediaItem))) {
+              parsedReels.add(mediaItem);
+            }
           }
         }
 
+        // Also add any local unpublished/pending reels for this brand (avoid duplicates)
+        for (final l in localSavedItems) {
+          if (isDeleted(l)) continue;
+          final u = (l['username'] ?? l['userName'] ?? '').toString().trim().toLowerCase();
+          if (u == widget.brandName.trim().toLowerCase()) {
+            final rawType = (l['type'] ?? 'REEL').toString().toUpperCase();
+            final lVid = (l['videoUrl'] ?? l['localVideoPath'] ?? '').toString().trim();
+            final bool hasValidVideo = lVid.isNotEmpty && (lVid.startsWith('http') || lVid.endsWith('.mp4') || File(lVid).existsSync());
+            final isPost = rawType == 'POST' || rawType == 'PHOTO' || rawType == 'IMAGE' || !hasValidVideo;
+            if (isPost) {
+              if (!parsedPosts.any((p) => _isSamePost(p, l))) {
+                parsedPosts.insert(0, l);
+              }
+            } else {
+              if (!parsedReels.any((r) => _isSamePost(r, l))) {
+                parsedReels.insert(0, l);
+              }
+            }
+          }
+        }
+
+        final uniqueReels = _deduplicateMediaList(parsedReels);
+        final uniquePosts = _deduplicateMediaList(parsedPosts);
+
         if (mounted) {
           setState(() {
-            _userReels = parsedReels;
-            _userPosts = parsedPosts;
+            _userReels = uniqueReels;
+            _userPosts = uniquePosts;
             _isLoadingMedia = false;
             if (foundUserPhoto != null && foundUserPhoto.isNotEmpty) {
               _logoUrl = foundUserPhoto;
             }
           });
 
-          // Save to local disk cache (SharedPreferences) for 0ms instant loading next time
+          // Save deduplicated lists to local disk cache (SharedPreferences)
           try {
-            final prefs = await SharedPreferences.getInstance();
             final brandKey = widget.brandName.trim().toLowerCase();
-            await prefs.setString('cached_brand_reels_$brandKey', jsonEncode(parsedReels));
-            await prefs.setString('cached_brand_posts_$brandKey', jsonEncode(parsedPosts));
+            await prefs.setString('cached_brand_reels_$brandKey', jsonEncode(uniqueReels));
+            await prefs.setString('cached_brand_posts_$brandKey', jsonEncode(uniquePosts));
             if (foundUserPhoto != null && foundUserPhoto.isNotEmpty) {
               await prefs.setString('cached_brand_logo_$brandKey', foundUserPhoto);
             }
-            debugPrint("LOGCAT_DEBUG: [BrandProfile] Saved ${parsedReels.length} reels to local cache for ${widget.brandName}");
+            debugPrint("LOGCAT_DEBUG: [BrandProfile] Saved ${uniqueReels.length} unique reels to local cache for ${widget.brandName}");
           } catch (e) {
             debugPrint("Error saving brand media cache: $e");
           }
@@ -252,6 +424,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
   @override
   void dispose() {
     FeedPostFollowButton.globalFollowNotifier.removeListener(_onGlobalFollowChanged);
+    HomeScreen.globalDeletedPostNotifier.removeListener(_onGlobalDeletedPost);
     _tabController.dispose();
     super.dispose();
   }
@@ -806,29 +979,18 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
                             shape: BoxShape.circle,
                             color: const Color(0xFFF5F5F5),
                             border: Border.all(color: Colors.black12),
-                            image: displayLogo.isNotEmpty &&
+                            image: (displayLogo.isNotEmpty &&
                                     displayLogo.startsWith('http') &&
-                                    !displayLogo.contains('photo-1568901346375')
+                                    !displayLogo.contains('photo-1568901346375'))
                                 ? DecorationImage(
                                     image: NetworkImage(displayLogo),
                                     fit: BoxFit.cover,
                                   )
-                                : null,
-                          ),
-                          child: (displayLogo.isEmpty ||
-                                  !displayLogo.startsWith('http') ||
-                                  displayLogo.contains('photo-1568901346375'))
-                              ? Center(
-                                  child: Text(
-                                    widget.brandName.isNotEmpty ? widget.brandName[0].toUpperCase() : 'S',
-                                    style: const TextStyle(
-                                      color: Color(0xFFE9610B),
-                                      fontSize: 32,
-                                      fontWeight: FontWeight.bold,
-                                    ),
+                                : const DecorationImage(
+                                    image: AssetImage('assets/icons/avatar_placeholder.png'),
+                                    fit: BoxFit.cover,
                                   ),
-                                )
-                              : null,
+                          ),
                         ),
                         const SizedBox(width: 16),
                         Expanded(
@@ -1031,7 +1193,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
                 labelColor: Colors.black,
                 unselectedLabelColor: Colors.black38,
                 tabs: const [
-                  Tab(icon: Icon(Icons.video_library_outlined, size: 26)),
+                  Tab(icon: ReelTabIcon(color: Colors.black87, size: 24)),
                   Tab(icon: Icon(Icons.grid_on_rounded, size: 26)),
                 ],
               ),
@@ -1040,34 +1202,20 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
         },
         body: Builder(
           builder: (context) {
-            final List<Map<String, dynamic>> reelsOnly = _userReels.where((r) {
-              final vUrl = (r['videoUrl'] ?? r['dealVideo'] ?? r['mediaUrl'] ?? '').toString();
-              return vUrl.isNotEmpty && vUrl.startsWith('http');
-            }).toList();
-
-            final List<Map<String, dynamic>> postsOnly = [..._userPosts, ..._userReels.where((r) {
-              final vUrl = (r['videoUrl'] ?? r['dealVideo'] ?? r['mediaUrl'] ?? '').toString();
-              return vUrl.isEmpty || !vUrl.startsWith('http') || r['type'] == 'POST';
-            })];
-
-            final displayReels = reelsOnly.isNotEmpty ? reelsOnly : _userReels;
-            final displayPosts = postsOnly.isNotEmpty ? postsOnly : _userPosts;
+            final displayReels = _userReels;
+            final displayPosts = _userPosts;
 
             return TabBarView(
               controller: _tabController,
               children: [
                 // Tab 0: Reels Only (Videos)
                 _buildMediaGrid(
-                  displayReels.isNotEmpty 
-                      ? displayReels 
-                      : _deals.where((d) => d['isReel'] == true).toList(), 
+                  displayReels,
                   isReelTab: true,
                 ),
                 // Tab 1: Photo Posts Only
                 _buildMediaGrid(
-                  displayPosts.isNotEmpty 
-                      ? displayPosts 
-                      : _deals.where((d) => d['isReel'] != true).toList(), 
+                  displayPosts,
                   isReelTab: false,
                 ),
               ],
@@ -1078,6 +1226,49 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
     );
   }
 
+  String _resolveMediaThumbnail(Map<String, dynamic> item) {
+    final candidates = [
+      item['localImagePath'],
+      item['coverPath'],
+      item['customCoverPath'],
+      item['coverImagePath'],
+      item['coverUrl'],
+      item['imageUrl'],
+      item['thumbnailUrl'],
+      item['thumbnail'],
+      item['productImage'],
+      item['dealImage'],
+      item['mediaPath'],
+    ];
+    for (final c in candidates) {
+      if (c != null && c.toString().trim().isNotEmpty) {
+        final str = c.toString().trim();
+        final clean = str.startsWith('file://') ? str.replaceFirst('file://', '') : str;
+        if (clean.startsWith('http') || File(clean).existsSync()) {
+          final lower = clean.toLowerCase().split('?').first;
+          if (lower.endsWith('.jpg') || lower.endsWith('.jpeg') || lower.endsWith('.png') || lower.endsWith('.webp') || lower.contains('cloudinary') || lower.contains('unsplash') || lower.contains('firebasestorage') || (!lower.endsWith('.mp4') && !lower.endsWith('.mov'))) {
+            return clean;
+          }
+        }
+      }
+    }
+    if (item['videoClips'] is List && (item['videoClips'] as List).isNotEmpty) {
+      for (final clip in (item['videoClips'] as List)) {
+        if (clip is Map) {
+          final cp = (clip['localImagePath'] ?? clip['coverPath'] ?? clip['customCoverPath'] ?? clip['mediaPath'] ?? clip['path'] ?? clip['imagePath'] ?? clip['mockUrl'])?.toString().trim() ?? '';
+          final clean = cp.startsWith('file://') ? cp.replaceFirst('file://', '') : cp;
+          if (clean.isNotEmpty && (clean.startsWith('http') || File(clean).existsSync())) {
+            final lower = clean.toLowerCase().split('?').first;
+            if (lower.endsWith('.jpg') || lower.endsWith('.jpeg') || lower.endsWith('.png') || lower.endsWith('.webp')) {
+              return clean;
+            }
+          }
+        }
+      }
+    }
+    return '';
+  }
+
   Widget _buildMediaGrid(List<Map<String, dynamic>> mediaList, {required bool isReelTab}) {
     if (_isLoadingMedia) {
       return const Center(child: CircularProgressIndicator(color: Colors.black26));
@@ -1085,20 +1276,40 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
 
     if (mediaList.isEmpty) {
       return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              isReelTab ? Icons.video_library_outlined : Icons.grid_on_outlined,
-              color: Colors.black26,
-              size: 48,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              isReelTab ? 'No Reels shared yet' : 'No Posts shared yet',
-              style: const TextStyle(color: Colors.black54, fontSize: 15),
-            ),
-          ],
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 48.0, horizontal: 24.0),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 72,
+                height: 72,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.black.withOpacity(0.04),
+                  border: Border.all(color: Colors.black12, width: 1.5),
+                ),
+                child: Icon(
+                  isReelTab ? Icons.videocam_outlined : Icons.grid_on_rounded,
+                  color: const Color(0xFFE9610B),
+                  size: 34,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                isReelTab ? 'No Reels shared yet' : 'No Posts shared yet',
+                style: const TextStyle(color: Colors.black87, fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                isReelTab
+                    ? 'When ${widget.brandName} shares reels, they will appear here.'
+                    : 'When ${widget.brandName} shares posts, they will appear here.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.black54, fontSize: 13),
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -1114,48 +1325,43 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with SingleTick
       itemCount: mediaList.length,
       itemBuilder: (context, index) {
         final item = mediaList[index];
-        final String rawImageUrl = (item['imageUrl'] ?? item['thumbnailUrl'] ?? item['productImage'] ?? item['dealImage'] ?? '').toString();
-        final String rawVideoUrl = (item['videoUrl'] ?? item['dealVideo'] ?? item['mediaUrl'] ?? item['localVideoPath'] ?? '').toString();
-        final bool isVideo = item['type'] == 'REEL' || rawVideoUrl.isNotEmpty || (item['isReel'] == true);
+        final String rawImageUrl = _resolveMediaThumbnail(item);
+        final String rawVideoUrl = (item['videoUrl'] ?? item['dealVideo'] ?? item['mediaUrl'] ?? item['localVideoPath'] ?? '').toString().trim();
+        final bool isVideo = isReelTab && item['type'] == 'REEL' && rawVideoUrl.isNotEmpty && !rawVideoUrl.endsWith('.jpg') && !rawVideoUrl.endsWith('.jpeg') && !rawVideoUrl.endsWith('.png');
 
-        final bool hasHttpImage = rawImageUrl.isNotEmpty && (rawImageUrl.startsWith('http') || rawImageUrl.startsWith('/'));
+        final cleanImg = rawImageUrl.startsWith('file://') ? rawImageUrl.replaceFirst('file://', '') : rawImageUrl;
+        final bool isHttpImg = cleanImg.startsWith('http');
+        final bool isLocalImg = cleanImg.isNotEmpty && !isHttpImg && File(cleanImg).existsSync();
 
         Widget thumbnailWidget;
-        if (hasHttpImage) {
-          thumbnailWidget = Image.network(
-            rawImageUrl,
+        if (isHttpImg) {
+          thumbnailWidget = CachedNetworkImage(
+            imageUrl: cleanImg,
             fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) {
+            placeholder: (_, __) => const ProfileThumbnailPlaceholder(),
+            errorWidget: (_, __, ___) {
               if (rawVideoUrl.isNotEmpty) {
                 return VideoThumbnailTile(
                   videoUrl: rawVideoUrl,
-                  fallbackImageUrl: rawImageUrl,
+                  fallbackImageUrl: cleanImg,
                 );
               }
-              return Image.network(
-                'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=500',
-                fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => Container(color: Colors.grey[900], child: const Icon(Icons.image, color: Colors.white38)),
-              );
+              return const ProfileThumbnailPlaceholder();
             },
           );
-        } else if (rawImageUrl.isNotEmpty && File(rawImageUrl).existsSync()) {
+        } else if (isLocalImg) {
           thumbnailWidget = Image.file(
-            File(rawImageUrl),
+            File(cleanImg),
             fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => Container(color: Colors.grey[900], child: const Icon(Icons.image, color: Colors.white38)),
+            errorBuilder: (_, __, ___) => const ProfileThumbnailPlaceholder(),
           );
         } else if (rawVideoUrl.isNotEmpty) {
           thumbnailWidget = VideoThumbnailTile(
             videoUrl: rawVideoUrl,
-            fallbackImageUrl: rawImageUrl,
+            fallbackImageUrl: cleanImg,
           );
         } else {
-          thumbnailWidget = Image.network(
-            'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=500',
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => Container(color: Colors.grey[900], child: const Icon(Icons.image, color: Colors.white38)),
-          );
+          thumbnailWidget = const ProfileThumbnailPlaceholder();
         }
 
         return GestureDetector(

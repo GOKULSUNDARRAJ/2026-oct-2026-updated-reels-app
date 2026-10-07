@@ -746,13 +746,10 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
           children: [
             CircleAvatar(
               radius: 18,
-              backgroundColor: const Color(0xFFE9610B),
-              backgroundImage: widget.targetUserPhoto.isNotEmpty && widget.targetUserPhoto.startsWith('http')
-                  ? NetworkImage(widget.targetUserPhoto)
-                  : null,
-              child: widget.targetUserPhoto.isEmpty || !widget.targetUserPhoto.startsWith('http')
-                  ? const Icon(Icons.person, color: Colors.white, size: 18)
-                  : null,
+              backgroundColor: Colors.transparent,
+              backgroundImage: (widget.targetUserPhoto.isNotEmpty && widget.targetUserPhoto.startsWith('http') && !widget.targetUserPhoto.contains('photo-1568901346375'))
+                  ? NetworkImage(widget.targetUserPhoto) as ImageProvider
+                  : const AssetImage('assets/icons/avatar_placeholder.png'),
             ),
             const SizedBox(width: 10),
             Expanded(

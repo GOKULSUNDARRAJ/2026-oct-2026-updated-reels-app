@@ -116,6 +116,11 @@ class MyApp extends StatelessWidget {
           secondary: Color(0xFFFFB800), // Balt Gold
           surface: Colors.black,
         ),
+        textSelectionTheme: const TextSelectionThemeData(
+          cursorColor: Color(0xFF5CC8BD),
+          selectionColor: Color(0x665CC8BD),
+          selectionHandleColor: Color(0xFF5CC8BD),
+        ),
         useMaterial3: true,
       ),
       home: const SplashScreen(),

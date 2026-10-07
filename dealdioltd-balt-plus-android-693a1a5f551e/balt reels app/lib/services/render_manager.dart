@@ -74,11 +74,13 @@ class TextClipSnapshot {
   final Duration startTime;
   final Duration duration;
   final int colorValue;
+  final double fontSize;
   final Offset position;
   final double rotation;
   final double scale;
   final bool hasBackground;
   final String fontFamily;
+  final int alignment;
   final String animation;
   final String effect;
   final List<dynamic>? styledRanges;
@@ -89,11 +91,13 @@ class TextClipSnapshot {
     required this.startTime,
     required this.duration,
     required this.colorValue,
+    this.fontSize = 28.0,
     required this.position,
     this.rotation = 0.0,
     this.scale = 1.0,
     this.hasBackground = false,
     this.fontFamily = 'Roboto',
+    this.alignment = 2,
     this.animation = 'None',
     this.effect = 'None',
     this.styledRanges,
@@ -105,12 +109,14 @@ class TextClipSnapshot {
     'startTimeMs': startTime.inMilliseconds,
     'durationMs': duration.inMilliseconds,
     'color': colorValue,
+    'fontSize': fontSize,
     'dx': position.dx,
     'dy': position.dy,
     'rotation': rotation,
     'scale': scale,
     'hasBackground': hasBackground,
     'fontFamily': fontFamily,
+    'alignment': alignment,
     'animation': animation,
     'effect': effect,
     'styledRanges': styledRanges,
@@ -564,16 +570,22 @@ class RenderManager {
       videoFilter = 'setpts=${ptsMultiplier.toStringAsFixed(4)}*PTS,';
     }
 
-    if (clipRot != 0.0) {
-      final double targetSc = clipSc != 1.0 ? clipSc : 1.0;
-      videoFilter += 'scale=trunc(720*${targetSc.toStringAsFixed(2)}/2)*2:trunc(1280*${targetSc.toStringAsFixed(2)}/2)*2:force_original_aspect_ratio=decrease,rotate=${clipRot.toStringAsFixed(4)}:ow=720:oh=1280:fillcolor=black,fps=30,settb=AVTB,format=yuv420p';
-    } else if (clipSc != 1.0 || clipOff != Offset.zero) {
-      final double targetSc = clipSc;
-      final double exportDx = clipOff.dx * 2.0;
-      final double exportDy = clipOff.dy * 2.0;
-      videoFilter += 'scale=trunc(720*${targetSc.toStringAsFixed(2)}/2)*2:trunc(1280*${targetSc.toStringAsFixed(2)}/2)*2:force_original_aspect_ratio=decrease,pad=720:1280:\'max(0,min(720-iw,(720-iw)/2+${exportDx.round()}))\':\'max(0,min(1280-ih,(1280-ih)/2+${exportDy.round()}))\':color=black,fps=30,settb=AVTB,format=yuv420p';
+    final double exportDx = clipOff.dx * 2.0;
+    final double exportDy = clipOff.dy * 2.0;
+    final double targetSc = clipSc > 0.1 ? clipSc : 1.0;
+
+    if (clipRot.abs() > 0.001 || (targetSc - 1.0).abs() > 0.01 || clipOff != Offset.zero) {
+      videoFilter += 'scale=720:1280:force_original_aspect_ratio=decrease,scale=w=trunc(iw/2)*2:h=trunc(ih/2)*2';
+      if ((targetSc - 1.0).abs() > 0.01) {
+        videoFilter += ',scale=w=trunc(iw*${targetSc.toStringAsFixed(3)}/2)*2:h=trunc(ih*${targetSc.toStringAsFixed(3)}/2)*2';
+      }
+      if (clipRot.abs() > 0.001) {
+        videoFilter += ',rotate=${clipRot.toStringAsFixed(4)}:c=black:ow=trunc(rotw(${clipRot.toStringAsFixed(4)})/2)*2:oh=trunc(roth(${clipRot.toStringAsFixed(4)})/2)*2';
+      }
+      videoFilter += ',pad=w=trunc(max(720\\,iw)/2)*2:h=trunc(max(1280\\,ih)/2)*2:x=trunc(((ow-iw)/2+(${exportDx.round()}))/2)*2:y=trunc(((oh-ih)/2+(${exportDy.round()}))/2)*2:color=black';
+      videoFilter += ',crop=720:1280:trunc((iw-720)/4)*2:trunc((ih-1280)/4)*2,setsar=1,fps=30,settb=AVTB,format=yuv420p';
     } else {
-      videoFilter += 'scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,fps=30,settb=AVTB,format=yuv420p';
+      videoFilter += 'scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,setsar=1,fps=30,settb=AVTB,format=yuv420p';
     }
 
     // Color filter
@@ -630,9 +642,9 @@ class RenderManager {
     debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] Clip segment primary failed ($returnCode). Running robust fallback...');
     final String fallbackCmd;
     if (isImageClip) {
-      fallbackCmd = '-loop 1 -framerate 30 -t $durationSec -i "$inputPath" -f lavfi -t $durationSec -i anullsrc=r=44100:cl=stereo -map 0:v -map 1:a -vf "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,fps=30,settb=AVTB,format=yuv420p" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -avoid_negative_ts make_zero -movflags +faststart -shortest -threads 0 -preset ultrafast -tune fastdecode -crf 26 -y "$tempOutputPath"';
+      fallbackCmd = '-loop 1 -framerate 30 -t $durationSec -i "$inputPath" -f lavfi -t $durationSec -i anullsrc=r=44100:cl=stereo -map 0:v -map 1:a -vf "$videoFilter" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -avoid_negative_ts make_zero -movflags +faststart -shortest -threads 0 -preset ultrafast -tune fastdecode -crf 26 -y "$tempOutputPath"';
     } else {
-      fallbackCmd = '-ss $startSec -accurate_seek -i "$inputPath" -t $durationSec -vf "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,fps=30,settb=AVTB,format=yuv420p" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -avoid_negative_ts make_zero -movflags +faststart -shortest -threads 0 -preset ultrafast -tune fastdecode -crf 26 -y "$tempOutputPath"';
+      fallbackCmd = '-ss $startSec -accurate_seek -i "$inputPath" -t $durationSec -vf "$videoFilter" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -avoid_negative_ts make_zero -movflags +faststart -shortest -threads 0 -preset ultrafast -tune fastdecode -crf 26 -y "$tempOutputPath"';
     }
     final fallbackSession = await FFmpegKit.execute(fallbackCmd);
     job.sessionId = fallbackSession.getSessionId();
@@ -896,9 +908,10 @@ class RenderManager {
     String mixInputs = '';
     int totalMixInputs = 0;
 
+    final double vidVol = !isMuted && videoClips.any((c) => c.isVideo) ? videoClips.firstWhere((c) => c.isVideo).volume : 1.0;
     final bool hasOriginalAudio = !isMuted && videoClips.any((c) => c.isVideo && c.volume > 0.0);
     if (hasOriginalAudio) {
-      filterGraph = '[0:a]volume=1.0,aresample=async=1[a0]';
+      filterGraph = '[0:a]volume=$vidVol,aresample=async=1[a0]';
       mixInputs = '[a0]';
       totalMixInputs = 1;
     }
@@ -941,7 +954,7 @@ class RenderManager {
 
     final String singleStream = hasOriginalAudio ? '[a0]' : '[a1]';
     final String finalFilterGraph = totalMixInputs > 1
-        ? '$filterGraph;$mixInputs amix=inputs=$totalMixInputs:duration=first[a]'
+        ? '$filterGraph;$mixInputs amix=inputs=$totalMixInputs:duration=longest:dropout_transition=0[a]'
         : '$filterGraph;$singleStream aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]';
 
     final mixCmd = '$inputs -filter_complex "$finalFilterGraph" -map 0:v -map "[a]" -c:v copy -c:a aac -b:a 128k -ar 44100 -ac 2 -avoid_negative_ts make_zero -movflags +faststart -preset superfast -y "$tempOutputPath"';

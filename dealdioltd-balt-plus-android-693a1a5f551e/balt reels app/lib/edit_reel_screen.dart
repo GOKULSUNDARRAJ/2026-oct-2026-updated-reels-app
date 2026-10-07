@@ -15,6 +15,7 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'publish_reel_screen.dart';
 import 'ai_chat_editor_screen.dart';
 import 'ai_generation_screen.dart';
@@ -24,6 +25,7 @@ import 'waveform_selector.dart';
 import 'services/render_manager.dart';
 import 'services/render_cache.dart';
 import 'services/render_job.dart';
+import 'services/template_service.dart';
 
 class VoiceoverProgressPainter extends CustomPainter {
   final double progress;
@@ -102,8 +104,8 @@ class TransitionInfo {
 
 class VideoClip {
   final String id;
-  final String? mediaPath;
-  final String? mockUrl;
+  String? mediaPath;
+  String? mockUrl;
   Uint8List? thumbnailBytes;
   final bool isVideo;
 
@@ -243,6 +245,280 @@ class TextClip {
   }) : styledRanges = styledRanges ?? [];
 }
 
+class _VideoClipSnapshot {
+  final String id;
+  final String? mediaPath;
+  final String? mockUrl;
+  final Uint8List? thumbnailBytes;
+  final bool isVideo;
+  final Duration sourceDuration;
+  final Duration trimStart;
+  final Duration trimEnd;
+  final double speed;
+  final bool isFitMode;
+  final double volume;
+  final Offset offset;
+  final double scale;
+  final double rotation;
+  final String? filterName;
+  final ColorFilter? colorFilter;
+  final TransitionType? transitionType;
+  final double transitionDuration;
+
+  _VideoClipSnapshot({
+    required this.id,
+    this.mediaPath,
+    this.mockUrl,
+    this.thumbnailBytes,
+    required this.isVideo,
+    required this.sourceDuration,
+    required this.trimStart,
+    required this.trimEnd,
+    required this.speed,
+    required this.isFitMode,
+    required this.volume,
+    required this.offset,
+    required this.scale,
+    required this.rotation,
+    this.filterName,
+    this.colorFilter,
+    this.transitionType,
+    this.transitionDuration = 0.5,
+  });
+
+  VideoClip toVideoClip() {
+    return VideoClip(
+      id: id,
+      mediaPath: mediaPath,
+      mockUrl: mockUrl,
+      thumbnailBytes: thumbnailBytes,
+      sourceDuration: sourceDuration,
+      trimStart: trimStart,
+      trimEnd: trimEnd,
+      speed: speed,
+      isFitMode: isFitMode,
+      volume: volume,
+      offset: offset,
+      scale: scale,
+      rotation: rotation,
+      filterName: filterName,
+      colorFilter: colorFilter,
+      isVideo: isVideo,
+      transition: transitionType != null
+          ? TransitionInfo(type: transitionType!, durationSec: transitionDuration)
+          : null,
+    );
+  }
+
+  factory _VideoClipSnapshot.fromVideoClip(VideoClip c) {
+    return _VideoClipSnapshot(
+      id: c.id,
+      mediaPath: c.mediaPath,
+      mockUrl: c.mockUrl,
+      thumbnailBytes: c.thumbnailBytes,
+      isVideo: c.isVideo,
+      sourceDuration: c.sourceDuration,
+      trimStart: c.trimStart,
+      trimEnd: c.trimEnd,
+      speed: c.speed,
+      isFitMode: c.isFitMode,
+      volume: c.volume,
+      offset: c.offset,
+      scale: c.scale,
+      rotation: c.rotation,
+      filterName: c.filterName,
+      colorFilter: c.colorFilter,
+      transitionType: c.transition?.type,
+      transitionDuration: c.transition?.durationSec ?? 0.5,
+    );
+  }
+}
+
+class _AudioClipSnapshot {
+  final String id;
+  final String audioName;
+  final String artistName;
+  final String? imageUrl;
+  final String audioUrl;
+  final String? localPath;
+  final Duration startTime;
+  final Duration sourceDuration;
+  final Duration trimStart;
+  final Duration duration;
+  final double volume;
+  final bool isVoiceover;
+
+  _AudioClipSnapshot({
+    required this.id,
+    required this.audioName,
+    required this.artistName,
+    this.imageUrl,
+    required this.audioUrl,
+    this.localPath,
+    required this.startTime,
+    required this.sourceDuration,
+    required this.trimStart,
+    required this.duration,
+    required this.volume,
+    required this.isVoiceover,
+  });
+
+  factory _AudioClipSnapshot.fromAudioClip(AudioClip c) {
+    return _AudioClipSnapshot(
+      id: c.id,
+      audioName: c.audioName,
+      artistName: c.artistName,
+      imageUrl: c.imageUrl,
+      audioUrl: c.audioUrl,
+      localPath: c.localPath,
+      startTime: c.startTime,
+      sourceDuration: c.sourceDuration,
+      trimStart: c.trimStart,
+      duration: c.duration,
+      volume: c.volume,
+      isVoiceover: c.isVoiceover,
+    );
+  }
+}
+
+class _TextClipSnapshot {
+  final String id;
+  final String text;
+  final Duration startTime;
+  final Duration duration;
+  final Color color;
+  final double fontSize;
+  final String fontFamily;
+  final Offset position;
+  final TextAlign alignment;
+  final bool hasBackground;
+  final String effect;
+  final String animation;
+  final double rotation;
+  final double scale;
+  final List<StyledTextRange> styledRanges;
+
+  _TextClipSnapshot({
+    required this.id,
+    required this.text,
+    required this.startTime,
+    required this.duration,
+    required this.color,
+    required this.fontSize,
+    required this.fontFamily,
+    required this.position,
+    required this.alignment,
+    required this.hasBackground,
+    required this.effect,
+    required this.animation,
+    required this.rotation,
+    required this.scale,
+    required this.styledRanges,
+  });
+
+  TextClip toTextClip() {
+    return TextClip(
+      id: id,
+      text: text,
+      startTime: startTime,
+      duration: duration,
+      color: color,
+      fontSize: fontSize,
+      fontFamily: fontFamily,
+      position: position,
+      alignment: alignment,
+      hasBackground: hasBackground,
+      effect: effect,
+      animation: animation,
+      rotation: rotation,
+      scale: scale,
+      styledRanges: styledRanges.map((r) => StyledTextRange(
+        start: r.start,
+        end: r.end,
+        color: r.color,
+        fontFamily: r.fontFamily,
+        fontSize: r.fontSize,
+        fontWeight: r.fontWeight,
+        fontStyle: r.fontStyle,
+        decoration: r.decoration,
+        hasBackground: r.hasBackground,
+      )).toList(),
+    );
+  }
+
+  factory _TextClipSnapshot.fromTextClip(TextClip c) {
+    return _TextClipSnapshot(
+      id: c.id,
+      text: c.text,
+      startTime: c.startTime,
+      duration: c.duration,
+      color: c.color,
+      fontSize: c.fontSize,
+      fontFamily: c.fontFamily,
+      position: c.position,
+      alignment: c.alignment,
+      hasBackground: c.hasBackground,
+      effect: c.effect,
+      animation: c.animation,
+      rotation: c.rotation,
+      scale: c.scale,
+      styledRanges: c.styledRanges.map((r) => StyledTextRange(
+        start: r.start,
+        end: r.end,
+        color: r.color,
+        fontFamily: r.fontFamily,
+        fontSize: r.fontSize,
+        fontWeight: r.fontWeight,
+        fontStyle: r.fontStyle,
+        decoration: r.decoration,
+        hasBackground: r.hasBackground,
+      )).toList(),
+    );
+  }
+}
+
+class _EditorHistoryState {
+  final List<_VideoClipSnapshot> videoClips;
+  final List<_AudioClipSnapshot> audioClips;
+  final List<_TextClipSnapshot> textClips;
+  final List<String> selectedStickers;
+  final List<Offset> stickerPositions;
+  final List<double> stickerScales;
+  final List<double> stickerRotations;
+  final bool isMuted;
+  final String? selectedFilterName;
+  final ColorFilter? activeColorFilter;
+  final bool isFitMode;
+  final double videoScale;
+  final double videoRotation;
+  final Offset videoOffset;
+  final String? selectedVideoClipId;
+  final String? selectedAudioClipId;
+  final String? selectedTextClipId;
+  final Duration playheadTime;
+
+  _EditorHistoryState({
+    required this.videoClips,
+    required this.audioClips,
+    required this.textClips,
+    required this.selectedStickers,
+    required this.stickerPositions,
+    required this.stickerScales,
+    required this.stickerRotations,
+    required this.isMuted,
+    this.selectedFilterName,
+    this.activeColorFilter,
+    required this.isFitMode,
+    required this.videoScale,
+    required this.videoRotation,
+    required this.videoOffset,
+    this.selectedVideoClipId,
+    this.selectedAudioClipId,
+    this.selectedTextClipId,
+    required this.playheadTime,
+  });
+}
+
 final ValueNotifier<String?> backgroundExportNotifier = ValueNotifier<String?>(null);
 
 class EditReelScreen extends StatefulWidget {
@@ -293,6 +569,8 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   late AnimationController _slideController;
   bool _isVideoSelected = false;
   bool _isSeeking = false;
+  bool _isDraggingTrimHandle = false;
+  DateTime? _lastTrimSeekTime;
 
   // Text Editor Overlay state
   bool _isTextEditingActive = false;
@@ -329,6 +607,230 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   String? _selectedTextClipId;
 
   Duration _playheadTime = Duration.zero;
+
+  // Undo & Redo History Management
+  final List<_EditorHistoryState> _undoStack = [];
+  final List<_EditorHistoryState> _redoStack = [];
+  static const int _maxHistoryLength = 50;
+  bool _isApplyingHistory = false;
+
+  bool get _canUndo => _undoStack.isNotEmpty;
+  bool get _canRedo => _redoStack.isNotEmpty;
+
+  _EditorHistoryState _createHistorySnapshot() {
+    return _EditorHistoryState(
+      videoClips: _videoClips.map((c) => _VideoClipSnapshot.fromVideoClip(c)).toList(),
+      audioClips: _audioClips.map((c) => _AudioClipSnapshot.fromAudioClip(c)).toList(),
+      textClips: _textClips.map((c) => _TextClipSnapshot.fromTextClip(c)).toList(),
+      selectedStickers: List<String>.from(_selectedStickers),
+      stickerPositions: List<Offset>.from(_stickerPositions),
+      stickerScales: List<double>.from(_stickerScales),
+      stickerRotations: List<double>.from(_stickerRotations),
+      isMuted: _isMuted,
+      selectedFilterName: _selectedFilterName,
+      activeColorFilter: _activeColorFilter,
+      isFitMode: _isFitMode,
+      videoScale: _videoScale,
+      videoRotation: _videoRotation,
+      videoOffset: _videoOffset,
+      selectedVideoClipId: _selectedVideoClipId,
+      selectedAudioClipId: _selectedAudioClipId,
+      selectedTextClipId: _selectedTextClipId,
+      playheadTime: _playheadTime,
+    );
+  }
+
+  void _pushUndoState() {
+    if (_isApplyingHistory) return;
+    final snapshot = _createHistorySnapshot();
+    _undoStack.add(snapshot);
+    if (_undoStack.length > _maxHistoryLength) {
+      _undoStack.removeAt(0);
+    }
+    _redoStack.clear();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _restoreHistoryState(_EditorHistoryState snapshot) async {
+    _isApplyingHistory = true;
+    _pausePlayback();
+
+    // 1. Restore Video Clips
+    _videoClips.clear();
+    for (final s in snapshot.videoClips) {
+      _videoClips.add(s.toVideoClip());
+    }
+
+    // 2. Restore Audio Clips (re-use / configure AudioPlayer safely)
+    final Set<String> targetAudioIds = snapshot.audioClips.map((a) => a.id).toSet();
+    for (final existing in _audioClips) {
+      if (!targetAudioIds.contains(existing.id)) {
+        final p = existing.audioPlayer;
+        p.stop().catchError((_) {}).then((_) => p.dispose().catchError((_) {}));
+      }
+    }
+
+    final List<AudioClip> restoredAudioClips = [];
+    for (final asnap in snapshot.audioClips) {
+      AudioClip? match;
+      for (final existing in _audioClips) {
+        if (existing.id == asnap.id) {
+          match = existing;
+          break;
+        }
+      }
+
+      final AudioPlayer player = match?.audioPlayer ?? AudioPlayer();
+      if (match == null) {
+        player.setAudioContext(AudioContext(
+          android: const AudioContextAndroid(
+            contentType: AndroidContentType.music,
+            usageType: AndroidUsageType.media,
+            audioFocus: AndroidAudioFocus.none,
+          ),
+          iOS: AudioContextIOS(
+            category: AVAudioSessionCategory.ambient,
+            options: const {},
+          ),
+        )).catchError((_) {});
+      }
+
+      final restoredClip = AudioClip(
+        id: asnap.id,
+        audioName: asnap.audioName,
+        artistName: asnap.artistName,
+        imageUrl: asnap.imageUrl,
+        audioUrl: asnap.audioUrl,
+        localPath: asnap.localPath ?? match?.localPath,
+        startTime: asnap.startTime,
+        sourceDuration: asnap.sourceDuration,
+        trimStart: asnap.trimStart,
+        duration: asnap.duration,
+        volume: asnap.volume,
+        audioPlayer: player,
+        isVoiceover: asnap.isVoiceover,
+      );
+
+      if (restoredClip.localPath == null || !File(restoredClip.localPath!).existsSync()) {
+        _getOrCreateCachedAudio(restoredClip.audioUrl).then((p) {
+          if (p != null && mounted) {
+            setState(() => restoredClip.localPath = p);
+          }
+        }).catchError((_) {});
+      }
+
+      restoredAudioClips.add(restoredClip);
+    }
+    _audioClips.clear();
+    _audioClips.addAll(restoredAudioClips);
+
+    // 3. Restore Text Clips
+    _textClips.clear();
+    for (final ts in snapshot.textClips) {
+      _textClips.add(ts.toTextClip());
+    }
+
+    // 4. Restore Stickers
+    _selectedStickers.clear();
+    _selectedStickers.addAll(snapshot.selectedStickers);
+    _stickerPositions.clear();
+    _stickerPositions.addAll(snapshot.stickerPositions);
+    _stickerScales.clear();
+    _stickerScales.addAll(snapshot.stickerScales);
+    _stickerRotations.clear();
+    _stickerRotations.addAll(snapshot.stickerRotations);
+
+    // 5. Restore Global States
+    _isMuted = snapshot.isMuted;
+    _selectedFilterName = snapshot.selectedFilterName;
+    _activeColorFilter = snapshot.activeColorFilter;
+    _isFitMode = snapshot.isFitMode;
+    _videoScale = snapshot.videoScale;
+    _videoRotation = snapshot.videoRotation;
+    _videoOffset = snapshot.videoOffset;
+    _selectedVideoClipId = snapshot.selectedVideoClipId;
+    _selectedAudioClipId = snapshot.selectedAudioClipId;
+    _selectedTextClipId = snapshot.selectedTextClipId;
+    _playheadTime = snapshot.playheadTime;
+    if (_totalDuration > Duration.zero && _playheadTime > _totalDuration) {
+      _playheadTime = _totalDuration;
+    }
+    _currentTime = _formatDuration(_playheadTime);
+    _totalTime = _formatDuration(_totalDuration);
+
+    if (_selectedVideoClipId != null && !_videoClips.any((c) => c.id == _selectedVideoClipId)) {
+      _selectedVideoClipId = _videoClips.isNotEmpty ? _videoClips.first.id : null;
+    }
+
+    // 6. Reset Video Controller & Initialize Active Clip
+    if (_videoController != null) {
+      _videoController!.removeListener(_videoListener);
+      _videoController!.pause();
+      _videoController!.dispose();
+      _videoController = null;
+    }
+    _preloadedVideoController?.dispose();
+    _preloadedVideoController = null;
+    _preloadedVideoClipId = null;
+    _currentPlayingVideoClip = null;
+    _isInitialized = true;
+    _isVideoInitializing = false;
+
+    // Generate thumbnails for any clips missing them
+    for (final clip in _videoClips) {
+      if (clip.isVideo && clip.thumbnailBytes == null && clip.mediaPath != null) {
+        _generateThumbnail(clip.mediaPath!).then((bytes) {
+          if (bytes != null && mounted) {
+            setState(() => clip.thumbnailBytes = bytes);
+          }
+        });
+      }
+    }
+
+    // 7. Find and initialize the active clip at the restored playhead position
+    final active = _getActiveClipAt(_playheadTime);
+    final VideoClip? activeClip = active['clip'];
+    if (activeClip != null) {
+      _currentPlayingVideoClip = activeClip;
+      _selectedVideoClipId = activeClip.id;
+      _isFitMode = activeClip.isFitMode;
+      _videoOffset = activeClip.offset;
+      _videoScale = activeClip.scale;
+      _videoRotation = activeClip.rotation;
+
+      if (activeClip.isVideo) {
+        await _playActiveVideoClip(forceInit: true);
+      }
+    }
+
+    _seekTimeline(_playheadTime, syncScroll: true);
+    _notifyRenderManager(immediate: true);
+
+    if (mounted) {
+      setState(() {
+        _isApplyingHistory = false;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _syncTimelineScrollPosition();
+      });
+    }
+  }
+
+  void _performUndo() {
+    if (_undoStack.isEmpty) return;
+    final currentState = _createHistorySnapshot();
+    _redoStack.add(currentState);
+    final previousState = _undoStack.removeLast();
+    _restoreHistoryState(previousState);
+  }
+
+  void _performRedo() {
+    if (_redoStack.isEmpty) return;
+    final currentState = _createHistorySnapshot();
+    _undoStack.add(currentState);
+    final nextState = _redoStack.removeLast();
+    _restoreHistoryState(nextState);
+  }
 
   // Cached path map for downloads
   final Map<String, String> _cachedAudioPaths = {};
@@ -534,6 +1036,9 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   void _onInteractionStart({bool isOverlayDrag = false}) {
     _hideControlsTimer?.cancel();
     if (!_isUserInteracting || _isDraggingOverlay != isOverlayDrag) {
+      if (!_isUserInteracting) {
+        _pushUndoState();
+      }
       setState(() {
         _isUserInteracting = true;
         _isDraggingOverlay = isOverlayDrag;
@@ -767,9 +1272,28 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     });
   }
 
+  bool _isAdmin = false;
+
+  Future<void> _checkAdminRole() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final email = (prefs.getString('userEmail') ?? '').trim().toLowerCase();
+      final name = (prefs.getString('userName') ?? '').trim().toLowerCase();
+      final role = (prefs.getString('userRole') ?? '').trim().toLowerCase();
+      if (email == 'admin123@gmail.com' || email == 'admin123' || name == 'admin123' || role == 'admin' || email.startsWith('admin123@')) {
+        if (mounted) {
+          setState(() {
+            _isAdmin = true;
+          });
+        }
+      }
+    } catch (_) {}
+  }
+
   @override
   void initState() {
     super.initState();
+    _checkAdminRole();
     _slideController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 300),
@@ -797,11 +1321,12 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       // Load Video Clips
       if (draft['videoClips'] != null) {
         for (final c in draft['videoClips']) {
-          final String? path = c['mediaPath'];
+          final String? path = c['mediaPath'] ?? c['mockUrl'] ?? c['mediaUrl'];
           final bool isVid = c['isVideo'] ?? (path != null
               ? !(path.toLowerCase().endsWith('.png') ||
                   path.toLowerCase().endsWith('.jpg') ||
-                  path.toLowerCase().endsWith('.jpeg'))
+                  path.toLowerCase().endsWith('.jpeg') ||
+                  path.toLowerCase().endsWith('.webp'))
               : true);
           
           TransitionInfo? trans;
@@ -816,21 +1341,73 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             }
           }
 
-          _videoClips.add(VideoClip(
-            id: c['id'],
-            mediaPath: c['mediaPath'],
-            mockUrl: c['mockUrl'],
-            sourceDuration: Duration(milliseconds: c['sourceDurationMs'] ?? 0),
-            trimStart: Duration(milliseconds: c['trimStartMs'] ?? 0),
-            trimEnd: Duration(milliseconds: c['trimEndMs'] ?? 0),
-            speed: c['speed'] ?? 1.0,
+          final newClip = VideoClip(
+            id: c['id'] ?? 'clip_${DateTime.now().millisecondsSinceEpoch}',
+            mediaPath: c['mediaPath'] ?? c['mockUrl'],
+            mockUrl: c['mockUrl'] ?? c['mediaPath'],
+            sourceDuration: Duration(milliseconds: (c['sourceDurationMs'] as num?)?.toInt() ?? 0),
+            trimStart: Duration(milliseconds: (c['trimStartMs'] as num?)?.toInt() ?? 0),
+            trimEnd: Duration(milliseconds: (c['trimEndMs'] as num?)?.toInt() ?? 0),
+            speed: (c['speed'] as num?)?.toDouble() ?? 1.0,
             isFitMode: c['isFitMode'] ?? false,
-            volume: c['volume'] ?? 1.0,
+            volume: (c['volume'] as num?)?.toDouble() ?? 1.0,
+            scale: (c['scale'] as num?)?.toDouble() ?? 1.0,
+            rotation: (c['rotation'] as num?)?.toDouble() ?? 0.0,
+            offset: (c['offsetX'] != null && c['offsetY'] != null)
+                ? Offset((c['offsetX'] as num).toDouble(), (c['offsetY'] as num).toDouble())
+                : Offset.zero,
             filterName: c['filterName'],
             colorFilter: _getFilterByName(c['filterName']),
             isVideo: isVid,
             transition: trans,
-          ));
+          );
+
+          if (!isVid && newClip.mediaPath != null && File(newClip.mediaPath!).existsSync()) {
+            try {
+              newClip.thumbnailBytes = File(newClip.mediaPath!).readAsBytesSync();
+            } catch (_) {}
+          }
+
+          // Pre-cache remote cloud media to local file in background
+          if (newClip.mediaPath != null && (newClip.mediaPath!.startsWith('http://') || newClip.mediaPath!.startsWith('https://'))) {
+            _getOrCreateCachedVideo(newClip.mediaPath!).then((cachedPath) {
+              if (cachedPath != null && mounted) {
+                newClip.mediaPath = cachedPath;
+                if (!isVid) {
+                  try {
+                    newClip.thumbnailBytes = File(cachedPath).readAsBytesSync();
+                    setState(() {});
+                  } catch (_) {}
+                } else if (newClip.thumbnailBytes == null) {
+                  _generateThumbnail(cachedPath).then((bytes) {
+                    if (bytes != null && mounted) {
+                      setState(() {
+                        newClip.thumbnailBytes = bytes;
+                      });
+                    }
+                  });
+                }
+              }
+            });
+          }
+
+          _videoClips.add(newClip);
+        }
+
+        if (_videoClips.isNotEmpty) {
+          _selectedVideoClipId = _videoClips.first.id;
+          _currentPlayingVideoClip = _videoClips.first;
+          for (final clip in _videoClips) {
+            if (clip.isVideo && clip.mediaPath != null && clip.thumbnailBytes == null && !clip.mediaPath!.startsWith('http')) {
+              _generateThumbnail(clip.mediaPath!).then((bytes) {
+                if (bytes != null && mounted) {
+                  setState(() {
+                    clip.thumbnailBytes = bytes;
+                  });
+                }
+              });
+            }
+          }
         }
       }
       
@@ -888,21 +1465,38 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       // Load Text Clips
       if (draft['textClips'] != null) {
         for (final c in draft['textClips']) {
+          List<StyledTextRange>? loadedRanges;
+          if (c['styledRanges'] is List) {
+            loadedRanges = (c['styledRanges'] as List).map((r) {
+              final int start = (r['start'] as num?)?.toInt() ?? 0;
+              final int end = (r['end'] as num?)?.toInt() ?? 0;
+              final int? colorVal = (r['color'] as num?)?.toInt() ?? (r['colorValue'] as num?)?.toInt();
+              return StyledTextRange(
+                start: start,
+                end: end,
+                color: colorVal != null ? Color(colorVal) : null,
+                fontFamily: r['fontFamily']?.toString(),
+                fontSize: (r['fontSize'] as num?)?.toDouble(),
+                hasBackground: r['hasBackground'] == true,
+              );
+            }).toList();
+          }
           _textClips.add(TextClip(
             id: c['id'],
             text: c['text'] ?? '',
             startTime: Duration(milliseconds: c['startTimeMs'] ?? 0),
             duration: Duration(milliseconds: c['durationMs'] ?? 0),
-            color: Color(c['colorValue'] ?? 0xFFFFFFFF),
-            fontSize: c['fontSize'] ?? 28.0,
+            color: Color(c['colorValue'] ?? c['color'] ?? 0xFFFFFFFF),
+            fontSize: (c['fontSize'] as num?)?.toDouble() ?? 28.0,
             fontFamily: c['fontFamily'] ?? 'Roboto',
-            position: Offset(c['positionX'] ?? 0.33, c['positionY'] ?? 0.47),
-            alignment: TextAlign.values[c['alignmentIndex'] ?? 2],
+            position: Offset(c['positionX'] ?? c['positionDx'] ?? 0.33, c['positionY'] ?? c['positionDy'] ?? 0.47),
+            alignment: TextAlign.values[c['alignmentIndex'] ?? c['alignment'] ?? 2],
             hasBackground: c['hasBackground'] ?? false,
             effect: c['effect'] ?? 'None',
             animation: c['animation'] ?? 'None',
-            rotation: c['rotation'] ?? 0.0,
-            scale: c['scale'] ?? 1.0,
+            rotation: (c['rotation'] as num?)?.toDouble() ?? 0.0,
+            scale: (c['scale'] as num?)?.toDouble() ?? 1.0,
+            styledRanges: loadedRanges,
           ));
         }
       }
@@ -1010,11 +1604,13 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         startTime: snap.startTime,
         duration: snap.duration,
         color: Color(snap.colorValue),
+        fontSize: snap.fontSize,
         position: snap.position,
         rotation: snap.rotation,
         scale: snap.scale,
         hasBackground: snap.hasBackground,
         fontFamily: snap.fontFamily,
+        alignment: TextAlign.values[(snap.alignment).clamp(0, TextAlign.values.length - 1)],
         animation: snap.animation,
         effect: snap.effect,
         styledRanges: (snap.styledRanges is List<StyledTextRange>) ? (snap.styledRanges as List<StyledTextRange>) : [],
@@ -1086,11 +1682,13 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           startTime: t.startTime,
           duration: t.duration,
           colorValue: t.color.value,
+          fontSize: t.fontSize,
           position: t.position,
           rotation: t.rotation,
           scale: t.scale,
           hasBackground: t.hasBackground,
           fontFamily: t.fontFamily,
+          alignment: t.alignment.index,
           animation: t.animation,
           effect: t.effect,
           styledRanges: t.styledRanges,
@@ -1131,6 +1729,54 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     }
   }
 
+  Future<String?> _getOrCreateCachedVideo(String url) async {
+    if (url.isEmpty) return null;
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+      if (File(url).existsSync()) return url;
+      return null;
+    }
+    try {
+      final tempDir = await getTemporaryDirectory();
+      final hash = url.hashCode.abs().toString();
+      final ext = url.toLowerCase().contains('.jpg') || url.toLowerCase().contains('.jpeg')
+          ? 'jpg'
+          : (url.toLowerCase().contains('.png') ? 'png' : 'mp4');
+      final cachedFile = File('${tempDir.path}/cached_media_$hash.$ext');
+      if (cachedFile.existsSync() && cachedFile.lengthSync() > 1000) {
+        return cachedFile.path;
+      }
+      final response = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 30));
+      if (response.statusCode == 200 && response.bodyBytes.isNotEmpty) {
+        await cachedFile.writeAsBytes(response.bodyBytes);
+        return cachedFile.path;
+      }
+    } catch (e) {
+      debugPrint('Error caching media from URL: $e');
+    }
+    return null;
+  }
+
+  VideoPlayerController? _createVideoController({String? mediaPath, String? mockUrl}) {
+    final String? candidate = (mediaPath != null && mediaPath.isNotEmpty)
+        ? mediaPath
+        : (mockUrl != null && mockUrl.isNotEmpty ? mockUrl : null);
+
+    if (candidate == null || candidate.isEmpty) return null;
+
+    if (candidate.startsWith('http://') || candidate.startsWith('https://')) {
+      return VideoPlayerController.networkUrl(Uri.parse(candidate));
+    } else {
+      final file = File(candidate);
+      if (file.existsSync()) {
+        return VideoPlayerController.file(file);
+      } else if (mockUrl != null && (mockUrl.startsWith('http://') || mockUrl.startsWith('https://'))) {
+        return VideoPlayerController.networkUrl(Uri.parse(mockUrl));
+      } else {
+        return VideoPlayerController.file(file);
+      }
+    }
+  }
+
   Future<Uint8List?> _generateThumbnail(String videoPath) async {
     try {
       final tempDir = Directory.systemTemp.path;
@@ -1156,13 +1802,15 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     if (_isVideoInitializing) return;
     _isVideoInitializing = true;
 
-    if (widget.mediaPath != null) {
-      _videoController = VideoPlayerController.file(File(widget.mediaPath!));
-    } else if (widget.mockUrl != null) {
-      _videoController = VideoPlayerController.networkUrl(
-        Uri.parse(widget.mockUrl!),
-      );
+    String? firstMediaPath = widget.mediaPath;
+    String? firstMockUrl = widget.mockUrl;
+
+    if (_videoClips.isNotEmpty) {
+      firstMediaPath = _videoClips.first.mediaPath ?? firstMediaPath;
+      firstMockUrl = _videoClips.first.mockUrl ?? firstMockUrl;
     }
+
+    _videoController = _createVideoController(mediaPath: firstMediaPath, mockUrl: firstMockUrl);
 
     if (_videoController != null) {
       try {
@@ -1173,8 +1821,8 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         if (_videoClips.isEmpty) {
           final clip = VideoClip(
             id: 'clip_${DateTime.now().millisecondsSinceEpoch}',
-            mediaPath: widget.mediaPath,
-            mockUrl: widget.mockUrl,
+            mediaPath: firstMediaPath,
+            mockUrl: firstMockUrl,
             thumbnailBytes: widget.thumbnailBytes,
             sourceDuration: _videoController!.value.duration,
             trimStart: Duration.zero,
@@ -1187,7 +1835,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           _selectedVideoClipId = clip.id;
           _currentPlayingVideoClip = clip;
 
-          if (clip.thumbnailBytes == null && clip.mediaPath != null) {
+          if (clip.thumbnailBytes == null && clip.mediaPath != null && !clip.mediaPath!.startsWith('http')) {
             _generateThumbnail(clip.mediaPath!).then((bytes) {
               if (bytes != null) {
                 setState(() {
@@ -1198,10 +1846,29 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           }
         } else {
           _currentPlayingVideoClip = _videoClips.first;
+          for (final clip in _videoClips) {
+            if (clip.thumbnailBytes == null && clip.mediaPath != null) {
+              if (clip.isVideo && !clip.mediaPath!.startsWith('http')) {
+                _generateThumbnail(clip.mediaPath!).then((bytes) {
+                  if (bytes != null && mounted) {
+                    setState(() {
+                      clip.thumbnailBytes = bytes;
+                    });
+                  }
+                });
+              } else if (File(clip.mediaPath!).existsSync()) {
+                try {
+                  clip.thumbnailBytes = File(clip.mediaPath!).readAsBytesSync();
+                } catch (_) {}
+              }
+            }
+          }
         }
 
         for (final ac in _audioClips) {
-          ac.duration = _totalDuration > Duration.zero ? _totalDuration : const Duration(seconds: 15);
+          if (ac.duration <= Duration.zero) {
+            ac.duration = _totalDuration > Duration.zero ? _totalDuration : const Duration(seconds: 15);
+          }
         }
 
         setState(() {
@@ -1275,6 +1942,15 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
     final int currentSourceMs = _videoController!.value.position.inMilliseconds;
     final int trimEndMs = clip.trimEnd.inMilliseconds;
+
+    if (currentSourceMs >= trimEndMs) {
+      if (_videoClips.length == 1) {
+        _videoController!.seekTo(clip.trimStart).catchError((_) {});
+        _playheadTime = Duration.zero;
+        _currentTime = _formatDuration(_playheadTime);
+        _syncTimelineScrollPosition();
+      }
+    }
 
     // Detect audio focus loss: app wants to play but ExoPlayer was paused externally
     if (_isPlaying && !_videoController!.value.isPlaying && currentSourceMs < trimEndMs - 100) {
@@ -1456,12 +2132,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     _isPreloadingNextVideo = true;
     _preloadedVideoClipId = clip.id;
     
-    VideoPlayerController? controller;
-    if (clip.mediaPath != null) {
-      controller = VideoPlayerController.file(File(clip.mediaPath!));
-    } else if (clip.mockUrl != null) {
-      controller = VideoPlayerController.networkUrl(Uri.parse(clip.mockUrl!));
-    }
+    VideoPlayerController? controller = _createVideoController(mediaPath: clip.mediaPath, mockUrl: clip.mockUrl);
     
     if (controller != null) {
       try {
@@ -1594,13 +2265,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         _videoController = null;
       }
 
-      if (clip.mediaPath != null) {
-        _videoController = VideoPlayerController.file(File(clip.mediaPath!));
-      } else if (clip.mockUrl != null) {
-        _videoController = VideoPlayerController.networkUrl(
-          Uri.parse(clip.mockUrl!),
-        );
-      }
+      _videoController = _createVideoController(mediaPath: clip.mediaPath, mockUrl: clip.mockUrl);
 
       if (_videoController != null) {
         try {
@@ -1693,6 +2358,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       _playheadTime = Duration(milliseconds: ms);
       _currentTime = _formatDuration(_playheadTime);
     });
+    _logTextOverlayPreviewStatus(force: true);
     if (syncScroll) {
       _syncTimelineScrollPosition();
     }
@@ -1811,6 +2477,13 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       final active = _getActiveClipAt(_playheadTime);
       final VideoClip? clip = active['clip'];
       final bool activeIsVideo = clip?.isVideo ?? widget.isVideo;
+
+      if (activeIsVideo && clip != null && _videoController != null && _videoController!.value.isInitialized) {
+        final currentPos = _videoController!.value.position;
+        if (currentPos < clip.trimStart || currentPos >= clip.trimEnd) {
+          _videoController!.seekTo(clip.trimStart).catchError((_) {});
+        }
+      }
 
       if (activeIsVideo) {
         _playActiveVideoClip(forceInit: true);
@@ -1958,10 +2631,45 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       _currentTime = _formatDuration(_playheadTime);
       _syncAudioTracks();
       _syncTimelineScrollPosition();
+      _logTextOverlayPreviewStatus();
       setState(() {});
     });
 
     _playbackTicker!.start();
+  }
+
+  int _lastTextLogStep = -1;
+  void _logTextOverlayPreviewStatus({bool force = false}) {
+    if (_textClips.isEmpty) return;
+    final int currentStep = (_playheadTime.inMilliseconds / 250).floor();
+    if (force || currentStep != _lastTextLogStep) {
+      _lastTextLogStep = currentStep;
+      final double posSec = _playheadTime.inMilliseconds / 1000.0;
+      for (int i = 0; i < _textClips.length; i++) {
+        final textClip = _textClips[i];
+        final double startSec = textClip.startTime.inMilliseconds / 1000.0;
+        final double endSec = (textClip.startTime + textClip.duration).inMilliseconds / 1000.0;
+        final bool isVisible = _playheadTime >= textClip.startTime && _playheadTime < (textClip.startTime + textClip.duration);
+        final int lines = textClip.text.split('\n').length;
+        if (isVisible) {
+          debugPrint('[TextOverlayPreview]\nposition=${posSec.toStringAsFixed(2)}s\nid=${textClip.id}\nrange=${startSec.toStringAsFixed(2)}s-${endSec.toStringAsFixed(2)}s\nvisible=true\ntextLines=$lines');
+          debugPrint('[TextOverlayLayout]\nid=${textClip.id}\nlineCount=$lines\ntext="${textClip.text.replaceAll('"', '\\"')}"\nmaxLines=null\nsoftWrap=true');
+        } else {
+          debugPrint('[TextOverlayPreview]\nposition=${posSec.toStringAsFixed(2)}s\nid=${textClip.id}\nrange=${startSec.toStringAsFixed(2)}s-${endSec.toStringAsFixed(2)}s\nvisible=false\naction=HIDE');
+        }
+      }
+    }
+  }
+
+  List<TextClip> getActiveTextClips(Duration position) {
+    if (_textClips.isEmpty) return const [];
+    final List<TextClip> active = [];
+    for (final clip in _textClips) {
+      if (position >= clip.startTime && position < (clip.startTime + clip.duration)) {
+        active.add(clip);
+      }
+    }
+    return active;
   }
 
   void _startPlaybackTimer() {
@@ -2065,6 +2773,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   }
 
   Future<void> _addAudioClipToTimeline(String title, String artist, String? imgUrl, String url) async {
+    _pushUndoState();
     final clipId = 'audio_${DateTime.now().millisecondsSinceEpoch}';
     final newClip = AudioClip(
       id: clipId,
@@ -2115,6 +2824,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   }
 
   void _deleteSelectedItem() {
+    _pushUndoState();
     setState(() {
       if (_selectedVideoClipId != null && _videoClips.length > 1) {
         final deletedId = _selectedVideoClipId;
@@ -2151,6 +2861,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   }
 
   void _cutSelectedItem() {
+    _pushUndoState();
     if (_selectedVideoClipId != null) {
       final clipIndex = _videoClips.indexWhere((c) => c.id == _selectedVideoClipId);
       if (clipIndex != -1) {
@@ -2267,9 +2978,10 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         elapsedMs = elapsedMs.clamp(minGuardMs, clipDurationMs - minGuardMs);
 
         {
+          final baseAudioName = clip.audioName.replaceAll(RegExp(r'\s*\(Part\s*\d+\)'), '').trim();
           final leftClip = AudioClip(
             id: 'audio_split_L_${DateTime.now().millisecondsSinceEpoch}',
-            audioName: '${clip.audioName} (Part 1)',
+            audioName: '$baseAudioName (Part 1)',
             artistName: clip.artistName,
             imageUrl: clip.imageUrl,
             audioUrl: clip.audioUrl,
@@ -2295,7 +3007,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
 
           final rightClip = AudioClip(
             id: 'audio_split_R_${DateTime.now().millisecondsSinceEpoch}',
-            audioName: '${clip.audioName} (Part 2)',
+            audioName: '$baseAudioName (Part 2)',
             artistName: clip.artistName,
             imageUrl: clip.imageUrl,
             audioUrl: clip.audioUrl,
@@ -2414,6 +3126,8 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       currentVol = clip.volume;
     }
 
+    _pushUndoState();
+
     showModalBottomSheet(
       context: context,
       backgroundColor: const Color(0xFF1C1C1E),
@@ -2477,6 +3191,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                   final isSel = currentSpeed == s;
                   return ElevatedButton(
                     onPressed: () {
+                      _pushUndoState();
                       setModalState(() {
                         currentSpeed = s;
                       });
@@ -2546,6 +3261,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   }
 
   void _appendMockVideoClip(String url, Duration duration) {
+    _pushUndoState();
     setState(() {
       final clip = VideoClip(
         id: 'clip_${DateTime.now().millisecondsSinceEpoch}',
@@ -2565,6 +3281,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   /// in _videoClips. Pass 0 to prepend, _videoClips.length to append,
   /// or any index in between to insert between two existing clips.
   Future<void> _insertVideoClipAt(int insertIndex) async {
+    _pushUndoState();
     final wasPaused = !_isPlaying;
     if (_isPlaying) {
       setState(() => _isPlaying = false);
@@ -2655,6 +3372,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   }
 
   Future<void> _insertImageClipAt(int insertIndex) async {
+    _pushUndoState();
     final wasPaused = !_isPlaying;
     if (_isPlaying) {
       setState(() => _isPlaying = false);
@@ -3623,6 +4341,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                       transferredPlayer.pause().catchError((_) {});
                       transferredPlayer.seek(targetTrimStart).catchError((_) {});
 
+                      _pushUndoState();
                       setState(() {
                         _audioClips.add(newClip);
                         _selectedAudioClipId = clipId;
@@ -3897,6 +4616,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                   final isSelected = activeName == f['name'] || (activeName == null && f['name'] == 'Normal');
                   return GestureDetector(
                     onTap: () {
+                      _pushUndoState();
                       setState(() {
                         if (selectedClip != null) {
                           selectedClip.filterName = f['name'];
@@ -4204,6 +4924,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       builder: (context) => _StickersBottomSheet(
         categories: stickerCategories,
         onStickerSelected: (sticker) {
+          _pushUndoState();
           setState(() {
             _selectedStickers.add(sticker);
             _stickerPositions.add(const Offset(150, 200));
@@ -4517,11 +5238,15 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     final picture = recorder.endRecording();
     final img = await picture.toImage(videoWidth.round(), videoHeight.round());
     final byteData = await img.toByteData(format: ui.ImageByteFormat.png);
-    final buffer = byteData!.buffer.asUint8List();
+    final buffer = byteData != null ? byteData.buffer.asUint8List() : Uint8List(0);
+
+    debugPrint('[TextRasterTrace] id=${clip.id} bytesLength=${buffer.length} isEmpty=${buffer.isEmpty}');
 
     final tempDir = await getTemporaryDirectory();
     final file = File('${tempDir.path}/text_${clip.id}.png');
-    await file.writeAsBytes(buffer);
+    if (buffer.isNotEmpty) {
+      await file.writeAsBytes(buffer);
+    }
 
     return file;
   }
@@ -4831,15 +5556,28 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       if (file.existsSync()) {
         final content = file.readAsStringSync();
         if (content.isNotEmpty) {
-          drafts = json.decode(content);
+          try {
+            drafts = json.decode(content);
+          } catch (_) {
+            drafts = [];
+          }
         }
       }
       
+      final currentDraftId = widget.initialDraft?['id'] ?? 'draft_${DateTime.now().millisecondsSinceEpoch}';
+
       final draftMap = {
-        'id': 'draft_${DateTime.now().millisecondsSinceEpoch}',
+        'id': currentDraftId,
         'isVideo': widget.isVideo,
         'mediaPath': widget.mediaPath,
         'mockUrl': widget.mockUrl,
+        'customCoverPath': widget.initialDraft?['customCoverPath'] ?? widget.initialDraft?['coverImagePath'],
+        'coverImagePath': widget.initialDraft?['customCoverPath'] ?? widget.initialDraft?['coverImagePath'],
+        'caption': widget.initialDraft?['caption'],
+        'selectedDeal': widget.initialDraft?['selectedDeal'],
+        'isDealEnabled': widget.initialDraft?['isDealEnabled'],
+        'selectedLocation': widget.initialDraft?['selectedLocation'],
+        'alsoShareToFeed': widget.initialDraft?['alsoShareToFeed'],
         'selectedFilterName': _selectedFilterName,
         'isMuted': _isMuted,
         'videoClips': _videoClips.map((c) => {
@@ -4852,6 +5590,10 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           'speed': c.speed,
           'isFitMode': c.isFitMode,
           'volume': c.volume,
+          'scale': c.scale != 1.0 ? c.scale : _videoScale,
+          'rotation': c.rotation != 0.0 ? c.rotation : _videoRotation,
+          'offsetX': c.offset != Offset.zero ? c.offset.dx : _videoOffset.dx,
+          'offsetY': c.offset != Offset.zero ? c.offset.dy : _videoOffset.dy,
           'filterName': c.filterName,
           'isVideo': c.isVideo,
           'transitionType': c.transition?.type.index,
@@ -4887,17 +5629,39 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           'animation': c.animation,
           'rotation': c.rotation,
           'scale': c.scale,
+          'styledRanges': c.styledRanges.map((r) => {
+            'start': r.start,
+            'end': r.end,
+            'color': r.color?.value,
+            'fontFamily': r.fontFamily,
+            'fontSize': r.fontSize,
+            'hasBackground': r.hasBackground,
+          }).toList(),
         }).toList(),
         'stickers': _selectedStickers,
         'stickerPositions': _stickerPositions.map((p) => {'dx': p.dx, 'dy': p.dy}).toList(),
         'dateCreated': DateTime.now().toIso8601String(),
       };
       
-      drafts.insert(0, draftMap);
+      final existingIdx = drafts.indexWhere((d) => d['id'] == currentDraftId);
+      if (existingIdx >= 0) {
+        drafts[existingIdx] = draftMap;
+      } else {
+        drafts.insert(0, draftMap);
+      }
       await file.writeAsString(json.encode(drafts));
-      print('Draft saved successfully to drafts.json!');
+      debugPrint('Draft saved successfully to drafts.json (id: $currentDraftId)!');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Draft saved successfully!'),
+            backgroundColor: Color(0xFF2C2C2E),
+            duration: Duration(seconds: 2),
+          ),
+        );
+      }
     } catch (e) {
-      print('Error saving draft: $e');
+      debugPrint('Error saving draft: $e');
     }
   }
 
@@ -4985,6 +5749,31 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
               ),
             ),
 
+            // Option 2.5: Save as template (Admin Only)
+            if (_isAdmin)
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => Navigator.pop(context, 'save_template'),
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  child: Row(
+                    children: const [
+                      Icon(Icons.copy_rounded, color: Color(0xFF007AFF), size: 18),
+                      SizedBox(width: 10),
+                      Text(
+                        'Save as template',
+                        style: TextStyle(
+                          color: Color(0xFF007AFF),
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
             // Option 3: Keep editing
             GestureDetector(
               behavior: HitTestBehavior.opaque,
@@ -5007,7 +5796,11 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       ),
     );
 
-    if (result == 'save') {
+    if (result == 'save_template') {
+      await _saveToTemplate();
+      if (mounted) Navigator.of(context).pop();
+      return true;
+    } else if (result == 'save') {
       await _saveToDraft();
       if (mounted) Navigator.of(context).pop();
       return true;
@@ -5016,6 +5809,189 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       return true;
     }
     return false;
+  }
+
+  Future<void> _saveToTemplate() async {
+    try {
+      final TextEditingController titleController = TextEditingController(
+        text: 'Template #${DateTime.now().millisecondsSinceEpoch.toString().substring(8)}',
+      );
+      final TextEditingController descController = TextEditingController(
+        text: 'Ready-to-use video template created by Admin',
+      );
+
+      final shouldSave = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: const Color(0xFF212124),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Text('Save as Template', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 17)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: titleController,
+                style: const TextStyle(color: Colors.white),
+                decoration: const InputDecoration(
+                  labelText: 'Template Title',
+                  labelStyle: TextStyle(color: Colors.white70),
+                  enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Colors.white30)),
+                  focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFF007AFF))),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: descController,
+                style: const TextStyle(color: Colors.white),
+                decoration: const InputDecoration(
+                  labelText: 'Description',
+                  labelStyle: TextStyle(color: Colors.white70),
+                  enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Colors.white30)),
+                  focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFF007AFF))),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel', style: TextStyle(color: Colors.white60)),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Save Template', style: TextStyle(color: Color(0xFF007AFF), fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      );
+
+      if (shouldSave != true) return;
+
+      final directory = await getApplicationDocumentsDirectory();
+      final file = File('${directory.path}/templates.json');
+      List<dynamic> templates = [];
+      if (file.existsSync()) {
+        final content = file.readAsStringSync();
+        if (content.isNotEmpty) {
+          try {
+            templates = json.decode(content);
+          } catch (_) {
+            templates = [];
+          }
+        }
+      }
+
+      final templateId = 'template_${DateTime.now().millisecondsSinceEpoch}';
+      String? coverUrl;
+      String? coverPath;
+
+      if (_videoClips.isNotEmpty) {
+        coverPath = _videoClips.first.mediaPath;
+        coverUrl = _videoClips.first.mockUrl;
+      }
+      coverPath ??= widget.mediaPath;
+      coverUrl ??= widget.mockUrl ?? 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=400';
+
+      final templateMap = {
+        'id': templateId,
+        'title': titleController.text.trim().isNotEmpty ? titleController.text.trim() : 'Reel Template',
+        'description': descController.text.trim().isNotEmpty ? descController.text.trim() : 'Admin created template',
+        'cover': coverUrl,
+        'coverPath': coverPath,
+        'isVideo': widget.isVideo,
+        'mediaPath': widget.mediaPath,
+        'mockUrl': widget.mockUrl,
+        'selectedFilterName': _selectedFilterName,
+        'isMuted': _isMuted,
+        'videoClips': _videoClips.map((c) => {
+          'id': c.id,
+          'mediaPath': c.mediaPath,
+          'mockUrl': c.mockUrl,
+          'sourceDurationMs': c.sourceDuration.inMilliseconds,
+          'trimStartMs': c.trimStart.inMilliseconds,
+          'trimEndMs': c.trimEnd.inMilliseconds,
+          'speed': c.speed,
+          'isFitMode': c.isFitMode,
+          'volume': c.volume,
+          'scale': c.scale != 1.0 ? c.scale : _videoScale,
+          'rotation': c.rotation != 0.0 ? c.rotation : _videoRotation,
+          'offsetX': c.offset != Offset.zero ? c.offset.dx : _videoOffset.dx,
+          'offsetY': c.offset != Offset.zero ? c.offset.dy : _videoOffset.dy,
+          'filterName': c.filterName,
+          'isVideo': c.isVideo,
+          'transitionType': c.transition?.type.index,
+          'transitionDuration': c.transition?.durationSec,
+        }).toList(),
+        'audioClips': _audioClips.map((c) => {
+          'id': c.id,
+          'audioName': c.audioName,
+          'artistName': c.artistName,
+          'imageUrl': c.imageUrl,
+          'audioUrl': c.audioUrl,
+          'localPath': c.localPath,
+          'startTimeMs': c.startTime.inMilliseconds,
+          'sourceDurationMs': c.sourceDuration.inMilliseconds,
+          'trimStartMs': c.trimStart.inMilliseconds,
+          'durationMs': c.duration.inMilliseconds,
+          'volume': c.volume,
+          'isVoiceover': c.isVoiceover,
+        }).toList(),
+        'textClips': _textClips.map((c) => {
+          'id': c.id,
+          'text': c.text,
+          'startTimeMs': c.startTime.inMilliseconds,
+          'durationMs': c.duration.inMilliseconds,
+          'colorValue': c.color.value,
+          'fontSize': c.fontSize,
+          'fontFamily': c.fontFamily,
+          'positionX': c.position.dx,
+          'positionY': c.position.dy,
+          'alignmentIndex': c.alignment.index,
+          'hasBackground': c.hasBackground,
+          'effect': c.effect,
+          'animation': c.animation,
+          'rotation': c.rotation,
+          'scale': c.scale,
+          'styledRanges': c.styledRanges.map((r) => {
+            'start': r.start,
+            'end': r.end,
+            'color': r.color?.value,
+            'fontFamily': r.fontFamily,
+            'fontSize': r.fontSize,
+            'hasBackground': r.hasBackground,
+          }).toList(),
+        }).toList(),
+        'stickers': _selectedStickers,
+        'stickerPositions': _stickerPositions.map((p) => {'dx': p.dx, 'dy': p.dy}).toList(),
+        'dateCreated': DateTime.now().toIso8601String(),
+      };
+
+      debugPrint('LOGCAT_DEBUG_TEMPLATE: [Admin Action] User tapped Save as Template. Title: "${templateMap['title']}", Description: "${templateMap['description']}", Clips: ${_videoClips.length}, Audio: ${_audioClips.length}');
+
+      // Immediately inform the admin with a non-blocking SnackBar
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Publishing template to cloud in background. Check notifications...'),
+            backgroundColor: Color(0xFF007AFF),
+            duration: Duration(seconds: 3),
+          ),
+        );
+      }
+
+      // Run template upload & publishing entirely in background without blocking UI
+      unawaited(
+        TemplateService.instance.publishTemplate(
+          templateData: templateMap,
+        ).then((success) {
+          debugPrint('LOGCAT_DEBUG_TEMPLATE: [Admin Result] Template publish finished! ID: $templateId, Success: $success');
+        }).catchError((err) {
+          debugPrint('LOGCAT_DEBUG_TEMPLATE: [Admin Result Error] Template publish failed: $err');
+        }),
+      );
+    } catch (e) {
+      debugPrint('Error saving template: $e');
+    }
   }
 
   bool _isExportingVideo = false;
@@ -5099,6 +6075,13 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] videoVolume = $editVideoVolume");
     debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] musicVolume = $editMusicVolume");
 
+    debugPrint('[MusicTrim] SCREEN = EDIT');
+    debugPrint('[MusicTrim] songId = ${_audioClips.isNotEmpty ? _audioClips.first.id : (audioTitle ?? "none")}');
+    debugPrint('[MusicTrim] trimStartMs = $trimStartMs');
+    debugPrint('[MusicTrim] trimEndMs = $trimEndMs');
+    debugPrint('[MusicTrim] trimDurationMs = $editTrimDurationMs');
+    debugPrint('[MusicTrim] editStartMs = $trimStartMs');
+
     final bool isActuallyVideo = _videoClips.isNotEmpty
         ? _videoClips.any((c) => c.isVideo)
         : (widget.mediaPath != null &&
@@ -5121,6 +6104,11 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     void navigateToPublish(String finalOutputPath) {
       if (!mounted) return;
       _pausePlayback();
+      for (final clip in _audioClips) {
+        clip.audioPlayer.stop().catchError((_) {});
+        clip.isPlaying = false;
+      }
+      _catalogPlayer?.stop().catchError((_) {});
       Navigator.of(context).push(
         MaterialPageRoute(
           builder: (context) => PublishReelScreen(
@@ -5134,6 +6122,11 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             audioTitle: audioTitle,
             audioUrl: audioUrl,
             audioPath: audioPath,
+            draftId: widget.initialDraft?['id'],
+            initialCaption: widget.initialDraft?['caption'],
+            initialDeal: widget.initialDraft?['selectedDeal'],
+            initialLocation: widget.initialDraft?['selectedLocation'],
+            initialAlsoShareToFeed: widget.initialDraft?['alsoShareToFeed'],
             videoClips: _videoClips.map((c) => {
               'id': c.id,
               'mediaPath': c.mediaPath,
@@ -5150,26 +6143,48 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
               'offsetY': c.offset != Offset.zero ? c.offset.dy : _videoOffset.dy,
               'filterName': c.filterName,
               'isVideo': c.isVideo,
-              'thumbnailBytes': c.thumbnailBytes,
               'transitionType': c.transition?.type.index,
               'transitionDuration': c.transition?.durationSec,
             }).toList(),
-            textClips: _textClips.map((c) => {
-              'id': c.id,
-              'text': c.text,
-              'startTimeMs': c.startTime.inMilliseconds,
-              'durationMs': c.duration.inMilliseconds,
-              'color': c.color.value,
-              'positionDx': c.position.dx,
-              'positionDy': c.position.dy,
-              'hasBackground': c.hasBackground,
+            textClips: _textClips.map((c) {
+              final startSec = c.startTime.inMilliseconds / 1000.0;
+              final durSec = c.duration.inMilliseconds / 1000.0;
+              final endSec = (c.startTime + c.duration).inMilliseconds / 1000.0;
+              debugPrint('[TextTrace] PREVIEW_TRANSFER\nid=${c.id}\ntext="${c.text}"\nstartTime=${startSec.toStringAsFixed(2)}s\nduration=${durSec.toStringAsFixed(2)}s\nendTime=${endSec.toStringAsFixed(2)}s');
+              return {
+                'id': c.id,
+                'text': c.text,
+                'startTimeMs': c.startTime.inMilliseconds,
+                'durationMs': c.duration.inMilliseconds,
+                'color': c.color.value,
+                'fontSize': c.fontSize,
+                'fontFamily': c.fontFamily,
+                'positionDx': c.position.dx,
+                'positionDy': c.position.dy,
+                'scale': c.scale,
+                'rotation': c.rotation,
+                'hasBackground': c.hasBackground,
+                'alignment': c.alignment.index,
+                'effect': c.effect,
+                'animation': c.animation,
+                'styledRanges': c.styledRanges.map((r) => {
+                  'start': r.start,
+                  'end': r.end,
+                  'color': r.color?.value,
+                  'fontFamily': r.fontFamily,
+                  'fontSize': r.fontSize,
+                  'hasBackground': r.hasBackground,
+                }).toList(),
+              };
             }).toList(),
             stickers: _selectedStickers,
             audioClips: serializedAudioClips.isNotEmpty ? serializedAudioClips : null,
             trimStartMs: trimStartMs,
             trimEndMs: trimEndMs,
             thumbnailBytes: _videoClips.isNotEmpty ? _videoClips.first.thumbnailBytes : null,
-            coverPath: (_videoClips.isNotEmpty && !_videoClips.first.isVideo) ? _videoClips.first.mediaPath : null,
+            coverPath: widget.initialDraft?['customCoverPath'] ??
+                widget.initialDraft?['coverImagePath'] ??
+                ((_videoClips.isNotEmpty && !_videoClips.first.isVideo) ? _videoClips.first.mediaPath : null),
           ),
         ),
       ).then((_) {
@@ -5343,8 +6358,16 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       // 1. Process each video clip (trim, speed, volume, filters)
       for (int i = 0; i < _videoClips.length; i++) {
         final clip = _videoClips[i];
-        final inputPath = clip.mediaPath ?? widget.mediaPath ?? '';
+        String inputPath = clip.mediaPath ?? widget.mediaPath ?? '';
         if (inputPath.isEmpty) continue;
+
+        if (inputPath.startsWith('http://') || inputPath.startsWith('https://')) {
+          final cached = await _getOrCreateCachedVideo(inputPath);
+          if (cached != null) {
+            inputPath = cached;
+            clip.mediaPath = cached;
+          }
+        }
 
         final outputPath = '${tempDir.path}/processed_clip_$i.mp4';
         final outputFile = File(outputPath);
@@ -5383,15 +6406,16 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           videoFilter = 'setpts=${ptsMultiplier}*PTS,';
         }
 
-        if (clipRot != 0.0 || clipSc != 1.0 || clipOff != Offset.zero) {
+        if (clipRot.abs() > 0.001 || (clipSc - 1.0).abs() > 0.01 || clipOff != Offset.zero) {
           videoFilter += 'scale=720:1280:force_original_aspect_ratio=decrease';
-          if (clipSc != 1.0) {
+          if ((clipSc - 1.0).abs() > 0.01) {
             videoFilter += ',scale=w=trunc(iw*${clipSc.toStringAsFixed(3)}/2)*2:h=trunc(ih*${clipSc.toStringAsFixed(3)}/2)*2';
           }
-          if (clipRot != 0.0) {
+          if (clipRot.abs() > 0.001) {
             videoFilter += ',rotate=${clipRot.toStringAsFixed(4)}:ow=\'rotw(${clipRot.toStringAsFixed(4)})\':oh=\'roth(${clipRot.toStringAsFixed(4)})\':fillcolor=black';
           }
-          videoFilter += ',pad=720:1280:\'max(0,min(720-iw,(720-iw)/2+${exportDx.round()}))\':\'max(0,min(1280-ih,(1280-ih)/2+${exportDy.round()}))\':color=black,fps=30,settb=AVTB,format=yuv420p';
+          videoFilter += ',pad=max(720\\,iw):max(1280\\,ih):(ow-iw)/2:(oh-ih)/2:color=black';
+          videoFilter += ',crop=720:1280:\'min(max(0\\,(in_w-720)/2-${exportDx.round()})\\,in_w-720)\':\'min(max(0\\,(in_h-1280)/2-${exportDy.round()})\\,in_h-1280)\',fps=30,settb=AVTB,format=yuv420p';
         } else {
           videoFilter += 'scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,fps=30,settb=AVTB,format=yuv420p';
         }
@@ -6167,19 +7191,35 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             child: VideoPlayer(_preloadedVideoController!),
           ),
         );
-      } else if (currentClip?.thumbnailBytes != null) {
+      } else if (currentClip?.thumbnailBytes != null && currentClip!.thumbnailBytes!.isNotEmpty) {
         return Image.memory(
-          currentClip!.thumbnailBytes!,
+          currentClip.thumbnailBytes!,
           fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
           width: double.infinity,
           height: double.infinity,
+          errorBuilder: (_, err, __) {
+            debugPrint('[TextRasterTrace] currentClip thumbnailBytes failed: $err');
+            return const Center(
+              child: CircularProgressIndicator(
+                valueColor: AlwaysStoppedAnimation<Color>(Colors.white38),
+              ),
+            );
+          },
         );
-      } else if (_currentPlayingVideoClip?.thumbnailBytes != null) {
+      } else if (_currentPlayingVideoClip?.thumbnailBytes != null && _currentPlayingVideoClip!.thumbnailBytes!.isNotEmpty) {
         return Image.memory(
           _currentPlayingVideoClip!.thumbnailBytes!,
           fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
           width: double.infinity,
           height: double.infinity,
+          errorBuilder: (_, err, __) {
+            debugPrint('[TextRasterTrace] _currentPlayingVideoClip thumbnailBytes failed: $err');
+            return const Center(
+              child: CircularProgressIndicator(
+                valueColor: AlwaysStoppedAnimation<Color>(Colors.white38),
+              ),
+            );
+          },
         );
       } else {
         return const Center(
@@ -6217,12 +7257,20 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             ),
           ),
         );
-      } else if (_currentPlayingVideoClip?.thumbnailBytes != null) {
+      } else if (_currentPlayingVideoClip?.thumbnailBytes != null && _currentPlayingVideoClip!.thumbnailBytes!.isNotEmpty) {
         return Image.memory(
           _currentPlayingVideoClip!.thumbnailBytes!,
           fit: _isFitMode ? BoxFit.contain : BoxFit.contain,
           width: double.infinity,
           height: double.infinity,
+          errorBuilder: (_, err, __) {
+            debugPrint('[TextRasterTrace] _currentPlayingVideoClip image thumbnailBytes failed: $err');
+            return const Center(
+              child: CircularProgressIndicator(
+                valueColor: AlwaysStoppedAnimation<Color>(Colors.white38),
+              ),
+            );
+          },
         );
       } else {
         return const Center(
@@ -6315,75 +7363,6 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                   key: _previewContainerKey,
                                   fit: StackFit.expand,
                                   children: [
-                                    // WYSIWYG text capture stack (rendered behind video)
-                                    IgnorePointer(
-                                      child: Positioned.fill(
-                                        child: LayoutBuilder(
-                                          builder: (context, constraints) {
-                                            final double parentWidth = constraints.maxWidth;
-                                            final double parentHeight = constraints.maxHeight;
-                                            return Stack(
-                                              children: [
-                                                for (final textClip in _textClips)
-                                                  RepaintBoundary(
-                                                    key: _clipKeys.putIfAbsent('capture_${textClip.id}', () => GlobalKey()),
-                                                    child: Container(
-                                                      width: parentWidth,
-                                                      height: parentHeight,
-                                                      color: Colors.transparent,
-                                                      child: Stack(
-                                                        children: [
-                                                          Positioned(
-                                                            left: textClip.position.dx * parentWidth,
-                                                            top: textClip.position.dy * parentHeight,
-                                                            child: Transform(
-                                                              alignment: Alignment.center,
-                                                              transform: Matrix4.identity()
-                                                                ..rotateZ(textClip.rotation)
-                                                                ..scale(textClip.scale),
-                                                              child: Container(
-                                                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                                                decoration: BoxDecoration(
-                                                                  color: textClip.hasBackground ? textClip.color : Colors.transparent,
-                                                                  borderRadius: BorderRadius.circular(6),
-                                                                  border: Border.all(
-                                                                    color: Colors.transparent,
-                                                                    width: 1.5,
-                                                                  ),
-                                                                ),
-                                                                child: ConstrainedBox(
-                                                                  constraints: BoxConstraints(minWidth: 60, maxWidth: parentWidth - 32),
-                                                                  child: AnimatedTextClip(
-                                                                    text: textClip.text,
-                                                                    animation: textClip.animation,
-                                                                    textAlign: textClip.alignment,
-                                                                    styledRanges: textClip.styledRanges,
-                                                                    globalEffect: textClip.effect,
-                                                                    style: _getTextStyle(
-                                                                      textClip.fontFamily,
-                                                                      textClip.fontSize,
-                                                                      textClip.hasBackground
-                                                                          ? (textClip.color == Colors.white || textClip.color == Colors.yellow
-                                                                              ? Colors.black
-                                                                              : Colors.white)
-                                                                          : textClip.color,
-                                                                      effect: textClip.effect,
-                                                                    ),
-                                                                  ),
-                                                                ),
-                                                              ),
-                                                            ),
-                                                          ),
-                                                        ],
-                                                      ),
-                                                    ),
-                                                  ),
-                                              ],
-                                            );
-                                          }
-                                        ),
-                                      ),
-                                    ),
                                     // Interactive Video frame (Instagram Pan / Pinch Zoom & Rotate)
                                     GestureDetector(
                                       onScaleStart: (details) {
@@ -6465,10 +7444,8 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                   final double parentHeight = constraints.maxHeight;
                                   return Stack(
                                     children: [
-                                      for (final textClip in _textClips)
-                                        if (_playheadTime >= textClip.startTime &&
-                                            _playheadTime <= textClip.startTime + textClip.duration &&
-                                            (!_isTextEditingActive || _editingTextClip?.id != textClip.id))
+                                      for (final textClip in getActiveTextClips(_playheadTime))
+                                        if (!_isTextEditingActive || _editingTextClip?.id != textClip.id)
                                           Positioned(
                                             left: textClip.position.dx * parentWidth,
                                             top: textClip.position.dy * parentHeight,
@@ -6651,20 +7628,19 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                 left: 16,
                                 right: 16,
                                 child: Row(
-                                  mainAxisAlignment: _isTimelineMode ? MainAxisAlignment.center : MainAxisAlignment.spaceBetween,
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [
-                                    if (!_isTimelineMode)
-                                      GestureDetector(
-                                        onTap: _handleExit,
-                                        child: Container(
-                                          padding: const EdgeInsets.all(10),
-                                          decoration: const BoxDecoration(
-                                            color: Color(0xFF202126),
-                                            shape: BoxShape.circle,
-                                          ),
-                                          child: const Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white, size: 24),
+                                    GestureDetector(
+                                      onTap: _handleExit,
+                                      child: Container(
+                                        padding: const EdgeInsets.all(10),
+                                        decoration: const BoxDecoration(
+                                          color: Color(0xFF202126),
+                                          shape: BoxShape.circle,
                                         ),
+                                        child: const Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white, size: 24),
                                       ),
+                                    ),
                                     GestureDetector(
                                       onTap: _openAudioDialog,
                                       child: Container(
@@ -6708,7 +7684,36 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                         ),
                                       ),
                                     ),
-                                    const SizedBox(width: 38), // Balancing spacing
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        GestureDetector(
+                                          onTap: _canUndo ? _performUndo : null,
+                                          child: Container(
+                                            width: 38,
+                                            height: 38,
+                                            decoration: BoxDecoration(
+                                              color: _canUndo ? const Color(0xFF202126) : Colors.black26,
+                                              shape: BoxShape.circle,
+                                            ),
+                                            child: Icon(Icons.undo_rounded, color: _canUndo ? Colors.white : Colors.white24, size: 18),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        GestureDetector(
+                                          onTap: _canRedo ? _performRedo : null,
+                                          child: Container(
+                                            width: 38,
+                                            height: 38,
+                                            decoration: BoxDecoration(
+                                              color: _canRedo ? const Color(0xFF202126) : Colors.black26,
+                                              shape: BoxShape.circle,
+                                            ),
+                                            child: Icon(Icons.redo_rounded, color: _canRedo ? Colors.white : Colors.white24, size: 18),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ],
                                 ),
                               ),
@@ -6763,6 +7768,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                                 _buildToolButton(Icons.color_lens_outlined, 'Filter', onTap: _openFiltersDialog),
                                                 const SizedBox(width: 24),
                                                 _buildToolButton(Icons.crop_rotate_rounded, 'Fit', onTap: () {
+                                                  _pushUndoState();
                                                   setState(() {
                                                     _isFitMode = !_isFitMode;
                                                   });
@@ -7003,28 +8009,28 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                             ),
                                           ),
                                           GestureDetector(
-                                            onTap: () {},
+                                            onTap: _canUndo ? _performUndo : null,
                                             child: Container(
                                               width: 40,
                                               height: 40,
-                                              decoration: const BoxDecoration(
-                                                color: Color(0xFF202126),
+                                              decoration: BoxDecoration(
+                                                color: _canUndo ? const Color(0xFF202126) : const Color(0xFF16171B),
                                                 shape: BoxShape.circle,
                                               ),
-                                              child: const Icon(Icons.undo_rounded, color: Colors.white, size: 20),
+                                              child: Icon(Icons.undo_rounded, color: _canUndo ? Colors.white : Colors.white24, size: 20),
                                             ),
                                           ),
                                           const SizedBox(width: 10),
                                           GestureDetector(
-                                            onTap: () {},
+                                            onTap: _canRedo ? _performRedo : null,
                                             child: Container(
                                               width: 40,
                                               height: 40,
-                                              decoration: const BoxDecoration(
-                                                color: Color(0xFF202126),
+                                              decoration: BoxDecoration(
+                                                color: _canRedo ? const Color(0xFF202126) : const Color(0xFF16171B),
                                                 shape: BoxShape.circle,
                                               ),
-                                              child: const Icon(Icons.redo_rounded, color: Colors.white, size: 20),
+                                              child: Icon(Icons.redo_rounded, color: _canRedo ? Colors.white : Colors.white24, size: 20),
                                             ),
                                           ),
                                         ],
@@ -7051,6 +8057,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                                         alignment: Alignment.center,
                                                         child: GestureDetector(
                                                           onTap: () {
+                                                            _pushUndoState();
                                                             setState(() {
                                                               _isMuted = !_isMuted;
                                                               _videoController?.setVolume(_isMuted ? 0.0 : 1.0);
@@ -7197,9 +8204,12 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                                                              child: SingleChildScrollView(
                                                                controller: _timelineScrollController,
                                                                scrollDirection: Axis.horizontal,
-                                                               physics: const ClampingScrollPhysics(),
-                                                               padding: EdgeInsets.symmetric(
-                                                                 horizontal: halfViewport,
+                                                               physics: _isDraggingTrimHandle
+                                                                   ? const NeverScrollableScrollPhysics()
+                                                                   : const ClampingScrollPhysics(),
+                                                               padding: EdgeInsets.only(
+                                                                 left: (halfViewport - 18.0).clamp(0.0, double.infinity),
+                                                                 right: halfViewport,
                                                                ),
                                                                child: Column(
                                                                  crossAxisAlignment: CrossAxisAlignment.start,
@@ -7315,18 +8325,21 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        width: 60,
-        height: 48,
-        color: Colors.transparent,
+        width: 64,
+        height: 60,
+        decoration: BoxDecoration(
+          color: const Color(0xFF1E1F24),
+          borderRadius: BorderRadius.circular(10),
+        ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, color: color, size: 24),
-            const SizedBox(height: 6),
+            Icon(icon, color: color, size: 22),
+            const SizedBox(height: 4),
             Text(
               label,
-              style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w500),
+              style: const TextStyle(color: Colors.white70, fontSize: 10, fontWeight: FontWeight.w500),
               textAlign: TextAlign.center,
             ),
           ],
@@ -7666,70 +8679,97 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   }
 
   Widget _buildAddAudioPlaceholder() {
+    const double leadWidth = 18.0;
     final double timelineWidth = (_totalDuration.inMilliseconds / 1000.0) * _pixelsPerSecond;
-    return GestureDetector(
-      onTap: _openAudioDialog,
-      child: Container(
-        height: 32,
-        width: timelineWidth,
-        padding: const EdgeInsets.symmetric(horizontal: 12.0),
-        decoration: BoxDecoration(
-          color: const Color(0xFF202126),
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: const Row(
-          mainAxisAlignment: MainAxisAlignment.start,
-          children: [
-            Icon(Icons.add, color: Colors.white54, size: 16),
-            SizedBox(width: 4),
-            Text('Add audio', style: TextStyle(color: Colors.white54, fontSize: 11)),
-          ],
+    return Padding(
+      padding: const EdgeInsets.only(left: leadWidth),
+      child: GestureDetector(
+        onTap: _openAudioDialog,
+        child: Container(
+          height: 32,
+          width: timelineWidth.clamp(96.0, double.infinity),
+          padding: const EdgeInsets.symmetric(horizontal: 8.0),
+          decoration: BoxDecoration(
+            color: const Color(0xFF202126),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: const ClipRect(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.add, color: Colors.white54, size: 14),
+                SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    'Add audio',
+                    style: TextStyle(color: Colors.white54, fontSize: 11),
+                    overflow: TextOverflow.ellipsis,
+                    maxLines: 1,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
   }
 
   Widget _buildAddTextPlaceholder() {
+    const double leadWidth = 18.0;
     final double timelineWidth = (_totalDuration.inMilliseconds / 1000.0) * _pixelsPerSecond;
-    return GestureDetector(
-      onTap: () => _openTextDialog(),
-      child: Container(
-        height: 32,
-        width: timelineWidth,
-        padding: const EdgeInsets.symmetric(horizontal: 12.0),
-        decoration: BoxDecoration(
-          color: const Color(0xFF202126),
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: const Row(
-          mainAxisAlignment: MainAxisAlignment.start,
-          children: [
-            Icon(Icons.add, color: Colors.white54, size: 16),
-            SizedBox(width: 4),
-            Text('Add text', style: TextStyle(color: Colors.white54, fontSize: 11)),
-          ],
+    return Padding(
+      padding: const EdgeInsets.only(left: leadWidth),
+      child: GestureDetector(
+        onTap: () => _openTextDialog(),
+        child: Container(
+          height: 32,
+          width: timelineWidth.clamp(96.0, double.infinity),
+          padding: const EdgeInsets.symmetric(horizontal: 8.0),
+          decoration: BoxDecoration(
+            color: const Color(0xFF202126),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: const ClipRect(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.add, color: Colors.white54, size: 14),
+                SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    'Add text',
+                    style: TextStyle(color: Colors.white54, fontSize: 11),
+                    overflow: TextOverflow.ellipsis,
+                    maxLines: 1,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
   }
 
   Widget _buildTimelineRuler() {
+    const double leadWidth = 18.0;
     final double durationSeconds = _totalDuration.inMilliseconds / 1000.0;
     final double trackWidth = durationSeconds * _pixelsPerSecond;
     return SizedBox(
       height: 28,
-      width: trackWidth,
+      width: trackWidth + leadWidth,
       child: Stack(
         clipBehavior: Clip.none,
         children: List.generate(durationSeconds.ceil() + 1, (s) {
-          final double x = s * _pixelsPerSecond;
+          final double x = leadWidth + (s * _pixelsPerSecond);
           return Positioned(
-            left: s == 0 ? 0.0 : (x - 20.0),
+            left: s == 0 ? (leadWidth - 10.0) : (x - 20.0),
             width: s == 0 ? 20.0 : 40.0,
             top: 0,
             bottom: 0,
             child: Container(
-              alignment: s == 0 ? Alignment.centerLeft : Alignment.center,
+              alignment: Alignment.center,
               child: s % 2 != 0
                   ? Text(
                       '${s}s',
@@ -7907,6 +8947,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                         ),
                       ),
                       onPressed: () {
+                        _pushUndoState();
                         setState(() {
                           if (selectedType == TransitionType.none) {
                             clip.transition = null;
@@ -8074,10 +9115,17 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   }
 
   Widget _buildVideoTrackRow() {
-    final List<Widget> rowItems = [];
+    const double leadWidth = 18.0;
+    const double visualHandleWidth = 18.0;
+    const double touchAreaWidth = 36.0;
+    const minimumClipDuration = Duration(milliseconds: 500);
+
+    final List<Widget> rowItems = [
+      const SizedBox(width: leadWidth),
+    ];
     final int clipCount = _videoClips.length;
-    double clipAccumulatedLeft = 0.0;
-    double selectedClipLeft = 0.0;
+    double clipAccumulatedLeft = leadWidth;
+    double selectedClipLeft = leadWidth;
     double selectedClipWidth = 0.0;
     VideoClip? selectedClip;
     double selectedClipHandleWidth = 16.0;
@@ -8179,87 +9227,166 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
     final List<Widget> overlayWidgets = [];
     
     if (selectedClip != null && !_isPlaying) {
-      const double handleWidth = 14.0;
+      final targetClip = selectedClip;
+      final double containerLeft = selectedClipLeft - visualHandleWidth;
+      final double containerWidth = selectedClipWidth + (2 * visualHandleWidth);
 
       overlayWidgets.add(
         Positioned(
-          left: selectedClipLeft - handleWidth,
-          width: selectedClipWidth + (2 * handleWidth),
+          left: containerLeft,
+          width: containerWidth,
           top: 0,
           bottom: 0,
-          child: Row(
+          child: Stack(
+            clipBehavior: Clip.none,
             children: [
-              // Left drag handle (Outside thumbnail area on the left)
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onHorizontalDragUpdate: (details) {
-                  final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0 * selectedClip!.speed;
-                  final double maxTrimStart = selectedClip!.trimEnd.inMilliseconds - 500.0;
-                  final double newTrimStart = (selectedClip!.trimStart.inMilliseconds + deltaMs).clamp(0.0, maxTrimStart);
-                  setState(() {
-                    selectedClip!.trimStart = Duration(milliseconds: newTrimStart.round());
-                    _totalTime = _formatDuration(_totalDuration);
-                  });
-                },
-                child: Container(
-                  width: handleWidth,
-                  height: double.infinity,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFFFD60A),
-                    borderRadius: BorderRadius.only(
-                      topLeft: Radius.circular(6),
-                      bottomLeft: Radius.circular(6),
-                    ),
-                  ),
-                  child: Center(
+              // Top border connecting left handle to right handle across the clip
+              Positioned(
+                left: visualHandleWidth,
+                right: visualHandleWidth,
+                top: 0,
+                height: 2.5,
+                child: Container(color: const Color(0xFFFFD60A)),
+              ),
+
+              // Bottom border connecting left handle to right handle across the clip
+              Positioned(
+                left: visualHandleWidth,
+                right: visualHandleWidth,
+                bottom: 0,
+                height: 2.5,
+                child: Container(color: const Color(0xFFFFD60A)),
+              ),
+
+              // Left Trim Handle (Start) - Positioned to the left of the clip (outside)
+              Positioned(
+                left: 0,
+                top: 0,
+                bottom: 0,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onHorizontalDragStart: (_) {
+                    _pushUndoState();
+                    setState(() {
+                      _isDraggingTrimHandle = true;
+                    });
+                    if (_isPlaying) _pausePlayback();
+                  },
+                  onHorizontalDragEnd: (_) {
+                    setState(() {
+                      _isDraggingTrimHandle = false;
+                    });
+                    _videoController?.seekTo(targetClip.trimStart);
+                    _notifyRenderManager(immediate: true);
+                  },
+                  onHorizontalDragCancel: () {
+                    setState(() {
+                      _isDraggingTrimHandle = false;
+                    });
+                  },
+                  onHorizontalDragUpdate: (details) {
+                    final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0 * targetClip.speed;
+                    final double maxTrimStart = (targetClip.trimEnd - minimumClipDuration).inMilliseconds.toDouble();
+                    final double newTrimStartMs = (targetClip.trimStart.inMilliseconds + deltaMs).clamp(0.0, maxTrimStart > 0 ? maxTrimStart : 0.0);
+                    
+                    final newTrimStart = Duration(milliseconds: newTrimStartMs.round());
+                    setState(() {
+                      targetClip.trimStart = newTrimStart;
+                      _totalTime = _formatDuration(_totalDuration);
+                    });
+
+                    // Throttled real-time seek (every ~35ms)
+                    final now = DateTime.now();
+                    if (_lastTrimSeekTime == null || now.difference(_lastTrimSeekTime!).inMilliseconds >= 35) {
+                      _lastTrimSeekTime = now;
+                      _videoController?.seekTo(newTrimStart);
+                    }
+                  },
+                  child: Container(
+                    width: (visualHandleWidth + selectedClipWidth / 2).clamp(visualHandleWidth, touchAreaWidth),
+                    height: double.infinity,
+                    alignment: Alignment.centerLeft,
                     child: Container(
-                      width: 2.5,
-                      height: 16.0,
-                      decoration: BoxDecoration(
-                        color: Colors.black,
-                        borderRadius: BorderRadius.circular(1.25),
+                      width: visualHandleWidth,
+                      height: double.infinity,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFFFD60A),
+                        borderRadius: BorderRadius.only(
+                          topLeft: Radius.circular(5),
+                          bottomLeft: Radius.circular(5),
+                        ),
+                      ),
+                      child: const Center(
+                        child: Icon(Icons.chevron_left_rounded, color: Colors.black, size: 16),
                       ),
                     ),
                   ),
                 ),
               ),
-              // Middle Top & Bottom Highlight Borders (Video thumbnails appear fully between handles)
-              Expanded(
-                child: Container(
-                  height: double.infinity,
-                  decoration: const BoxDecoration(
-                    border: Border(
-                      top: BorderSide(color: Color(0xFFFFD60A), width: 2.5),
-                      bottom: BorderSide(color: Color(0xFFFFD60A), width: 2.5),
+
+              // Right Trim Handle (End) - Positioned to the right of the clip (outside)
+              Positioned(
+                right: 0,
+                top: 0,
+                bottom: 0,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onHorizontalDragStart: (_) {
+                    _pushUndoState();
+                    setState(() {
+                      _isDraggingTrimHandle = true;
+                    });
+                    if (_isPlaying) _pausePlayback();
+                  },
+                  onHorizontalDragEnd: (_) {
+                    setState(() {
+                      _isDraggingTrimHandle = false;
+                    });
+                    _videoController?.seekTo(targetClip.trimStart);
+                    _notifyRenderManager(immediate: true);
+                  },
+                  onHorizontalDragCancel: () {
+                    setState(() {
+                      _isDraggingTrimHandle = false;
+                    });
+                  },
+                  onHorizontalDragUpdate: (details) {
+                    final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0 * targetClip.speed;
+                    final double minTrimEnd = (targetClip.trimStart + minimumClipDuration).inMilliseconds.toDouble();
+                    final double maxTrimEnd = targetClip.sourceDuration.inMilliseconds.toDouble();
+                    final double newTrimEndMs = (targetClip.trimEnd.inMilliseconds + deltaMs).clamp(minTrimEnd, maxTrimEnd);
+                    
+                    final newTrimEnd = Duration(milliseconds: newTrimEndMs.round());
+                    setState(() {
+                      targetClip.trimEnd = newTrimEnd;
+                      _totalTime = _formatDuration(_totalDuration);
+                    });
+
+                    // Throttled real-time seek (every ~35ms)
+                    final now = DateTime.now();
+                    if (_lastTrimSeekTime == null || now.difference(_lastTrimSeekTime!).inMilliseconds >= 35) {
+                      _lastTrimSeekTime = now;
+                      _videoController?.seekTo(newTrimEnd);
+                    }
+                  },
+                  child: Container(
+                    width: (visualHandleWidth + selectedClipWidth / 2).clamp(visualHandleWidth, touchAreaWidth),
+                    height: double.infinity,
+                    alignment: Alignment.centerRight,
+                    child: Container(
+                      width: visualHandleWidth,
+                      height: double.infinity,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFFFD60A),
+                        borderRadius: BorderRadius.only(
+                          topRight: Radius.circular(5),
+                          bottomRight: Radius.circular(5),
+                        ),
+                      ),
+                      child: const Center(
+                        child: Icon(Icons.chevron_right_rounded, color: Colors.black, size: 16),
+                      ),
                     ),
-                  ),
-                ),
-              ),
-              // Right drag handle (Outside thumbnail area on the right)
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onHorizontalDragUpdate: (details) {
-                  final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0 * selectedClip!.speed;
-                  final double minTrimEnd = selectedClip!.trimStart.inMilliseconds + 500.0;
-                  final double maxTrimEnd = selectedClip!.sourceDuration.inMilliseconds.toDouble();
-                  final double newTrimEnd = (selectedClip!.trimEnd.inMilliseconds + deltaMs).clamp(minTrimEnd, maxTrimEnd);
-                  setState(() {
-                    selectedClip!.trimEnd = Duration(milliseconds: newTrimEnd.round());
-                    _totalTime = _formatDuration(_totalDuration);
-                  });
-                },
-                child: Container(
-                  width: handleWidth,
-                  height: double.infinity,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFFFD60A),
-                    borderRadius: BorderRadius.only(
-                      topRight: Radius.circular(6),
-                      bottomRight: Radius.circular(6),
-                    ),
-                  ),
-                  child: const Center(
-                    child: Icon(Icons.chevron_right_rounded, color: Colors.black, size: 16),
                   ),
                 ),
               ),
@@ -8269,7 +9396,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       );
     }
     
-    double currentLeft = 0.0;
+    double currentLeft = leadWidth;
     for (int i = 0; i <= clipCount; i++) {
       bool shouldShow = true;
       double separatorLeft = currentLeft - 16.0;
@@ -8342,166 +9469,175 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       ),
     );
 
-    return Container(
-      height: 32,
-      width: timelineWidth,
-      decoration: BoxDecoration(
-        color: const Color(0xFF202126),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          if (!isSelected)
-            Positioned(
-              left: left,
-              width: width,
-              height: 32,
-              child: GestureDetector(
-                onTap: () {
-                  if (_isPlaying) _pausePlayback();
-                  setState(() {
-                    _selectedAudioClipId = clip.id;
-                    _selectedVideoClipId = null;
-                    _selectedTextClipId = null;
-                    _isVideoSelected = false;
-                  });
-                },
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: trackBgColor.withOpacity(0.4),
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: trackBgColor.withOpacity(0.7), width: 1.0),
-                  ),
-                  child: innerAudioContent,
-                ),
-              ),
-            )
-          else
-            Positioned(
-              left: left - handleWidth,
-              width: width + (2 * handleWidth),
-              height: 32,
-              child: Row(
-                children: [
-                  // Left Handle (Outside on the left)
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onHorizontalDragUpdate: (details) {
-                      final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0;
-                      final double maxShiftRight = clip.duration.inMilliseconds - 1000.0;
-                      final double maxShiftLeft = clip.startTime.inMilliseconds.toDouble();
-                      final double effectiveDelta = deltaMs.clamp(-maxShiftLeft, maxShiftRight);
-                      
-                      final double newStartTimeMs = (clip.startTime.inMilliseconds + effectiveDelta).clamp(0.0, _totalDuration.inMilliseconds.toDouble());
-                      final double newDurationMs = (clip.duration.inMilliseconds - effectiveDelta).clamp(1000.0, clip.sourceDuration.inMilliseconds.toDouble());
-                      final double newTrimStartMs = (clip.trimStart.inMilliseconds + effectiveDelta).clamp(0.0, clip.sourceDuration.inMilliseconds - 1000.0);
-
-                      setState(() {
-                        clip.startTime = Duration(milliseconds: newStartTimeMs.round());
-                        clip.duration = Duration(milliseconds: newDurationMs.round());
-                        clip.trimStart = Duration(milliseconds: newTrimStartMs.round());
-                      });
-                      _syncAudioTracks();
-                    },
-                    child: Container(
-                      width: handleWidth,
-                      height: double.infinity,
-                      decoration: const BoxDecoration(
-                        color: Color(0xFFFFD60A),
-                        borderRadius: BorderRadius.only(
-                          topLeft: Radius.circular(6),
-                          bottomLeft: Radius.circular(6),
-                        ),
-                      ),
-                      child: Center(
-                        child: Container(
-                          width: 2.5,
-                          height: 14.0,
-                          decoration: BoxDecoration(
-                            color: Colors.black,
-                            borderRadius: BorderRadius.circular(1.25),
-                          ),
-                        ),
-                      ),
+    return Padding(
+      padding: const EdgeInsets.only(left: 18.0),
+      child: Container(
+        height: 32,
+        width: timelineWidth,
+        decoration: BoxDecoration(
+          color: const Color(0xFF202126),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            if (!isSelected)
+              Positioned(
+                left: left,
+                width: width,
+                height: 32,
+                child: GestureDetector(
+                  onTap: () {
+                    if (_isPlaying) _pausePlayback();
+                    setState(() {
+                      _selectedAudioClipId = clip.id;
+                      _selectedVideoClipId = null;
+                      _selectedTextClipId = null;
+                      _isVideoSelected = false;
+                    });
+                  },
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: trackBgColor.withOpacity(0.4),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: trackBgColor.withOpacity(0.7), width: 1.0),
                     ),
+                    child: innerAudioContent,
                   ),
-                  // Middle Content with Top & Bottom Highlight Borders
-                  Expanded(
-                    child: GestureDetector(
+                ),
+              )
+            else
+              Positioned(
+                left: left - handleWidth,
+                width: width + (2 * handleWidth),
+                height: 32,
+                child: Row(
+                  children: [
+                    // Left Handle (Outside on the left)
+                    GestureDetector(
                       behavior: HitTestBehavior.opaque,
+                      onHorizontalDragStart: (_) => _pushUndoState(),
+                      onHorizontalDragEnd: (_) => _notifyRenderManager(immediate: true),
                       onHorizontalDragUpdate: (details) {
                         final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0;
-                        final double maxStart = (_totalDuration.inMilliseconds - clip.duration.inMilliseconds).toDouble().clamp(0.0, double.infinity);
-                        final newStartMs = (clip.startTime.inMilliseconds + deltaMs).clamp(0.0, maxStart);
+                        final double maxShiftRight = clip.duration.inMilliseconds - 1000.0;
+                        final double maxShiftLeft = clip.startTime.inMilliseconds.toDouble();
+                        final double effectiveDelta = deltaMs.clamp(-maxShiftLeft, maxShiftRight);
+                        
+                        final double newStartTimeMs = (clip.startTime.inMilliseconds + effectiveDelta).clamp(0.0, _totalDuration.inMilliseconds.toDouble());
+                        final double newDurationMs = (clip.duration.inMilliseconds - effectiveDelta).clamp(1000.0, clip.sourceDuration.inMilliseconds.toDouble());
+                        final double newTrimStartMs = (clip.trimStart.inMilliseconds + effectiveDelta).clamp(0.0, clip.sourceDuration.inMilliseconds - 1000.0);
+
                         setState(() {
-                          clip.startTime = Duration(milliseconds: newStartMs.round());
+                          clip.startTime = Duration(milliseconds: newStartTimeMs.round());
+                          clip.duration = Duration(milliseconds: newDurationMs.round());
+                          clip.trimStart = Duration(milliseconds: newTrimStartMs.round());
                         });
                         _syncAudioTracks();
                       },
                       child: Container(
+                        width: handleWidth,
                         height: double.infinity,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        decoration: BoxDecoration(
-                          color: trackBgColor.withOpacity(0.85),
-                          border: const Border(
-                            top: BorderSide(color: Color(0xFFFFD60A), width: 2.5),
-                            bottom: BorderSide(color: Color(0xFFFFD60A), width: 2.5),
+                        decoration: const BoxDecoration(
+                          color: Color(0xFFFFD60A),
+                          borderRadius: BorderRadius.only(
+                            topLeft: Radius.circular(6),
+                            bottomLeft: Radius.circular(6),
                           ),
                         ),
-                        alignment: Alignment.centerLeft,
-                        child: Row(
-                          children: [
-                            Icon(
-                              clip.isDownloading ? Icons.cloud_download_outlined : Icons.music_note_rounded,
-                              color: Colors.white,
-                              size: 14,
+                        child: Center(
+                          child: Container(
+                            width: 2.5,
+                            height: 14.0,
+                            decoration: BoxDecoration(
+                              color: Colors.black,
+                              borderRadius: BorderRadius.circular(1.25),
                             ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                clip.audioName,
-                                style: const TextStyle(color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.bold, overflow: TextOverflow.ellipsis),
+                          ),
+                        ),
+                      ),
+                    ),
+                    // Middle Content with Top & Bottom Highlight Borders
+                    Expanded(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onHorizontalDragStart: (_) => _pushUndoState(),
+                        onHorizontalDragEnd: (_) => _notifyRenderManager(immediate: true),
+                        onHorizontalDragUpdate: (details) {
+                          final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0;
+                          final double maxStart = (_totalDuration.inMilliseconds - clip.duration.inMilliseconds).toDouble().clamp(0.0, double.infinity);
+                          final newStartMs = (clip.startTime.inMilliseconds + deltaMs).clamp(0.0, maxStart);
+                          setState(() {
+                            clip.startTime = Duration(milliseconds: newStartMs.round());
+                          });
+                          _syncAudioTracks();
+                        },
+                        child: Container(
+                          height: double.infinity,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          decoration: BoxDecoration(
+                            color: trackBgColor.withOpacity(0.85),
+                            border: const Border(
+                              top: BorderSide(color: Color(0xFFFFD60A), width: 2.5),
+                              bottom: BorderSide(color: Color(0xFFFFD60A), width: 2.5),
+                            ),
+                          ),
+                          alignment: Alignment.centerLeft,
+                          child: Row(
+                            children: [
+                              Icon(
+                                clip.isDownloading ? Icons.cloud_download_outlined : Icons.music_note_rounded,
+                                color: Colors.white,
+                                size: 14,
                               ),
-                            ),
-                          ],
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  clip.audioName,
+                                  style: const TextStyle(color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.bold, overflow: TextOverflow.ellipsis),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  // Right Handle (Outside on the right)
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onHorizontalDragUpdate: (details) {
-                      final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0;
-                      final double maxEndMs = (_totalDuration - clip.startTime).inMilliseconds.toDouble();
-                      final double maxSourceMs = (clip.sourceDuration - clip.trimStart).inMilliseconds.toDouble();
-                      final double limitMs = maxEndMs < maxSourceMs ? maxEndMs : maxSourceMs;
-                      final double newDurationMs = (clip.duration.inMilliseconds + deltaMs).clamp(1000.0, limitMs > 1000.0 ? limitMs : 1000.0);
-                      setState(() {
-                        clip.duration = Duration(milliseconds: newDurationMs.round());
-                      });
-                      _syncAudioTracks();
-                    },
-                    child: Container(
-                      width: handleWidth,
-                      height: double.infinity,
-                      decoration: const BoxDecoration(
-                        color: Color(0xFFFFD60A),
-                        borderRadius: BorderRadius.only(
-                          topRight: Radius.circular(6),
-                          bottomRight: Radius.circular(6),
+                    // Right Handle (Outside on the right)
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onHorizontalDragStart: (_) => _pushUndoState(),
+                      onHorizontalDragEnd: (_) => _notifyRenderManager(immediate: true),
+                      onHorizontalDragUpdate: (details) {
+                        final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0;
+                        final double maxEndMs = (_totalDuration - clip.startTime).inMilliseconds.toDouble();
+                        final double maxSourceMs = (clip.sourceDuration - clip.trimStart).inMilliseconds.toDouble();
+                        final double limitMs = maxEndMs < maxSourceMs ? maxEndMs : maxSourceMs;
+                        final double newDurationMs = (clip.duration.inMilliseconds + deltaMs).clamp(1000.0, limitMs > 1000.0 ? limitMs : 1000.0);
+                        setState(() {
+                          clip.duration = Duration(milliseconds: newDurationMs.round());
+                        });
+                        _syncAudioTracks();
+                      },
+                      child: Container(
+                        width: handleWidth,
+                        height: double.infinity,
+                        decoration: const BoxDecoration(
+                          color: Color(0xFFFFD60A),
+                          borderRadius: BorderRadius.only(
+                            topRight: Radius.circular(6),
+                            bottomRight: Radius.circular(6),
+                          ),
+                        ),
+                        child: const Center(
+                          child: Icon(Icons.chevron_right_rounded, color: Colors.black, size: 16),
                         ),
                       ),
-                      child: const Center(
-                        child: Icon(Icons.chevron_right_rounded, color: Colors.black, size: 16),
-                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -8535,10 +9671,12 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       ),
     );
 
-    return Container(
-      height: 32,
-      width: timelineWidth,
-      decoration: BoxDecoration(
+    return Padding(
+      padding: const EdgeInsets.only(left: 18.0),
+      child: Container(
+        height: 32,
+        width: timelineWidth,
+        decoration: BoxDecoration(
         color: const Color(0xFF202126),
         borderRadius: BorderRadius.circular(6),
       ),
@@ -8580,6 +9718,8 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                   // Left Handle (Outside on the left)
                   GestureDetector(
                     behavior: HitTestBehavior.opaque,
+                    onHorizontalDragStart: (_) => _pushUndoState(),
+                    onHorizontalDragEnd: (_) => _notifyRenderManager(immediate: true),
                     onHorizontalDragUpdate: (details) {
                       final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0;
                       final double maxShiftRight = clip.duration.inMilliseconds - 500.0;
@@ -8620,6 +9760,8 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                   Expanded(
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
+                      onHorizontalDragStart: (_) => _pushUndoState(),
+                      onHorizontalDragEnd: (_) => _notifyRenderManager(immediate: true),
                       onHorizontalDragUpdate: (details) {
                         final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0;
                         final double maxStart = (_totalDuration.inMilliseconds - clip.duration.inMilliseconds).toDouble().clamp(0.0, double.infinity);
@@ -8657,6 +9799,8 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                   // Right Handle (Outside on the right)
                   GestureDetector(
                     behavior: HitTestBehavior.opaque,
+                    onHorizontalDragStart: (_) => _pushUndoState(),
+                    onHorizontalDragEnd: (_) => _notifyRenderManager(immediate: true),
                     onHorizontalDragUpdate: (details) {
                       final double deltaMs = (details.delta.dx / _pixelsPerSecond) * 1000.0;
                       final double maxEndMs = (_totalDuration - clip.startTime).inMilliseconds.toDouble();
@@ -8685,7 +9829,8 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             ),
         ],
       ),
-    );
+    ),
+  );
   }
 
   void _applyPartialStyleToSelection({
@@ -8754,6 +9899,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
   }
 
   void _saveTextEditing() {
+    _pushUndoState();
     final text = _textEditingController.text.trim();
     if (text.isEmpty) {
       if (_editingTextClip != null) {
@@ -8809,6 +9955,21 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
       }
       _isVideoSelected = false;
     });
+
+    debugPrint('[TextLifecycle] SCREEN = EDIT');
+    debugPrint('[TextLifecycle] textClipCount = ${_textClips.length}');
+    for (final c in _textClips) {
+      debugPrint('[TextSync] fontFamily = ${c.fontFamily}');
+      debugPrint('[TextSync] fontSize = ${c.fontSize}');
+      debugPrint('[TextSync] textColor = ${c.color.value}');
+      debugPrint('[TextSync] style = ${c.fontFamily}');
+      debugPrint('[TextSync] effect = ${c.effect}');
+      debugPrint('[TextSync] animation = ${c.animation}');
+      debugPrint('[TextSync] position = (${c.position.dx}, ${c.position.dy})');
+      debugPrint('[TextSync] scale = ${c.scale}');
+      debugPrint('[TextSync] rotation = ${c.rotation}');
+    }
+
     _notifyRenderManager();
   }
 
@@ -8934,30 +10095,42 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
                           color: _selectedTextHasBg ? _selectedTextColor : Colors.transparent,
                           borderRadius: BorderRadius.circular(8),
                         ),
-                        child: TextField(
-                          controller: _textEditingController,
-                          focusNode: _textFocusNode,
-                          autofocus: false,
-                          readOnly: _activeTextPanel != 'keyboard',
-                          enableInteractiveSelection: true,
-                          showCursor: _activeTextPanel == 'keyboard',
-                          textAlign: _selectedTextAlign,
-                          maxLines: null,
-                          keyboardType: TextInputType.multiline,
-                          style: _getTextStyle(
-                            _selectedFontFamily,
-                            _selectedTextSize,
-                            _selectedTextHasBg
-                                ? (_selectedTextColor == Colors.white || _selectedTextColor == Colors.yellow
-                                    ? Colors.black
-                                    : Colors.white)
-                                : _selectedTextColor,
-                            effect: _selectedTextEffect,
+                        child: Theme(
+                          data: Theme.of(context).copyWith(
+                            textSelectionTheme: const TextSelectionThemeData(
+                              cursorColor: Color(0xFF5CC8BD),
+                              selectionColor: Color(0x665CC8BD),
+                              selectionHandleColor: Color(0xFF5CC8BD),
+                            ),
                           ),
-                          decoration: const InputDecoration(
-                            border: InputBorder.none,
-                            contentPadding: EdgeInsets.zero,
-                            isDense: true,
+                          child: TextField(
+                            controller: _textEditingController,
+                            focusNode: _textFocusNode,
+                            autofocus: false,
+                            readOnly: _activeTextPanel != 'keyboard',
+                            enableInteractiveSelection: true,
+                            showCursor: _activeTextPanel == 'keyboard',
+                            cursorColor: const Color(0xFF5CC8BD),
+                            cursorWidth: 2.0,
+                            cursorRadius: const Radius.circular(1.0),
+                            textAlign: _selectedTextAlign,
+                            maxLines: null,
+                            keyboardType: TextInputType.multiline,
+                            style: _getTextStyle(
+                              _selectedFontFamily,
+                              _selectedTextSize,
+                              _selectedTextHasBg
+                                  ? (_selectedTextColor == Colors.white || _selectedTextColor == Colors.yellow
+                                      ? Colors.black
+                                      : Colors.white)
+                                  : _selectedTextColor,
+                              effect: _selectedTextEffect,
+                            ),
+                            decoration: const InputDecoration(
+                              border: InputBorder.none,
+                              contentPadding: EdgeInsets.zero,
+                              isDense: true,
+                            ),
                           ),
                         ),
                       ),
@@ -9616,7 +10789,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         // same controller as _videoController for 2 frames so the overlay renders live video.
         if (_preloadedVideoController != null && _preloadedVideoClipId == clip.id) {
           return FittedBox(
-            fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
+            fit: BoxFit.contain,
             child: SizedBox(
               width: 1000,
               height: 1000 / _preloadedVideoController!.value.aspectRatio,
@@ -9627,7 +10800,7 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         // Fallback: if the main controller is already playing this clip, show it
         if (_videoController != null && _isInitialized && _currentPlayingVideoClip?.id == clip.id) {
           return FittedBox(
-            fit: _isFitMode ? BoxFit.contain : BoxFit.cover,
+            fit: BoxFit.contain,
             child: SizedBox(
               width: 1000,
               height: 1000 / _videoController!.value.aspectRatio,
@@ -9636,15 +10809,15 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
           );
         }
         if (clip.thumbnailBytes != null) {
-          return Image.memory(clip.thumbnailBytes!, fit: _isFitMode ? BoxFit.contain : BoxFit.cover, width: double.infinity, height: double.infinity);
+          return Image.memory(clip.thumbnailBytes!, fit: BoxFit.contain, width: double.infinity, height: double.infinity);
         } else {
           return Container(color: Colors.black);
         }
       } else {
-        return Image.file(File(clip.mediaPath!), fit: _isFitMode ? BoxFit.contain : BoxFit.cover, width: double.infinity, height: double.infinity);
+        return Image.file(File(clip.mediaPath!), fit: BoxFit.contain, width: double.infinity, height: double.infinity);
       }
     } else if (clip.mockUrl != null) {
-      return Image.network(clip.mockUrl!, fit: _isFitMode ? BoxFit.contain : BoxFit.cover, width: double.infinity, height: double.infinity);
+      return Image.network(clip.mockUrl!, fit: BoxFit.contain, width: double.infinity, height: double.infinity);
     }
     return Container(color: Colors.black);
   }
@@ -10310,6 +11483,7 @@ class _AnimatedTextClipState extends State<AnimatedTextClip> with SingleTickerPr
     if (widget.styledRanges != null && widget.styledRanges!.isNotEmpty) {
       return RichText(
         textAlign: widget.textAlign,
+        softWrap: true,
         text: _buildRichTextSpan(
           text: visibleText,
           baseStyle: widget.style,
@@ -10322,6 +11496,8 @@ class _AnimatedTextClipState extends State<AnimatedTextClip> with SingleTickerPr
       visibleText,
       style: widget.style,
       textAlign: widget.textAlign,
+      softWrap: true,
+      maxLines: null,
     );
   }
 

@@ -65,11 +65,19 @@ class SegmentPlaybackManager {
     final int currentOp = ++_preloadOpId;
     final int currentActive = _activeSegmentIndex;
 
+    double computeEffectiveVol(String filePath) {
+      if (_isMuted) return 0.0;
+      if (_hasBackgroundAudio && (filePath.contains('master') || filePath.contains('final_output') || filePath.contains('final_') || filePath.contains('composited') || filePath.contains('code_cache'))) {
+        return 0.0;
+      }
+      return _videoVolume;
+    }
+
     try {
       debugPrint('[ReelPreviewLogcat] ⚡ Preloading next segment $nextIndex: $path');
       final ctrl = VideoPlayerController.file(File(path));
       await ctrl.initialize();
-      await ctrl.setVolume(_isMuted ? 0.0 : _videoVolume);
+      await ctrl.setVolume(computeEffectiveVol(path));
       await ctrl.setLooping(false);
 
       if (_isDisposed || currentOp != _preloadOpId || _activeSegmentIndex != currentActive) {
@@ -180,8 +188,16 @@ class SegmentPlaybackManager {
       debugPrint('[ReelPreviewLogcat] Initializing on-demand controller for segment $segmentIndex: $path');
       ctrl = VideoPlayerController.file(File(path));
       await ctrl.initialize();
-      await ctrl.setVolume(_isMuted ? 0.0 : _videoVolume);
-      await ctrl.setLooping(false);
+      double computeEffectiveVol(String filePath) {
+        if (_isMuted) return 0.0;
+        if (_hasBackgroundAudio && (filePath.contains('master') || filePath.contains('final_output') || filePath.contains('final_') || filePath.contains('composited') || filePath.contains('code_cache'))) {
+          return 0.0;
+        }
+        return _videoVolume;
+      }
+      await ctrl.setVolume(computeEffectiveVol(path));
+      final bool shouldLoop = _totalExpectedSegments <= 1 || _segments.length <= 1;
+      await ctrl.setLooping(shouldLoop);
 
       if (_isDisposed || currentSeekId != _seekOpId) {
         debugPrint('[ReelPreviewLogcat] 🛑 Discarding stale on-demand controller for segment $segmentIndex');

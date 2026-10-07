@@ -3,16 +3,22 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'edit_reel_screen.dart';
 import 'edit_post_screen.dart';
 import 'instagram_camera_screen.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'services/template_service.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'login_screen.dart';
 
 class NewMediaScreen extends StatefulWidget {
-  const NewMediaScreen({super.key});
+  final bool isStandaloneAdmin;
+  final String initialMode;
+  const NewMediaScreen({super.key, this.isStandaloneAdmin = false, this.initialMode = 'REEL'});
 
   @override
   State<NewMediaScreen> createState() => _NewMediaScreenState();
@@ -21,7 +27,7 @@ class NewMediaScreen extends StatefulWidget {
 class _NewMediaScreenState extends State<NewMediaScreen> {
   static List<AssetEntity> _staticAssetsCache = [];
   final ScrollController _scrollController = ScrollController();
-  String _activeMode = 'REEL'; // 'POST' or 'REEL'
+  late String _activeMode; // 'POST' or 'REEL'
   bool _isMultipleSelect = false;
   final List<int> _selectedIndices = [];
   List<AssetEntity> _assets = [];
@@ -36,6 +42,7 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
   @override
   void initState() {
     super.initState();
+    _activeMode = widget.initialMode;
     if (_staticAssetsCache.isNotEmpty) {
       _assets = List.from(_staticAssetsCache);
     }
@@ -274,7 +281,11 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
       if (file.existsSync()) {
         final content = file.readAsStringSync();
         if (content.isNotEmpty) {
-          drafts = json.decode(content);
+          try {
+            drafts = json.decode(content);
+          } catch (_) {
+            drafts = [];
+          }
         }
       }
 
@@ -282,80 +293,86 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
 
       showModalBottomSheet(
         context: context,
-        backgroundColor: const Color(0xFF1C1C1E),
-        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+        isScrollControlled: true,
+        backgroundColor: const Color(0xFF141416),
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
         builder: (context) {
-          return Container(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          return StatefulBuilder(
+            builder: (context, setSheetState) {
+              return Container(
+                height: MediaQuery.of(context).size.height * 0.85,
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Text(
-                      'Saved Drafts',
-                      style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.close_rounded, color: Colors.white70),
-                      onPressed: () => Navigator.pop(context),
-                    )
-                  ],
-                ),
-                const SizedBox(height: 16),
-                if (drafts.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 40),
-                    child: Center(
-                      child: Text(
-                        'No saved drafts yet.',
-                        style: TextStyle(color: Colors.white30, fontSize: 14),
+                    // Drag Handle
+                    Center(
+                      child: Container(
+                        width: 38,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: Colors.white24,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
                       ),
                     ),
-                  )
-                else
-                  Expanded(
-                    child: ListView.builder(
-                      shrinkWrap: true,
-                      itemCount: drafts.length,
-                      itemBuilder: (context, idx) {
-                        final draft = drafts[idx] as Map<String, dynamic>;
-                        final dateStr = draft['dateCreated'] != null
-                            ? DateTime.parse(draft['dateCreated']).toLocal().toString().substring(0, 16)
-                            : 'Unknown Date';
-                        final clipsCount = (draft['videoClips'] as List?)?.length ?? 0;
-                        final textCount = (draft['textClips'] as List?)?.length ?? 0;
-                        final audioCount = (draft['audioClips'] as List?)?.length ?? 0;
-
-                        return Container(
-                          margin: const EdgeInsets.only(bottom: 12),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.05),
-                            borderRadius: BorderRadius.circular(12),
+                    const SizedBox(height: 12),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          children: [
+                            const Text(
+                              'Drafts',
+                              style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                            ),
+                            if (drafts.isNotEmpty) ...[
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: Colors.white12,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Text(
+                                  '${drafts.length}',
+                                  style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close_rounded, color: Colors.white70),
+                          onPressed: () => Navigator.pop(context),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    if (drafts.isEmpty)
+                      const Expanded(
+                        child: Center(
+                          child: Text(
+                            'No saved drafts yet.',
+                            style: TextStyle(color: Colors.white38, fontSize: 14),
                           ),
-                          child: ListTile(
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                            title: Text(
-                              'Draft: $dateStr',
-                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
-                            ),
-                            subtitle: Padding(
-                              padding: const EdgeInsets.only(top: 4.0),
-                              child: Text(
-                                '$clipsCount Clips • $audioCount Audio • $textCount Text',
-                                style: const TextStyle(color: Colors.white60, fontSize: 12),
-                              ),
-                            ),
-                            trailing: ElevatedButton(
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF007AFF),
-                                foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                              ),
-                              onPressed: () {
+                        ),
+                      )
+                    else
+                      Expanded(
+                        child: GridView.builder(
+                          physics: const BouncingScrollPhysics(),
+                          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 3,
+                            crossAxisSpacing: 4,
+                            mainAxisSpacing: 4,
+                            childAspectRatio: 9 / 16,
+                          ),
+                          itemCount: drafts.length,
+                          itemBuilder: (context, idx) {
+                            final draft = drafts[idx] as Map<String, dynamic>;
+                            return GestureDetector(
+                              onTap: () {
                                 Navigator.pop(context); // Close bottom sheet
                                 Navigator.push(
                                   context,
@@ -369,15 +386,119 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
                                   ),
                                 );
                               },
-                              child: const Text('Open', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-              ],
-            ),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(6),
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    // Thumbnail preview
+                                    DraftGridThumbnail(draft: draft),
+
+                                    // Top-right Reel Icon Badge (matching user reference)
+                                    Positioned(
+                                      top: 6,
+                                      right: 6,
+                                      child: Container(
+                                        padding: const EdgeInsets.all(4),
+                                        decoration: BoxDecoration(
+                                          color: Colors.black.withOpacity(0.55),
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: const Icon(
+                                          Icons.movie_outlined,
+                                          color: Colors.white,
+                                          size: 13,
+                                        ),
+                                      ),
+                                    ),
+
+                                    // Top-left Delete Button
+                                    Positioned(
+                                      top: 5,
+                                      left: 5,
+                                      child: GestureDetector(
+                                        onTap: () async {
+                                          final confirm = await showDialog<bool>(
+                                            context: context,
+                                            builder: (ctx) => AlertDialog(
+                                              backgroundColor: const Color(0xFF212124),
+                                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                                              title: const Text('Discard Draft?', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold)),
+                                              content: const Text('Are you sure you want to delete this draft?', style: TextStyle(color: Colors.white70, fontSize: 14)),
+                                              actions: [
+                                                TextButton(
+                                                  onPressed: () => Navigator.pop(ctx, false),
+                                                  child: const Text('Cancel', style: TextStyle(color: Colors.white60)),
+                                                ),
+                                                TextButton(
+                                                  onPressed: () => Navigator.pop(ctx, true),
+                                                  child: const Text('Delete', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+                                                ),
+                                              ],
+                                            ),
+                                          );
+                                          if (confirm == true) {
+                                            setSheetState(() {
+                                              drafts.removeAt(idx);
+                                            });
+                                            await file.writeAsString(json.encode(drafts));
+                                          }
+                                        },
+                                        child: Container(
+                                          padding: const EdgeInsets.all(3.5),
+                                          decoration: BoxDecoration(
+                                            color: Colors.black.withOpacity(0.6),
+                                            shape: BoxShape.circle,
+                                          ),
+                                          child: const Icon(
+                                            Icons.close_rounded,
+                                            color: Colors.white70,
+                                            size: 13,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+
+                                    // Bottom Gradient overlay with date/time
+                                    Positioned(
+                                      bottom: 0,
+                                      left: 0,
+                                      right: 0,
+                                      child: Container(
+                                        padding: const EdgeInsets.fromLTRB(6, 16, 6, 6),
+                                        decoration: BoxDecoration(
+                                          gradient: LinearGradient(
+                                            begin: Alignment.bottomCenter,
+                                            end: Alignment.topCenter,
+                                            colors: [
+                                              Colors.black.withOpacity(0.75),
+                                              Colors.transparent,
+                                            ],
+                                          ),
+                                        ),
+                                        child: Text(
+                                          draft['dateCreated'] != null
+                                              ? DateTime.parse(draft['dateCreated']).toLocal().toString().substring(11, 16)
+                                              : '',
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
           );
         },
       );
@@ -386,254 +507,276 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
     }
   }
 
-  void _showTemplatesSheet() {
-    final List<Map<String, dynamic>> templates = [
-      {
-        'title': 'ASMR Cooking Tutorial 🍳',
-        'description': 'Aesthetic vintage food tutorial with custom text cues.',
-        'cover': 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=400',
-        'selectedFilterName': 'Vintage',
-        'isVideo': true,
-        'videoClips': [
-          {
-            'id': 'clip_1',
-            'mockUrl': 'https://media.w3.org/2010/05/sintel/trailer_hd.mp4',
-            'sourceDurationMs': 4000,
-            'trimStartMs': 0,
-            'trimEndMs': 4000,
-            'speed': 1.0,
-            'isFitMode': false,
-            'volume': 0.8,
-            'filterName': 'Vintage',
-          },
-          {
-            'id': 'clip_2',
-            'mockUrl': 'https://media.w3.org/2010/05/sintel/trailer_hd.mp4',
-            'sourceDurationMs': 3000,
-            'trimStartMs': 0,
-            'trimEndMs': 3000,
-            'speed': 1.0,
-            'isFitMode': false,
-            'volume': 0.8,
-            'filterName': 'Vintage',
-          }
-        ],
-        'audioClips': [
-          {
-            'id': 'audio_1',
-            'audioName': 'Aesthetic ASMR Beats',
-            'artistName': 'Foodie Sound FX',
-            'imageUrl': 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=150',
-            'audioUrl': 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3',
-            'startTimeMs': 0,
-            'sourceDurationMs': 120000,
-            'trimStartMs': 0,
-            'durationMs': 7000,
-            'volume': 1.0,
-            'isVoiceover': false,
-          }
-        ],
-        'textClips': [
-          {
-            'id': 'text_1',
-            'text': 'Easy Prep 🔪',
-            'startTimeMs': 0,
-            'durationMs': 3000,
-            'colorValue': 0xFFFFFFFF,
-            'fontSize': 28.0,
-            'positionX': 0.5,
-            'positionY': 0.7,
-            'alignmentIndex': 1,
-            'hasBackground': true,
-          },
-          {
-            'id': 'text_2',
-            'text': 'Sizzle Time! 🔥',
-            'startTimeMs': 4000,
-            'durationMs': 3000,
-            'colorValue': 0xFFFFFFFF,
-            'fontSize': 28.0,
-            'positionX': 0.5,
-            'positionY': 0.7,
-            'alignmentIndex': 1,
-            'hasBackground': true,
-          }
-        ],
-      },
-      {
-        'title': 'Cozy Café Vlog ☕',
-        'description': 'Warm aesthetics, soft lighting, and chill coffee vibes.',
-        'cover': 'https://images.unsplash.com/photo-1509042239860-f550ce710b93?w=400',
-        'selectedFilterName': 'Warm',
-        'isVideo': true,
-        'videoClips': [
-          {
-            'id': 'clip_1',
-            'mockUrl': 'https://media.w3.org/2010/05/sintel/trailer_hd.mp4',
-            'sourceDurationMs': 5000,
-            'trimStartMs': 0,
-            'trimEndMs': 5000,
-            'speed': 0.9,
-            'isFitMode': false,
-            'volume': 0.5,
-            'filterName': 'Warm',
-          }
-        ],
-        'audioClips': [
-          {
-            'id': 'audio_1',
-            'audioName': 'Lo-Fi Morning Coffee',
-            'artistName': 'Chill Cafe Beats',
-            'imageUrl': 'https://images.unsplash.com/photo-1509042239860-f550ce710b93?w=150',
-            'audioUrl': 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3',
-            'startTimeMs': 0,
-            'sourceDurationMs': 150000,
-            'trimStartMs': 10000,
-            'durationMs': 5000,
-            'volume': 0.9,
-            'isVoiceover': false,
-          }
-        ],
-        'textClips': [
-          {
-            'id': 'text_1',
-            'text': 'Morning Coffee Run ☕',
-            'startTimeMs': 500,
-            'durationMs': 3500,
-            'colorValue': 0xFFFFFFFF,
-            'fontSize': 26.0,
-            'positionX': 0.5,
-            'positionY': 0.8,
-            'alignmentIndex': 1,
-            'hasBackground': true,
-          }
-        ],
-      },
-      {
-        'title': 'AI Delicious Feast 🍔',
-        'description': 'Boosts food colors automatically for a mouth-watering look!',
-        'cover': 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=400',
-        'selectedFilterName': 'AI Delicious 🍔',
-        'isVideo': true,
-        'videoClips': [
-          {
-            'id': 'clip_1',
-            'mockUrl': 'https://media.w3.org/2010/05/sintel/trailer_hd.mp4',
-            'sourceDurationMs': 6000,
-            'trimStartMs': 0,
-            'trimEndMs': 6000,
-            'speed': 1.0,
-            'isFitMode': false,
-            'volume': 0.8,
-            'filterName': 'AI Delicious 🍔',
-          }
-        ],
-        'audioClips': [
-          {
-            'id': 'audio_1',
-            'audioName': 'Upbeat Food Street',
-            'artistName': 'Party Grooves',
-            'imageUrl': 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=150',
-            'audioUrl': 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-3.mp3',
-            'startTimeMs': 0,
-            'sourceDurationMs': 180000,
-            'trimStartMs': 5000,
-            'durationMs': 6000,
-            'volume': 1.0,
-            'isVoiceover': false,
-          }
-        ],
-        'textClips': [
-          {
-            'id': 'text_1',
-            'text': 'AI Delicious Enabled 🍔',
-            'startTimeMs': 500,
-            'durationMs': 5000,
-            'colorValue': 0xFFFFE082,
-            'fontSize': 28.0,
-            'positionX': 0.5,
-            'positionY': 0.75,
-            'alignmentIndex': 1,
-            'hasBackground': true,
-          }
-        ],
-      }
-    ];
+  Future<void> _showTemplatesSheet() async {
+    List<Map<String, dynamic>> templates = [];
+    try {
+      debugPrint('LOGCAT_DEBUG_TEMPLATE: [Shop UI] Opening Templates sheet. Fetching latest templates from cloud...');
+      templates = await TemplateService.instance.fetchTemplates();
+      debugPrint('LOGCAT_DEBUG_TEMPLATE: [Shop UI] Displaying ${templates.length} templates');
+    } catch (e) {
+      debugPrint('LOGCAT_DEBUG_TEMPLATE: [Shop UI Error] $e');
+    }
+
+    if (!mounted) return;
 
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF1C1C1E),
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF141416),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (context) {
-        return Container(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Food Reels Templates',
-                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18),
-              ),
-              const SizedBox(height: 15),
-              Flexible(
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: templates.length,
-                  itemBuilder: (context, idx) {
-                    final t = templates[idx];
-                    return Card(
-                      color: const Color(0xFF2C2C2E),
-                      margin: const EdgeInsets.only(bottom: 12),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      child: ListTile(
-                        leading: ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: Image.network(
-                            t['cover'],
-                            width: 50,
-                            height: 50,
-                            fit: BoxFit.cover,
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            return Container(
+              height: MediaQuery.of(context).size.height * 0.85,
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 38,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.white24,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          const Text(
+                            'Reels Templates',
+                            style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
                           ),
-                        ),
-                        title: Text(
-                          t['title'],
-                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-                        ),
-                        subtitle: Text(
-                          t['description'],
-                          style: const TextStyle(color: Colors.white60, fontSize: 12),
-                        ),
-                        trailing: ElevatedButton(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF007AFF),
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                          ),
-                          onPressed: () {
-                            Navigator.pop(context); // Close bottom sheet
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => EditReelScreen(
-                                  isVideo: true,
-                                  initialDraft: t,
-                                ),
+                          if (templates.isNotEmpty) ...[
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: Colors.white12,
+                                borderRadius: BorderRadius.circular(10),
                               ),
-                            );
-                          },
-                          child: const Text('Use', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                              child: Text(
+                                '${templates.length}',
+                                style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded, color: Colors.white70),
+                        onPressed: () => Navigator.pop(context),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  if (templates.isEmpty)
+                    const Expanded(
+                      child: Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.dashboard_customize_outlined, size: 48, color: Colors.white38),
+                            SizedBox(height: 14),
+                            Text(
+                              'No Templates Available',
+                              style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                            ),
+                            SizedBox(height: 6),
+                            Text(
+                              'Templates created by Admin will appear here.',
+                              style: TextStyle(color: Colors.white54, fontSize: 13),
+                              textAlign: TextAlign.center,
+                            ),
+                          ],
                         ),
                       ),
-                    );
-                  },
-                ),
+                    )
+                  else
+                    Expanded(
+                      child: GridView.builder(
+                        physics: const BouncingScrollPhysics(),
+                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 3,
+                          crossAxisSpacing: 4,
+                          mainAxisSpacing: 4,
+                          childAspectRatio: 9 / 16,
+                        ),
+                        itemCount: templates.length,
+                        itemBuilder: (context, idx) {
+                          final t = templates[idx];
+                          final int clipsCount = (t['videoClips'] is List) ? (t['videoClips'] as List).length : 1;
+                          final String title = (t['title'] ?? 'Template').toString();
+
+                          return GestureDetector(
+                            onTap: () {
+                              Navigator.pop(context); // Close bottom sheet
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) => EditReelScreen(
+                                    isVideo: t['isVideo'] ?? true,
+                                    mediaPath: t['mediaPath'],
+                                    mockUrl: t['mockUrl'],
+                                    initialDraft: t,
+                                  ),
+                                ),
+                              );
+                            },
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(6),
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  // Thumbnail Preview
+                                  TemplateGridThumbnail(template: t),
+
+                                  // Subtle gradient overlay for text readability
+                                  Positioned.fill(
+                                    child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        gradient: LinearGradient(
+                                          begin: Alignment.topCenter,
+                                          end: Alignment.bottomCenter,
+                                          colors: [
+                                            Colors.black.withOpacity(0.35),
+                                            Colors.transparent,
+                                            Colors.transparent,
+                                            Colors.black.withOpacity(0.85),
+                                          ],
+                                          stops: const [0.0, 0.25, 0.55, 1.0],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+
+                                  // Top-Right Template Badge Icon
+                                  Positioned(
+                                    top: 6,
+                                    right: 6,
+                                    child: Container(
+                                      padding: const EdgeInsets.all(4),
+                                      decoration: BoxDecoration(
+                                        color: Colors.black.withOpacity(0.55),
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: const Icon(
+                                        Icons.movie_outlined,
+                                        color: Colors.white,
+                                        size: 13,
+                                      ),
+                                    ),
+                                  ),
+
+                                  // Top-Left Admin Delete Button (if admin)
+                                  if (widget.isStandaloneAdmin)
+                                    Positioned(
+                                      top: 5,
+                                      left: 5,
+                                      child: GestureDetector(
+                                        onTap: () async {
+                                          final confirm = await showDialog<bool>(
+                                            context: context,
+                                            builder: (ctx) => AlertDialog(
+                                              backgroundColor: const Color(0xFF212124),
+                                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                                              title: const Text('Delete Template?', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold)),
+                                              content: const Text('Are you sure you want to remove this template?', style: TextStyle(color: Colors.white70, fontSize: 14)),
+                                              actions: [
+                                                TextButton(
+                                                  onPressed: () => Navigator.pop(ctx, false),
+                                                  child: const Text('Cancel', style: TextStyle(color: Colors.white60)),
+                                                ),
+                                                TextButton(
+                                                  onPressed: () => Navigator.pop(ctx, true),
+                                                  child: const Text('Delete', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+                                                ),
+                                              ],
+                                            ),
+                                          );
+                                          if (confirm == true) {
+                                            final templateId = t['id']?.toString() ?? '';
+                                            setModalState(() {
+                                              templates.removeAt(idx);
+                                            });
+                                            if (templateId.isNotEmpty) {
+                                              await TemplateService.instance.deleteTemplate(templateId);
+                                            }
+                                          }
+                                        },
+                                        child: Container(
+                                          padding: const EdgeInsets.all(3.5),
+                                          decoration: BoxDecoration(
+                                            color: Colors.black.withOpacity(0.6),
+                                            shape: BoxShape.circle,
+                                          ),
+                                          child: const Icon(
+                                            Icons.close_rounded,
+                                            color: Colors.white,
+                                            size: 14,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+
+                                  // Bottom Info (Title & Clips count badge)
+                                  Positioned(
+                                    bottom: 6,
+                                    left: 6,
+                                    right: 6,
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          title,
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.bold,
+                                            shadows: [Shadow(color: Colors.black, blurRadius: 4)],
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFF007AFF).withOpacity(0.85),
+                                            borderRadius: BorderRadius.circular(4),
+                                          ),
+                                          child: Text(
+                                            clipsCount > 1 ? '$clipsCount clips' : 'Template',
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 9,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                ],
               ),
-            ],
-          ),
+            );
+          },
         );
       },
     );
@@ -785,9 +928,46 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       IconButton(
-                        icon: const Icon(Icons.close_rounded, color: Colors.white, size: 28),
-                        onPressed: () {
-                          Navigator.pop(context);
+                        icon: Icon(
+                          widget.isStandaloneAdmin ? Icons.logout_rounded : Icons.close_rounded,
+                          color: Colors.white,
+                          size: 26,
+                        ),
+                        onPressed: () async {
+                          if (widget.isStandaloneAdmin) {
+                            final confirm = await showDialog<bool>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                backgroundColor: const Color(0xFF212124),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                                title: const Text('Logout', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                                content: const Text('Are you sure you want to log out from admin?', style: TextStyle(color: Colors.white70)),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(ctx, false),
+                                    child: const Text('Cancel', style: TextStyle(color: Colors.white60)),
+                                  ),
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(ctx, true),
+                                    child: const Text('Logout', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (confirm == true) {
+                              final prefs = await SharedPreferences.getInstance();
+                              await prefs.clear();
+                              if (context.mounted) {
+                                Navigator.pushAndRemoveUntil(
+                                  context,
+                                  MaterialPageRoute(builder: (_) => const LoginScreen()),
+                                  (route) => false,
+                                );
+                              }
+                            }
+                          } else {
+                            Navigator.pop(context);
+                          }
                         },
                         padding: EdgeInsets.zero,
                         constraints: const BoxConstraints(),
@@ -1029,3 +1209,319 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
     );
   }
 }
+
+class DraftGridThumbnail extends StatefulWidget {
+  final Map<String, dynamic> draft;
+  const DraftGridThumbnail({super.key, required this.draft});
+
+  @override
+  State<DraftGridThumbnail> createState() => _DraftGridThumbnailState();
+}
+
+class _DraftGridThumbnailState extends State<DraftGridThumbnail> {
+  File? _thumbFile;
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadThumbnail();
+  }
+
+  Future<void> _loadThumbnail() async {
+    try {
+      final draft = widget.draft;
+      final String? customCover = draft['customCoverPath'] ?? draft['coverImagePath'];
+      if (customCover != null && customCover.isNotEmpty && File(customCover).existsSync()) {
+        if (mounted) {
+          setState(() {
+            _thumbFile = File(customCover);
+            _isLoading = false;
+          });
+        }
+        return;
+      }
+
+      String? mediaPath;
+      bool isVideo = draft['isVideo'] ?? true;
+      if (draft['videoClips'] is List && (draft['videoClips'] as List).isNotEmpty) {
+        final firstClip = (draft['videoClips'] as List).first;
+        mediaPath = firstClip['mediaPath']?.toString();
+        if (firstClip['isVideo'] != null) isVideo = firstClip['isVideo'] == true;
+      }
+      if (mediaPath == null || mediaPath.isEmpty) {
+        mediaPath = draft['mediaPath']?.toString();
+      }
+
+      if (mediaPath != null && mediaPath.isNotEmpty && File(mediaPath).existsSync()) {
+        final isImage = mediaPath.toLowerCase().endsWith('.png') ||
+            mediaPath.toLowerCase().endsWith('.jpg') ||
+            mediaPath.toLowerCase().endsWith('.jpeg') ||
+            mediaPath.toLowerCase().endsWith('.webp') ||
+            !isVideo;
+
+        if (isImage) {
+          if (mounted) {
+            setState(() {
+              _thumbFile = File(mediaPath!);
+              _isLoading = false;
+            });
+          }
+          return;
+        }
+
+        // Check cached thumbnail file on disk
+        final docsDir = await getApplicationDocumentsDirectory();
+        final draftId = draft['id'] ?? 'draft_${mediaPath.hashCode}';
+        final cachedPath = '${docsDir.path}/thumb_$draftId.jpg';
+        final cachedFile = File(cachedPath);
+        if (cachedFile.existsSync() && cachedFile.lengthSync() > 100) {
+          if (mounted) {
+            setState(() {
+              _thumbFile = cachedFile;
+              _isLoading = false;
+            });
+          }
+          return;
+        }
+
+        // Generate thumbnail via FFmpeg
+        final cmd = '-y -i "$mediaPath" -ss 00:00:00 -vframes 1 -f image2 "$cachedPath"';
+        final session = await FFmpegKit.execute(cmd);
+        final returnCode = await session.getReturnCode();
+        if (returnCode != null && returnCode.isValueSuccess() && cachedFile.existsSync()) {
+          if (mounted) {
+            setState(() {
+              _thumbFile = cachedFile;
+              _isLoading = false;
+            });
+          }
+          return;
+        }
+      }
+    } catch (_) {}
+
+    if (mounted) {
+      setState(() {
+        _isLoading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_thumbFile != null && _thumbFile!.existsSync()) {
+      return Image.file(
+        _thumbFile!,
+        fit: BoxFit.cover,
+        width: double.infinity,
+        height: double.infinity,
+      );
+    }
+    if (_isLoading) {
+      return Container(
+        color: const Color(0xFF2C2C2E),
+        child: const Center(
+          child: SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white30),
+          ),
+        ),
+      );
+    }
+    return Container(
+      color: const Color(0xFF2C2C2E),
+      child: const Center(
+        child: Icon(Icons.movie_outlined, color: Colors.white38, size: 28),
+      ),
+    );
+  }
+}
+
+class TemplateGridThumbnail extends StatefulWidget {
+  final Map<String, dynamic> template;
+  const TemplateGridThumbnail({super.key, required this.template});
+
+  @override
+  State<TemplateGridThumbnail> createState() => _TemplateGridThumbnailState();
+}
+
+class _TemplateGridThumbnailState extends State<TemplateGridThumbnail> {
+  File? _thumbFile;
+  String? _networkThumbUrl;
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadThumbnail();
+  }
+
+  Future<void> _loadThumbnail() async {
+    try {
+      final t = widget.template;
+
+      // 1. Check direct cover fields (URL first)
+      final cover = (t['cover'] ?? t['coverUrl'] ?? t['customCoverUrl'] ?? '').toString().trim();
+      if (cover.isNotEmpty && cover.startsWith('http')) {
+        if (mounted) {
+          setState(() {
+            _networkThumbUrl = cover;
+            _isLoading = false;
+          });
+        }
+        return;
+      }
+
+      final localCover = (t['coverPath'] ?? t['customCoverPath'] ?? t['coverImagePath'] ?? '').toString().trim();
+      final cleanLocal = localCover.startsWith('file://') ? localCover.replaceFirst('file://', '') : localCover;
+      if (cleanLocal.isNotEmpty && File(cleanLocal).existsSync()) {
+        if (mounted) {
+          setState(() {
+            _thumbFile = File(cleanLocal);
+            _isLoading = false;
+          });
+        }
+        return;
+      }
+
+      // 2. Check clips
+      String? clipPath;
+      String? clipUrl;
+      if (t['videoClips'] is List && (t['videoClips'] as List).isNotEmpty) {
+        for (final c in (t['videoClips'] as List)) {
+          if (c is Map) {
+            final cu = (c['cover'] ?? c['coverUrl'] ?? c['mockUrl'] ?? c['mediaUrl'] ?? '').toString().trim();
+            if (cu.isNotEmpty && cu.startsWith('http')) {
+              clipUrl = cu;
+              break;
+            }
+            final cp = (c['coverPath'] ?? c['customCoverPath'] ?? c['localImagePath'] ?? c['mediaPath'] ?? '').toString().trim();
+            final cleanCp = cp.startsWith('file://') ? cp.replaceFirst('file://', '') : cp;
+            if (cleanCp.isNotEmpty && File(cleanCp).existsSync()) {
+              clipPath = cleanCp;
+              break;
+            }
+          }
+        }
+      }
+
+      if (clipUrl != null && clipUrl.isNotEmpty) {
+        if (mounted) {
+          setState(() {
+            _networkThumbUrl = clipUrl;
+            _isLoading = false;
+          });
+        }
+        return;
+      }
+
+      if (clipPath != null && clipPath.isNotEmpty) {
+        final lower = clipPath.toLowerCase().split('?').first;
+        final isImage = lower.endsWith('.jpg') || lower.endsWith('.jpeg') || lower.endsWith('.png') || lower.endsWith('.webp');
+        if (isImage) {
+          if (mounted) {
+            setState(() {
+              _thumbFile = File(clipPath!);
+              _isLoading = false;
+            });
+          }
+          return;
+        }
+
+        // Extract FFmpeg video thumbnail
+        final docsDir = await getApplicationDocumentsDirectory();
+        final templateId = t['id'] ?? 'template_${clipPath.hashCode}';
+        final cachedPath = '${docsDir.path}/thumb_$templateId.jpg';
+        final cachedFile = File(cachedPath);
+        if (cachedFile.existsSync() && cachedFile.lengthSync() > 100) {
+          if (mounted) {
+            setState(() {
+              _thumbFile = cachedFile;
+              _isLoading = false;
+            });
+          }
+          return;
+        }
+
+        final cmd = '-y -i "$clipPath" -ss 00:00:00 -vframes 1 -f image2 "$cachedPath"';
+        final session = await FFmpegKit.execute(cmd);
+        final returnCode = await session.getReturnCode();
+        if (returnCode != null && returnCode.isValueSuccess() && cachedFile.existsSync()) {
+          if (mounted) {
+            setState(() {
+              _thumbFile = cachedFile;
+              _isLoading = false;
+            });
+          }
+          return;
+        }
+      }
+    } catch (_) {}
+
+    if (mounted) {
+      setState(() {
+        _isLoading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_networkThumbUrl != null && _networkThumbUrl!.isNotEmpty) {
+      return CachedNetworkImage(
+        imageUrl: _networkThumbUrl!,
+        fit: BoxFit.cover,
+        width: double.infinity,
+        height: double.infinity,
+        placeholder: (_, __) => Container(
+          color: const Color(0xFF2C2C2E),
+          child: const Center(
+            child: SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white30),
+            ),
+          ),
+        ),
+        errorWidget: (_, __, ___) => Container(
+          color: const Color(0xFF2C2C2E),
+          child: const Center(
+            child: Icon(Icons.movie_outlined, color: Colors.white38, size: 28),
+          ),
+        ),
+      );
+    }
+
+    if (_thumbFile != null && _thumbFile!.existsSync()) {
+      return Image.file(
+        _thumbFile!,
+        fit: BoxFit.cover,
+        width: double.infinity,
+        height: double.infinity,
+      );
+    }
+
+    if (_isLoading) {
+      return Container(
+        color: const Color(0xFF2C2C2E),
+        child: const Center(
+          child: SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white30),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      color: const Color(0xFF2C2C2E),
+      child: const Center(
+        child: Icon(Icons.movie_outlined, color: Colors.white38, size: 28),
+      ),
+    );
+  }
+}
+

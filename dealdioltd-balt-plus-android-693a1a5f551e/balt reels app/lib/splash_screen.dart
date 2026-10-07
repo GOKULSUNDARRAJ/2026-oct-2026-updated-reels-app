@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'home_screen.dart';
 import 'login_screen.dart';
 import 'new_media_screen.dart';
+import 'api_config.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -62,6 +65,45 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
       if (!mounted) return;
 
       if (hasActiveSession) {
+        final bool isAdmin = (userEmail?.toLowerCase() == 'admin123@gmail.com') ||
+            (prefs.getString('userName')?.toLowerCase() == 'admin123') ||
+            (role.toLowerCase() == 'admin');
+
+        // Check backend if non-admin user account still exists
+        if (!isAdmin) {
+          try {
+            final verifyRes = await http.post(
+              Uri.parse('${ApiConfig.baseUrl}/auth/verify-session'),
+              headers: {
+                'Content-Type': 'application/json',
+                if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+              },
+              body: jsonEncode({
+                'email': userEmail,
+                'username': prefs.getString('userName'),
+              }),
+            ).timeout(const Duration(seconds: 3));
+
+            if (verifyRes.statusCode == 401 || verifyRes.statusCode == 404) {
+              final bodyStr = verifyRes.body.toLowerCase();
+              if (bodyStr.contains('account_deleted') || bodyStr.contains('"deleted":true') || bodyStr.contains('deleted')) {
+                debugPrint("LOGCAT_DEBUG: [SplashScreen] Account deleted by admin. Clearing session.");
+                await prefs.clear();
+                await FirebaseAuth.instance.signOut();
+                if (mounted) {
+                  Navigator.of(context).pushReplacement(
+                    MaterialPageRoute(builder: (_) => const LoginScreen(initialIsSignUp: false)),
+                  );
+                  return;
+                }
+              }
+            }
+          } catch (e) {
+            debugPrint("LOGCAT_DEBUG: [SplashScreen] verify-session check timeout/offline: $e");
+          }
+        }
+
+        if (!mounted) return;
         Navigator.of(context).pushReplacement(
           MaterialPageRoute(builder: (_) => const HomeScreen(initialNavIndex: 0)),
         );

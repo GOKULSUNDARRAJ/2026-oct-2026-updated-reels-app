@@ -306,8 +306,14 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
     try {
       const config = { headers: { Authorization: `Bearer ${token}` } };
       const [usersRes, statsRes, tplRes, menuRes] = await Promise.all([
-        axios.get(`${API_BASE}/admin/users`, config).catch(() => ({ data: [] })),
-        axios.get(`${API_BASE}/admin/dashboard-stats`, config).catch(() => ({ data: { totalUsers: 0 } })),
+        axios.get(`${API_BASE}/admin/users`, config).catch((err) => {
+          if (err.response?.status === 401) onLogout();
+          return { data: [] };
+        }),
+        axios.get(`${API_BASE}/admin/dashboard-stats`, config).catch((err) => {
+          if (err.response?.status === 401) onLogout();
+          return { data: { totalUsers: 0 } };
+        }),
         axios.get(`${API_BASE}/deals/templates`).catch(() => ({ data: {} })),
         axios.get(`${API_BASE}/menu/items`).catch(() => ({ data: [] })),
       ]);
@@ -493,6 +499,13 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
       setShowAddModal(false);
       fetchData();
     } catch (err: any) {
+      if (err.response?.status === 401) {
+        setModalError('Session expired. Redirecting to login...');
+        setTimeout(() => {
+          onLogout();
+        }, 1000);
+        return;
+      }
       setModalError(err.response?.data?.error || 'Failed to create shop owner / restaurant');
     }
   };
@@ -1525,6 +1538,25 @@ function App() {
     localStorage.removeItem('adminToken');
     setToken(null);
   };
+
+  useEffect(() => {
+    const interceptor = axios.interceptors.response.use(
+      (response) => response,
+      (error) => {
+        if (error.response?.status === 401 && 
+           (error.response?.data?.error === 'Invalid or expired token' || 
+            error.response?.data?.error === 'No token provided' ||
+            error.response?.data?.error === 'Admin access required')) {
+          localStorage.removeItem('adminToken');
+          setToken(null);
+        }
+        return Promise.reject(error);
+      }
+    );
+    return () => {
+      axios.interceptors.response.eject(interceptor);
+    };
+  }, []);
 
   return (
     <BrowserRouter>

@@ -505,15 +505,25 @@ class _EditPostScreenState extends State<EditPostScreen> {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    TextField(
-                      controller: _textController,
-                      autofocus: true,
-                      style: TextStyle(color: _selectedTextColor, fontSize: 28, fontWeight: FontWeight.bold),
-                      textAlign: TextAlign.center,
-                      decoration: const InputDecoration(
-                        hintText: 'Type text...',
-                        hintStyle: TextStyle(color: Colors.grey),
-                        border: InputBorder.none,
+                    Theme(
+                      data: Theme.of(context).copyWith(
+                        textSelectionTheme: const TextSelectionThemeData(
+                          cursorColor: Color(0xFF5CC8BD),
+                          selectionColor: Color(0x665CC8BD),
+                          selectionHandleColor: Color(0xFF5CC8BD),
+                        ),
+                      ),
+                      child: TextField(
+                        controller: _textController,
+                        autofocus: true,
+                        cursorColor: const Color(0xFF5CC8BD),
+                        style: TextStyle(color: _selectedTextColor, fontSize: 28, fontWeight: FontWeight.bold),
+                        textAlign: TextAlign.center,
+                        decoration: const InputDecoration(
+                          hintText: 'Type text...',
+                          hintStyle: TextStyle(color: Colors.grey),
+                          border: InputBorder.none,
+                        ),
                       ),
                     ),
                     const SizedBox(height: 24),

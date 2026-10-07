@@ -462,20 +462,43 @@ class ReelUploadManager {
       task = task.copyWith(
         status: UploadStatus.preparing,
         progress: 0.10,
-        statusMessage: 'Preparing your reel...',
+        statusMessage: task.isVideo ? 'Preparing your reel...' : 'Preparing your post...',
       );
       _updateTask(task);
 
       String actualPathToUpload = task.mediaPath;
       final bool hasMultipleClips = task.videoClips != null && task.videoClips!.length > 1;
+      final bool hasTextOverlays = task.textClips != null && task.textClips!.isNotEmpty;
+      final bool hasStickers = task.stickers != null && task.stickers!.isNotEmpty;
+      final bool hasTransformOrFilter = task.videoClips != null && task.videoClips!.any((c) {
+        final sc = (c['scale'] as num?)?.toDouble() ?? 1.0;
+        final rot = (c['rotation'] as num?)?.toDouble() ?? 0.0;
+        final ox = (c['offsetX'] as num?)?.toDouble() ?? 0.0;
+        final oy = (c['offsetY'] as num?)?.toDouble() ?? 0.0;
+        final filt = c['filterName']?.toString();
+        final speed = (c['speed'] as num?)?.toDouble() ?? 1.0;
+        final trimStart = (c['trimStartMs'] as num?)?.toInt() ?? 0;
+        final isFit = c['isFitMode'] == true;
+        return (sc - 1.0).abs() > 0.01 || rot.abs() > 0.01 || ox.abs() > 0.5 || oy.abs() > 0.5 || (filt != null && filt != 'Normal' && filt != 'No effect') || (speed - 1.0).abs() > 0.01 || trimStart > 0 || isFit;
+      });
+      final bool hasGlobalFilter = task.filterName != null && task.filterName != 'Normal' && task.filterName != 'No effect';
+      final bool isPureImagePost = !task.isVideo && !hasSelectedMusic(task) && !hasMultipleClips;
+      final bool needsRenderEngine = !isPureImagePost && (hasMultipleClips || hasTextOverlays || hasStickers || hasTransformOrFilter || hasGlobalFilter);
 
-      if (hasMultipleClips) {
-        if (RenderManager.instance.isFinalReady && RenderManager.instance.preparedFinalPath != null) {
+      if (needsRenderEngine) {
+        if (hasTransformOrFilter || hasGlobalFilter) {
+          debugPrint("LOGCAT_DEBUG_UPLOAD: [Prepare] Has transform/filter. Rendering directly with FFmpeg...");
+          if (hasMultipleClips) {
+            actualPathToUpload = await _concatVideoClipsFallback(task);
+          } else {
+            actualPathToUpload = await _renderSingleClipTransformFallback(task);
+          }
+        } else if (RenderManager.instance.isFinalReady && RenderManager.instance.preparedFinalPath != null) {
           actualPathToUpload = RenderManager.instance.preparedFinalPath!;
         } else {
           try {
-            debugPrint("LOGCAT_DEBUG_UPLOAD: [Prepare] Awaiting multi-clip video render from RenderManager...");
-            final master = await RenderManager.instance.getOrAwaitFinalRender(timeout: const Duration(seconds: 15));
+            debugPrint("LOGCAT_DEBUG_UPLOAD: [Prepare] Awaiting video render with text/overlays from RenderManager...");
+            final master = await RenderManager.instance.getOrAwaitFinalRender(timeout: const Duration(seconds: 3));
             if (master != null && File(master).existsSync() && File(master).lengthSync() > 1000) {
               actualPathToUpload = master;
             }
@@ -484,8 +507,14 @@ class ReelUploadManager {
           }
         }
         if (!File(actualPathToUpload).existsSync() || actualPathToUpload == task.mediaPath) {
-          actualPathToUpload = await _concatVideoClipsFallback(task);
+          if (hasMultipleClips) {
+            actualPathToUpload = await _concatVideoClipsFallback(task);
+          } else if (hasTransformOrFilter || hasGlobalFilter || hasTextOverlays) {
+            actualPathToUpload = await _renderSingleClipTransformFallback(task);
+          }
         }
+      } else if (isPureImagePost && (hasTransformOrFilter || hasGlobalFilter)) {
+        actualPathToUpload = await _renderSingleImageTransform(task);
       } else if (actualPathToUpload.isNotEmpty && File(actualPathToUpload).existsSync() && File(actualPathToUpload).lengthSync() > 1000) {
         debugPrint("LOGCAT_DEBUG_UPLOAD: [Prepare] Media path already valid: $actualPathToUpload (${File(actualPathToUpload).lengthSync()} bytes)");
       } else if (task.isVideo) {
@@ -493,7 +522,7 @@ class ReelUploadManager {
           actualPathToUpload = RenderManager.instance.preparedFinalPath!;
         } else if (RenderManager.instance.statusNotifier.value.isProcessing) {
           try {
-            final master = await RenderManager.instance.getOrAwaitFinalRender(timeout: const Duration(seconds: 10));
+            final master = await RenderManager.instance.getOrAwaitFinalRender(timeout: const Duration(seconds: 3));
             if (master != null && File(master).existsSync() && File(master).lengthSync() > 1000) {
               actualPathToUpload = master;
             }
@@ -515,7 +544,15 @@ class ReelUploadManager {
         actualPathToUpload = await _renderImageWithMusic(task, actualPathToUpload);
       }
 
-      final bool isRenderedVideo = actualPathToUpload.endsWith('.mp4');
+      if (hasTextOverlays) {
+        debugPrint('[TextLifecycle] MODE = FINAL_RENDER');
+        debugPrint('[TextLifecycle] textClipCount = ${task.textClips!.length}');
+        debugPrint('[TextLifecycle] renderingTextOverlays = true');
+        debugPrint('[TextLifecycle] outputFile = $actualPathToUpload');
+        debugPrint('[TextLifecycle] renderCompleted = true');
+      }
+
+      final bool isRenderedVideo = actualPathToUpload.endsWith('.mp4') && !isPureImagePost;
 
       // 2. Firebase Storage Upload Phase
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelUpload] uploadingRenderedFile = $actualPathToUpload");
@@ -672,6 +709,7 @@ class ReelUploadManager {
 
       final newFeedItem = {
         'id': task.feedItemId,
+        'isLocal': true,
         'type': isVideoOrRenderedImage ? 'REEL' : 'POST',
         'videoUrl': isVideoOrRenderedImage ? uploadedMediaUrl : null,
         'localVideoPath': isVideoOrRenderedImage ? (actualPathToUpload.isNotEmpty ? actualPathToUpload : uploadedMediaUrl) : null,
@@ -774,12 +812,12 @@ class ReelUploadManager {
           try {
             final resData = jsonDecode(response.body);
             if (resData is Map) {
-              final serverId = resData['id'] ?? resData['reel']?['id'] ?? resData['reelId'];
+              final serverId = resData['data']?['id'] ?? resData['id'] ?? resData['reel']?['id'] ?? resData['reelId'];
               if (serverId != null) {
-                newFeedItem['serverId'] = serverId;
-                newFeedItem['id'] = task.feedItemId;
+                newFeedItem['serverId'] = serverId.toString();
+                newFeedItem['id'] = serverId.toString();
                 newFeedItem['feedItemId'] = task.feedItemId;
-                debugPrint("LOGCAT_DEBUG_UPLOAD: [Publish] Resolved server Reel ID: $serverId, kept client id: ${task.feedItemId}");
+                debugPrint("LOGCAT_DEBUG_UPLOAD: [Publish] Resolved server Reel ID: $serverId, feedItemId: ${task.feedItemId}");
               }
             }
           } catch (_) {}
@@ -802,7 +840,7 @@ class ReelUploadManager {
         for (final s in savedReels) {
           try {
             final decoded = jsonDecode(s);
-            if (decoded is Map && (decoded['id'] == task.feedItemId || decoded['feedItemId'] == task.feedItemId)) {
+            if (decoded is Map && (decoded['id'] == task.feedItemId || decoded['feedItemId'] == task.feedItemId || decoded['id'] == newFeedItem['id'] || decoded['serverId'] == newFeedItem['serverId'])) {
               updated.add(jsonEncode(newFeedItem));
               replaced = true;
             } else {
@@ -818,24 +856,27 @@ class ReelUploadManager {
         await prefs.setStringList('local_shared_reels', updated);
       } catch (_) {}
 
+      // Update in-memory HomeScreen feed to replace optimistic item with confirmed server item
+      HomeScreen.newPostNotifier.value = Map<String, dynamic>.from(newFeedItem);
+
       // 4. Completed Phase
       if (_cancelledTaskIds.contains(task.id)) {
         debugPrint("LOGCAT_DEBUG_UPLOAD: [Execute] Task ${task.id} cancelled before completion notify. Aborting.");
         return;
       }
 
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [Complete] Reel upload finished successfully for feedItemId: ${newFeedItem['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [Complete] Upload finished successfully for feedItemId: ${newFeedItem['id']}");
       task = task.copyWith(
         status: UploadStatus.completed,
         progress: 1.0,
-        statusMessage: 'Your reel has been posted',
+        statusMessage: task.isVideo ? 'Your reel has been posted' : 'Your post has been published',
       );
       _updateTask(task);
 
       await NotificationService().showUploadCompleteNotification(
         id: notifId,
         title: 'Upload Complete! 🎉',
-        body: 'Your reel is now live on Balt.',
+        body: task.isVideo ? 'Your reel is now live on Balt.' : 'Your post is now live on Balt.',
         thumbnailPath: notificationThumbPath,
         thumbnailBytes: notificationThumbBytes,
       );
@@ -947,7 +988,13 @@ class ReelUploadManager {
       final tempDir = await getTemporaryDirectory();
       final int imageDurationMs = task.imageDurationMs ?? (task.trimEndMs != null && task.trimStartMs != null && task.trimEndMs! > task.trimStartMs! ? task.trimEndMs! - task.trimStartMs! : 7000);
       final double durationSec = (imageDurationMs / 1000.0).clamp(1.0, 60.0);
-      final int musicStartMs = task.trimStartMs ?? 0;
+      int musicStartMs = task.trimStartMs ?? 0;
+      if (task.audioClips != null && task.audioClips!.isNotEmpty) {
+        final first = task.audioClips!.first;
+        if (first['trimStartMs'] != null && (first['trimStartMs'] as num) > 0) {
+          musicStartMs = (first['trimStartMs'] as num).toInt();
+        }
+      }
       final double musicStartSec = (musicStartMs / 1000.0).clamp(0.0, 999999.0);
       final double musicVolume = task.musicVolume ?? 1.0;
 
@@ -978,12 +1025,49 @@ class ReelUploadManager {
 
       final String compositedOutputFile = '${tempDir.path}/final_composited_image_${task.feedItemId}_${DateTime.now().millisecondsSinceEpoch}.mp4';
 
+      final c = (task.videoClips != null && task.videoClips!.isNotEmpty) ? task.videoClips!.first : null;
+      final double clipRot = (c?['rotation'] as num?)?.toDouble() ?? 0.0;
+      final double clipSc = (c?['scale'] as num?)?.toDouble() ?? 1.0;
+      final double ox = (c?['offsetX'] as num?)?.toDouble() ?? 0.0;
+      final double oy = (c?['offsetY'] as num?)?.toDouble() ?? 0.0;
+      final String? filt = c?['filterName']?.toString() ?? task.filterName;
+
+      final double targetSc = (clipSc > 0.01) ? clipSc : 1.0;
+      final double exportDx = ox * 2.0;
+      final double exportDy = oy * 2.0;
+
+      String vFilter = 'scale=720:1280:force_original_aspect_ratio=decrease';
+      if ((targetSc - 1.0).abs() > 0.01) {
+        vFilter += ',scale=w=trunc(iw*${targetSc.toStringAsFixed(3)}/2)*2:h=trunc(ih*${targetSc.toStringAsFixed(3)}/2)*2';
+      }
+      if (clipRot.abs() > 0.001) {
+        vFilter += ',rotate=${clipRot.toStringAsFixed(4)}:c=black:ow=rotw(${clipRot.toStringAsFixed(4)}):oh=roth(${clipRot.toStringAsFixed(4)})';
+      }
+      vFilter += ',pad=w=max(720\\,iw):h=max(1280\\,ih):x=(ow-iw)/2+(${exportDx.round()}):y=(oh-ih)/2+(${exportDy.round()}):color=black';
+      vFilter += ',crop=720:1280:(iw-720)/2:(ih-1280)/2';
+
+      if (filt != null && filt != 'Normal' && filt != 'No effect') {
+        final n = filt.toLowerCase();
+        if (n.contains('grayscale') || n.contains('gray') || n.contains('black') || n.contains('mono') || n.contains('bw')) {
+          vFilter += ',hue=s=0';
+        } else if (n.contains('sepia')) {
+          vFilter += ',colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131';
+        } else if (n.contains('warm') || n.contains('dazzling') || n.contains('gold')) {
+          vFilter += ',eq=saturation=1.3:gamma_r=1.1';
+        } else if (n.contains('cool') || n.contains('aqua')) {
+          vFilter += ',eq=saturation=1.2:gamma_b=1.2';
+        } else if (n.contains('vintage')) {
+          vFilter += ',eq=saturation=0.8:contrast=1.1';
+        }
+      }
+      vFilter += ',fps=30,settb=AVTB,format=yuv420p';
+
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] MODE = FINAL_RENDER");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] Rendering image to video");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] Rendering image to video with vFilter = $vFilter");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] Adding selected music");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] outputFile = $compositedOutputFile");
 
-      final ffmpegCmd = '-y -loop 1 -t $durationSec -i "$imagePath" -ss $musicStartSec -t $durationSec -i "$resolvedMusicPath" -filter_complex "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1[v];[1:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=$musicVolume[a]" -map "[v]" -map "[a]" -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -b:a 192k -ar 44100 -ac 2 -shortest "$compositedOutputFile"';
+      final ffmpegCmd = '-y -loop 1 -framerate 30 -t $durationSec -i "$imagePath" -ss $musicStartSec -t $durationSec -i "$resolvedMusicPath" -filter_complex "[0:v]$vFilter[v];[1:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=$musicVolume[a]" -map "[v]" -map "[a]" -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -b:a 192k -ar 44100 -ac 2 -shortest "$compositedOutputFile"';
 
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] Executing FFmpeg command: $ffmpegCmd");
       final session = await FFmpegKit.execute(ffmpegCmd);
@@ -991,6 +1075,15 @@ class ReelUploadManager {
 
       if (File(compositedOutputFile).existsSync() && File(compositedOutputFile).lengthSync() > 1000) {
         debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] renderCompleted = true");
+        debugPrint('[MusicTrim] MODE = FINAL_RENDER');
+        debugPrint('[MusicTrim] musicInput = $resolvedMusicPath');
+        debugPrint('[MusicTrim] musicStartMs = $musicStartMs');
+        debugPrint('[MusicTrim] musicEndMs = ${musicStartMs + imageDurationMs}');
+        debugPrint('[MusicTrim] musicDurationMs = $imageDurationMs');
+        debugPrint('[MusicTrim] reelDurationMs = $imageDurationMs');
+        debugPrint('[MusicTrim] outputFile = $compositedOutputFile');
+        debugPrint('[MusicTrim] renderCompleted = true');
+        debugPrint('[MusicTrim] finalRenderStartMs = $musicStartMs');
         return compositedOutputFile;
       } else {
         debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] FFmpeg rendering returned code $returnCode, falling back to raw image");
@@ -999,6 +1092,166 @@ class ReelUploadManager {
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] Error rendering image with music: $e");
     }
     return imagePath;
+  }
+
+  Future<String> _renderSingleImageTransform(UploadTaskInfo task) async {
+    try {
+      final tempDir = await getTemporaryDirectory();
+      final outputFile = '${tempDir.path}/transform_img_${task.feedItemId}_${DateTime.now().millisecondsSinceEpoch}.jpg';
+      final c = (task.videoClips != null && task.videoClips!.isNotEmpty) ? task.videoClips!.first : null;
+      final p = c?['mediaPath']?.toString() ?? task.mediaPath;
+      if (p.isEmpty || !File(p).existsSync()) return task.mediaPath;
+
+      final double clipRot = (c?['rotation'] as num?)?.toDouble() ?? 0.0;
+      final double clipSc = (c?['scale'] as num?)?.toDouble() ?? 1.0;
+      final double ox = (c?['offsetX'] as num?)?.toDouble() ?? 0.0;
+      final double oy = (c?['offsetY'] as num?)?.toDouble() ?? 0.0;
+      final String? filt = c?['filterName']?.toString() ?? task.filterName;
+
+      final double targetSc = (clipSc > 0.01) ? clipSc : 1.0;
+      final double exportDx = ox * 2.0;
+      final double exportDy = oy * 2.0;
+
+      String vFilter = 'scale=720:1280:force_original_aspect_ratio=decrease';
+      if ((targetSc - 1.0).abs() > 0.01) {
+        vFilter += ',scale=w=trunc(iw*${targetSc.toStringAsFixed(3)}/2)*2:h=trunc(ih*${targetSc.toStringAsFixed(3)}/2)*2';
+      }
+      if (clipRot.abs() > 0.001) {
+        vFilter += ',rotate=${clipRot.toStringAsFixed(4)}:c=black:ow=rotw(${clipRot.toStringAsFixed(4)}):oh=roth(${clipRot.toStringAsFixed(4)})';
+      }
+      vFilter += ',pad=w=max(720\\,iw):h=max(1280\\,ih):x=(ow-iw)/2+(${exportDx.round()}):y=(oh-ih)/2+(${exportDy.round()}):color=black';
+      vFilter += ',crop=720:1280:(iw-720)/2:(ih-1280)/2';
+
+      if (filt != null && filt != 'Normal' && filt != 'No effect') {
+        final n = filt.toLowerCase();
+        if (n.contains('grayscale') || n.contains('gray') || n.contains('black') || n.contains('mono') || n.contains('bw')) {
+          vFilter += ',hue=s=0';
+        } else if (n.contains('sepia')) {
+          vFilter += ',colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131';
+        } else if (n.contains('warm') || n.contains('dazzling') || n.contains('gold')) {
+          vFilter += ',eq=saturation=1.3:gamma_r=1.1';
+        } else if (n.contains('cool') || n.contains('aqua')) {
+          vFilter += ',eq=saturation=1.2:gamma_b=1.2';
+        } else if (n.contains('vintage')) {
+          vFilter += ',eq=saturation=0.8:contrast=1.1';
+        }
+      }
+
+      final cmd = '-y -i "$p" -vf "$vFilter" -frames:v 1 -q:v 2 "$outputFile"';
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageTransform] Executing: $cmd");
+      final session = await FFmpegKit.execute(cmd);
+      final returnCode = await session.getReturnCode();
+      if (returnCode != null && returnCode.isValueSuccess() && File(outputFile).existsSync() && File(outputFile).lengthSync() > 500) {
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageTransform] Rendered static transformed image: $outputFile");
+        return outputFile;
+      }
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageTransform] Error: $e");
+    }
+    return task.mediaPath;
+  }
+
+  Future<String> _renderSingleClipTransformFallback(UploadTaskInfo task) async {
+    try {
+      final tempDir = await getTemporaryDirectory();
+      final outputFile = '${tempDir.path}/transform_single_${task.feedItemId}_${DateTime.now().millisecondsSinceEpoch}.mp4';
+      final c = (task.videoClips != null && task.videoClips!.isNotEmpty) ? task.videoClips!.first : null;
+      final p = c?['mediaPath']?.toString() ?? task.mediaPath;
+      if (p.isEmpty || !File(p).existsSync()) return task.mediaPath;
+
+      final bool isImage = !task.isVideo ||
+          p.toLowerCase().endsWith('.jpg') ||
+          p.toLowerCase().endsWith('.jpeg') ||
+          p.toLowerCase().endsWith('.png') ||
+          p.toLowerCase().endsWith('.webp') ||
+          c?['isVideo'] == false;
+
+      final double trimStartSec = ((c?['trimStartMs'] as num?)?.toDouble() ?? (task.trimStartMs?.toDouble() ?? 0.0)) / 1000.0;
+      final double trimEndSec = ((c?['trimEndMs'] as num?)?.toDouble() ?? (task.trimEndMs?.toDouble() ?? 0.0)) / 1000.0;
+      final double speed = (c?['speed'] as num?)?.toDouble() ?? 1.0;
+      final double vol = (c?['volume'] as num?)?.toDouble() ?? 1.0;
+      final double rawDurSec = ((c?['sourceDurationMs'] as num?)?.toDouble() ?? (task.imageDurationMs?.toDouble() ?? 5000.0)) / 1000.0;
+      double effectiveDurSec = (trimEndSec > trimStartSec) ? (trimEndSec - trimStartSec) : rawDurSec;
+      if (effectiveDurSec <= 0.1) effectiveDurSec = (task.imageDurationMs != null && task.imageDurationMs! > 0) ? (task.imageDurationMs! / 1000.0) : 5.0;
+      effectiveDurSec = effectiveDurSec / (speed > 0 ? speed : 1.0);
+
+      final double clipRot = (c?['rotation'] as num?)?.toDouble() ?? 0.0;
+      final double clipSc = (c?['scale'] as num?)?.toDouble() ?? 1.0;
+      final double ox = (c?['offsetX'] as num?)?.toDouble() ?? 0.0;
+      final double oy = (c?['offsetY'] as num?)?.toDouble() ?? 0.0;
+      final String? filt = c?['filterName']?.toString() ?? task.filterName;
+
+      final double targetSc = (clipSc > 0.01) ? clipSc : 1.0;
+      final double exportDx = ox * 2.0;
+      final double exportDy = oy * 2.0;
+
+      String vFilter = 'scale=720:1280:force_original_aspect_ratio=decrease,scale=w=trunc(iw/2)*2:h=trunc(ih/2)*2';
+      if ((targetSc - 1.0).abs() > 0.01) {
+        vFilter += ',scale=w=trunc(iw*${targetSc.toStringAsFixed(3)}/2)*2:h=trunc(ih*${targetSc.toStringAsFixed(3)}/2)*2';
+      }
+      if (clipRot.abs() > 0.001) {
+        vFilter += ',rotate=${clipRot.toStringAsFixed(4)}:c=black:ow=trunc(rotw(${clipRot.toStringAsFixed(4)})/2)*2:oh=trunc(roth(${clipRot.toStringAsFixed(4)})/2)*2';
+      }
+      vFilter += ',pad=w=trunc(max(720\\,iw)/2)*2:h=trunc(max(1280\\,ih)/2)*2:x=trunc(((ow-iw)/2+(${exportDx.round()}))/2)*2:y=trunc(((oh-ih)/2+(${exportDy.round()}))/2)*2:color=black';
+      vFilter += ',crop=720:1280:trunc((iw-720)/4)*2:trunc((ih-1280)/4)*2';
+      
+      if (filt != null && filt != 'Normal' && filt != 'No effect') {
+        final n = filt.toLowerCase();
+        if (n.contains('grayscale') || n.contains('gray') || n.contains('black') || n.contains('mono') || n.contains('bw')) {
+          vFilter += ',hue=s=0';
+        } else if (n.contains('sepia')) {
+          vFilter += ',colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131';
+        } else if (n.contains('warm') || n.contains('dazzling') || n.contains('gold')) {
+          vFilter += ',eq=saturation=1.3:gamma_r=1.1';
+        } else if (n.contains('cool') || n.contains('aqua')) {
+          vFilter += ',eq=saturation=1.2:gamma_b=1.2';
+        } else if (n.contains('vintage')) {
+          vFilter += ',eq=saturation=0.8:contrast=1.1';
+        }
+      }
+      vFilter += ',setsar=1,fps=30,settb=AVTB,format=yuv420p';
+
+      String cmd;
+      if (isImage) {
+        cmd = '-y -threads 2 -loop 1 -framerate 30 -t ${effectiveDurSec.toStringAsFixed(3)} -i "$p" -f lavfi -t ${effectiveDurSec.toStringAsFixed(3)} -i anullsrc=r=44100:cl=stereo -map 0:v -map 1:a -vf "$vFilter" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -preset ultrafast -crf 23 "$outputFile"';
+      } else {
+        String timeArg = '';
+        if (trimStartSec > 0) {
+          timeArg += '-ss ${trimStartSec.toStringAsFixed(3)} -accurate_seek ';
+        }
+        if (trimEndSec > trimStartSec) {
+          timeArg += '-t ${(trimEndSec - trimStartSec).toStringAsFixed(3)} ';
+        }
+        cmd = '-y -threads 2 $timeArg-i "$p" -vf "$vFilter" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -avoid_negative_ts make_zero -movflags +faststart -preset ultrafast -crf 23 "$outputFile"';
+      }
+
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [SingleClipTransformFallback] Executing: $cmd");
+      var session = await FFmpegKit.execute(cmd);
+      var code = await session.getReturnCode();
+
+      if (code == null || !code.isValueSuccess() || !File(outputFile).existsSync() || File(outputFile).lengthSync() < 1000) {
+        if (!isImage) {
+          String timeArg = '';
+          if (trimStartSec > 0) {
+            timeArg += '-ss ${trimStartSec.toStringAsFixed(3)} -accurate_seek ';
+          }
+          if (trimEndSec > trimStartSec) {
+            timeArg += '-t ${(trimEndSec - trimStartSec).toStringAsFixed(3)} ';
+          }
+          final silentAudioCmd = '-y -threads 2 $timeArg-i "$p" -f lavfi -i anullsrc=r=44100:cl=stereo -map 0:v -map 1:a -shortest -vf "$vFilter" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -avoid_negative_ts make_zero -movflags +faststart -preset ultrafast -crf 23 "$outputFile"';
+          session = await FFmpegKit.execute(silentAudioCmd);
+          code = await session.getReturnCode();
+        }
+      }
+
+      if (File(outputFile).existsSync() && File(outputFile).lengthSync() > 1000) {
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [SingleClipTransformFallback] Success: $outputFile (${File(outputFile).lengthSync()} bytes)");
+        return outputFile;
+      }
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [SingleClipTransformFallback] Error: $e");
+    }
+    return task.mediaPath;
   }
 
   Future<String> _concatVideoClipsFallback(UploadTaskInfo task) async {
@@ -1029,13 +1282,49 @@ class ReelUploadManager {
           if (effectiveDurSec <= 0.1) effectiveDurSec = 5.0;
           effectiveDurSec = effectiveDurSec / (speed > 0 ? speed : 1.0);
 
+          final double clipRot = (c['rotation'] as num?)?.toDouble() ?? 0.0;
+          final double clipSc = (c['scale'] as num?)?.toDouble() ?? 1.0;
+          final double ox = (c['offsetX'] as num?)?.toDouble() ?? 0.0;
+          final double oy = (c['offsetY'] as num?)?.toDouble() ?? 0.0;
+          final String? filt = c['filterName']?.toString() ?? task.filterName;
+
+          final double targetSc = (clipSc > 0.01) ? clipSc : 1.0;
+          final double exportDx = ox * 2.0;
+          final double exportDy = oy * 2.0;
+
+          String vFilter = 'scale=720:1280:force_original_aspect_ratio=decrease,scale=w=trunc(iw/2)*2:h=trunc(ih/2)*2';
+          if ((targetSc - 1.0).abs() > 0.01) {
+            vFilter += ',scale=w=trunc(iw*${targetSc.toStringAsFixed(3)}/2)*2:h=trunc(ih*${targetSc.toStringAsFixed(3)}/2)*2';
+          }
+          if (clipRot.abs() > 0.001) {
+            vFilter += ',rotate=${clipRot.toStringAsFixed(4)}:c=black:ow=trunc(rotw(${clipRot.toStringAsFixed(4)})/2)*2:oh=trunc(roth(${clipRot.toStringAsFixed(4)})/2)*2';
+          }
+          vFilter += ',pad=w=trunc(max(720\\,iw)/2)*2:h=trunc(max(1280\\,ih)/2)*2:x=trunc(((ow-iw)/2+(${exportDx.round()}))/2)*2:y=trunc(((oh-ih)/2+(${exportDy.round()}))/2)*2:color=black';
+          vFilter += ',crop=720:1280:trunc((iw-720)/4)*2:trunc((ih-1280)/4)*2';
+          
+          if (filt != null && filt != 'Normal' && filt != 'No effect') {
+            final n = filt.toLowerCase();
+            if (n.contains('grayscale') || n.contains('gray') || n.contains('black') || n.contains('mono') || n.contains('bw')) {
+              vFilter += ',hue=s=0';
+            } else if (n.contains('sepia')) {
+              vFilter += ',colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131';
+            } else if (n.contains('warm') || n.contains('dazzling') || n.contains('gold')) {
+              vFilter += ',eq=saturation=1.3:gamma_r=1.1';
+            } else if (n.contains('cool') || n.contains('aqua')) {
+              vFilter += ',eq=saturation=1.2:gamma_b=1.2';
+            } else if (n.contains('vintage')) {
+              vFilter += ',eq=saturation=0.8:contrast=1.1';
+            }
+          }
+          vFilter += ',setsar=1,fps=30,settb=AVTB,format=yuv420p';
+
           final String segPath = '${tempDir.path}/norm_seg_${task.feedItemId}_${i}_${DateTime.now().millisecondsSinceEpoch}.mp4';
 
           String cmd;
           if (isImage) {
-            cmd = '-y -loop 1 -framerate 30 -t ${effectiveDurSec.toStringAsFixed(3)} -i "$p" -f lavfi -t ${effectiveDurSec.toStringAsFixed(3)} -i anullsrc=r=44100:cl=stereo -map 0:v -map 1:a -vf "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,fps=30,settb=AVTB,format=yuv420p" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -preset ultrafast -crf 23 "$segPath"';
+            cmd = '-y -threads 2 -loop 1 -framerate 30 -t ${effectiveDurSec.toStringAsFixed(3)} -i "$p" -f lavfi -t ${effectiveDurSec.toStringAsFixed(3)} -i anullsrc=r=44100:cl=stereo -map 0:v -map 1:a -vf "$vFilter" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -preset ultrafast -crf 23 "$segPath"';
           } else {
-            cmd = '-y -ss ${trimStartSec.toStringAsFixed(3)} -accurate_seek -i "$p" -t ${effectiveDurSec.toStringAsFixed(3)} -vf "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,fps=30,settb=AVTB,format=yuv420p" -af "aformat=sample_rates=44100:channel_layouts=stereo,volume=$vol" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -avoid_negative_ts make_zero -movflags +faststart -preset ultrafast -crf 23 "$segPath"';
+            cmd = '-y -threads 2 -ss ${trimStartSec.toStringAsFixed(3)} -accurate_seek -i "$p" -t ${effectiveDurSec.toStringAsFixed(3)} -vf "$vFilter" -af "aformat=sample_rates=44100:channel_layouts=stereo,volume=$vol" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -avoid_negative_ts make_zero -movflags +faststart -preset ultrafast -crf 23 "$segPath"';
           }
 
           debugPrint("LOGCAT_DEBUG_UPLOAD: [MultiClipConcat] Normalizing clip $i: $cmd");
@@ -1045,7 +1334,7 @@ class ReelUploadManager {
           if (code == null || !code.isValueSuccess() || !File(segPath).existsSync() || File(segPath).lengthSync() < 1000) {
             // Fallback for video if source had no audio track: supply silent stereo audio
             if (!isImage) {
-              final silentAudioCmd = '-y -ss ${trimStartSec.toStringAsFixed(3)} -accurate_seek -i "$p" -f lavfi -t ${effectiveDurSec.toStringAsFixed(3)} -i anullsrc=r=44100:cl=stereo -map 0:v -map 1:a -t ${effectiveDurSec.toStringAsFixed(3)} -vf "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,fps=30,settb=AVTB,format=yuv420p" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -avoid_negative_ts make_zero -movflags +faststart -preset ultrafast -crf 23 "$segPath"';
+              final silentAudioCmd = '-y -threads 2 -ss ${trimStartSec.toStringAsFixed(3)} -accurate_seek -i "$p" -f lavfi -t ${effectiveDurSec.toStringAsFixed(3)} -i anullsrc=r=44100:cl=stereo -map 0:v -map 1:a -t ${effectiveDurSec.toStringAsFixed(3)} -vf "$vFilter" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -avoid_negative_ts make_zero -movflags +faststart -preset ultrafast -crf 23 "$segPath"';
               session = await FFmpegKit.execute(silentAudioCmd);
               code = await session.getReturnCode();
             }
@@ -1080,6 +1369,14 @@ class ReelUploadManager {
   }
 
   Future<String> _compositeVideoWithMusic(UploadTaskInfo task, String rawVideoPath) async {
+    // If rawVideoPath is already the completed master render from RenderManager, it already has audio & text perfectly composited!
+    if (RenderManager.instance.isFinalReady &&
+        RenderManager.instance.preparedFinalPath != null &&
+        (rawVideoPath == RenderManager.instance.preparedFinalPath || rawVideoPath.contains('master_') || rawVideoPath.contains('final_prepared'))) {
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] rawVideoPath is already the master composite from RenderManager. Skipping re-mux.");
+      return rawVideoPath;
+    }
+
     final bool hasMusic = hasSelectedMusic(task);
     final bool isMuted = task.isMuted == true;
 
@@ -1093,96 +1390,143 @@ class ReelUploadManager {
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] videoInput = $rawVideoPath");
       final tempDir = await getTemporaryDirectory();
 
-      // 1. Resolve local music file path & parameters
-      String? resolvedMusicPath;
-      int musicStartMs = task.trimStartMs ?? 0;
-      double musicVolume = task.musicVolume ?? 1.0;
       final bool hasRealVideo = task.isVideo && (task.videoClips == null || task.videoClips!.isEmpty || task.videoClips!.any((c) => c['isVideo'] == true));
       double videoVolume = (isMuted || !hasRealVideo) ? 0.0 : (task.videoVolume ?? 1.0);
 
-      if (hasMusic) {
-        if (task.audioClips != null && task.audioClips!.isNotEmpty) {
-          final firstClip = task.audioClips!.first;
-          String clipLocal = (firstClip['localPath'] ?? firstClip['audioPath'] ?? firstClip['path'] ?? '').toString();
+      // Collect all valid audio clips with exact timings
+      final List<Map<String, dynamic>> audioTracksToMix = [];
+      if (task.audioClips != null && task.audioClips!.isNotEmpty) {
+        for (final clip in task.audioClips!) {
+          String clipLocal = (clip['localPath'] ?? clip['audioPath'] ?? clip['path'] ?? '').toString();
           if (clipLocal.startsWith('file://')) clipLocal = clipLocal.replaceFirst('file://', '');
-          final clipUrl = firstClip['audioUrl']?.toString();
-          musicStartMs = (firstClip['trimStartMs'] as num?)?.toInt() ?? musicStartMs;
-          if (task.musicVolume == null && firstClip['volume'] != null) {
-            musicVolume = (firstClip['volume'] as num?)?.toDouble() ?? musicVolume;
-          }
+          final clipUrl = clip['audioUrl']?.toString();
 
+          String? resolvedPath;
           if (clipLocal.isNotEmpty && File(clipLocal).existsSync() && clipLocal != rawVideoPath) {
-            resolvedMusicPath = clipLocal;
+            resolvedPath = clipLocal;
           } else if (clipUrl != null && clipUrl.isNotEmpty && clipUrl.startsWith('http')) {
-            resolvedMusicPath = await _downloadMusicFile(clipUrl, tempDir.path);
+            resolvedPath = await _downloadMusicFile(clipUrl, tempDir.path);
           }
-        }
 
-        if (resolvedMusicPath == null || !File(resolvedMusicPath).existsSync()) {
-          String cleanAudio = (task.audioPath ?? '').toString();
-          if (cleanAudio.startsWith('file://')) cleanAudio = cleanAudio.replaceFirst('file://', '');
-          if (cleanAudio.isNotEmpty && File(cleanAudio).existsSync() && cleanAudio != rawVideoPath && cleanAudio != task.mediaPath) {
-            resolvedMusicPath = cleanAudio;
-          } else if (task.audioUrl != null && task.audioUrl!.isNotEmpty && task.audioUrl!.startsWith('http')) {
-            resolvedMusicPath = await _downloadMusicFile(task.audioUrl!, tempDir.path);
+          if (resolvedPath != null && File(resolvedPath).existsSync()) {
+            audioTracksToMix.add({
+              'path': resolvedPath,
+              'trimStartMs': (clip['trimStartMs'] as num?)?.toInt() ?? 0,
+              'startTimeMs': (clip['startTimeMs'] as num?)?.toInt() ?? 0,
+              'durationMs': (clip['durationMs'] as num?)?.toInt() ?? 0,
+              'volume': (clip['volume'] as num?)?.toDouble() ?? 1.0,
+            });
           }
         }
       }
 
-      if (task.videoClips != null && task.videoClips!.isNotEmpty && !isMuted && hasRealVideo && task.videoVolume == null) {
-        final firstClip = task.videoClips!.first;
-        if (firstClip['volume'] != null) {
-          videoVolume = (firstClip['volume'] as num?)?.toDouble() ?? videoVolume;
+      // Fallback to legacy single audio fields if audioClips was empty
+      if (audioTracksToMix.isEmpty && hasMusic) {
+        String? resolvedMusicPath;
+        String cleanAudio = (task.audioPath ?? '').toString();
+        if (cleanAudio.startsWith('file://')) cleanAudio = cleanAudio.replaceFirst('file://', '');
+        if (cleanAudio.isNotEmpty && File(cleanAudio).existsSync() && cleanAudio != rawVideoPath && cleanAudio != task.mediaPath) {
+          resolvedMusicPath = cleanAudio;
+        } else if (task.audioUrl != null && task.audioUrl!.isNotEmpty && task.audioUrl!.startsWith('http')) {
+          resolvedMusicPath = await _downloadMusicFile(task.audioUrl!, tempDir.path);
+        }
+
+        if (resolvedMusicPath != null && File(resolvedMusicPath).existsSync()) {
+          int fallbackTrimMs = task.trimStartMs ?? 0;
+          if (task.audioClips != null && task.audioClips!.isNotEmpty) {
+            final first = task.audioClips!.first;
+            if (first['trimStartMs'] != null && (first['trimStartMs'] as num) > 0) {
+              fallbackTrimMs = (first['trimStartMs'] as num).toInt();
+            }
+          }
+          audioTracksToMix.add({
+            'path': resolvedMusicPath,
+            'trimStartMs': fallbackTrimMs,
+            'startTimeMs': 0,
+            'durationMs': 0,
+            'volume': task.musicVolume ?? 1.0,
+          });
         }
       }
 
-      final double musicStartSec = (musicStartMs / 1000.0).clamp(0.0, 999999.0);
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] FINAL_RENDER");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] videoVolume = $videoVolume");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] musicVolume = $musicVolume");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] musicInput = ${resolvedMusicPath ?? 'none'}");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] musicStart = ${musicStartMs}ms ($musicStartSec s)");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] musicDuration = 0ms (auto -shortest)");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] videoVolume = $videoVolume");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] musicVolume = $musicVolume");
+      if (audioTracksToMix.isEmpty && isMuted) {
+        final String compositedOutputFile = '${tempDir.path}/final_muted_${task.feedItemId}_${DateTime.now().millisecondsSinceEpoch}.mp4';
+        final muteCmd = '-y -i "$rawVideoPath" -an -c:v copy "$compositedOutputFile"';
+        final session = await FFmpegKit.execute(muteCmd);
+        final returnCode = await session.getReturnCode();
+        if (returnCode != null && returnCode.isValueSuccess() && File(compositedOutputFile).existsSync()) {
+          return compositedOutputFile;
+        }
+        return rawVideoPath;
+      }
+
+      if (audioTracksToMix.isEmpty) {
+        return rawVideoPath;
+      }
 
       final String compositedOutputFile = '${tempDir.path}/final_composited_${task.feedItemId}_${DateTime.now().millisecondsSinceEpoch}.mp4';
 
-      String ffmpegCmd;
-      if (resolvedMusicPath != null && File(resolvedMusicPath).existsSync()) {
-        debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] MODE = FINAL_RENDER");
-        debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] originalAudio = ${videoVolume > 0}");
-        debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] selectedMusic = true");
-        debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] mixingAudioTracks = ${videoVolume > 0}");
-        debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] outputFile = $compositedOutputFile");
+      String inputs = '-i "$rawVideoPath"';
+      String filterGraph = '';
+      String mixInputs = '';
+      int totalMixInputs = 0;
 
-        if (videoVolume == 0.0) {
-          ffmpegCmd = '-y -i "$rawVideoPath" -ss $musicStartSec -i "$resolvedMusicPath" -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 192k -ar 44100 -ac 2 -shortest "$compositedOutputFile"';
-        } else {
-          ffmpegCmd = '-y -i "$rawVideoPath" -ss $musicStartSec -i "$resolvedMusicPath" -filter_complex "[0:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=$videoVolume[a0];[1:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=$musicVolume[a1];[a0][a1]amix=inputs=2:duration=first:dropout_transition=0[aout]" -map 0:v:0 -map "[aout]" -c:v copy -c:a aac -b:a 192k -ar 44100 -ac 2 -shortest "$compositedOutputFile"';
-        }
-      } else if (isMuted) {
-        ffmpegCmd = '-y -i "$rawVideoPath" -an -c:v copy "$compositedOutputFile"';
-      } else {
-        return rawVideoPath;
+      final bool hasOriginalAudio = videoVolume > 0.0;
+      if (hasOriginalAudio) {
+        filterGraph = '[0:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=$videoVolume[a0]';
+        mixInputs = '[a0]';
+        totalMixInputs = 1;
       }
+
+      int validTrackCount = 0;
+      for (int i = 0; i < audioTracksToMix.length; i++) {
+        final track = audioTracksToMix[i];
+        final String p = track['path'];
+        final double trimStartSec = ((track['trimStartMs'] as int) / 1000.0).clamp(0.0, 999999.0);
+        final int durationMs = track['durationMs'] as int;
+        final double durationSec = (durationMs / 1000.0);
+        final double vol = (track['volume'] as double).clamp(0.0, 2.0);
+        final int delayMs = (track['startTimeMs'] as int).clamp(0, 999999);
+
+        final String durFlag = durationSec > 0 ? ' -t $durationSec' : '';
+        inputs += ' -ss $trimStartSec$durFlag -i "$p"';
+
+        final int inputIndex = validTrackCount + 1;
+        final String delayFilter = delayMs > 0 ? 'adelay=$delayMs|$delayMs,' : '';
+
+        if (filterGraph.isNotEmpty) filterGraph += ';';
+        filterGraph += '[$inputIndex:a]${delayFilter}aformat=sample_rates=44100:channel_layouts=stereo,volume=$vol[a$inputIndex]';
+        mixInputs += '[a$inputIndex]';
+        validTrackCount++;
+        totalMixInputs++;
+      }
+
+      final String singleStream = hasOriginalAudio ? '[a0]' : '[a1]';
+      final String finalFilterGraph = totalMixInputs > 1
+          ? '$filterGraph;$mixInputs amix=inputs=$totalMixInputs:duration=longest:dropout_transition=0[aout]'
+          : '$filterGraph;$singleStream aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[aout]';
+
+      final ffmpegCmd = '-y $inputs -filter_complex "$finalFilterGraph" -map 0:v:0 -map "[aout]" -c:v copy -c:a aac -b:a 192k -ar 44100 -ac 2 -shortest "$compositedOutputFile"';
 
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] Executing FFmpeg command: $ffmpegCmd");
       var session = await FFmpegKit.execute(ffmpegCmd);
       var returnCode = await session.getReturnCode();
 
-      // If mixing failed (e.g. rawVideo had no audio stream for [0:a]), fallback to music-only audio track
-      if ((returnCode == null || !returnCode.isValueSuccess()) && resolvedMusicPath != null && File(resolvedMusicPath).existsSync()) {
-        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] Dual-audio mix failed (code: $returnCode), falling back to music-only audio track");
-        final fallbackCmd = '-y -i "$rawVideoPath" -ss $musicStartSec -i "$resolvedMusicPath" -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 192k -ar 44100 -ac 2 -shortest "$compositedOutputFile"';
-        session = await FFmpegKit.execute(fallbackCmd);
-        returnCode = await session.getReturnCode();
-      }
-
-      if (File(compositedOutputFile).existsSync() && File(compositedOutputFile).lengthSync() > 1000) {
-        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] outputFile = $compositedOutputFile (${File(compositedOutputFile).lengthSync()} bytes)");
-        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] renderCompleted = true");
-        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] outputFile != originalVideoFile: ${compositedOutputFile != rawVideoPath}");
+      if (returnCode != null && returnCode.isValueSuccess() && File(compositedOutputFile).existsSync() && File(compositedOutputFile).lengthSync() > 1000) {
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] Compositing succeeded: $compositedOutputFile (${File(compositedOutputFile).lengthSync()} bytes)");
+        if (audioTracksToMix.isNotEmpty) {
+          final firstTrack = audioTracksToMix.first;
+          final int musicStart = (firstTrack['trimStartMs'] as int?) ?? 0;
+          final int musicDur = (firstTrack['durationMs'] as int?) ?? 0;
+          debugPrint('[MusicTrim] MODE = FINAL_RENDER');
+          debugPrint('[MusicTrim] musicInput = ${firstTrack['path']}');
+          debugPrint('[MusicTrim] musicStartMs = $musicStart');
+          debugPrint('[MusicTrim] musicEndMs = ${musicStart + musicDur}');
+          debugPrint('[MusicTrim] musicDurationMs = $musicDur');
+          debugPrint('[MusicTrim] outputFile = $compositedOutputFile');
+          debugPrint('[MusicTrim] renderCompleted = true');
+          debugPrint('[MusicTrim] finalRenderStartMs = $musicStart');
+        }
         return compositedOutputFile;
       } else {
         debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] Audio muxing fallback returned code: $returnCode, falling back to raw video");

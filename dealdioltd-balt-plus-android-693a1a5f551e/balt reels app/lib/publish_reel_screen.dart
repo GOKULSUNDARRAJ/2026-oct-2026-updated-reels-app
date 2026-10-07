@@ -19,6 +19,8 @@ import 'notification_service.dart';
 import 'services/segment_playback_manager.dart';
 import 'services/render_manager.dart';
 import 'services/reel_upload_manager.dart';
+import 'widgets/reel_text_overlay.dart';
+import 'audio_cache_manager.dart';
 
 class PublishReelScreen extends StatefulWidget {
   final String mediaPath;
@@ -39,6 +41,11 @@ class PublishReelScreen extends StatefulWidget {
   final int imageDurationMs;
   final String? coverPath;
   final Uint8List? thumbnailBytes;
+  final String? draftId;
+  final String? initialCaption;
+  final Map<String, dynamic>? initialDeal;
+  final String? initialLocation;
+  final bool? initialAlsoShareToFeed;
 
   const PublishReelScreen({
     super.key,
@@ -60,6 +67,11 @@ class PublishReelScreen extends StatefulWidget {
     this.imageDurationMs = 7000,
     this.coverPath,
     this.thumbnailBytes,
+    this.draftId,
+    this.initialCaption,
+    this.initialDeal,
+    this.initialLocation,
+    this.initialAlsoShareToFeed,
   });
 
   @override
@@ -101,6 +113,19 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialCaption != null && widget.initialCaption!.isNotEmpty) {
+      _captionController.text = widget.initialCaption!;
+    }
+    if (widget.initialDeal != null) {
+      _selectedDeal = widget.initialDeal;
+      _isDealEnabled = true;
+    }
+    if (widget.initialLocation != null) {
+      _selectedLocation = widget.initialLocation;
+    }
+    if (widget.initialAlsoShareToFeed != null) {
+      _alsoShareToFeed = widget.initialAlsoShareToFeed!;
+    }
     _customCoverPath = widget.coverPath;
     _thumbnailBytes = widget.thumbnailBytes;
     if (backgroundExportNotifier.value != widget.mediaPath) {
@@ -109,6 +134,13 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     final rawClips = widget.videoClips;
     if (rawClips != null && rawClips.isNotEmpty) {
       _videoClipsData = List<Map<String, dynamic>>.from(rawClips);
+    }
+    if (widget.textClips != null) {
+      for (final tc in widget.textClips!) {
+        final startSec = ((tc['startTimeMs'] as num? ?? 0) / 1000.0);
+        final durSec = ((tc['durationMs'] as num? ?? 4000) / 1000.0);
+        debugPrint('[TextTrace] PREVIEW_INIT\nid=${tc['id']}\ntext="${tc['text']}"\nstartTime=${startSec.toStringAsFixed(2)}s\nduration=${durSec.toStringAsFixed(2)}s\nendTime=${(startSec + durSec).toStringAsFixed(2)}s');
+      }
     }
     final bool hasAudio = (widget.audioUrl != null && widget.audioUrl!.isNotEmpty) ||
         (widget.audioPath != null && widget.audioPath!.isNotEmpty) ||
@@ -263,83 +295,8 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     }
   }
 
-  void _initPreviewAudio() async {
-    final rawAudioClips = widget.audioClips;
-    if (rawAudioClips != null && rawAudioClips.isNotEmpty) {
-      _audioClipsData = List<Map<String, dynamic>>.from(rawAudioClips);
-      for (final ac in _audioClipsData) {
-        final player = AudioPlayer();
-        final urlStr = ac['audioUrl'] ?? ac['localPath'] ?? widget.audioUrl ?? widget.audioPath;
-        if (urlStr != null && urlStr.toString().isNotEmpty) {
-          try {
-            await player.setAudioContext(AudioContext(
-              android: const AudioContextAndroid(
-                contentType: AndroidContentType.music,
-                usageType: AndroidUsageType.media,
-                audioFocus: AndroidAudioFocus.none,
-              ),
-              iOS: AudioContextIOS(
-                category: AVAudioSessionCategory.ambient,
-                options: const {},
-              ),
-            ));
-
-            final source = urlStr.toString().startsWith('http')
-                ? UrlSource(urlStr.toString())
-                : (File(urlStr.toString()).existsSync() ? DeviceFileSource(urlStr.toString()) : UrlSource('https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3'));
-
-            final int clipTrimStartMs = (ac['trimStartMs'] as num?)?.toInt() ?? 0;
-            await player.play(source, position: Duration(milliseconds: clipTrimStartMs));
-            final vol = (ac['volume'] as num?)?.toDouble() ?? 1.0;
-            await player.setVolume(vol);
-            _audioPlayersList.add(player);
-          } catch (e) {
-            print('Multi-audio preview clip init error: $e');
-          }
-        }
-      }
-    } else {
-      final hasAudioClips = widget.audioClips != null && widget.audioClips!.isNotEmpty;
-      String? urlStr = widget.audioUrl ?? widget.audioPath;
-      if ((urlStr == null || urlStr.isEmpty) && hasAudioClips) {
-        final first = widget.audioClips!.first;
-        urlStr = first['audioUrl'] ?? first['localPath'];
-      }
-      if ((urlStr == null || urlStr.isEmpty) && widget.audioTitle != null && widget.audioTitle!.isNotEmpty) {
-        urlStr = 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3';
-      }
-
-      if (urlStr != null && urlStr.isNotEmpty) {
-        try {
-          _previewAudioPlayer = AudioPlayer();
-          await _previewAudioPlayer!.setAudioContext(AudioContext(
-            android: const AudioContextAndroid(
-              contentType: AndroidContentType.music,
-              usageType: AndroidUsageType.media,
-              audioFocus: AndroidAudioFocus.none,
-            ),
-            iOS: AudioContextIOS(
-              category: AVAudioSessionCategory.ambient,
-              options: const {},
-            ),
-          ));
-
-          final int trimStartMs = (hasAudioClips && widget.audioClips!.first['trimStartMs'] != null)
-              ? (widget.audioClips!.first['trimStartMs'] as num).toInt()
-              : widget.trimStartMs;
-
-          final source = urlStr.startsWith('http')
-              ? UrlSource(urlStr)
-              : (File(urlStr).existsSync() ? DeviceFileSource(urlStr) : UrlSource('https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3'));
-
-          await _previewAudioPlayer!.play(source, position: Duration(milliseconds: trimStartMs));
-          await _previewAudioPlayer!.setVolume(widget.musicVolume);
-          _previewAudioPlayer!.setReleaseMode(ReleaseMode.loop);
-        } catch (e) {
-          print('Preview audio init error: $e');
-        }
-      }
-    }
+  void _initPreviewAudio() {
+    // Publish screen is a static cover form — do not play audio in the background!
   }
 
   Future<void> _initVideoThumbnail() async {
@@ -433,10 +390,12 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       final vol = isLocalRender ? widget.videoVolume : (isMuted ? 0.0 : ((clipData?['volume'] as num?)?.toDouble() ?? widget.videoVolume));
       await _videoPlayerController!.setVolume(vol);
 
-      // Trim start
-      final trimStartMs = (clipData?['trimStartMs'] as num?)?.toInt() ?? widget.trimStartMs;
-      if (trimStartMs > 0 && !_isCompiledVideoLoaded) {
-        await _videoPlayerController!.seekTo(Duration(milliseconds: trimStartMs));
+      // Trim start for VIDEO only (do not use music trimStartMs for video!)
+      final videoTrimStartMs = (clipData?['trimStartMs'] as num?)?.toInt() ?? 0;
+      if (videoTrimStartMs > 0 && !_isCompiledVideoLoaded) {
+        await _videoPlayerController!.seekTo(Duration(milliseconds: videoTrimStartMs));
+      } else {
+        await _videoPlayerController!.seekTo(Duration.zero);
       }
 
       await _videoPlayerController!.play();
@@ -502,26 +461,53 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       }
 
       final clipData = _videoClipsData.isNotEmpty ? _videoClipsData[_currentClipIndex] : null;
-      final trimStartMs = (clipData?['trimStartMs'] as num?)?.toInt() ?? widget.trimStartMs;
-      final trimEndMs = (clipData?['trimEndMs'] as num?)?.toInt() ?? widget.trimEndMs;
+      final videoTrimStartMs = (clipData?['trimStartMs'] as num?)?.toInt() ?? 0;
+      final videoTrimEndMs = (clipData?['trimEndMs'] as num?)?.toInt() ?? 0;
 
-      final isAtEnd = (trimEndMs > 0 && videoPosMs >= trimEndMs) ||
+      final isAtEnd = (videoTrimEndMs > 0 && videoPosMs >= videoTrimEndMs) ||
           (_videoPlayerController!.value.position >= _videoPlayerController!.value.duration);
 
       if (isAtEnd) {
+        final int musicStartMs = (widget.audioClips != null && widget.audioClips!.isNotEmpty && widget.audioClips!.first['trimStartMs'] != null)
+            ? (widget.audioClips!.first['trimStartMs'] as num).toInt()
+            : widget.trimStartMs;
+
         if (_videoClipsData.length > 1) {
           _currentClipIndex = (_currentClipIndex + 1) % _videoClipsData.length;
+          if (_currentClipIndex == 0) {
+            _previewAudioPlayer?.seek(Duration(milliseconds: musicStartMs)).then((_) {
+              _previewAudioPlayer?.resume();
+            });
+            for (final p in _audioPlayersList) {
+              p.seek(Duration(milliseconds: musicStartMs)).then((_) {
+                p.resume();
+              });
+            }
+          }
           _loadClipAtIndex(_currentClipIndex);
         } else {
-          _videoPlayerController!.seekTo(Duration(milliseconds: trimStartMs)).then((_) {
+          _videoPlayerController!.seekTo(Duration(milliseconds: videoTrimStartMs)).then((_) {
             _videoPlayerController!.play();
           });
+          _previewAudioPlayer?.seek(Duration(milliseconds: musicStartMs)).then((_) {
+            _previewAudioPlayer?.resume();
+          });
+          for (final p in _audioPlayersList) {
+            p.seek(Duration(milliseconds: musicStartMs)).then((_) {
+              p.resume();
+            });
+          }
         }
       }
     }
   }
 
   void _openVideoPreviewScreen() {
+    _videoPlayerController?.pause();
+    _previewAudioPlayer?.pause();
+    for (final p in _audioPlayersList) {
+      p.pause();
+    }
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -543,7 +529,14 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
           musicVolume: widget.musicVolume,
         ),
       ),
-    );
+    ).then((_) {
+      if (mounted) {
+        if (_videoPlayerController != null && !_videoPlayerController!.value.isPlaying) {
+          _videoPlayerController!.play();
+        }
+        _previewAudioPlayer?.resume();
+      }
+    });
   }
 
   @override
@@ -553,6 +546,14 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     _captionController.dispose();
     _videoPlayerController?.dispose();
     _videoPlayerController = null;
+    _previewAudioPlayer?.stop();
+    _previewAudioPlayer?.dispose();
+    _previewAudioPlayer = null;
+    for (final p in _audioPlayersList) {
+      p.stop();
+      p.dispose();
+    }
+    _audioPlayersList.clear();
     super.dispose();
   }
 
@@ -1765,6 +1766,13 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     final audioPath = widget.audioPath;
     final filterName = widget.filterName;
     final videoClips = widget.videoClips;
+    final cleanVideoClips = videoClips?.map((c) {
+      final map = Map<String, dynamic>.from(c);
+      map.remove('thumbnailBytes');
+      map.remove('rawBytes');
+      map.remove('bytes');
+      return map;
+    }).toList();
     final textClips = widget.textClips;
     final audioClips = widget.audioClips;
     final stickers = widget.stickers;
@@ -1773,9 +1781,20 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     final isMuted = widget.isMuted;
     final alsoShareToFeed = _alsoShareToFeed;
     final selectedLocation = _selectedLocation;
-    final firstReady = RenderManager.instance.readySegments.whereType<String>().firstOrNull;
-    final String initialRenderedPath = RenderManager.instance.preparedFinalPath ??
-        (firstReady ?? mediaPath);
+    final bool hasAudio = (audioUrl != null && audioUrl.isNotEmpty) ||
+        (audioPath != null && audioPath.isNotEmpty) ||
+        (audioClips != null && audioClips.isNotEmpty);
+    final bool isMultiClip = cleanVideoClips != null && cleanVideoClips.length > 1;
+    final bool effectiveIsReel = isVideo || isMultiClip || hasAudio;
+
+    final String initialRenderedPath = effectiveIsReel
+        ? (isMultiClip
+            ? (RenderManager.instance.isFinalReady && RenderManager.instance.preparedFinalPath != null
+                ? RenderManager.instance.preparedFinalPath!
+                : '')
+            : (RenderManager.instance.preparedFinalPath ??
+                (RenderManager.instance.readySegments.whereType<String>().firstOrNull ?? mediaPath)))
+        : mediaPath;
 
     final prefs = await SharedPreferences.getInstance();
     final currentShopName = prefs.getString('userName') ?? 'balt.user';
@@ -1783,49 +1802,36 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
 
     String finalCaption = captionText.isNotEmpty
         ? captionText
-        : (isVideo ? 'My new Reel 🔥 #balt' : 'My new Post 📸 #balt');
+        : (effectiveIsReel ? 'My new Reel 🔥 #balt' : 'My new Post 📸 #balt');
 
     if (isDealEnabled && selectedDeal != null) {
       final dealJsonStr = jsonEncode(selectedDeal);
       finalCaption += ' ||DEAL_DATA:$dealJsonStr||';
     }
 
-    final bool hasAudio = (audioUrl != null && audioUrl.isNotEmpty) ||
-        (audioPath != null && audioPath.isNotEmpty) ||
-        (audioClips != null && audioClips.isNotEmpty);
-
-    final String? effectiveMusicName = !isVideo
+    final String? effectiveMusicName = !effectiveIsReel
         ? (hasAudio ? (audioTitle ?? 'Original Audio') : null)
         : (audioTitle ?? (hasAudio ? 'Original Audio' : 'Original Sound - $currentShopName'));
 
     final int feedItemId = DateTime.now().millisecondsSinceEpoch;
     final String myShopEmail = prefs.getString('userEmail') ?? '';
-    final cleanVideoClips = videoClips?.map((c) {
-      final map = Map<String, dynamic>.from(c);
-      map.remove('thumbnailBytes');
-      map.remove('rawBytes');
-      map.remove('bytes');
-      return map;
-    }).toList();
 
-    final String resolvedLocalImage = (!isVideo)
+    final String resolvedLocalImage = (!effectiveIsReel)
         ? (mediaPath.isNotEmpty && File(mediaPath).existsSync()
             ? mediaPath
             : (widget.coverPath != null && File(widget.coverPath!).existsSync()
                 ? widget.coverPath!
-                : (initialRenderedPath.isNotEmpty ? initialRenderedPath : '')))
+                : ''))
         : '';
-
-    final bool isMultiClip = cleanVideoClips != null && cleanVideoClips.length > 1;
-    final bool effectiveIsReel = isVideo || isMultiClip;
 
     final initialFeedItem = {
       'id': feedItemId,
+      'isLocal': true,
       'type': effectiveIsReel ? 'REEL' : 'POST',
       'videoUrl': effectiveIsReel ? (initialRenderedPath.startsWith('http') ? initialRenderedPath : (mediaPath.startsWith('http') ? mediaPath : null)) : null,
       'localVideoPath': effectiveIsReel ? (initialRenderedPath.isNotEmpty ? initialRenderedPath : mediaPath) : null,
-      'localImagePath': effectiveIsReel ? null : (resolvedLocalImage.isNotEmpty ? resolvedLocalImage : (mediaPath.isNotEmpty ? mediaPath : initialRenderedPath)),
-      'imageUrl': effectiveIsReel ? (customCoverPath ?? '') : (resolvedLocalImage.isNotEmpty ? resolvedLocalImage : (mediaPath.isNotEmpty ? mediaPath : initialRenderedPath)),
+      'localImagePath': effectiveIsReel ? null : (resolvedLocalImage.isNotEmpty ? resolvedLocalImage : mediaPath),
+      'imageUrl': effectiveIsReel ? (customCoverPath ?? '') : (resolvedLocalImage.isNotEmpty ? resolvedLocalImage : mediaPath),
       'mediaPath': mediaPath,
       'coverPath': widget.coverPath,
       'username': currentShopName,
@@ -1946,7 +1952,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       await prefs.setStringList('local_shared_reels', savedReels);
     } catch (_) {}
 
-    // Instantly notify HomeScreen to show newly published reel in Home & Reels feed
+    // Instantly notify HomeScreen to show newly published reel at top of Home & Reels feed
     HomeScreen.newPostNotifier.value = initialFeedItem;
 
     // Create and launch real-time background upload task
@@ -2378,24 +2384,56 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       if (file.existsSync()) {
         final content = file.readAsStringSync();
         if (content.isNotEmpty) {
-          drafts = json.decode(content);
+          try {
+            drafts = json.decode(content);
+          } catch (_) {
+            drafts = [];
+          }
         }
       }
 
+      final List<Map<String, dynamic>> cleanVideoClips = (widget.videoClips ?? []).map((c) {
+        final map = Map<String, dynamic>.from(c);
+        map.remove('thumbnailBytes'); // Strip raw Uint8List so json.encode succeeds
+        return map;
+      }).toList();
+
+      final currentDraftId = widget.draftId ?? 'draft_${DateTime.now().millisecondsSinceEpoch}';
+
       final draftMap = {
-        'id': 'draft_${DateTime.now().millisecondsSinceEpoch}',
+        'id': currentDraftId,
         'isVideo': widget.isVideo,
         'mediaPath': widget.mediaPath,
+        'customCoverPath': _customCoverPath,
+        'coverImagePath': _customCoverPath,
+        'caption': _captionController.text,
         'selectedFilterName': widget.filterName,
         'isMuted': widget.isMuted,
-        'videoClips': widget.videoClips ?? [],
+        'videoVolume': widget.videoVolume,
+        'musicVolume': widget.musicVolume,
+        'imageDurationMs': widget.imageDurationMs,
+        'audioTitle': widget.audioTitle,
+        'audioUrl': widget.audioUrl,
+        'audioPath': widget.audioPath,
+        'trimStartMs': widget.trimStartMs,
+        'trimEndMs': widget.trimEndMs,
+        'videoClips': cleanVideoClips,
         'audioClips': widget.audioClips ?? [],
         'textClips': widget.textClips ?? [],
         'stickers': widget.stickers ?? [],
+        'selectedDeal': _selectedDeal,
+        'isDealEnabled': _isDealEnabled,
+        'selectedLocation': _selectedLocation,
+        'alsoShareToFeed': _alsoShareToFeed,
         'dateCreated': DateTime.now().toIso8601String(),
       };
 
-      drafts.insert(0, draftMap);
+      final existingIdx = drafts.indexWhere((d) => d['id'] == currentDraftId);
+      if (existingIdx >= 0) {
+        drafts[existingIdx] = draftMap;
+      } else {
+        drafts.insert(0, draftMap);
+      }
       await file.writeAsString(json.encode(drafts));
       debugPrint("Draft successfully saved to drafts.json from PublishReelScreen!");
 
@@ -2404,15 +2442,21 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
           const SnackBar(
             content: Text('Saved to drafts'),
             backgroundColor: Color(0xFF2C2C2E),
+            duration: Duration(seconds: 2),
+          ),
+        );
+        Navigator.of(context).popUntil((route) => route.isFirst);
+      }
+    } catch (e, stack) {
+      debugPrint("Error saving draft in PublishReelScreen: $e\n$stack");
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to save draft: $e'),
+            backgroundColor: const Color(0xFFED4956),
           ),
         );
       }
-    } catch (e) {
-      debugPrint("Error saving draft: $e");
-    }
-
-    if (mounted) {
-      Navigator.of(context).popUntil((route) => route.isFirst);
     }
   }
 
@@ -2423,12 +2467,26 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
           : Image.file(File(_customCoverPath!), fit: BoxFit.contain);
     }
     if (_thumbnailBytes != null && _thumbnailBytes!.isNotEmpty) {
-      return Image.memory(_thumbnailBytes!, fit: BoxFit.contain);
+      return Image.memory(
+        _thumbnailBytes!,
+        fit: BoxFit.contain,
+        errorBuilder: (_, err, __) {
+          debugPrint('[TextRasterTrace] _thumbnailBytes decode failed: $err');
+          return Container(color: Colors.black);
+        },
+      );
     }
     if (_videoClipsData.isNotEmpty && _videoClipsData.first['thumbnailBytes'] != null) {
       final tb = _videoClipsData.first['thumbnailBytes'];
       if (tb is Uint8List && tb.isNotEmpty) {
-        return Image.memory(tb, fit: BoxFit.contain);
+        return Image.memory(
+          tb,
+          fit: BoxFit.contain,
+          errorBuilder: (_, err, __) {
+            debugPrint('[TextRasterTrace] _videoClipsData thumbnailBytes decode failed: $err');
+            return Container(color: Colors.black);
+          },
+        );
       }
     }
     String? firstClipPath;
@@ -2513,6 +2571,18 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     ]);
   }
 
+  List<Map<String, dynamic>> getActiveTextClips(Duration position) {
+    return getActiveTextClipsFromList(widget.textClips, position, screen: 'PREVIEW', mode: 'COVER_THUMBNAIL');
+  }
+
+  Widget _buildActiveTextOverlay(Map<String, dynamic> tc, double parentWidth, double parentHeight) {
+    return ReelTextOverlayWidget(
+      clipData: tc,
+      parentWidth: parentWidth,
+      parentHeight: parentHeight,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final bool isBackgroundProcessing = widget.isVideo && 
@@ -2530,13 +2600,14 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
         previewMedia = ValueListenableBuilder<VideoPlayerController?>(
           valueListenable: _segmentPlayer.activeControllerNotifier,
           builder: (context, activeCtrl, _) {
-            if (activeCtrl != null && activeCtrl.value.isInitialized) {
+            final ctrl = activeCtrl ?? _videoPlayerController;
+            if (ctrl != null && ctrl.value.isInitialized) {
               return FittedBox(
                 fit: isFitMode ? BoxFit.contain : BoxFit.contain,
                 child: SizedBox(
-                  width: activeCtrl.value.size.width > 0 ? activeCtrl.value.size.width : 1080,
-                  height: activeCtrl.value.size.height > 0 ? activeCtrl.value.size.height : 1920,
-                  child: VideoPlayer(activeCtrl),
+                  width: ctrl.value.size.width > 0 ? ctrl.value.size.width : 1080,
+                  height: ctrl.value.size.height > 0 ? ctrl.value.size.height : 1920,
+                  child: VideoPlayer(ctrl),
                 ),
               );
             }
@@ -2591,41 +2662,43 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
               ),
             ),
           ),
-        if (widget.textClips != null && widget.textClips!.isNotEmpty)
-          for (final tc in widget.textClips!)
-            Positioned(
-              left: (tc['positionDx'] as num? ?? 0.3).toDouble() * 160,
-              top: (tc['positionDy'] as num? ?? 0.4).toDouble() * 284,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                decoration: BoxDecoration(
-                  color: tc['hasBackground'] == true
-                      ? (tc['color'] != null ? Color(tc['color'] as int) : Colors.black)
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(4),
-                ),
+        if (!_isCompiledVideoLoaded) ...[
+          if (!_isPreviewPlaying) ...[
+            if (widget.textClips != null && widget.textClips!.isNotEmpty)
+              for (final tc in getActiveTextClips(Duration.zero))
+                _buildActiveTextOverlay(tc, 160, 284),
+          ] else ...[
+            ValueListenableBuilder<VideoPlayerController?>(
+              valueListenable: _segmentPlayer.activeControllerNotifier,
+              builder: (context, activeCtrl, _) {
+                final ctrl = activeCtrl ?? _videoPlayerController;
+                if (ctrl == null || !ctrl.value.isInitialized) {
+                  return const SizedBox.shrink();
+                }
+                return AnimatedBuilder(
+                  animation: ctrl,
+                  builder: (context, _) {
+                    final int posMs = ctrl.value.position.inMilliseconds;
+                    final activeClips = getActiveTextClips(Duration(milliseconds: posMs));
+                    return Stack(
+                      children: activeClips.map((tc) => _buildActiveTextOverlay(tc, 160, 284)).toList(),
+                    );
+                  },
+                );
+              },
+            ),
+          ],
+          if (widget.stickers != null && widget.stickers!.isNotEmpty)
+            for (int i = 0; i < widget.stickers!.length; i++)
+              Positioned(
+                left: 20.0 + (i * 20),
+                top: 60.0 + (i * 20),
                 child: Text(
-                  tc['text']?.toString() ?? '',
-                  style: TextStyle(
-                    color: tc['hasBackground'] == true
-                        ? Colors.black
-                        : (tc['color'] != null ? Color(tc['color'] as int) : Colors.white),
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                  ),
+                  widget.stickers![i],
+                  style: const TextStyle(fontSize: 24),
                 ),
               ),
-            ),
-        if (widget.stickers != null && widget.stickers!.isNotEmpty)
-          for (int i = 0; i < widget.stickers!.length; i++)
-            Positioned(
-              left: 20.0 + (i * 20),
-              top: 60.0 + (i * 20),
-              child: Text(
-                widget.stickers![i],
-                style: const TextStyle(fontSize: 24),
-              ),
-            ),
+        ],
       ],
     );
 
@@ -3399,6 +3472,10 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
   bool _isCompleted = false;
   bool _showControls = true;
   bool _isDisposed = false;
+  bool _isVideoReady = false;
+  bool _isAudioReady = false;
+  final Set<int> _audioLoadingClips = <int>{};
+  final Set<int> _audioPlayingClips = <int>{};
   final List<StreamSubscription> _audioSubscriptions = [];
   Timer? _hideControlsTimer;
   Duration _currentPosition = Duration.zero;
@@ -3502,7 +3579,15 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     debugPrint('[ReelPreviewLogcat] audioPath: ${widget.audioPath}');
     debugPrint('[ReelPreviewLogcat] audioClips count: ${widget.audioClips?.length}');
     debugPrint('[ReelPreviewLogcat] trimStartMs: ${widget.trimStartMs}');
-    debugPrint('====================================================');
+    final int previewTrimDurMs = (widget.trimEndMs > widget.trimStartMs)
+        ? (widget.trimEndMs - widget.trimStartMs)
+        : 15000;
+    debugPrint('[MusicTrim] SCREEN = PREVIEW');
+    debugPrint('[MusicTrim] musicStartMs = ${widget.trimStartMs}');
+    debugPrint('[MusicTrim] musicEndMs = ${widget.trimEndMs}');
+    debugPrint('[MusicTrim] musicDurationMs = $previewTrimDurMs');
+    debugPrint('[MusicTrim] videoStartMs = 0');
+    debugPrint('[MusicTrim] previewStartMs = ${widget.trimStartMs}');
 
     RenderManager.instance.readySegmentsNotifier.addListener(_onSegmentsReadyUpdated);
     RenderManager.instance.statusNotifier.addListener(_onSegmentsReadyUpdated);
@@ -3526,9 +3611,18 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     }
     debugPrint('[ReelPreviewLogcat] Calculated _totalDuration: ${_totalDuration.inMilliseconds}ms');
 
-    _initVideoPlayback();
-    _initAudioPlayback();
-    _startProgressTimer();
+    _initAllMedia();
+  }
+
+  Future<void> _initAllMedia() async {
+    await _initVideoPlayback();
+    await _initAudioPlayback();
+    if (_isDisposed || !mounted) return;
+    _syncTimelinePlayback(force: true);
+    _syncAudioTracks();
+    if (_isPlaying) {
+      _startProgressTimer();
+    }
     _startHideControlsTimer();
   }
 
@@ -3543,15 +3637,21 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
 
     final initialList = List<String?>.filled(totalClips, null);
     for (int i = 0; i < totalClips; i++) {
-      final bool isClipVideo = i < _videoClipsData.length ? (_videoClipsData[i]['isVideo'] == true) : widget.isVideo;
+      final c = i < _videoClipsData.length ? _videoClipsData[i] : null;
+      final bool isClipVideo = c != null
+          ? ((c['isVideo'] ?? widget.isVideo) == true)
+          : widget.isVideo;
       if (!isClipVideo) {
         initialList[i] = null; // Image clip
         continue;
       }
+      final String? pathFromClip = c?['mediaPath']?.toString() ?? c?['mockUrl']?.toString() ?? c?['path']?.toString();
       if (i < readyList.length && readyList[i] != null && File(readyList[i]!).existsSync()) {
         initialList[i] = readyList[i];
-      } else if (i < _videoClipsData.length && _videoClipsData[i]['mediaPath'] != null && File(_videoClipsData[i]['mediaPath']!).existsSync()) {
-        initialList[i] = _videoClipsData[i]['mediaPath'];
+      } else if (pathFromClip != null && pathFromClip.isNotEmpty && File(pathFromClip).existsSync()) {
+        initialList[i] = pathFromClip;
+      } else if (widget.mediaPath.isNotEmpty && File(widget.mediaPath).existsSync()) {
+        initialList[i] = widget.mediaPath;
       }
     }
     if (initialList[0] == null && widget.isVideo && widget.mediaPath.isNotEmpty && File(widget.mediaPath).existsSync()) {
@@ -3588,6 +3688,9 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] initialized = true");
     debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] volume = $effectiveVideoVol");
     debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] isPlaying = true");
+    _isVideoReady = false;
+    _currentPlayingClipIndex = 0;
+
     await _segmentPlayer.initialize(
       initialSegments: initialList,
       totalExpectedSegments: totalClips,
@@ -3597,17 +3700,19 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
       videoVolume: widget.videoVolume,
     );
 
-    if (_videoClipsData.isNotEmpty && _videoClipsData[0]['isVideo'] == true) {
-      final startOffset = (_videoClipsData[0]['trimStartMs'] as num?)?.toInt() ?? 0;
+    final bool isFirstClipVideo = _videoClipsData.isNotEmpty
+        ? ((_videoClipsData[0]['isVideo'] ?? _isActuallyVideo) == true)
+        : _isActuallyVideo;
+    if (isFirstClipVideo) {
+      final startOffset = _videoClipsData.isNotEmpty ? ((_videoClipsData[0]['trimStartMs'] as num?)?.toInt() ?? 0) : 0;
       await _segmentPlayer.seekToSegmentAndOffset(0, startOffset, globalTargetMs: 0);
     }
+    _isVideoReady = true;
+    debugPrint('[ReelPreviewLogcat] ✅ _isVideoReady = true for ReelVideoPreviewScreen');
 
     _segmentPlayer.onLoop = () {
       if (_isDisposed || !mounted) return;
-      debugPrint('[ReelPreviewLogcat] 🔁 Segment player looped back to segment 0. Resetting audio & timeline.');
-      _currentPosition = Duration.zero;
-      _resetAndPlayAudio();
-      setState(() {});
+      debugPrint('[ReelPreviewLogcat] 🔁 Segment player looped.');
     };
   }
 
@@ -3617,42 +3722,143 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
 
   void _resetAndPlayAudio() {
     _loopCount++;
-    final int audioStartMs = widget.trimStartMs;
+    _audioLoadingClips.clear();
+    _audioPlayingClips.clear();
+
     debugPrint('''
 [ReelPreviewLogcat] 🔁 _resetAndPlayAudio (Loop #$_loopCount):
   - Master Timeline Reset : 0 ms
-  - Music Start Offset    : $audioStartMs ms (widget.trimStartMs)
-  - Resuming continuous audio from configured start position...
+  - Resetting ${_audioPlayersList.length} audio tracks for loop at 0:00...
 ''');
     if (_previewAudioPlayer != null) {
-      _previewAudioPlayer!.pause().catchError((_) {});
-      _previewAudioPlayer!.seek(Duration(milliseconds: audioStartMs)).then((_) {
-        if (_isPlaying && !_isDisposed) {
+      if (_isPlaying && !_isDisposed && mounted) {
+        _audioPlayingClips.add(0);
+      }
+      _previewAudioPlayer!.seek(Duration(milliseconds: widget.trimStartMs)).then((_) {
+        if (_isPlaying && !_isDisposed && mounted) {
           _previewAudioPlayer!.resume().catchError((_) {});
         }
       }).catchError((_) {});
     }
-    for (final p in _audioPlayersList) {
-      p.pause().catchError((_) {});
-      p.seek(Duration(milliseconds: audioStartMs)).then((_) {
-        if (_isPlaying && !_isDisposed) {
-          p.resume().catchError((_) {});
+    for (int i = 0; i < _audioPlayersList.length && i < _audioClipsData.length; i++) {
+      final p = _audioPlayersList[i];
+      final ac = _audioClipsData[i];
+      final int startTimeMs = (ac['startTimeMs'] as num?)?.toInt() ?? 0;
+      final int trimStartMs = (ac['trimStartMs'] as num?)?.toInt() ?? widget.trimStartMs;
+
+      if (startTimeMs == 0 && _isPlaying) {
+        _audioPlayingClips.add(i);
+        debugPrint('[ReelPreviewLogcat] 🔊 Resetting active audio clip #$i at 0:00 (trimStart: $trimStartMs ms)');
+        p.seek(Duration(milliseconds: trimStartMs)).then((_) {
+          if (_isPlaying && !_isDisposed && mounted && _audioPlayingClips.contains(i)) {
+            p.resume().catchError((_) {});
+          }
+        }).catchError((_) {});
+      } else {
+        debugPrint('[ReelPreviewLogcat] ⏸ Pausing audio clip #$i at 0:00 (scheduled for ${startTimeMs}ms)');
+        p.pause().catchError((_) {});
+        p.seek(Duration(milliseconds: trimStartMs)).catchError((_) {});
+      }
+    }
+  }
+
+  void _syncAudioTracks() {
+    if (_isDisposed || !mounted || !_isAudioReady) return;
+
+    if (_audioPlayersList.isNotEmpty && _audioClipsData.isNotEmpty) {
+      final int posMs = _currentPosition.inMilliseconds;
+      for (int i = 0; i < _audioPlayersList.length && i < _audioClipsData.length; i++) {
+        final player = _audioPlayersList[i];
+        final ac = _audioClipsData[i];
+
+        final int startTimeMs = (ac['startTimeMs'] as num?)?.toInt() ?? 0;
+        final int durationMs = (ac['durationMs'] as num?)?.toInt() ?? _totalDuration.inMilliseconds;
+        final int trimStartMs = (ac['trimStartMs'] as num?)?.toInt() ?? widget.trimStartMs;
+        final int endTimeMs = startTimeMs + durationMs;
+
+        final bool inRange = posMs >= startTimeMs && posMs < endTimeMs;
+
+        if (inRange && _isPlaying && !_isWaitingForNextPortion && !_isCompleted) {
+          if (_audioLoadingClips.contains(i)) continue;
+
+          if (!_audioPlayingClips.contains(i)) {
+            _audioLoadingClips.add(i);
+            _audioPlayingClips.add(i);
+
+            final int elapsedInClip = posMs - startTimeMs;
+            final int targetSourceMs = trimStartMs + elapsedInClip;
+
+            debugPrint('[ReelPreviewLogcat] 🎯 Starting audio clip #$i ("${ac['audioName'] ?? 'clip'}") at timeline ${posMs}ms (seek: ${targetSourceMs}ms)');
+            player.seek(Duration(milliseconds: targetSourceMs)).then((_) {
+              _audioLoadingClips.remove(i);
+              if (_isPlaying && !_isDisposed && mounted && !_isCompleted && !_isWaitingForNextPortion && _audioPlayingClips.contains(i)) {
+                player.resume().catchError((e) {
+                  debugPrint('[ReelPreviewLogcat] clip #$i resume error: $e');
+                });
+              }
+            }).catchError((e) {
+              _audioLoadingClips.remove(i);
+              _audioPlayingClips.remove(i);
+            });
+          }
+        } else {
+          if (_audioPlayingClips.contains(i) || _audioLoadingClips.contains(i)) {
+            _audioPlayingClips.remove(i);
+            _audioLoadingClips.remove(i);
+            debugPrint('[ReelPreviewLogcat] ⏸ Pausing audio clip #$i ("${ac['audioName'] ?? 'clip'}") (timeline: ${posMs}ms, outside ${startTimeMs}-${endTimeMs}ms)');
+            player.pause().catchError((_) {});
+          }
         }
-      }).catchError((_) {});
+      }
+    } else if (_previewAudioPlayer != null) {
+      if (_isPlaying && !_isCompleted && !_isWaitingForNextPortion) {
+        if (!_audioPlayingClips.contains(0)) {
+          _audioPlayingClips.add(0);
+          _previewAudioPlayer!.resume().catchError((_) {});
+        }
+      } else {
+        if (_audioPlayingClips.contains(0)) {
+          _audioPlayingClips.remove(0);
+          _previewAudioPlayer!.pause().catchError((_) {});
+        }
+      }
     }
   }
 
   Future<void> _initAudioPlayback() async {
     if (_isDisposed || !mounted) return;
+    _isAudioReady = false;
+    _audioLoadingClips.clear();
+    _audioPlayingClips.clear();
+
     debugPrint('[ReelPreviewLogcat] _initAudioPlayback starting...');
     final rawAudioClips = widget.audioClips;
     if (rawAudioClips != null && rawAudioClips.isNotEmpty) {
       _audioClipsData = List<Map<String, dynamic>>.from(rawAudioClips);
-      debugPrint('[ReelPreviewLogcat] Processing ${_audioClipsData.length} audio clips in list');
+      debugPrint('[ReelPreviewLogcat] Processing ${_audioClipsData.length} audio clips in list:');
+      for (int k = 0; k < _audioClipsData.length; k++) {
+        final ac = _audioClipsData[k];
+        final int startMs = (ac['startTimeMs'] as num?)?.toInt() ?? 0;
+        final int durMs = (ac['durationMs'] as num?)?.toInt() ?? 0;
+        final int trimMs = (ac['trimStartMs'] as num?)?.toInt() ?? 0;
+        final int endMs = startMs + durMs;
+        debugPrint('[MusicTrim] Clip #$k: "${ac['audioName'] ?? 'Audio'}" | Timeline: ${startMs}ms - ${endMs}ms (${durMs}ms) | SourceTrim: ${trimMs}ms');
+      }
       for (int i = 0; i < _audioClipsData.length; i++) {
         if (_isDisposed || !mounted) return;
         final ac = _audioClipsData[i];
         final player = AudioPlayer();
+        player.setAudioContext(AudioContext(
+          android: const AudioContextAndroid(
+            contentType: AndroidContentType.music,
+            usageType: AndroidUsageType.media,
+            audioFocus: AndroidAudioFocus.none,
+          ),
+          iOS: AudioContextIOS(
+            category: AVAudioSessionCategory.ambient,
+            options: const {},
+          ),
+        )).catchError((_) {});
         _audioPlayersList.add(player);
 
         final String? localPath = ac['localPath']?.toString() ?? ac['audioPath']?.toString();
@@ -3662,11 +3868,23 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         if (localPath != null && localPath.isNotEmpty && File(localPath).existsSync()) {
           source = DeviceFileSource(localPath);
         } else if (audioUrl != null && audioUrl.isNotEmpty && audioUrl.startsWith('http')) {
-          source = UrlSource(audioUrl);
+          final cached = await AudioCacheManager.instance.getCachedFilePath(audioUrl);
+          if (cached != null && File(cached).existsSync() && File(cached).lengthSync() > 1000) {
+            source = DeviceFileSource(cached);
+          } else {
+            source = UrlSource(audioUrl);
+            AudioCacheManager.instance.preCacheTrack(audioUrl).catchError((_) {});
+          }
         } else if (widget.audioPath != null && File(widget.audioPath!).existsSync()) {
           source = DeviceFileSource(widget.audioPath!);
         } else if (widget.audioUrl != null && widget.audioUrl!.startsWith('http')) {
-          source = UrlSource(widget.audioUrl!);
+          final cached = await AudioCacheManager.instance.getCachedFilePath(widget.audioUrl!);
+          if (cached != null && File(cached).existsSync() && File(cached).lengthSync() > 1000) {
+            source = DeviceFileSource(cached);
+          } else {
+            source = UrlSource(widget.audioUrl!);
+            AudioCacheManager.instance.preCacheTrack(widget.audioUrl!).catchError((_) {});
+          }
         } else if (audioUrl != null && audioUrl.isNotEmpty) {
           source = UrlSource(audioUrl);
         } else if (localPath != null && localPath.isNotEmpty) {
@@ -3676,45 +3894,8 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         }
 
         try {
-          await player.setAudioContext(AudioContext(
-            android: const AudioContextAndroid(
-              contentType: AndroidContentType.music,
-              usageType: AndroidUsageType.media,
-              audioFocus: AndroidAudioFocus.none,
-            ),
-            iOS: AudioContextIOS(
-              category: AVAudioSessionCategory.ambient,
-              options: const {},
-            ),
-          )).catchError((e) {
-            debugPrint('[ReelPreviewLogcat] setAudioContext error: $e');
-          });
-
-          if (_isDisposed || !mounted) {
-            player.dispose().catchError((_) {});
-            return;
-          }
-
           final int clipTrimStartMs = (ac['trimStartMs'] as num?)?.toInt() ?? 0;
           final double vol = (ac['volume'] as num?)?.toDouble() ?? 1.0;
-
-          final s1 = player.onPlayerStateChanged.listen((state) {
-            if (!_isDisposed && mounted) {
-              debugPrint('[ReelPreviewLogcat] Clip #$i PlayerState: $state');
-            }
-          }, onError: (e) {
-            debugPrint('[ReelPreviewLogcat] Clip #$i state listener error: $e');
-          });
-          _audioSubscriptions.add(s1);
-
-          final s2 = player.onLog.listen((msg) {
-            if (!_isDisposed && mounted) {
-              debugPrint('[ReelPreviewLogcat] Clip #$i Log: $msg');
-            }
-          }, onError: (e) {
-            debugPrint('[ReelPreviewLogcat] Clip #$i log listener error: $e');
-          });
-          _audioSubscriptions.add(s2);
 
           await player.setVolume(vol > 0 ? vol : 1.0).catchError((_) {});
           await player.setReleaseMode(ReleaseMode.stop).catchError((_) {});
@@ -3727,22 +3908,17 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
           }
 
           if (clipTrimStartMs > 0) {
+            debugPrint('[ReelPreviewLogcat] Pre-seeking clip #$i to $clipTrimStartMs ms');
             await player.seek(Duration(milliseconds: clipTrimStartMs)).catchError((_) {});
-          }
-          if (_isDisposed || !mounted) {
-            player.dispose().catchError((_) {});
-            return;
-          }
-
-          if (_isPlaying && !_isCompleted && !_isWaitingForNextPortion) {
-            await player.resume().catchError((e) {
-              debugPrint('[ReelPreviewLogcat] resume error: $e');
-            });
           }
         } catch (e, st) {
           debugPrint('[ReelPreviewLogcat] Clip #$i ERROR during audio init: $e\n$st');
         }
       }
+
+      if (_isDisposed || !mounted) return;
+      _isAudioReady = true;
+      _syncAudioTracks();
     } else {
       String? urlStr = widget.audioUrl ?? widget.audioPath;
       if (urlStr == null || urlStr.isEmpty) {
@@ -3754,8 +3930,7 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
       if (urlStr != null && urlStr.isNotEmpty) {
         try {
           final player = AudioPlayer();
-          _previewAudioPlayer = player;
-          await player.setAudioContext(AudioContext(
+          player.setAudioContext(AudioContext(
             android: const AudioContextAndroid(
               contentType: AndroidContentType.music,
               usageType: AndroidUsageType.media,
@@ -3765,41 +3940,23 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
               category: AVAudioSessionCategory.ambient,
               options: const {},
             ),
-          )).catchError((e) {
-            debugPrint('[ReelPreviewLogcat] setAudioContext error: $e');
-          });
-
-          if (_isDisposed || !mounted) {
-            player.dispose().catchError((_) {});
-            return;
-          }
+          )).catchError((_) {});
+          _previewAudioPlayer = player;
 
           Source source;
           if (urlStr.startsWith('http')) {
-            source = UrlSource(urlStr);
+            final cached = await AudioCacheManager.instance.getCachedFilePath(urlStr);
+            if (cached != null && File(cached).existsSync() && File(cached).lengthSync() > 1000) {
+              source = DeviceFileSource(cached);
+            } else {
+              source = UrlSource(urlStr);
+              AudioCacheManager.instance.preCacheTrack(urlStr).catchError((_) {});
+            }
           } else if (File(urlStr).existsSync()) {
             source = DeviceFileSource(urlStr);
           } else {
             source = UrlSource('https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3');
           }
-
-          final s1 = player.onPlayerStateChanged.listen((state) {
-            if (!_isDisposed && mounted) {
-              debugPrint('[ReelPreviewLogcat] Single player PlayerState: $state');
-            }
-          }, onError: (e) {
-            debugPrint('[ReelPreviewLogcat] Single player state error: $e');
-          });
-          _audioSubscriptions.add(s1);
-
-          final s2 = player.onLog.listen((msg) {
-            if (!_isDisposed && mounted) {
-              debugPrint('[ReelPreviewLogcat] Single player Log: $msg');
-            }
-          }, onError: (e) {
-            debugPrint('[ReelPreviewLogcat] Single player log error: $e');
-          });
-          _audioSubscriptions.add(s2);
 
           await player.setVolume(widget.musicVolume).catchError((_) {});
           await player.setReleaseMode(ReleaseMode.stop).catchError((_) {});
@@ -3812,6 +3969,7 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
           }
 
           if (widget.trimStartMs > 0) {
+            debugPrint('[ReelPreviewLogcat] Seeking single audio to ${widget.trimStartMs} ms');
             await player.seek(Duration(milliseconds: widget.trimStartMs)).catchError((_) {});
           }
           if (_isDisposed || !mounted) {
@@ -3819,7 +3977,10 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
             return;
           }
 
+          _isAudioReady = true;
           if (_isPlaying && !_isCompleted && !_isWaitingForNextPortion) {
+            _audioPlayingClips.add(0);
+            debugPrint('[ReelPreviewLogcat] Starting single audio playback from ${widget.trimStartMs} ms');
             await player.resume().catchError((e) {
               debugPrint('[ReelPreviewLogcat] Single player resume error: $e');
             });
@@ -3827,12 +3988,14 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         } catch (e, st) {
           debugPrint('[ReelPreviewLogcat] Single audio ERROR during audio init: $e\n$st');
         }
+      } else {
+        _isAudioReady = true;
       }
     }
   }
 
   void _syncTimelinePlayback({bool force = false}) {
-    if (_isDisposed || !mounted) return;
+    if (_isDisposed || !mounted || (!_isVideoReady && !force)) return;
 
     int accumulatedMs = 0;
     int targetClipIndex = 0;
@@ -3853,8 +4016,10 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     }
 
     final clip = _videoClipsData.isNotEmpty ? _videoClipsData[targetClipIndex] : null;
-    final bool isClipVideo = clip?['isVideo'] == true;
-    final int totalSegments = _videoClipsData.length;
+    final bool isClipVideo = clip != null
+        ? ((clip['isVideo'] ?? _isActuallyVideo) == true)
+        : _isActuallyVideo;
+    final int totalSegments = _videoClipsData.isNotEmpty ? _videoClipsData.length : 1;
     final int musicOffset = widget.trimStartMs;
     final int musicPos = musicOffset + _currentPosition.inMilliseconds;
 
@@ -3912,6 +4077,7 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         debugPrint('[ReelPreviewLogcat] 🔁 Reached total reel duration ($totalMs ms). Seamlessly looping to 0:00...');
         _currentPosition = Duration.zero;
         _resetAndPlayAudio();
+        _currentPlayingClipIndex = -1;
         _syncTimelinePlayback(force: true);
         setState(() {});
         return;
@@ -3919,6 +4085,7 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
 
       _currentPosition = Duration(milliseconds: nextMs);
       _syncTimelinePlayback();
+      _syncAudioTracks();
       setState(() {});
     });
   }
@@ -3985,15 +4152,10 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     }
 
     _currentPosition = Duration(milliseconds: targetGlobalMs);
+    _audioPlayingClips.clear();
+    _audioLoadingClips.clear();
     _syncTimelinePlayback(force: true);
-
-    // Seek Audio
-    final audioSeekMs = widget.trimStartMs + targetGlobalMs;
-    debugPrint('[ReelPreviewLogcat] 🎵 Seeking audio to $audioSeekMs ms');
-    _previewAudioPlayer?.seek(Duration(milliseconds: audioSeekMs)).catchError((_) {});
-    for (final p in _audioPlayersList) {
-      p.seek(Duration(milliseconds: audioSeekMs)).catchError((_) {});
-    }
+    _syncAudioTracks();
 
     setState(() {});
   }
@@ -4062,72 +4224,63 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
 
                     // Thumbnail image widget
                     Widget thumbWidget;
-                    final dynamic rawBytes = clip['thumbnailBytes'];
-                    final String? path = clip['mediaPath']?.toString() ?? clip['mockUrl']?.toString();
+                    final rawBytes = clip['thumbnailBytes'];
                     if (rawBytes is Uint8List && rawBytes.isNotEmpty) {
-                      thumbWidget = Image.memory(rawBytes, fit: BoxFit.cover);
-                    } else if (path != null && path.isNotEmpty && File(path).existsSync()) {
-                      thumbWidget = Image.file(File(path), fit: BoxFit.cover);
-                    } else if (path != null && path.startsWith('http')) {
-                      thumbWidget = Image.network(path, fit: BoxFit.cover);
+                      thumbWidget = Image.memory(
+                        rawBytes,
+                        fit: BoxFit.cover,
+                        width: double.infinity,
+                        height: double.infinity,
+                      );
                     } else {
-                      thumbWidget = Container(color: const Color(0xFF2A2A2E));
+                      final p = clip['mediaPath']?.toString() ?? '';
+                      if (p.isNotEmpty && (p.endsWith('.jpg') || p.endsWith('.png') || p.endsWith('.jpeg') || p.endsWith('.webp')) && File(p).existsSync()) {
+                        thumbWidget = Image.file(
+                          File(p),
+                          fit: BoxFit.cover,
+                          width: double.infinity,
+                          height: double.infinity,
+                        );
+                      } else {
+                        thumbWidget = Container(
+                          color: const Color(0xFF1E1E1E),
+                          child: const Center(
+                            child: Icon(Icons.videocam_outlined, color: Colors.white38, size: 20),
+                          ),
+                        );
+                      }
                     }
 
                     return Expanded(
-                      flex: clipDurMs > 0 ? clipDurMs : 1000,
+                      flex: (clipDurMs > 0 ? clipDurMs : 1000),
                       child: ClipRRect(
-                        borderRadius: BorderRadius.zero,
+                        borderRadius: BorderRadius.circular(0),
                         child: Stack(
                           fit: StackFit.expand,
                           children: [
-                            // 1. Background (Thumbnail for prepared, Dark container for unprepared)
-                            if (isPrepared)
-                              thumbWidget
-                            else
+                            Opacity(
+                              opacity: isPrepared ? 1.0 : 0.45,
+                              child: thumbWidget,
+                            ),
+                            if (!isPrepared)
                               Container(
-                                color: const Color(0xFF1C1C1E),
-                                child: Center(
-                                  child: Icon(
-                                    Icons.video_file_outlined,
-                                    color: Colors.white.withOpacity(0.35),
-                                    size: 22,
+                                color: Colors.black45,
+                                child: const Center(
+                                  child: SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(strokeWidth: 1.5, color: Colors.white70),
                                   ),
                                 ),
                               ),
-
-                            // 2. Played Progress Tint Overlay
                             if (clipProgress > 0.0)
-                              Align(
+                              FractionallySizedBox(
                                 alignment: Alignment.centerLeft,
-                                child: FractionallySizedBox(
-                                  widthFactor: clipProgress,
-                                  child: Container(
-                                    color: const Color(0xFF007AFF).withOpacity(0.38),
-                                  ),
+                                widthFactor: clipProgress,
+                                child: Container(
+                                  color: Colors.white.withOpacity(0.35),
                                 ),
                               ),
-
-                            // 3. Top Progress Line indicator on the active clip
-                            if (clipProgress > 0.0)
-                              Align(
-                                alignment: Alignment.topCenter,
-                                child: FractionallySizedBox(
-                                  widthFactor: 1.0,
-                                  child: Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: FractionallySizedBox(
-                                      widthFactor: clipProgress,
-                                      child: Container(
-                                        height: 3,
-                                        color: const Color(0xFF007AFF),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-
-                            // 4. Clip Duration Badge (Top Left, e.g. "3.1s")
                             Positioned(
                               top: 4,
                               left: 4,
@@ -4190,15 +4343,7 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         _segmentPlayer.play();
       }
 
-      final audioStartMs = widget.trimStartMs;
-      _previewAudioPlayer?.seek(Duration(milliseconds: audioStartMs)).then((_) {
-        if (_isPlaying && !_isCompleted) _previewAudioPlayer?.resume();
-      });
-      for (final p in _audioPlayersList) {
-        p.seek(Duration(milliseconds: audioStartMs)).then((_) {
-          if (_isPlaying && !_isCompleted) p.resume();
-        });
-      }
+      _resetAndPlayAudio();
       _startHideControlsTimer();
       return;
     }
@@ -4213,33 +4358,24 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     final currentClip = (_currentPlayingClipIndex >= 0 && _currentPlayingClipIndex < _videoClipsData.length)
         ? _videoClipsData[_currentPlayingClipIndex]
         : null;
-    final bool isCurrentVideo = currentClip != null ? currentClip['isVideo'] == true : _isActuallyVideo;
+    final bool isCurrentVideo = currentClip != null
+        ? ((currentClip['isVideo'] ?? _isActuallyVideo) == true)
+        : _isActuallyVideo;
 
     if (nextState) {
       if (isCurrentVideo) {
         _segmentPlayer.play();
       }
       if (!_isWaitingForNextPortion) {
-        final audioTargetMs = widget.trimStartMs + _currentPosition.inMilliseconds;
-        _previewAudioPlayer?.seek(Duration(milliseconds: audioTargetMs)).then((_) {
-          if (_isPlaying && !_isCompleted && !_isWaitingForNextPortion) {
-            _previewAudioPlayer?.resume().catchError((e) {
-              debugPrint('[ReelPreviewLogcat] _previewAudioPlayer resume error: $e');
-            });
-          }
-        });
-        for (final p in _audioPlayersList) {
-          p.seek(Duration(milliseconds: audioTargetMs)).then((_) {
-            if (_isPlaying && !_isCompleted && !_isWaitingForNextPortion) {
-              p.resume().catchError((e) {
-                debugPrint('[ReelPreviewLogcat] audio player resume error: $e');
-              });
-            }
-          });
-        }
+        _lastTimerTick = DateTime.now();
+        _audioPlayingClips.clear();
+        _audioLoadingClips.clear();
+        _syncAudioTracks();
       }
       _startHideControlsTimer();
     } else {
+      _audioPlayingClips.clear();
+      _audioLoadingClips.clear();
       _previewAudioPlayer?.pause().catchError((_) {});
       for (final p in _audioPlayersList) {
         p.pause().catchError((_) {});
@@ -4365,6 +4501,18 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     ]);
   }
 
+  List<Map<String, dynamic>> getActiveTextClips(Duration position) {
+    return getActiveTextClipsFromList(widget.textClips, position, screen: 'PREVIEW', mode: 'VIDEO_PREVIEW');
+  }
+
+  Widget _buildActiveTextOverlay(Map<String, dynamic> tc, double parentWidth, double parentHeight) {
+    return ReelTextOverlayWidget(
+      clipData: tc,
+      parentWidth: parentWidth,
+      parentHeight: parentHeight,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     Map<String, dynamic>? activeClip;
@@ -4382,7 +4530,9 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     final isFitMode = activeClip?['isFitMode'] == true;
     final activeFilterName = activeClip?['filterName'] ?? widget.filterName;
 
-    final bool isCurrentClipVideo = activeClip?['isVideo'] == true || (activeClip == null && _isActuallyVideo);
+    final bool isCurrentClipVideo = activeClip != null
+        ? ((activeClip['isVideo'] ?? _isActuallyVideo) == true)
+        : _isActuallyVideo;
 
     Widget mediaWidget;
     if (isCurrentClipVideo) {
@@ -4399,8 +4549,12 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
               ),
             );
           }
-          if (activeClip?['thumbnailBytes'] != null) {
-            return Image.memory(activeClip!['thumbnailBytes'] as Uint8List, fit: isFitMode ? BoxFit.contain : BoxFit.cover);
+          if (activeClip?['thumbnailBytes'] != null && (activeClip!['thumbnailBytes'] as Uint8List).isNotEmpty) {
+            return Image.memory(
+              activeClip!['thumbnailBytes'] as Uint8List,
+              fit: isFitMode ? BoxFit.contain : BoxFit.cover,
+              errorBuilder: (_, err, __) => const Center(child: CircularProgressIndicator(color: Colors.white70)),
+            );
           }
           return const Center(
             child: CircularProgressIndicator(color: Colors.white70),
@@ -4417,8 +4571,12 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         mediaWidget = Image.network(imagePath, fit: isFitMode ? BoxFit.contain : BoxFit.cover);
       } else if (File(imagePath).existsSync()) {
         mediaWidget = Image.file(File(imagePath), fit: isFitMode ? BoxFit.contain : BoxFit.cover);
-      } else if (activeClip?['thumbnailBytes'] != null) {
-        mediaWidget = Image.memory(activeClip!['thumbnailBytes'] as Uint8List, fit: isFitMode ? BoxFit.contain : BoxFit.cover);
+      } else if (activeClip?['thumbnailBytes'] != null && (activeClip!['thumbnailBytes'] as Uint8List).isNotEmpty) {
+        mediaWidget = Image.memory(
+          activeClip!['thumbnailBytes'] as Uint8List,
+          fit: isFitMode ? BoxFit.contain : BoxFit.cover,
+          errorBuilder: (_, err, __) => Container(color: Colors.black),
+        );
       } else {
         mediaWidget = Container(color: Colors.black);
       }
@@ -4428,6 +4586,27 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     if (filter != null) {
       mediaWidget = ColorFiltered(
         colorFilter: filter,
+        child: mediaWidget,
+      );
+    }
+
+    final double clipScale = (activeClip?['scale'] as num?)?.toDouble() ?? 1.0;
+    final double clipRotation = (activeClip?['rotation'] as num?)?.toDouble() ?? 0.0;
+    final double clipOffsetX = (activeClip?['offsetX'] as num?)?.toDouble() ?? 0.0;
+    final double clipOffsetY = (activeClip?['offsetY'] as num?)?.toDouble() ?? 0.0;
+
+    final bool isMasterActive = _segmentPlayer.masterVideoPath != null &&
+        File(_segmentPlayer.masterVideoPath!).existsSync() &&
+        RenderManager.instance.isFinalReady &&
+        RenderManager.instance.preparedFinalPath == _segmentPlayer.masterVideoPath;
+
+    if (!isMasterActive && (clipScale != 1.0 || clipRotation != 0.0 || clipOffsetX != 0.0 || clipOffsetY != 0.0)) {
+      mediaWidget = Transform(
+        alignment: Alignment.center,
+        transform: Matrix4.identity()
+          ..translate(clipOffsetX, clipOffsetY)
+          ..scale(clipScale)
+          ..rotateZ(clipRotation),
         child: mediaWidget,
       );
     }
@@ -4455,50 +4634,35 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
               Center(
                 child: AspectRatio(
                   aspectRatio: 9 / 16,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      mediaWidget,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final double pW = constraints.maxWidth;
+                      final double pH = constraints.maxHeight;
+                      final activeClips = getActiveTextClips(_currentPosition);
 
-                      // Text Clips Overlay
-                      if (widget.textClips != null && widget.textClips!.isNotEmpty)
-                        for (final tc in widget.textClips!)
-                          Positioned(
-                            left: (tc['positionDx'] as num? ?? 0.3).toDouble() * MediaQuery.of(context).size.width,
-                            top: (tc['positionDy'] as num? ?? 0.4).toDouble() * MediaQuery.of(context).size.height * 0.7,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: tc['hasBackground'] == true
-                                    ? (tc['color'] != null ? Color(tc['color'] as int) : Colors.black)
-                                    : Colors.transparent,
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                tc['text']?.toString() ?? '',
-                                style: TextStyle(
-                                  color: tc['hasBackground'] == true
-                                      ? Colors.black
-                                      : (tc['color'] != null ? Color(tc['color'] as int) : Colors.white),
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.bold,
+                      return Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          mediaWidget,
+
+                          // Text Clips Overlay strictly based on current video playback position!
+                          for (final tc in activeClips)
+                            _buildActiveTextOverlay(tc, pW, pH),
+
+                          // Stickers Overlay
+                          if (widget.stickers != null && widget.stickers!.isNotEmpty)
+                            for (int i = 0; i < widget.stickers!.length; i++)
+                              Positioned(
+                                left: 30.0 + (i * 24),
+                                top: 80.0 + (i * 24),
+                                child: Text(
+                                  widget.stickers![i],
+                                  style: const TextStyle(fontSize: 32),
                                 ),
                               ),
-                            ),
-                          ),
-
-                      // Stickers Overlay
-                      if (widget.stickers != null && widget.stickers!.isNotEmpty)
-                        for (int i = 0; i < widget.stickers!.length; i++)
-                          Positioned(
-                            left: 30.0 + (i * 24),
-                            top: 80.0 + (i * 24),
-                            child: Text(
-                              widget.stickers![i],
-                              style: const TextStyle(fontSize: 32),
-                            ),
-                          ),
-                    ],
+                        ],
+                      );
+                    },
                   ),
                 ),
               ),

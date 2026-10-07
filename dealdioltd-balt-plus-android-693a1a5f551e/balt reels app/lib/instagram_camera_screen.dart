@@ -26,7 +26,7 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
 
   bool _isRecording = false;
   double _recordingProgress = 0.0;
-  int _selectedLength = 15; // 15, 30, 60, 90
+  int _selectedLength = 15; // 10, 15
   String _selectedSpeed = '1x'; // '0.3x', '0.5x', '1x', '2x', '3x'
   bool _isFlashOn = false;
   bool _isFrontCamera = true;
@@ -183,7 +183,7 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
     },
   ];
 
-  final List<int> _lengthOptions = [15, 30, 60, 90];
+  final List<int> _lengthOptions = [10, 15];
   final List<String> _speedOptions = ['0.3x', '0.5x', '1x', '2x', '3x'];
 
   @override
@@ -503,7 +503,7 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
   }
 
   Future<void> _takePhotoAndProceed() async {
-    _cameraAudioPlayer?.stop();
+    _cameraAudioPlayer?.stop().catchError((_) {});
     String? photoPath;
 
     if (_isCameraInitialized && _cameraController != null && _cameraController!.value.isInitialized) {
@@ -518,6 +518,10 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
     if (!mounted) return;
 
     final activeEffect = _effects[_selectedEffectIndex];
+
+    try {
+      await _cameraController?.pausePreview();
+    } catch (_) {}
 
     Navigator.pushReplacement(
       context,
@@ -601,6 +605,10 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
     if (!mounted) return;
 
     final activeEffect = _effects[_selectedEffectIndex];
+
+    try {
+      await _cameraController?.pausePreview();
+    } catch (_) {}
 
     if (_activeMode == 'POST') {
       Navigator.pushReplacement(
@@ -1150,9 +1158,21 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
   @override
   void dispose() {
     _recordTimer?.cancel();
-    _cameraAudioPlayer?.dispose();
-    _cameraController?.dispose();
-    _effectPageController.dispose();
+    _recordTimer = null;
+    try {
+      _cameraAudioPlayer?.stop().catchError((_) {});
+      _cameraAudioPlayer?.dispose().catchError((_) {});
+    } catch (_) {}
+    try {
+      _cameraController?.pausePreview().catchError((_) {});
+      _cameraController?.dispose();
+    } catch (_) {}
+    try {
+      _effectPageController.dispose();
+    } catch (_) {}
+    try {
+      _trimScrollController.dispose();
+    } catch (_) {}
     super.dispose();
   }
 
@@ -1196,7 +1216,7 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
               ),
 
             // Real Device Camera Preview
-            // Camera Preview Area
+            // Camera Preview Area (9:16 for Reels, 1:1 for Post)
             _activeMode == 'POST'
                 ? Center(
                     child: ClipRect(
@@ -1208,7 +1228,18 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
                           fit: StackFit.expand,
                           children: [
                             if (_isCameraInitialized && _cameraController != null && _cameraController!.value.isInitialized)
-                              CameraPreview(_cameraController!)
+                              FittedBox(
+                                fit: BoxFit.cover,
+                                child: SizedBox(
+                                  width: _cameraController!.value.previewSize != null
+                                      ? _cameraController!.value.previewSize!.height
+                                      : 720,
+                                  height: _cameraController!.value.previewSize != null
+                                      ? _cameraController!.value.previewSize!.width
+                                      : 1280,
+                                  child: CameraPreview(_cameraController!),
+                                ),
+                              )
                             else
                               Image.network(
                                 _isFrontCamera
@@ -1230,27 +1261,40 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
                     ),
                   )
                 : Positioned.fill(
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(20),
-                      child: Container(
-                        color: const Color(0xFF2C2C2E),
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            if (_isCameraInitialized && _cameraController != null && _cameraController!.value.isInitialized)
-                              CameraPreview(_cameraController!)
-                            else
-                              Image.network(
-                                _isFrontCamera
-                                    ? 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=800'
-                                    : 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=800',
-                                fit: BoxFit.cover,
-                              ),
-                            if (activeEffect['color'] != Colors.transparent)
-                              Container(
-                                color: activeEffect['color'],
-                              ),
-                          ],
+                    child: Center(
+                      child: AspectRatio(
+                        aspectRatio: 9 / 16,
+                        child: Container(
+                          color: const Color(0xFF2C2C2E),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              if (_isCameraInitialized && _cameraController != null && _cameraController!.value.isInitialized)
+                                FittedBox(
+                                  fit: BoxFit.cover,
+                                  child: SizedBox(
+                                    width: _cameraController!.value.previewSize != null
+                                        ? _cameraController!.value.previewSize!.height
+                                        : 720,
+                                    height: _cameraController!.value.previewSize != null
+                                        ? _cameraController!.value.previewSize!.width
+                                        : 1280,
+                                    child: CameraPreview(_cameraController!),
+                                  ),
+                                )
+                              else
+                                Image.network(
+                                  _isFrontCamera
+                                      ? 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=800'
+                                      : 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=800',
+                                  fit: BoxFit.cover,
+                                ),
+                              if (activeEffect['color'] != Colors.transparent)
+                                Container(
+                                  color: activeEffect['color'],
+                                ),
+                            ],
+                          ),
                         ),
                       ),
                     ),

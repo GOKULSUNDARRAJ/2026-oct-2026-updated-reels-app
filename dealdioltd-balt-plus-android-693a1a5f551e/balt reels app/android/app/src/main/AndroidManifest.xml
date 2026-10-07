@@ -15,6 +15,7 @@
         android:label="balt_reels_app"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
+        android:largeHeap="true"
         android:usesCleartextTraffic="true">
 
         <!-- Default FCM notification channel and icon for high priority delivery when app is closed -->

@@ -1,7 +1,8 @@
 const express = require('express');
 const router = express.Router();
 const jwt = require('jsonwebtoken');
-const { User } = require('../models');
+const { Op } = require('sequelize');
+const { User, Follower } = require('../models');
 
 // Middleware to verify admin JWT token
 const requireAdmin = (req, res, next) => {
@@ -10,7 +11,12 @@ const requireAdmin = (req, res, next) => {
     if (!authHeader) return res.status(401).json({ error: 'No token provided' });
 
     const token = authHeader.split(' ')[1];
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'balt_reels_secret');
+    let decoded;
+    try {
+      decoded = jwt.verify(token, process.env.JWT_SECRET || 'balt_reels_secret_key_2026');
+    } catch (_) {
+      decoded = jwt.verify(token, 'balt_reels_secret');
+    }
     
     if (decoded.role !== 'admin') {
       return res.status(403).json({ error: 'Admin access required' });
@@ -32,7 +38,7 @@ router.get('/users', requireAdmin, async (req, res) => {
     res.json(users);
   } catch (err) {
     console.error('Fetch users error:', err);
-    res.status(500).json({ error: 'Failed to fetch users' });
+    res.status(500).json({ error: err.message || 'Failed to fetch users' });
   }
 });
 
@@ -61,7 +67,7 @@ router.post('/create-shopowner', requireAdmin, async (req, res) => {
     res.json({ message: 'Shop owner created successfully', user: shopOwner });
   } catch (err) {
     console.error('Create shopowner error:', err);
-    res.status(500).json({ error: 'Failed to create shop owner' });
+    res.status(500).json({ error: err.message || 'Failed to create shop owner' });
   }
 });
 
@@ -72,7 +78,7 @@ router.get('/dashboard-stats', requireAdmin, async (req, res) => {
     res.json({ totalUsers });
   } catch (err) {
     console.error('Dashboard stats error:', err);
-    res.status(500).json({ error: 'Failed to fetch stats' });
+    res.status(500).json({ error: err.message || 'Failed to fetch stats' });
   }
 });
 
@@ -82,11 +88,29 @@ router.delete('/users/:id', requireAdmin, async (req, res) => {
     const user = await User.findByPk(req.params.id);
     if (!user) return res.status(404).json({ error: 'User not found' });
 
+    const userId = user.id;
+
+    // Clean up followers / following associations to prevent foreign key errors
+    if (Follower) {
+      await Follower.destroy({
+        where: { [Op.or]: [{ followerId: userId }, { followingId: userId }] }
+      }).catch((e) => console.warn('Follower cleanup error:', e.message));
+    }
+
+    // Clean up user likes and comments if models exist
+    try {
+      const ReelLike = require('../models/ReelLike');
+      const ReelComment = require('../models/ReelComment');
+      if (ReelLike) await ReelLike.destroy({ where: { userId } }).catch(() => {});
+      if (ReelComment) await ReelComment.destroy({ where: { userId } }).catch(() => {});
+    } catch (_) {}
+
     await user.destroy();
-    res.json({ message: 'User deleted successfully' });
+    console.log(`User ID ${userId} (${user.username}) deleted successfully by admin`);
+    res.json({ message: 'User deleted successfully', userId });
   } catch (err) {
     console.error('Delete user error:', err);
-    res.status(500).json({ error: 'Failed to delete user' });
+    res.status(500).json({ error: 'Failed to delete user', details: err.message });
   }
 });
 

@@ -14,6 +14,7 @@ import 'dart:convert';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' as ll;
 import 'new_media_screen.dart';
+import 'edit_reel_screen.dart';
 import 'brand_profile_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'login_screen.dart';
@@ -33,7 +34,9 @@ import 'package:path_provider/path_provider.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:google_fonts/google_fonts.dart' hide Config;
 import 'widgets/reel_upload_progress_banner.dart';
+import 'widgets/reel_text_overlay.dart';
 import 'services/reel_upload_manager.dart';
+import 'audio_cache_manager.dart';
 class ReelsCacheManager {
   static const key = 'reelsCacheKey';
   static final CacheManager instance = CacheManager(
@@ -43,6 +46,259 @@ class ReelsCacheManager {
       maxNrOfCacheObjects: 50,
     ),
   );
+}
+
+bool isGenericMediaUrl(String? url) {
+  if (url == null) return true;
+  final s = url.trim().toLowerCase();
+  if (s.isEmpty) return true;
+  if (s.contains('oceans.mp4') ||
+      s.contains('bigbuckbunny') ||
+      s.contains('8e84d22af5a169fc') ||
+      s.contains('empty_user') ||
+      s.contains('photo-1546069901-ba9599a7e63c') ||
+      s.contains('photo-1568901346375') ||
+      s.contains('photo-1504674900247') ||
+      s.contains('photo-1517248135467') ||
+      s.contains('photo-1555396273') ||
+      s.contains('photo-1526367790999') ||
+      s.contains('placeholder') ||
+      s.contains('sample')) {
+    return true;
+  }
+  return false;
+}
+
+bool isSameFeedPost(Map<String, dynamic> a, Map<String, dynamic> b) {
+  final idA = a['id']?.toString().trim();
+  final idB = b['id']?.toString().trim();
+  if (idA != null && idB != null && idA.isNotEmpty && idB.isNotEmpty && idA == idB) return true;
+
+  final sIdA = a['serverId']?.toString().trim();
+  final sIdB = b['serverId']?.toString().trim();
+  if (sIdA != null && sIdA.isNotEmpty && (sIdA == idB || sIdA == sIdB)) return true;
+  if (sIdB != null && sIdB.isNotEmpty && (sIdB == idA || sIdB == sIdA)) return true;
+
+  final fIdA = a['feedItemId']?.toString().trim();
+  final fIdB = b['feedItemId']?.toString().trim();
+  if (fIdA != null && fIdA.isNotEmpty && (fIdA == idB || fIdA == fIdB || fIdA == sIdB)) return true;
+  if (fIdB != null && fIdB.isNotEmpty && (fIdB == idA || fIdB == fIdA || fIdB == sIdA)) return true;
+
+  // Match optimistic local post with confirmed server post by unique uploaded HTTP media URL
+  final vidA = (a['videoUrl'] ?? a['dealVideo'] ?? a['mediaUrl'])?.toString().trim();
+  final vidB = (b['videoUrl'] ?? b['dealVideo'] ?? b['mediaUrl'])?.toString().trim();
+  if (vidA != null && vidB != null && vidA.isNotEmpty && vidB.isNotEmpty && vidA.startsWith('http') && !isGenericMediaUrl(vidA) && vidA == vidB) {
+    return true;
+  }
+
+  final imgA = (a['imageUrl'] ?? a['productImage'] ?? a['dealImage'] ?? a['thumbnailUrl'] ?? a['coverUrl'])?.toString().trim();
+  final imgB = (b['imageUrl'] ?? b['productImage'] ?? b['dealImage'] ?? b['thumbnailUrl'] ?? b['coverUrl'])?.toString().trim();
+  if (imgA != null && imgB != null && imgA.isNotEmpty && imgB.isNotEmpty && imgA.startsWith('http') && !isGenericMediaUrl(imgA) && imgA == imgB) {
+    return true;
+  }
+
+  return false;
+}
+
+Map<String, dynamic> cleanFeedItemForJson(Map<String, dynamic> item) {
+  final Map<String, dynamic> clean = Map<String, dynamic>.from(item);
+  clean.remove('thumbnailBytes');
+  clean.remove('rawBytes');
+  clean.remove('bytes');
+  if (clean['videoClips'] is List) {
+    clean['videoClips'] = (clean['videoClips'] as List).map((c) {
+      if (c is Map) {
+        final mc = Map<String, dynamic>.from(c);
+        mc.remove('thumbnailBytes');
+        mc.remove('rawBytes');
+        mc.remove('bytes');
+        return mc;
+      }
+      return c;
+    }).toList();
+  }
+  return clean;
+}
+
+class ReelTabIcon extends StatelessWidget {
+  final Color color;
+  final double size;
+
+  const ReelTabIcon({super.key, required this.color, this.size = 24});
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: CustomPaint(
+        painter: _ReelIconPainter(color: color),
+      ),
+    );
+  }
+}
+
+class _ReelIconPainter extends CustomPainter {
+  final Color color;
+
+  _ReelIconPainter({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final strokeWidth = size.width * 0.085;
+    final strokePaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    final double pad = strokeWidth / 2 + size.width * 0.02;
+    final rect = RRect.fromRectAndRadius(
+      Rect.fromLTRB(pad, pad, size.width - pad, size.height - pad),
+      Radius.circular(size.width * 0.22),
+    );
+
+    // 1. Draw outer rounded box
+    canvas.drawRRect(rect, strokePaint);
+
+    // 2. Draw horizontal clapper bar
+    final clapperY = size.height * 0.36;
+    final Path clapperLine = Path()
+      ..moveTo(pad + 0.5, clapperY)
+      ..lineTo(size.width - pad - 0.5, clapperY);
+    canvas.drawPath(clapperLine, strokePaint);
+
+    // 3. Draw diagonal slashes in the top clapper
+    final slash1 = Path()
+      ..moveTo(size.width * 0.34, pad + 0.5)
+      ..lineTo(size.width * 0.48, clapperY);
+    canvas.drawPath(slash1, strokePaint);
+
+    final slash2 = Path()
+      ..moveTo(size.width * 0.62, pad + 0.5)
+      ..lineTo(size.width * 0.76, clapperY);
+    canvas.drawPath(slash2, strokePaint);
+
+    // 4. Draw center play triangle
+    final playPath = Path();
+    final double left = size.width * 0.39;
+    final double right = size.width * 0.66;
+    final double top = size.height * 0.50;
+    final double bottom = size.height * 0.78;
+    final double midY = (top + bottom) / 2;
+
+    playPath.moveTo(left, top);
+    playPath.lineTo(right, midY);
+    playPath.lineTo(left, bottom);
+    playPath.close();
+
+    final playPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.fill;
+
+    final playBorderPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth * 0.5
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    canvas.drawPath(playPath, playPaint);
+    canvas.drawPath(playPath, playBorderPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _ReelIconPainter oldDelegate) => oldDelegate.color != color;
+}
+
+class DraftTabIcon extends StatelessWidget {
+  final Color color;
+  final double size;
+
+  const DraftTabIcon({super.key, required this.color, this.size = 24});
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: CustomPaint(
+        painter: _DraftLoopPainter(color: color),
+      ),
+    );
+  }
+}
+
+class _DraftLoopPainter extends CustomPainter {
+  final Color color;
+
+  _DraftLoopPainter({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final strokeWidth = size.width * 0.095;
+    final strokePaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    final double padX = size.width * 0.16;
+    final double padY = size.height * 0.18;
+    final double r = size.width * 0.20;
+
+    // 1. Top arrow: starts at bottom-left, goes up, curves right, ends with arrowhead
+    final topPath = Path()
+      ..moveTo(padX, size.height * 0.60)
+      ..lineTo(padX, padY + r)
+      ..arcToPoint(
+        Offset(padX + r, padY),
+        radius: Radius.circular(r),
+        clockwise: true,
+      )
+      ..lineTo(size.width - padX - size.width * 0.04, padY);
+
+    canvas.drawPath(topPath, strokePaint);
+
+    // Top Arrow Head (pointing right)
+    final arrowLen = size.width * 0.24;
+    final double topArrowTipX = size.width - padX;
+    final double topArrowTipY = padY;
+    final topHead = Path()
+      ..moveTo(topArrowTipX - arrowLen * 0.8, topArrowTipY - arrowLen * 0.7)
+      ..lineTo(topArrowTipX, topArrowTipY)
+      ..lineTo(topArrowTipX - arrowLen * 0.8, topArrowTipY + arrowLen * 0.7);
+
+    canvas.drawPath(topHead, strokePaint);
+
+    // 2. Bottom arrow: starts at top-right, goes down, curves left, ends with arrowhead
+    final bottomPath = Path()
+      ..moveTo(size.width - padX, size.height * 0.40)
+      ..lineTo(size.width - padX, size.height - padY - r)
+      ..arcToPoint(
+        Offset(size.width - padX - r, size.height - padY),
+        radius: Radius.circular(r),
+        clockwise: true,
+      )
+      ..lineTo(padX + size.width * 0.04, size.height - padY);
+
+    canvas.drawPath(bottomPath, strokePaint);
+
+    // Bottom Arrow Head (pointing left)
+    final double btmArrowTipX = padX;
+    final double btmArrowTipY = size.height - padY;
+    final btmHead = Path()
+      ..moveTo(btmArrowTipX + arrowLen * 0.8, btmArrowTipY - arrowLen * 0.7)
+      ..lineTo(btmArrowTipX, btmArrowTipY)
+      ..lineTo(btmArrowTipX + arrowLen * 0.8, btmArrowTipY + arrowLen * 0.7);
+
+    canvas.drawPath(btmHead, strokePaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _DraftLoopPainter oldDelegate) => oldDelegate.color != color;
 }
 
 class HomeScreen extends StatefulWidget {
@@ -56,10 +312,12 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _isLoadingApi = true;
   StreamSubscription<User?>? _authSubscription;
   bool _isSessionInitializing = false;
+  Timer? _sessionWatchdogTimer;
+  bool _isAccountDeletedLoggingOut = false;
   int _focusedReelIndex = 0;
   int _activeNavIndex = 0;
   bool _isAddPageOpen = false;
@@ -94,6 +352,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (index == 4) {
       _fetchProfileStats();
       _fetchUserReelsAndPosts();
+      _loadDraftsData();
     }
   }
 
@@ -143,8 +402,9 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Map<String, dynamic>> _profileReels = [];
   List<Map<String, dynamic>> _profilePosts = [];
   List<Map<String, dynamic>> _savedReelsData = [];
+  List<Map<String, dynamic>> _draftsData = [];
   bool _isLoadingProfileMedia = false;
-  int _selectedProfileTab = 0; // 0 = Reels (Default first tab), 1 = Posts, 2 = Saved
+  int _selectedProfileTab = 0; // 0 = Reels (Default first tab), 1 = Posts, 2 = Saved / Drafts
   Timer? _chatNotificationTimer;
   int _unreadChatCount = 0;
   String? _lastNotifiedMessageTime;
@@ -232,8 +492,43 @@ class _HomeScreenState extends State<HomeScreen> {
       itemCount: _savedReelsData.length,
       itemBuilder: (context, index) {
         final item = _savedReelsData[index];
-        final url = item['imageUrl']?.toString() ?? '';
-        final hasVideo = item['videoUrl'] != null && item['videoUrl'].toString().isNotEmpty;
+        final rawImageUrl = resolveImagePath(item);
+        final rawVideoUrl = (item['videoUrl'] ?? item['dealVideo'] ?? item['mediaUrl'] ?? item['localVideoPath'] ?? '').toString().trim();
+        final cleanImg = rawImageUrl.startsWith('file://') ? rawImageUrl.replaceFirst('file://', '') : rawImageUrl;
+        final bool isHttpImg = cleanImg.startsWith('http');
+        final bool isLocalImg = cleanImg.isNotEmpty && !isHttpImg && File(cleanImg).existsSync();
+        final bool hasVideo = (item['type'] == 'REEL' || rawVideoUrl.isNotEmpty) && !rawVideoUrl.endsWith('.jpg') && !rawVideoUrl.endsWith('.jpeg') && !rawVideoUrl.endsWith('.png');
+
+        Widget thumbnailWidget;
+        if (isHttpImg) {
+          thumbnailWidget = CachedNetworkImage(
+            imageUrl: cleanImg,
+            fit: BoxFit.cover,
+            placeholder: (_, __) => const ProfileThumbnailPlaceholder(),
+            errorWidget: (_, __, ___) {
+              if (rawVideoUrl.isNotEmpty) {
+                return VideoThumbnailTile(
+                  videoUrl: rawVideoUrl,
+                  fallbackImageUrl: cleanImg,
+                );
+              }
+              return const ProfileThumbnailPlaceholder();
+            },
+          );
+        } else if (isLocalImg) {
+          thumbnailWidget = Image.file(
+            File(cleanImg),
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => const ProfileThumbnailPlaceholder(),
+          );
+        } else if (rawVideoUrl.isNotEmpty) {
+          thumbnailWidget = VideoThumbnailTile(
+            videoUrl: rawVideoUrl,
+            fallbackImageUrl: cleanImg,
+          );
+        } else {
+          thumbnailWidget = const ProfileThumbnailPlaceholder();
+        }
 
         return GestureDetector(
           onTap: () {
@@ -242,9 +537,7 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              url.isNotEmpty
-                  ? Image.network(url, fit: BoxFit.cover)
-                  : Container(color: Colors.grey[900]),
+              thumbnailWidget,
               if (hasVideo)
                 const Positioned(
                   top: 8,
@@ -258,9 +551,259 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Future<void> _loadDraftsData() async {
+    try {
+      final directory = await getApplicationDocumentsDirectory();
+      final file = File('${directory.path}/drafts.json');
+      if (file.existsSync()) {
+        final content = file.readAsStringSync();
+        if (content.isNotEmpty) {
+          final List<dynamic> decoded = json.decode(content);
+          if (mounted) {
+            setState(() {
+              _draftsData = decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+            });
+          }
+          return;
+        }
+      }
+    } catch (e) {
+      debugPrint('Load drafts error: $e');
+    }
+    if (mounted) {
+      setState(() {
+        _draftsData = [];
+      });
+    }
+  }
+
+  Widget _buildShopDraftsGrid() {
+    if (_draftsData.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 48.0, horizontal: 24.0),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 80,
+                height: 80,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: const Color(0xFF1E1E1E),
+                  border: Border.all(color: Colors.white24, width: 1.5),
+                ),
+                child: const Icon(
+                  Icons.movie_outlined,
+                  color: Color(0xFFE9610B),
+                  size: 38,
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'No saved drafts yet',
+                style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'When you save a reel or post as a draft, it will appear here.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.white60, fontSize: 13),
+              ),
+              const SizedBox(height: 18),
+              ElevatedButton.icon(
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const NewMediaScreen(initialMode: 'REEL'),
+                    ),
+                  ).then((_) => _loadDraftsData());
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFE9610B),
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                  padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 10),
+                ),
+                icon: const Icon(Icons.video_call_rounded, size: 18),
+                label: const Text(
+                  'Create Reel',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.all(2.0),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 3,
+        crossAxisSpacing: 2.0,
+        mainAxisSpacing: 2.0,
+        childAspectRatio: 9 / 16,
+      ),
+      itemCount: _draftsData.length,
+      itemBuilder: (context, index) {
+        final draft = _draftsData[index];
+        return GestureDetector(
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => EditReelScreen(
+                  isVideo: draft['isVideo'] ?? true,
+                  mediaPath: draft['mediaPath'],
+                  mockUrl: draft['mockUrl'],
+                  initialDraft: draft,
+                ),
+              ),
+            ).then((_) => _loadDraftsData());
+          },
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                // Thumbnail preview using DraftGridThumbnail
+                DraftGridThumbnail(draft: draft),
+
+                // Reel Icon Badge (Top Right)
+                Positioned(
+                  top: 6,
+                  right: 6,
+                  child: Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withOpacity(0.55),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.movie_outlined,
+                      color: Colors.white,
+                      size: 13,
+                    ),
+                  ),
+                ),
+
+                // Delete Button (Top Left)
+                Positioned(
+                  top: 5,
+                  left: 5,
+                  child: GestureDetector(
+                    onTap: () async {
+                      final confirm = await showDialog<bool>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          backgroundColor: const Color(0xFF212124),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                          title: const Text('Discard Draft?', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold)),
+                          content: const Text('Are you sure you want to delete this draft?', style: TextStyle(color: Colors.white70, fontSize: 14)),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx, false),
+                              child: const Text('Cancel', style: TextStyle(color: Colors.white60)),
+                            ),
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx, true),
+                              child: const Text('Delete', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (confirm == true) {
+                        try {
+                          final directory = await getApplicationDocumentsDirectory();
+                          final file = File('${directory.path}/drafts.json');
+                          setState(() {
+                            _draftsData.removeAt(index);
+                          });
+                          await file.writeAsString(json.encode(_draftsData));
+                        } catch (e) {
+                          debugPrint('Delete draft error: $e');
+                        }
+                      }
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.all(3.5),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withOpacity(0.6),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.close_rounded,
+                        color: Colors.white70,
+                        size: 13,
+                      ),
+                    ),
+                  ),
+                ),
+
+                // Bottom Gradient with Draft Tag & Date
+                Positioned(
+                  bottom: 0,
+                  left: 0,
+                  right: 0,
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(6, 16, 6, 6),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.bottomCenter,
+                        end: Alignment.topCenter,
+                        colors: [
+                          Colors.black.withOpacity(0.85),
+                          Colors.transparent,
+                        ],
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFE9610B),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: const Text(
+                            'Draft',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        if (draft['dateCreated'] != null)
+                          Text(
+                            DateTime.tryParse(draft['dateCreated'])?.toLocal().toString().substring(11, 16) ?? '',
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _activeNavIndex = widget.initialNavIndex;
     _tabHistory.clear();
     _tabHistory.add(widget.initialNavIndex);
@@ -270,6 +813,7 @@ class _HomeScreenState extends State<HomeScreen> {
     FeedPostFollowButton.globalFollowNotifier.addListener(_handleGlobalFollowStateChange);
     _loadCachedConversations();
     _startChatNotificationPolling();
+    _startSessionWatchdog();
     NotificationService().init();
     NotificationService.notificationTapNotifier.addListener(_handleNotificationTap);
     _refreshNotificationCount();
@@ -322,8 +866,17 @@ class _HomeScreenState extends State<HomeScreen> {
           ? _profileName
           : (prefs.getString('userName') ?? prefs.getString('username') ?? '').trim();
 
-      // Check /auth/restaurants directory to verify shopowner role and username
-      if (effectiveEmail.isNotEmpty) {
+      final bool isDetectedAdmin = effectiveEmail.toLowerCase() == 'admin123@gmail.com' ||
+          effectiveEmail.toLowerCase() == 'admin123' ||
+          effectiveName.toLowerCase() == 'admin123' ||
+          effectiveRole.toLowerCase() == 'admin';
+
+      if (isDetectedAdmin) {
+        effectiveRole = 'admin';
+        effectiveName = 'admin123';
+        effectiveEmail = 'admin123@gmail.com';
+      } else if (effectiveEmail.isNotEmpty) {
+        // Check /auth/restaurants directory to verify shopowner role and username
         try {
           final restResponse = await http.get(Uri.parse('${ApiConfig.baseUrl}/auth/restaurants')).timeout(const Duration(seconds: 10));
           if (restResponse.statusCode == 200) {
@@ -404,6 +957,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final delId = HomeScreen.globalDeletedPostNotifier.value;
     if (delId != null && mounted) {
       removePostFromFeed(delId);
+      _fetchUserReelsAndPosts();
     }
   }
 
@@ -470,16 +1024,41 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  bool _isSamePost(Map<String, dynamic> a, Map<String, dynamic> b) => isSameFeedPost(a, b);
+
+  List<Map<String, dynamic>> _deduplicateMediaList(List<Map<String, dynamic>> list) {
+    final List<Map<String, dynamic>> result = [];
+    for (final item in list) {
+      final existingIndex = result.indexWhere((r) => _isSamePost(r, item));
+      if (existingIndex == -1) {
+        result.add(item);
+      } else {
+        final existing = result[existingIndex];
+        if (item['localVideoPath'] != null && existing['localVideoPath'] == null) existing['localVideoPath'] = item['localVideoPath'];
+        if (item['localImagePath'] != null && existing['localImagePath'] == null) existing['localImagePath'] = item['localImagePath'];
+        if (item['videoClips'] != null && existing['videoClips'] == null) existing['videoClips'] = item['videoClips'];
+        if (item['audioClips'] != null && existing['audioClips'] == null) existing['audioClips'] = item['audioClips'];
+      }
+    }
+    return result;
+  }
+
+  Map<String, dynamic> _cleanItemForJson(Map<String, dynamic> item) => cleanFeedItemForJson(item);
+
   Future<void> _fetchUserReelsAndPosts() async {
     final prefs = await SharedPreferences.getInstance();
     final name = _profileName.isNotEmpty ? _profileName : (prefs.getString('userName') ?? '');
 
-    final deletedIds = (prefs.getStringList('deleted_reel_ids') ?? []).toSet();
+    final rawDeletedIds = prefs.getStringList('deleted_reel_ids') ?? [];
+    final deletedIds = rawDeletedIds.where((k) => !isGenericMediaUrl(k) && !k.contains('_')).toSet();
 
     bool isDeletedItem(Map<String, dynamic> item) {
-      if (item['isLocal'] == true) return false;
       final id = item['id']?.toString().trim();
       if (id != null && id.isNotEmpty && deletedIds.contains(id)) return true;
+      final serverId = item['serverId']?.toString().trim();
+      if (serverId != null && serverId.isNotEmpty && deletedIds.contains(serverId)) return true;
+      final feedItemId = item['feedItemId']?.toString().trim();
+      if (feedItemId != null && feedItemId.isNotEmpty && deletedIds.contains(feedItemId)) return true;
       return false;
     }
 
@@ -489,17 +1068,17 @@ class _HomeScreenState extends State<HomeScreen> {
       final cachedProfilePosts = prefs.getString('cached_profile_posts_$name');
       if (cachedProfileReels != null) {
         final List<dynamic> dec = jsonDecode(cachedProfileReels);
-        _profileReels = dec
+        _profileReels = _deduplicateMediaList(dec
             .map((e) => Map<String, dynamic>.from(e as Map))
             .where((item) => !isDeletedItem(item))
-            .toList();
+            .toList());
       }
       if (cachedProfilePosts != null) {
         final List<dynamic> dec = jsonDecode(cachedProfilePosts);
-        _profilePosts = dec
+        _profilePosts = _deduplicateMediaList(dec
             .map((e) => Map<String, dynamic>.from(e as Map))
             .where((item) => !isDeletedItem(item))
-            .toList();
+            .toList());
       }
       if (_profileReels.isEmpty && _profilePosts.isEmpty) {
         final List<String> localSaved = prefs.getStringList('local_shared_reels') ?? [];
@@ -508,18 +1087,18 @@ class _HomeScreenState extends State<HomeScreen> {
               .map((s) => jsonDecode(s) as Map<String, dynamic>)
               .where((item) => !isDeletedItem(item))
               .toList();
-          _profileReels = localItems.where((i) => i['type'] == 'REEL').toList();
-          _profilePosts = localItems.where((i) => i['type'] == 'POST').toList();
+          _profileReels = _deduplicateMediaList(localItems.where((i) => i['type'] == 'REEL').toList());
+          _profilePosts = _deduplicateMediaList(localItems.where((i) => i['type'] == 'POST').toList());
         }
       }
     } catch (e) {
-      debugPrint("Error loading cached profile media: $e");
+      debugPrint("LOGCAT_DEBUG: [Profile] Error loading cached media: $e");
     }
 
     if (name.isEmpty) return;
 
     try {
-      final url = '${ApiConfig.baseUrl}/user/reels?limit=50&username=$name';
+      final url = '${ApiConfig.baseUrl}/user/reels?limit=50&username=${Uri.encodeComponent(name)}';
       debugPrint("LOGCAT_DEBUG: [Profile] Fetching profile media for user: $name");
       final response = await http.get(Uri.parse(url));
       if (response.statusCode == 200) {
@@ -527,50 +1106,108 @@ class _HomeScreenState extends State<HomeScreen> {
         final List<Map<String, dynamic>> parsedReels = [];
         final List<Map<String, dynamic>> parsedPosts = [];
 
+        final localSaved = prefs.getStringList('local_shared_reels') ?? [];
+        final List<Map<String, dynamic>> localSavedItems = [];
+        for (final s in localSaved) {
+          try {
+            final m = jsonDecode(s) as Map<String, dynamic>;
+            final mid = m['id']?.toString().trim();
+            if (!isDeletedItem(m) && (mid == null || !deletedIds.contains(mid))) {
+              localSavedItems.add(m);
+            }
+          } catch (_) {}
+        }
+
         for (final item in rawMedia) {
           final itemId = item['id']?.toString().trim();
-          final videoUrl = item['videoUrl'] ?? item['dealVideo'] ?? item['mediaUrl'] ?? '';
-          final imageUrl = item['imageUrl'] ?? item['productImage'] ?? item['dealImage'] ?? '';
+          final rawMediaUrl = (item['mediaUrl'] ?? item['url'] ?? item['fileUrl'] ?? item['mediaPath'] ?? item['image'] ?? item['coverImage'] ?? item['thumbnailUrl'] ?? item['thumbnail'] ?? item['customCoverPath'] ?? item['coverUrl'] ?? '').toString().trim();
+          final videoUrl = (item['videoUrl'] ?? item['dealVideo'] ?? (rawMediaUrl.endsWith('.mp4') ? rawMediaUrl : '')).toString().trim();
+          final imageUrl = (item['imageUrl'] ?? item['productImage'] ?? item['dealImage'] ?? item['image'] ?? (!rawMediaUrl.endsWith('.mp4') ? rawMediaUrl : '')).toString().trim();
 
           if (itemId != null && itemId.isNotEmpty && deletedIds.contains(itemId)) continue;
+          if (item is Map && isDeletedItem(Map<String, dynamic>.from(item))) continue;
 
           final rawType = (item['type'] ?? 'REEL').toString().toUpperCase();
-          final isPost = rawType == 'POST' || rawType == 'POSE' || rawType == 'PHOTO';
+          final bool hasValidVideo = videoUrl.isNotEmpty && (videoUrl.startsWith('http') || videoUrl.endsWith('.mp4'));
+          final isPost = rawType == 'POST' || rawType == 'POSE' || rawType == 'PHOTO' || !hasValidVideo;
           final id = item['id'];
           final isLocallyLiked = id != null && prefs.getBool('liked_reel_$id') == true;
           
-          final mediaItem = {
-            'id': id,
-            'type': isPost ? 'POST' : 'REEL',
-            'videoUrl': videoUrl,
-            'imageUrl': imageUrl,
-            'caption': item['caption'] ?? '',
-            'username': item['userName'] ?? item['username'] ?? _profileName,
-            'userPhoto': item['userPhoto'] ?? _profilePhotoUrl,
-            'musicName': item['musicName'] ?? 'Original Sound - ${_profileName.isNotEmpty ? _profileName : "Balt"}',
-            'likes': item['likesCount'] ?? item['likes'] ?? '0',
-            'comments': item['commentsCount'] ?? item['comments'] ?? '0',
-            'shares': item['sharesCount'] ?? item['shares'] ?? '0',
-            'views': item['viewsCount'] ?? item['views'] ?? '0',
-            'isLiked': item['isLiked'] == true || isLocallyLiked,
-          };
+          final Map<String, dynamic> mediaItem = Map<String, dynamic>.from(item is Map ? item : {});
+          mediaItem['id'] = id;
+          mediaItem['type'] = isPost ? 'POST' : 'REEL';
+          mediaItem['videoUrl'] = isPost ? (videoUrl.endsWith('.mp4') ? videoUrl : null) : videoUrl;
+          mediaItem['imageUrl'] = imageUrl.isNotEmpty ? imageUrl : (isPost && videoUrl.isNotEmpty ? videoUrl : (rawMediaUrl.isNotEmpty ? rawMediaUrl : ''));
+          mediaItem['caption'] = item['caption'] ?? '';
+          mediaItem['username'] = item['userName'] ?? item['username'] ?? _profileName;
+          mediaItem['userPhoto'] = item['userPhoto'] ?? _profilePhotoUrl;
+          mediaItem['musicName'] = item['musicName'] ?? 'Original Sound - ${_profileName.isNotEmpty ? _profileName : "Balt"}';
+          mediaItem['likes'] = item['likesCount'] ?? item['likes'] ?? '0';
+          mediaItem['comments'] = item['commentsCount'] ?? item['comments'] ?? '0';
+          mediaItem['shares'] = item['sharesCount'] ?? item['shares'] ?? '0';
+          mediaItem['views'] = item['viewsCount'] ?? item['views'] ?? '0';
+          mediaItem['isLiked'] = item['isLiked'] == true || isLocallyLiked;
+
+          for (final l in localSavedItems) {
+            if (_isSamePost(l, mediaItem)) {
+              if (l['localVideoPath'] != null) mediaItem['localVideoPath'] = l['localVideoPath'];
+              if (l['localImagePath'] != null) mediaItem['localImagePath'] = l['localImagePath'];
+              if (l['videoClips'] != null) mediaItem['videoClips'] = l['videoClips'];
+              if (l['audioClips'] != null) mediaItem['audioClips'] = l['audioClips'];
+              if (l['textClips'] != null) mediaItem['textClips'] = l['textClips'];
+              if (l['stickers'] != null) mediaItem['stickers'] = l['stickers'];
+              if (l['isFinalComposited'] != null) mediaItem['isFinalComposited'] = l['isFinalComposited'];
+              break;
+            }
+          }
 
           if (isPost) {
-            parsedPosts.add(mediaItem);
+            if (!parsedPosts.any((p) => _isSamePost(p, mediaItem))) {
+              parsedPosts.add(mediaItem);
+            }
           } else {
-            parsedReels.add(mediaItem);
+            if (!parsedReels.any((r) => _isSamePost(r, mediaItem))) {
+              parsedReels.add(mediaItem);
+            }
           }
         }
 
+        // Also add any local unpublished/pending reels for this user
+        final nameLower = name.trim().toLowerCase();
+        final emailLower = (_profileEmail.isNotEmpty ? _profileEmail : (prefs.getString('userEmail') ?? '')).trim().toLowerCase();
+        for (final l in localSavedItems) {
+          if (isDeletedItem(l)) continue;
+          final u = (l['username'] ?? l['userName'] ?? '').toString().trim().toLowerCase();
+          final bool isMyItem = nameLower.isEmpty || u == nameLower || u.replaceAll(' ', '') == nameLower.replaceAll(' ', '') || (emailLower.isNotEmpty && (u == emailLower || u == emailLower.split('@').first));
+          if (isMyItem) {
+            final rawType = (l['type'] ?? 'REEL').toString().toUpperCase();
+            final lVid = (l['videoUrl'] ?? l['localVideoPath'] ?? '').toString().trim();
+            final bool hasValidVideo = lVid.isNotEmpty && (lVid.startsWith('http') || lVid.endsWith('.mp4') || File(lVid).existsSync());
+            final isPost = rawType == 'POST' || rawType == 'PHOTO' || rawType == 'IMAGE' || !hasValidVideo;
+            if (isPost) {
+              if (!parsedPosts.any((p) => _isSamePost(p, l))) {
+                parsedPosts.insert(0, l);
+              }
+            } else {
+              if (!parsedReels.any((r) => _isSamePost(r, l))) {
+                parsedReels.insert(0, l);
+              }
+            }
+          }
+        }
+
+        final uniqueReels = _deduplicateMediaList(parsedReels);
+        final uniquePosts = _deduplicateMediaList(parsedPosts);
+
         if (mounted) {
           setState(() {
-            _profileReels = parsedReels;
-            _profilePosts = parsedPosts;
+            _profileReels = uniqueReels;
+            _profilePosts = uniquePosts;
           });
         }
         try {
-          prefs.setString('cached_profile_reels_$name', jsonEncode(_profileReels));
-          prefs.setString('cached_profile_posts_$name', jsonEncode(_profilePosts));
+          prefs.setString('cached_profile_reels_$name', jsonEncode(uniqueReels));
+          prefs.setString('cached_profile_posts_$name', jsonEncode(uniquePosts));
         } catch (_) {}
       }
     } catch (e) {
@@ -587,19 +1224,18 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _fetchRestaurants() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      _restaurantCovers.clear();
+      final myNameLower = _profileName.toLowerCase().trim();
       final savedCover = prefs.getString('shopCoverImage') ?? '';
-      if (savedCover.isNotEmpty && _profileName.isNotEmpty) {
+      if (savedCover.isNotEmpty && myNameLower.isNotEmpty) {
         _shopCoverUrl = savedCover;
-        _restaurantCovers[_profileName.toLowerCase().trim()] = savedCover;
+        _restaurantCovers[myNameLower] = savedCover;
       }
-      final allKeys = prefs.getKeys();
-      for (final key in allKeys) {
-        if (key.startsWith('profile_cover_')) {
-          final target = key.replaceFirst('profile_cover_', '').toLowerCase().trim();
-          final val = prefs.getString(key);
-          if (val != null && val.isNotEmpty) {
-            _restaurantCovers[target] = val;
-          }
+      if (myNameLower.isNotEmpty) {
+        final myProfileCover = prefs.getString('profile_cover_$myNameLower');
+        if (myProfileCover != null && myProfileCover.isNotEmpty) {
+          _shopCoverUrl = myProfileCover;
+          _restaurantCovers[myNameLower] = myProfileCover;
         }
       }
 
@@ -720,6 +1356,14 @@ class _HomeScreenState extends State<HomeScreen> {
         Uri.parse('${ApiConfig.baseUrl}/user/profile-stats'),
         headers: {'Authorization': 'Bearer $token'},
       );
+
+      if (response.statusCode == 401 || response.statusCode == 404) {
+        final bodyStr = response.body.toLowerCase();
+        if (bodyStr.contains('account_deleted') || bodyStr.contains('"deleted":true') || bodyStr.contains('deleted')) {
+          _triggerImmediateAccountDeletedLogout('Your account has been deleted by an administrator.');
+          return;
+        }
+      }
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
@@ -972,35 +1616,34 @@ class _HomeScreenState extends State<HomeScreen> {
         await prefs.setString('profilePhoto', userPhoto);
         await prefs.setString('profile_photo_$username', userPhoto);
       }
+      final cleanUsername = username.trim();
+      final usernameLower = cleanUsername.toLowerCase();
+
       if (coverUrl.isNotEmpty) {
         await prefs.setString('shopCoverImage', coverUrl);
-        await prefs.setString('profile_cover_$username', coverUrl);
+        await prefs.setString('profile_cover_$cleanUsername', coverUrl);
+        await prefs.setString('profile_cover_$usernameLower', coverUrl);
         _shopCoverUrl = coverUrl;
-        _restaurantCovers[username.toLowerCase().trim()] = coverUrl;
-        if (_profileName.isNotEmpty) {
-          _restaurantCovers[_profileName.toLowerCase().trim()] = coverUrl;
-        }
+        _restaurantCovers[usernameLower] = coverUrl;
       }
 
-      for (final targetName in [username, _profileName]) {
-        if (targetName.isNotEmpty) {
-          await prefs.setString('profile_bio_$targetName', bio);
-          await prefs.setString('profile_category_$targetName', category);
-          await prefs.setString('profile_phone_$targetName', phone);
-          await prefs.setString('profile_website_$targetName', website);
-          await prefs.setString('profile_email_$targetName', email);
-          if (userPhoto.isNotEmpty) {
-            await prefs.setString('profile_photo_$targetName', userPhoto);
-          }
-          if (coverUrl.isNotEmpty) {
-            await prefs.setString('profile_cover_$targetName', coverUrl);
-          }
-        }
+      await prefs.setString('profile_bio_$cleanUsername', bio);
+      await prefs.setString('profile_category_$cleanUsername', category);
+      await prefs.setString('profile_phone_$cleanUsername', phone);
+      await prefs.setString('profile_website_$cleanUsername', website);
+      await prefs.setString('profile_email_$cleanUsername', email);
+      if (userPhoto.isNotEmpty) {
+        await prefs.setString('profile_photo_$cleanUsername', userPhoto);
+        await prefs.setString('profile_photo_$usernameLower', userPhoto);
+      }
+      if (coverUrl.isNotEmpty) {
+        await prefs.setString('profile_cover_$cleanUsername', coverUrl);
+        await prefs.setString('profile_cover_$usernameLower', coverUrl);
       }
 
       if (mounted) {
         setState(() {
-          _profileName = username;
+          _profileName = cleanUsername;
           _shopownerBio = bio;
           _shopownerPhone = phone;
           _shopownerCategory = category;
@@ -1039,9 +1682,9 @@ class _HomeScreenState extends State<HomeScreen> {
       bool foundInRest = false;
       for (int i = 0; i < _registeredRestaurants.length; i++) {
         final rName = (_registeredRestaurants[i]['username'] ?? _registeredRestaurants[i]['name'] ?? '').toString().toLowerCase().trim();
-        if (rName == username.toLowerCase().trim() || (_profileName.isNotEmpty && rName == _profileName.toLowerCase().trim())) {
-          _registeredRestaurants[i]['username'] = username;
-          _registeredRestaurants[i]['name'] = username;
+        if (rName == usernameLower) {
+          _registeredRestaurants[i]['username'] = cleanUsername;
+          _registeredRestaurants[i]['name'] = cleanUsername;
           _registeredRestaurants[i]['bio'] = encodedBio;
           _registeredRestaurants[i]['description'] = encodedBio;
           _registeredRestaurants[i]['phoneNumber'] = phone;
@@ -1065,8 +1708,8 @@ class _HomeScreenState extends State<HomeScreen> {
       }
       if (!foundInRest) {
         _registeredRestaurants.insert(0, {
-          'username': username,
-          'name': username,
+          'username': cleanUsername,
+          'name': cleanUsername,
           'bio': encodedBio,
           'description': encodedBio,
           'phoneNumber': phone,
@@ -1086,8 +1729,8 @@ class _HomeScreenState extends State<HomeScreen> {
       // Update feed posts and profile reels/posts across all views
       for (final post in _homeFeedData) {
         final pName = (post['username'] ?? '').toString().toLowerCase().trim();
-        if (pName == username.toLowerCase().trim() || (_profileName.isNotEmpty && pName == _profileName.toLowerCase().trim())) {
-          post['username'] = username;
+        if (pName == usernameLower) {
+          post['username'] = cleanUsername;
           if (userPhoto.isNotEmpty) {
             post['userPhoto'] = userPhoto;
           }
@@ -1221,7 +1864,6 @@ class _HomeScreenState extends State<HomeScreen> {
     if (latestCover.isNotEmpty && mounted) {
       setState(() {
         _shopCoverUrl = latestCover;
-        _restaurantCovers[currentName.toLowerCase().trim()] = latestCover;
         if (_profileName.isNotEmpty) {
           _restaurantCovers[_profileName.toLowerCase().trim()] = latestCover;
         }
@@ -1833,8 +2475,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _authSubscription?.cancel();
     _chatNotificationTimer?.cancel();
+    _sessionWatchdogTimer?.cancel();
     NotificationService.notificationTapNotifier.removeListener(_handleNotificationTap);
     HomeScreen.newPostNotifier.removeListener(_handleNewPost);
     HomeScreen.globalDeletedPostNotifier.removeListener(_handleGlobalDeletedPost);
@@ -1842,6 +2486,147 @@ class _HomeScreenState extends State<HomeScreen> {
     _feedPageController.dispose();
     _restaurantSearchController.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _verifyUserAccountStatus();
+    }
+  }
+
+  void _startSessionWatchdog() {
+    _sessionWatchdogTimer?.cancel();
+    // Periodically verify session validity every 3.5 seconds
+    _sessionWatchdogTimer = Timer.periodic(const Duration(milliseconds: 3500), (_) {
+      _verifyUserAccountStatus();
+    });
+  }
+
+  Future<void> _verifyUserAccountStatus() async {
+    if (_isAccountDeletedLoggingOut || !mounted) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
+      final email = (prefs.getString('userEmail') ?? _profileEmail).trim();
+      final username = (prefs.getString('userName') ?? _profileName).trim();
+      final role = (prefs.getString('userRole') ?? _userRole).trim();
+
+      // Local super-admin bypass
+      if (username.toLowerCase() == 'admin123' || email.toLowerCase() == 'admin123@gmail.com' || role.toLowerCase() == 'admin') {
+        return;
+      }
+
+      // If user has completely logged out locally, stop watchdog
+      if ((token == null || token.isEmpty) && email.isEmpty && username.isEmpty) {
+        _sessionWatchdogTimer?.cancel();
+        return;
+      }
+
+      final response = await http.post(
+        Uri.parse('${ApiConfig.baseUrl}/auth/verify-session'),
+        headers: {
+          'Content-Type': 'application/json',
+          if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode({
+          'userId': _myUserId,
+          'username': username,
+          'email': email,
+        }),
+      ).timeout(const Duration(seconds: 3));
+
+      if (response.statusCode == 401 || response.statusCode == 404) {
+        final bodyStr = response.body.toLowerCase();
+        if (bodyStr.contains('account_deleted') || bodyStr.contains('"deleted":true') || bodyStr.contains('deleted')) {
+          _triggerImmediateAccountDeletedLogout('Your account has been deleted by an administrator.');
+        }
+      } else if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        if (data['deleted'] == true || data['valid'] == false) {
+          _triggerImmediateAccountDeletedLogout(data['message'] ?? 'Your account has been deleted by an administrator.');
+        }
+      }
+    } catch (_) {
+      // Do not log out on transient offline errors
+    }
+  }
+
+  Future<void> _triggerImmediateAccountDeletedLogout([String? message]) async {
+    if (_isAccountDeletedLoggingOut) return;
+    _isAccountDeletedLoggingOut = true;
+
+    _sessionWatchdogTimer?.cancel();
+    _chatNotificationTimer?.cancel();
+    _postArrowHideTimer?.cancel();
+
+    ReelAudioManager.stopAll();
+    FeedVideoManager.stopAll();
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.clear();
+      await ReelsCacheManager.instance.emptyCache();
+      await FirebaseAuth.instance.signOut();
+      HomeScreen.newPostNotifier.value = null;
+      HomeScreen.globalDeletedPostNotifier.value = null;
+    } catch (_) {}
+
+    if (!mounted) return;
+
+    setState(() {
+      _reelsData.clear();
+      _homeFeedData.clear();
+      _profileReels.clear();
+      _profilePosts.clear();
+      _followingRestaurants.clear();
+    });
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: const Color(0xFF1E232C),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: const [
+            Icon(Icons.person_off_rounded, color: Colors.redAccent, size: 28),
+            SizedBox(width: 10),
+            Text(
+              'Account Deleted',
+              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18),
+            ),
+          ],
+        ),
+        content: Text(
+          message ?? 'Your account has been deleted by an administrator. You have been logged out.',
+          style: const TextStyle(color: Colors.white70, fontSize: 14, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.pop(dialogCtx);
+              Navigator.pushAndRemoveUntil(
+                context,
+                MaterialPageRoute(builder: (_) => const LoginScreen(initialIsSignUp: false)),
+                (route) => false,
+              );
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFF35C2C1),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Text(
+                'OK',
+                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   void _handleNotificationTap() {
@@ -2112,20 +2897,17 @@ class _HomeScreenState extends State<HomeScreen> {
 
       setState(() {
         void updatePostInList(List<Map<String, dynamic>> list) {
-          final idx = list.indexWhere((item) {
-            final itemId = item['id']?.toString();
-            final itemFeedId = item['feedItemId']?.toString();
-            return (newPostId != null && itemId == newPostId) ||
-                (pendingFeedItemId != null && itemId == pendingFeedItemId) ||
-                (pendingFeedItemId != null && itemFeedId == pendingFeedItemId);
-          });
+          final idx = list.indexWhere((item) => _isSamePost(item, postMap));
           if (idx != -1) {
             final existing = list[idx];
             final updated = Map<String, dynamic>.from(existing);
             updated.addAll(postMap);
-            updated['videoUrl'] = postMap['videoUrl'];
-            updated['isFinalComposited'] = postMap['isFinalComposited'] ?? true;
-            list[idx] = updated;
+            if (postMap['videoUrl'] != null && postMap['videoUrl'].toString().isNotEmpty) {
+              updated['videoUrl'] = postMap['videoUrl'];
+            }
+            updated['isFinalComposited'] = postMap['isFinalComposited'] ?? existing['isFinalComposited'] ?? true;
+            list.removeAt(idx);
+            list.insert(0, updated);
           } else {
             list.insert(0, postMap);
           }
@@ -2133,7 +2915,11 @@ class _HomeScreenState extends State<HomeScreen> {
 
         updatePostInList(_reelsData);
         updatePostInList(_homeFeedData);
-        updatePostInList(_profileReels);
+        if (postMap['type'] == 'POST') {
+          updatePostInList(_profilePosts);
+        } else {
+          updatePostInList(_profileReels);
+        }
         _focusedReelIndex = 0;
       });
       if (_feedPageController.hasClients) {
@@ -2151,20 +2937,17 @@ class _HomeScreenState extends State<HomeScreen> {
       try {
         final prefs = await SharedPreferences.getInstance();
         final savedReels = prefs.getStringList('local_shared_reels') ?? [];
-        final List<String> updatedSaved = [jsonEncode(newPost)];
-        final Set<String> seenIds = { if (newPostId != null) newPostId };
+        final List<Map<String, dynamic>> localItems = [postMap];
 
         for (final s in savedReels) {
           try {
-            final map = jsonDecode(s);
-            final sId = map['id']?.toString();
-            if (sId != null && !seenIds.contains(sId)) {
-              seenIds.add(sId);
-              updatedSaved.add(s);
+            final map = Map<String, dynamic>.from(jsonDecode(s));
+            if (!_isSamePost(map, postMap)) {
+              localItems.add(map);
             }
           } catch (_) {}
         }
-        await prefs.setStringList('local_shared_reels', updatedSaved);
+        await prefs.setStringList('local_shared_reels', localItems.map((e) => jsonEncode(e)).toList());
         await prefs.setString('cached_reels_json', jsonEncode(_reelsData));
         await prefs.setString('cached_home_feed_json', jsonEncode(_homeFeedData));
         debugPrint("Reel saved to SharedPreferences local persistence successfully!");
@@ -2182,27 +2965,42 @@ class _HomeScreenState extends State<HomeScreen> {
       final reelsJson = prefs.getString('cached_reels_json');
       final feedJson = prefs.getString('cached_home_feed_json');
       final followingJson = prefs.getString('cached_following_restaurants');
-      final deletedIds = (prefs.getStringList('deleted_reel_ids') ?? []).toSet();
+      final rawDeletedIds = prefs.getStringList('deleted_reel_ids') ?? [];
+      final deletedIds = rawDeletedIds.where((k) => !k.startsWith('http') && !k.startsWith('/') && !k.startsWith('file:') && !k.contains('\\') && !k.contains('/') && !isGenericMediaUrl(k)).toSet();
+      if (rawDeletedIds.length != deletedIds.length) {
+        prefs.setStringList('deleted_reel_ids', deletedIds.toList());
+      }
 
       bool isDeletedItem(Map<String, dynamic> item) {
-        if (item['isLocal'] == true) return false;
         final id = item['id']?.toString().trim();
         if (id != null && id.isNotEmpty && deletedIds.contains(id)) return true;
+        final serverId = item['serverId']?.toString().trim();
+        if (serverId != null && serverId.isNotEmpty && deletedIds.contains(serverId)) return true;
+        final feedItemId = item['feedItemId']?.toString().trim();
+        if (feedItemId != null && feedItemId.isNotEmpty && deletedIds.contains(feedItemId)) return true;
         return false;
       }
 
       final localReelsStrings = prefs.getStringList('local_shared_reels') ?? [];
       final List<Map<String, dynamic>> localReels = [];
       final Set<String> seenLocalIds = {};
+      bool dirtyLocalCache = false;
       for (final str in localReelsStrings) {
         try {
           final map = Map<String, dynamic>.from(jsonDecode(str));
-          final idStr = map['id']?.toString();
-          if (!isDeletedItem(map)) {
+          final cleanMap = _cleanItemForJson(map);
+          if (str.contains('thumbnailBytes') || str.contains('rawBytes') || str.contains('bytes')) {
+            dirtyLocalCache = true;
+          }
+          final idStr = cleanMap['id']?.toString();
+          if (!isDeletedItem(cleanMap)) {
             if (idStr != null) seenLocalIds.add(idStr);
-            localReels.add(map);
+            localReels.add(cleanMap);
           }
         } catch (_) {}
+      }
+      if (dirtyLocalCache) {
+        prefs.setStringList('local_shared_reels', localReels.take(30).map((e) => jsonEncode(_cleanItemForJson(e))).toList());
       }
 
       final currentRole = (_userRole.isNotEmpty ? _userRole : (prefs.getString('userRole') ?? 'user')).trim().toLowerCase();
@@ -2243,65 +3041,55 @@ class _HomeScreenState extends State<HomeScreen> {
       if (reelsJson != null && reelsJson.isNotEmpty) {
         final List<dynamic> decoded = jsonDecode(reelsJson);
         final List<Map<String, dynamic>> reelsList = [];
-        final Set<String> seen = {};
 
         for (final l in localReels) {
           l['isLocal'] = true;
-          final id = l['id']?.toString();
           if (!isDeletedItem(l)) {
-            if (id == null || !seen.contains(id)) {
-              if (id != null) seen.add(id);
+            if (!reelsList.any((r) => _isSamePost(r, l))) {
               reelsList.add(l);
             }
           }
         }
         for (final d in decoded) {
           final item = Map<String, dynamic>.from(d);
-          final id = item['id']?.toString();
           if (!isDeletedItem(item)) {
-            if (id == null || !seen.contains(id)) {
-              if (id != null) seen.add(id);
-              if (!isShop || matchesShop(item)) reelsList.add(item);
+            if (!reelsList.any((r) => _isSamePost(r, item))) {
+              reelsList.add(item);
             }
           }
         }
         _reelsData.clear();
-        _reelsData.addAll(reelsList);
+        _reelsData.addAll(_deduplicateMediaList(reelsList));
       } else if (localReels.isNotEmpty) {
         _reelsData.clear();
-        _reelsData.addAll(localReels.where((r) => !isDeletedItem(r)));
+        _reelsData.addAll(_deduplicateMediaList(localReels.where((r) => !isDeletedItem(r)).toList()));
       }
 
       if (feedJson != null && feedJson.isNotEmpty) {
         final List<dynamic> decoded = jsonDecode(feedJson);
         final List<Map<String, dynamic>> feedList = [];
-        final Set<String> seen = {};
 
         for (final l in localReels) {
           l['isLocal'] = true;
-          final id = l['id']?.toString();
           if (!isDeletedItem(l)) {
-            if (id == null || !seen.contains(id)) {
-              if (id != null) seen.add(id);
+            if (!feedList.any((r) => _isSamePost(r, l))) {
               feedList.add(l);
             }
           }
         }
         for (final d in decoded) {
           final item = Map<String, dynamic>.from(d);
-          final id = item['id']?.toString();
           if (!isDeletedItem(item)) {
-            if (id == null || !seen.contains(id)) {
-              if (id != null) seen.add(id);
-              if (!isShop || matchesShop(item)) feedList.add(item);
+            if (!feedList.any((r) => _isSamePost(r, item))) {
+              feedList.add(item);
             }
           }
         }
         _homeFeedData.clear();
-        _homeFeedData.addAll(feedList);
+        _homeFeedData.addAll(_deduplicateMediaList(feedList));
       } else if (localReels.isNotEmpty) {
         _homeFeedData.clear();
-        _homeFeedData.addAll(localReels.where((r) => !isDeletedItem(r)));
+        _homeFeedData.addAll(_deduplicateMediaList(localReels.where((r) => !isDeletedItem(r)).toList()));
       }
 
       if (followingJson != null && followingJson.isNotEmpty) {
@@ -2323,17 +3111,27 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void removePostFromFeed(String id, [Map<String, dynamic>? postMap]) {
     final cleanId = id.trim();
-    if (cleanId.isEmpty && postMap == null) return;
-    final lPath = postMap?['localVideoPath']?.toString().trim();
+    final lPath = postMap?['localVideoPath']?.toString().trim() ?? '';
+    final lImgPath = postMap?['localImagePath']?.toString().trim() ?? '';
+    final vUrl = postMap?['videoUrl']?.toString().trim() ?? '';
 
     debugPrint("================ LOCAL REMOVE ================");
     debugPrint("[TARGET ID]        : $cleanId");
     debugPrint("[ALL IDS BEFORE]   : ${_reelsData.map((r) => r['id']).toList()}");
 
     bool isTarget(Map<String, dynamic> item) {
+      if (postMap != null && _isSamePost(item, postMap)) return true;
       final itemId = item['id']?.toString().trim();
       if (cleanId.isNotEmpty && itemId != null && itemId == cleanId) return true;
-      if (lPath != null && lPath.isNotEmpty && item['localVideoPath']?.toString().trim() == lPath) return true;
+      final sId = item['serverId']?.toString().trim();
+      if (cleanId.isNotEmpty && sId != null && sId == cleanId) return true;
+      final fId = item['feedItemId']?.toString().trim();
+      if (cleanId.isNotEmpty && fId != null && fId == cleanId) return true;
+      if (cleanId.isNotEmpty && item['videoUrl']?.toString().trim() == cleanId) return true;
+      if (cleanId.isNotEmpty && item['imageUrl']?.toString().trim() == cleanId) return true;
+      if (lPath.isNotEmpty && item['localVideoPath']?.toString().trim() == lPath) return true;
+      if (lImgPath.isNotEmpty && item['localImagePath']?.toString().trim() == lImgPath) return true;
+      if (vUrl.isNotEmpty && item['videoUrl']?.toString().trim() == vUrl) return true;
       return false;
     }
 
@@ -2343,6 +3141,9 @@ class _HomeScreenState extends State<HomeScreen> {
       _savedReelsData.removeWhere(isTarget);
       _profileReels.removeWhere(isTarget);
       _profilePosts.removeWhere(isTarget);
+      if (_focusedReelIndex >= _reelsData.length) {
+        _focusedReelIndex = (_reelsData.length - 1).clamp(0, 999999);
+      }
     });
 
     debugPrint("[ALL IDS AFTER]    : ${_reelsData.map((r) => r['id']).toList()}");
@@ -2350,12 +3151,56 @@ class _HomeScreenState extends State<HomeScreen> {
     debugPrint("==============================================");
 
     try {
-      SharedPreferences.getInstance().then((prefs) {
-        prefs.setString('cached_reels_json', jsonEncode(_reelsData));
-        prefs.setString('cached_home_feed_json', jsonEncode(_homeFeedData));
+      SharedPreferences.getInstance().then((prefs) async {
+        final rawDeleted = prefs.getStringList('deleted_reel_ids') ?? [];
+        final deletedIds = rawDeleted.where((k) => !k.startsWith('http') && !k.startsWith('/') && !k.startsWith('file:') && !k.contains('\\') && !k.contains('/') && !isGenericMediaUrl(k)).toList();
+        void addDeletedKey(String? k) {
+          final s = k?.toString().trim() ?? '';
+          if (s.isNotEmpty && !s.startsWith('http') && !s.startsWith('/') && !s.startsWith('file:') && !s.contains('\\') && !s.contains('/') && !isGenericMediaUrl(s) && !deletedIds.contains(s)) {
+            deletedIds.add(s);
+          }
+        }
+        addDeletedKey(cleanId);
+        if (postMap != null) {
+          addDeletedKey(postMap['id']?.toString());
+          addDeletedKey(postMap['serverId']?.toString());
+          addDeletedKey(postMap['feedItemId']?.toString());
+        }
+        await prefs.setStringList('deleted_reel_ids', deletedIds);
+
+        await prefs.setString('cached_reels_json', jsonEncode(_reelsData.take(50).map((e) => _cleanItemForJson(e)).toList()));
+        await prefs.setString('cached_home_feed_json', jsonEncode(_homeFeedData.take(50).map((e) => _cleanItemForJson(e)).toList()));
         if (_profileName.isNotEmpty) {
-          prefs.setString('cached_profile_reels_$_profileName', jsonEncode(_profileReels));
-          prefs.setString('cached_profile_posts_$_profileName', jsonEncode(_profilePosts));
+          await prefs.setString('cached_profile_reels_$_profileName', jsonEncode(_profileReels.take(50).map((e) => _cleanItemForJson(e)).toList()));
+          await prefs.setString('cached_profile_posts_$_profileName', jsonEncode(_profilePosts.take(50).map((e) => _cleanItemForJson(e)).toList()));
+        }
+
+        // Clean local_shared_reels
+        final localReelsStrings = prefs.getStringList('local_shared_reels') ?? [];
+        final updatedLocal = localReelsStrings.where((str) {
+          try {
+            final decoded = jsonDecode(str);
+            return !isTarget(decoded is Map ? Map<String, dynamic>.from(decoded) : {});
+          } catch (_) {
+            return true;
+          }
+        }).toList();
+        await prefs.setStringList('local_shared_reels', updatedLocal);
+
+        // Clean all cached brand and profile reels & posts
+        final allKeys = prefs.getKeys();
+        for (final k in allKeys) {
+          if (k.startsWith('cached_brand_reels_') || k.startsWith('cached_brand_posts_') ||
+              k.startsWith('cached_profile_reels_') || k.startsWith('cached_profile_posts_')) {
+            final strVal = prefs.getString(k);
+            if (strVal != null && strVal.isNotEmpty) {
+              try {
+                final List<dynamic> dec = jsonDecode(strVal);
+                final fil = dec.where((item) => !isTarget(item is Map ? Map<String, dynamic>.from(item) : {})).toList();
+                await prefs.setString(k, jsonEncode(fil));
+              } catch (_) {}
+            }
+          }
         }
       });
     } catch (_) {}
@@ -2364,7 +3209,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void _navigateToReelInTab(Map<String, dynamic> post) {
     ReelAudioManager.stopAll();
     FeedVideoManager.stopAll();
-    int targetIdx = _reelsData.indexWhere((r) => r['id']?.toString() == post['id']?.toString());
+    int targetIdx = _reelsData.indexWhere((r) => _isSamePost(r, post));
     if (targetIdx < 0) {
       _reelsData.insert(0, post);
       targetIdx = 0;
@@ -2478,12 +3323,16 @@ class _HomeScreenState extends State<HomeScreen> {
       ];
       
       final prefs = await SharedPreferences.getInstance();
-      final deletedIds = (prefs.getStringList('deleted_reel_ids') ?? []).toSet();
+      final rawDeleted = prefs.getStringList('deleted_reel_ids') ?? [];
+      final deletedIds = rawDeleted.where((k) => !k.startsWith('http') && !k.startsWith('/') && !k.startsWith('file:') && !k.contains('\\') && !k.contains('/') && !isGenericMediaUrl(k)).toSet();
 
       bool isDeletedItem(Map<String, dynamic> item) {
-        if (item['isLocal'] == true) return false;
         final id = item['id']?.toString().trim();
         if (id != null && id.isNotEmpty && deletedIds.contains(id)) return true;
+        final serverId = item['serverId']?.toString().trim();
+        if (serverId != null && serverId.isNotEmpty && deletedIds.contains(serverId)) return true;
+        final feedItemId = item['feedItemId']?.toString().trim();
+        if (feedItemId != null && feedItemId.isNotEmpty && deletedIds.contains(feedItemId)) return true;
         return false;
       }
 
@@ -2496,7 +3345,9 @@ class _HomeScreenState extends State<HomeScreen> {
         if (itemId != null && itemId.isNotEmpty && deletedIds.contains(itemId)) continue;
 
         final rawType = (item['type'] ?? item['productType'] ?? 'REEL').toString().toUpperCase();
-        final isPost = rawType == 'POST' || rawType == 'POSE' || rawType == 'PHOTO';
+        final rawVideo = (videoUrl ?? '').toString().trim();
+        final bool hasValidVideo = rawVideo.isNotEmpty && (rawVideo.startsWith('http') || rawVideo.endsWith('.mp4'));
+        final isPost = rawType == 'POST' || rawType == 'POSE' || rawType == 'PHOTO' || !hasValidVideo;
         final isLocallyLiked = itemId != null && prefs.getBool('liked_reel_$itemId') == true;
 
         final audioUrl = item['audioUrl'] ?? item['audioPath'] ?? item['audio'] ?? item['musicUrl'];
@@ -2518,6 +3369,7 @@ class _HomeScreenState extends State<HomeScreen> {
           'videoUrl': isPost ? null : (videoUrl ?? 'https://vjs.zencdn.net/v/oceans.mp4'),
           'imageUrl': imageUrl ?? 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_200/product/8e84d22af5a169fc.png',
           'localImagePath': localImagePath,
+          'localVideoPath': item['localVideoPath'],
           'username': item['userName'] ?? item['username'] ?? item['productAgentName'] ?? 'balt.user',
           'userName': item['userName'] ?? item['username'] ?? item['productAgentName'] ?? 'balt.user',
           'email': item['email'] ?? item['userEmail'] ?? '',
@@ -2529,6 +3381,16 @@ class _HomeScreenState extends State<HomeScreen> {
           'audioUrl': audioUrl,
           'audioPath': audioPath,
           'audioClips': audioClips,
+          'textClips': item['textClips'],
+          'videoClips': item['videoClips'],
+          'stickers': item['stickers'],
+          'filterName': item['filterName'],
+          'isMuted': item['isMuted'] == true,
+          'videoVolume': item['videoVolume'],
+          'musicVolume': item['musicVolume'],
+          'imageDurationMs': item['imageDurationMs'],
+          'isFinalComposited': item['isFinalComposited'],
+          'hasBurnedInText': item['hasBurnedInText'],
           'trimStartMs': item['trimStartMs'],
           'trimEndMs': item['trimEndMs'],
           'likes': item['likesCount'] ?? item['likes'] ?? '0',
@@ -2561,6 +3423,20 @@ class _HomeScreenState extends State<HomeScreen> {
             localReels.add(map);
           }
         } catch (_) {}
+      }
+
+      // Sync local editing metadata (textClips, videoClips, stickers) into apiItems if backend didn't return them
+      for (final a in apiItems) {
+        for (final l in localReels) {
+          if (_isSamePost(l, a)) {
+            if (a['textClips'] == null && l['textClips'] != null) a['textClips'] = l['textClips'];
+            if (a['videoClips'] == null && l['videoClips'] != null) a['videoClips'] = l['videoClips'];
+            if (a['stickers'] == null && l['stickers'] != null) a['stickers'] = l['stickers'];
+            if (a['localVideoPath'] == null && l['localVideoPath'] != null) a['localVideoPath'] = l['localVideoPath'];
+            if (a['localImagePath'] == null && l['localImagePath'] != null) a['localImagePath'] = l['localImagePath'];
+            break;
+          }
+        }
       }
 
       if (apiItems.isNotEmpty) {
@@ -2609,9 +3485,6 @@ class _HomeScreenState extends State<HomeScreen> {
             final Set<String> existingIds = _reelsData.map((e) => e['id']?.toString() ?? '').toSet();
             for (final item in apiItems) {
               final id = item['id']?.toString();
-              if (isShop && !matchesShop(item)) {
-                continue; // Do not add reels from other shops
-              }
               if (id != null && !existingIds.contains(id)) {
                 existingIds.add(id);
                 _reelsData.add(item);
@@ -2619,85 +3492,86 @@ class _HomeScreenState extends State<HomeScreen> {
               }
             }
           } else {
-            final List<Map<String, dynamic>> mergedReels = [];
-            final Set<String> seenIds = {};
-            final Set<String> seenVideos = {};
-            final Set<String> seenCaptions = {};
+            final List<Map<String, dynamic>> activeLocalUploads = [];
+            final List<Map<String, dynamic>> publishedList = [];
 
-            // 1. Add newest local published Reels at the top of the feed
-            for (final l in localReels) {
-              final id = l['id']?.toString();
-              final video = l['videoUrl']?.toString() ?? '';
-              final localVideo = l['localVideoPath']?.toString() ?? '';
-              final capKey = "${l['username']}_${l['caption']}";
-
-              if (id != null && id.isNotEmpty) seenIds.add(id);
-              if (video.isNotEmpty && video.startsWith('http')) seenVideos.add(video);
-              if (localVideo.isNotEmpty) seenVideos.add(localVideo);
-              if (l['caption'] != null && l['caption'].toString().isNotEmpty) seenCaptions.add(capKey);
-
-              mergedReels.add(l);
+            // 1. Gather all local uploading / in-memory items
+            for (final cur in _homeFeedData) {
+              if (cur['isLocal'] == true && !activeLocalUploads.any((r) => _isSamePost(r, cur))) {
+                activeLocalUploads.add(cur);
+              }
             }
-
-            // 2. Append API items from server without duplicating local items
-            for (final a in apiItems) {
-              final id = a['id']?.toString();
-              final video = a['videoUrl']?.toString() ?? '';
-              final localVideo = a['localVideoPath']?.toString() ?? '';
-              final capKey = "${a['username']}_${a['caption']}";
-
-              bool isDuplicate = false;
-              if (id != null && seenIds.contains(id)) isDuplicate = true;
-              if (video.isNotEmpty && video.startsWith('http') && seenVideos.contains(video)) isDuplicate = true;
-              if (localVideo.isNotEmpty && seenVideos.contains(localVideo)) isDuplicate = true;
-              if (a['caption'] != null && a['caption'].toString().isNotEmpty && seenCaptions.contains(capKey)) isDuplicate = true;
-
-              if (!isDuplicate) {
-                if (id != null) seenIds.add(id);
-                if (video.isNotEmpty) seenVideos.add(video);
-                mergedReels.add(a);
+            for (final l in localReels) {
+              if (l['isLocal'] == true && !activeLocalUploads.any((r) => _isSamePost(r, l))) {
+                activeLocalUploads.add(l);
+              } else if (!publishedList.any((r) => _isSamePost(r, l))) {
+                publishedList.add(l);
               }
             }
 
-            List<Map<String, dynamic>> finalFeed;
-
-            // Role-based Feed filtering:
-            // 1) Shop owner login: show ONLY that shop's own reels. If none posted, show empty state.
-            // 2) Customer user login: show ALL shops' reels.
-            if (isShop) {
-              final shopOnlyReels = mergedReels.where(matchesShop).toList();
-              finalFeed = shopOnlyReels;
-              debugPrint("LOGCAT_DEBUG: [HomeFeed] Shop owner '$myShopName' exclusive feed: ${finalFeed.length} reels");
-            } else {
-              finalFeed = mergedReels;
-              debugPrint("LOGCAT_DEBUG: [HomeFeed] Customer user feed: ${finalFeed.length} reels");
+            // 2. Merge API items into published list
+            for (final a in apiItems) {
+              final idx = publishedList.indexWhere((r) => _isSamePost(r, a));
+              if (idx == -1) {
+                publishedList.add(a);
+              } else {
+                final localItem = publishedList[idx];
+                if (a['id'] != null) localItem['serverId'] = a['id'].toString();
+                if (a['videoUrl'] != null && a['videoUrl'].toString().startsWith('http')) {
+                  localItem['videoUrl'] = a['videoUrl'];
+                }
+                if (a['likes'] != null) localItem['likes'] = a['likes'];
+                if (a['views'] != null) localItem['views'] = a['views'];
+                if (a['comments'] != null) localItem['comments'] = a['comments'];
+                if (a['textClips'] != null && (a['textClips'] as List).isNotEmpty) {
+                  localItem['textClips'] = a['textClips'];
+                } else if (localItem['textClips'] != null) {
+                  a['textClips'] = localItem['textClips'];
+                }
+                if (a['videoClips'] != null && (a['videoClips'] as List).isNotEmpty) {
+                  localItem['videoClips'] = a['videoClips'];
+                } else if (localItem['videoClips'] != null) {
+                  a['videoClips'] = localItem['videoClips'];
+                }
+              }
             }
 
+            // 3. Sort published items by newest ID / createdAt descending
+            publishedList.sort((a, b) {
+              final idA = int.tryParse(a['id']?.toString() ?? a['serverId']?.toString() ?? '0') ?? 0;
+              final idB = int.tryParse(b['id']?.toString() ?? b['serverId']?.toString() ?? '0') ?? 0;
+              if (idA != 0 && idB != 0) return idB.compareTo(idA);
+              final timeA = (a['createdAt'] ?? a['created_at'] ?? '').toString();
+              final timeB = (b['createdAt'] ?? b['created_at'] ?? '').toString();
+              return timeB.compareTo(timeA);
+            });
+
+            // 4. Combine active local uploads (at top) followed by sorted published items
+            final List<Map<String, dynamic>> mergedReels = [
+              ...activeLocalUploads,
+              ...publishedList.where((p) => !activeLocalUploads.any((a) => _isSamePost(a, p))),
+            ];
+
             _reelsData.clear();
-            _reelsData.addAll(finalFeed);
+            _reelsData.addAll(mergedReels);
             _homeFeedData.clear();
-            _homeFeedData.addAll(finalFeed);
+            _homeFeedData.addAll(mergedReels);
           }
         });
 
         // Save to SharedPreferences for instant local loading
         try {
-          prefs.setString('cached_reels_json', jsonEncode(_reelsData));
-          prefs.setString('cached_home_feed_json', jsonEncode(_homeFeedData));
+          prefs.setString('cached_reels_json', jsonEncode(_reelsData.take(50).map((e) => _cleanItemForJson(e)).toList()));
+          prefs.setString('cached_home_feed_json', jsonEncode(_homeFeedData.take(50).map((e) => _cleanItemForJson(e)).toList()));
         } catch (e) {
           debugPrint("Error saving reels cache: $e");
         }
       } else {
-        if (!loadMore) {
+        if (!loadMore && _homeFeedData.isEmpty) {
           setState(() {
             _reelsData.clear();
             _homeFeedData.clear();
           });
-          try {
-            prefs.remove('cached_reels_json');
-            prefs.remove('cached_home_feed_json');
-            prefs.remove('local_shared_reels');
-          } catch (_) {}
         }
       }
     }
@@ -2765,6 +3639,7 @@ class _HomeScreenState extends State<HomeScreen> {
           await _fetchFeedFromApi(loadMore: false);
         },
         child: ListView(
+          key: const PageStorageKey<String>('home_feed_scroll_key'),
           physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
           padding: EdgeInsets.zero,
           children: [
@@ -3092,17 +3967,14 @@ class _HomeScreenState extends State<HomeScreen> {
                       reelData: reelItem,
                       isFocused: !_isAddPageOpen && _activeNavIndex == 1 && _focusedReelIndex == index,
                       onDelete: () {
-                        setState(() {
-                          if (reelItem['id'] != null) {
-                            _reelsData.removeWhere((r) => r['id']?.toString() == reelItem['id']?.toString());
-                            _homeFeedData.removeWhere((r) => r['id']?.toString() == reelItem['id']?.toString());
-                          } else if (index < _reelsData.length) {
-                            _reelsData.removeAt(index);
-                          }
-                          if (_focusedReelIndex >= _reelsData.length) {
-                            _focusedReelIndex = (_reelsData.length - 1).clamp(0, 999999);
-                          }
-                        });
+                        final idStr = reelItem['id']?.toString().trim() ?? '';
+                        removePostFromFeed(idStr, reelItem);
+                        if (idStr.isNotEmpty) {
+                          HomeScreen.globalDeletedPostNotifier.value = idStr;
+                        }
+                        if (_focusedReelIndex >= _reelsData.length) {
+                          _focusedReelIndex = (_reelsData.length - 1).clamp(0, 999999);
+                        }
                       },
                     );
                   },
@@ -3210,12 +4082,8 @@ class _HomeScreenState extends State<HomeScreen> {
       if (cover.isEmpty) {
         cover = _restaurantCovers[name.toLowerCase().trim()] ?? '';
       }
-      if (cover.isEmpty && _shopCoverUrl.isNotEmpty) {
-        if (_profileName.isNotEmpty && name.toLowerCase().trim() == _profileName.toLowerCase().trim()) {
-          cover = _shopCoverUrl;
-        } else if (_registeredRestaurants.length == 1) {
-          cover = _shopCoverUrl;
-        }
+      if (cover.isEmpty && _shopCoverUrl.isNotEmpty && _profileName.isNotEmpty && name.toLowerCase().trim() == _profileName.toLowerCase().trim()) {
+        cover = _shopCoverUrl;
       }
       if (cover.isEmpty) {
         for (final post in _homeFeedData) {
@@ -3228,20 +4096,6 @@ class _HomeScreenState extends State<HomeScreen> {
             }
           }
         }
-      }
-      if (cover.isEmpty) {
-        for (final val in _restaurantCovers.values) {
-          if (val.isNotEmpty && val.startsWith('http') && !val.contains('photo-1517248135467') && !val.contains('photo-1568901346375')) {
-            cover = val;
-            break;
-          }
-        }
-      }
-      if (cover.isEmpty && _shopCoverUrl.isNotEmpty) {
-        cover = _shopCoverUrl;
-      }
-      if (cover.isEmpty) {
-        cover = 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=800';
       }
 
       // Extract and clean genuine deal text (parse || DEAL_DATA:)
@@ -3342,12 +4196,8 @@ class _HomeScreenState extends State<HomeScreen> {
       }
 
       String cover = _restaurantCovers[name.toLowerCase().trim()] ?? '';
-      if (cover.isEmpty && _shopCoverUrl.isNotEmpty) {
-        if (_profileName.isNotEmpty && name.toLowerCase().trim() == _profileName.toLowerCase().trim()) {
-          cover = _shopCoverUrl;
-        } else if (_registeredRestaurants.length == 1) {
-          cover = _shopCoverUrl;
-        }
+      if (cover.isEmpty && _shopCoverUrl.isNotEmpty && _profileName.isNotEmpty && name.toLowerCase().trim() == _profileName.toLowerCase().trim()) {
+        cover = _shopCoverUrl;
       }
       if (cover.isEmpty) {
         for (final post in _homeFeedData) {
@@ -3360,9 +4210,6 @@ class _HomeScreenState extends State<HomeScreen> {
             }
           }
         }
-      }
-      if (cover.isEmpty) {
-        cover = 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=800';
       }
 
       combinedList.add({
@@ -3633,14 +4480,16 @@ class _HomeScreenState extends State<HomeScreen> {
                 final rName = (rest['name'] ?? '').toString().trim().toLowerCase();
                 final logoUrl = (rest['logo'] ?? '').toString();
 
-                String resolvedCover = (rest['cover'] ?? '').toString();
+                String resolvedCover = (rest['cover'] ?? rest['coverImage'] ?? rest['shopCoverImage'] ?? '').toString();
                 if (resolvedCover.isEmpty || resolvedCover.contains('photo-1517248135467') || resolvedCover.contains('photo-1504674900247')) {
                   final stored = _restaurantCovers[rName];
-                  if (stored != null && stored.isNotEmpty && !stored.contains('photo-1517248135467')) {
+                  if (stored != null && stored.isNotEmpty && !stored.contains('photo-1517248135467') && !stored.contains('photo-1504674900247')) {
                     resolvedCover = stored;
                   }
                 }
-                if ((resolvedCover.isEmpty || resolvedCover.contains('photo-1517248135467') || resolvedCover.contains('photo-1504674900247')) && _shopCoverUrl.isNotEmpty) {
+                final myName = _profileName.trim().toLowerCase();
+                if ((resolvedCover.isEmpty || resolvedCover.contains('photo-1517248135467') || resolvedCover.contains('photo-1504674900247')) &&
+                    myName.isNotEmpty && rName == myName && _shopCoverUrl.isNotEmpty) {
                   resolvedCover = _shopCoverUrl;
                 }
                 if (resolvedCover.isEmpty || resolvedCover.contains('photo-1517248135467') || resolvedCover.contains('photo-1504674900247')) {
@@ -3648,23 +4497,15 @@ class _HomeScreenState extends State<HomeScreen> {
                     final u = (post['username'] ?? '').toString().trim().toLowerCase();
                     if (u == rName) {
                       final pCover = (post['coverImage'] ?? post['shopCoverImage'] ?? post['imageUrl'] ?? '').toString();
-                      if (pCover.isNotEmpty && pCover.startsWith('http') && !pCover.contains('photo-1517248135467') && !pCover.contains('photo-1568901346375')) {
+                      if (pCover.isNotEmpty && pCover.startsWith('http') && !pCover.contains('photo-1517248135467') && !pCover.contains('photo-1568901346375') && !pCover.contains('photo-1504674900247')) {
                         resolvedCover = pCover;
                         break;
                       }
                     }
                   }
                 }
-                if (resolvedCover.isEmpty || resolvedCover.contains('photo-1517248135467') || resolvedCover.contains('photo-1504674900247')) {
-                  for (final val in _restaurantCovers.values) {
-                    if (val.isNotEmpty && val.startsWith('http') && !val.contains('photo-1517248135467') && !val.contains('photo-1568901346375')) {
-                      resolvedCover = val;
-                      break;
-                    }
-                  }
-                }
-                if (resolvedCover.isEmpty) {
-                  resolvedCover = 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=800';
+                if (resolvedCover.contains('photo-1517248135467') || resolvedCover.contains('photo-1504674900247')) {
+                  resolvedCover = '';
                 }
 
                 final coverUrl = resolvedCover;
@@ -3739,16 +4580,19 @@ class _HomeScreenState extends State<HomeScreen> {
                             SizedBox(
                               height: 180,
                               width: double.infinity,
-                              child: Image.network(
-                                coverUrl,
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => Container(
-                                  color: Colors.grey.shade200,
-                                  child: const Center(
-                                    child: Icon(Icons.fastfood, size: 48, color: Colors.grey),
-                                  ),
-                                ),
-                              ),
+                              child: (coverUrl.isNotEmpty && coverUrl.startsWith('http') && !coverUrl.contains('photo-1504674900247') && !coverUrl.contains('photo-1517248135467'))
+                                  ? Image.network(
+                                      coverUrl,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (_, __, ___) => Image.asset(
+                                        'assets/icons/cover_placeholder.png',
+                                        fit: BoxFit.cover,
+                                      ),
+                                    )
+                                  : Image.asset(
+                                      'assets/icons/cover_placeholder.png',
+                                      fit: BoxFit.cover,
+                                    ),
                             ),
                             // Floating Brand Logo Badge
                             Positioned(
@@ -3770,22 +4614,18 @@ class _HomeScreenState extends State<HomeScreen> {
                                   ],
                                 ),
                                 child: ClipOval(
-                                  child: hasValidLogo
+                                  child: (hasValidLogo && resolvedLogo.isNotEmpty && resolvedLogo.startsWith('http') && !resolvedLogo.contains('photo-1568901346375'))
                                       ? Image.network(
                                           resolvedLogo,
                                           fit: BoxFit.cover,
-                                          errorBuilder: (_, __, ___) => Center(
-                                            child: Text(
-                                              rest['name'].toString().isNotEmpty ? rest['name'].toString()[0].toUpperCase() : 'R',
-                                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 22, color: Color(0xFFE9610B)),
-                                            ),
+                                          errorBuilder: (_, __, ___) => Image.asset(
+                                            'assets/icons/avatar_placeholder.png',
+                                            fit: BoxFit.cover,
                                           ),
                                         )
-                                      : Center(
-                                          child: Text(
-                                            rest['name'].toString().isNotEmpty ? rest['name'].toString()[0].toUpperCase() : 'R',
-                                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 22, color: Color(0xFFE9610B)),
-                                          ),
+                                      : Image.asset(
+                                          'assets/icons/avatar_placeholder.png',
+                                          fit: BoxFit.cover,
                                         ),
                                 ),
                               ),
@@ -3921,6 +4761,162 @@ class _HomeScreenState extends State<HomeScreen> {
   );
   }
 
+  void _showLogoutConfirmationDialog() {
+    showDialog(
+      context: context,
+      barrierDismissible: true,
+      builder: (BuildContext dialogContext) {
+        return Dialog(
+          backgroundColor: Colors.transparent,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+          child: Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: const Color(0xFF1E1F24),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: Colors.white12, width: 1),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.6),
+                  blurRadius: 24,
+                  offset: const Offset(0, 10),
+                ),
+              ],
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Top Circular Icon Badge
+                Container(
+                  width: 64,
+                  height: 64,
+                  decoration: BoxDecoration(
+                    color: Colors.redAccent.withOpacity(0.12),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Center(
+                    child: Icon(
+                      Icons.logout_rounded,
+                      color: Colors.redAccent,
+                      size: 32,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 20),
+
+                // Title
+                const Text(
+                  'Log Out',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 10),
+
+                // Description
+                const Text(
+                  'Are you sure you want to log out of your account?',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Colors.white70,
+                    fontSize: 14,
+                    height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: 24),
+
+                // Action Buttons Row
+                Row(
+                  children: [
+                    // Cancel Button
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () => Navigator.pop(dialogContext),
+                        child: Container(
+                          height: 46,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withOpacity(0.08),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Colors.white12),
+                          ),
+                          alignment: Alignment.center,
+                          child: const Text(
+                            'Cancel',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+
+                    // Log Out Button
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () async {
+                          Navigator.pop(dialogContext);
+                          try {
+                            final prefs = await SharedPreferences.getInstance();
+                            await prefs.clear();
+                            await ReelsCacheManager.instance.emptyCache();
+                            await FirebaseAuth.instance.signOut();
+                            HomeScreen.newPostNotifier.value = null;
+                            HomeScreen.globalDeletedPostNotifier.value = null;
+                          } catch (_) {}
+                          if (!mounted) return;
+                          setState(() {
+                            _reelsData.clear();
+                            _homeFeedData.clear();
+                            _profileReels.clear();
+                            _profilePosts.clear();
+                            _followingRestaurants.clear();
+                          });
+                          Navigator.pushAndRemoveUntil(
+                            context,
+                            MaterialPageRoute(builder: (_) => const LoginScreen(initialIsSignUp: false)),
+                            (route) => false,
+                          );
+                        },
+                        child: Container(
+                          height: 46,
+                          decoration: BoxDecoration(
+                            color: Colors.redAccent,
+                            borderRadius: BorderRadius.circular(12),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.redAccent.withOpacity(0.3),
+                                blurRadius: 8,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          alignment: Alignment.center,
+                          child: const Text(
+                            'Log Out',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 15,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildProfileTab() {
     return FutureBuilder<SharedPreferences>(
       future: SharedPreferences.getInstance(),
@@ -3933,6 +4929,22 @@ class _HomeScreenState extends State<HomeScreen> {
         final String email = _profileEmail.isNotEmpty ? _profileEmail : (prefs.getString('userEmail') ?? 'user@example.com');
         final String name = _profileName.isNotEmpty ? _profileName : (prefs.getString('userName') ?? 'Lemma Rose');
         final String role = _profileRole.isNotEmpty ? _profileRole : (prefs.getString('userRole') ?? 'user');
+
+        final rawDeleted = prefs.getStringList('deleted_reel_ids') ?? [];
+        final deletedIds = rawDeleted.where((k) => !k.startsWith('http') && !k.startsWith('/') && !k.startsWith('file:') && !k.contains('\\') && !k.contains('/') && !isGenericMediaUrl(k)).toSet();
+
+        bool isDeletedItem(Map<String, dynamic> item) {
+          final id = item['id']?.toString().trim();
+          if (id != null && id.isNotEmpty && deletedIds.contains(id)) return true;
+          final serverId = item['serverId']?.toString().trim();
+          if (serverId != null && serverId.isNotEmpty && deletedIds.contains(serverId)) return true;
+          final feedItemId = item['feedItemId']?.toString().trim();
+          if (feedItemId != null && feedItemId.isNotEmpty && deletedIds.contains(feedItemId)) return true;
+          return false;
+        }
+
+        final visibleProfileReels = _profileReels.where((r) => !isDeletedItem(r)).toList();
+        final visibleProfilePosts = _profilePosts.where((p) => !isDeletedItem(p)).toList();
 
         if (role == 'shopowner') {
           // --- Shop Owner Profile (Dark Theme) ---
@@ -3948,20 +4960,7 @@ class _HomeScreenState extends State<HomeScreen> {
               actions: [
                 IconButton(
                   icon: const Icon(Icons.logout, color: Colors.redAccent),
-                  onPressed: () async {
-                    try {
-                      final prefs = await SharedPreferences.getInstance();
-                      await prefs.clear();
-                      await ReelsCacheManager.instance.emptyCache();
-                      await FirebaseAuth.instance.signOut();
-                    } catch (_) {}
-                    if (!mounted) return;
-                    Navigator.pushAndRemoveUntil(
-                      context,
-                      MaterialPageRoute(builder: (_) => const LoginScreen(initialIsSignUp: false)),
-                      (route) => false,
-                    );
-                  },
+                  onPressed: _showLogoutConfirmationDialog,
                 ),
               ],
             ),
@@ -3981,11 +4980,9 @@ class _HomeScreenState extends State<HomeScreen> {
                             shape: BoxShape.circle,
                             color: Colors.white24,
                             image: DecorationImage(
-                              image: NetworkImage(
-                                _profilePhotoUrl.isNotEmpty
-                                    ? _profilePhotoUrl
-                                    : 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=150',
-                              ),
+                              image: (_profilePhotoUrl.isNotEmpty && _profilePhotoUrl.startsWith('http') && !_profilePhotoUrl.contains('photo-1568901346375'))
+                                  ? NetworkImage(_profilePhotoUrl) as ImageProvider
+                                  : const AssetImage('assets/icons/avatar_placeholder.png'),
                               fit: BoxFit.cover,
                             ),
                           ),
@@ -3998,7 +4995,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                Column(
                                  children: [
                                    Text(
-                                     '${_profileReels.length}',
+                                     '${visibleProfileReels.length}',
                                      style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
                                    ),
                                    const SizedBox(height: 4),
@@ -4008,7 +5005,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                Column(
                                  children: [
                                    Text(
-                                     '${_profilePosts.length}',
+                                     '${visibleProfilePosts.length}',
                                      style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
                                    ),
                                    const SizedBox(height: 4),
@@ -4131,10 +5128,9 @@ class _HomeScreenState extends State<HomeScreen> {
                         child: Align(
                           alignment: Alignment.center,
                           child: IconButton(
-                            icon: Icon(
-                              Icons.video_library_outlined,
+                            icon: ReelTabIcon(
                               color: _selectedProfileTab == 0 ? const Color(0xFFFFB800) : Colors.white54,
-                              size: 26,
+                              size: 24,
                             ),
                             onPressed: () {
                               setState(() {
@@ -4181,6 +5177,24 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         ),
                       ),
+                      // Tab 3: Drafts (4th Tab for Shopowner Drafts)
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.center,
+                          child: IconButton(
+                            icon: DraftTabIcon(
+                              color: _selectedProfileTab == 3 ? const Color(0xFFFFB800) : Colors.white54,
+                              size: 24,
+                            ),
+                            onPressed: () {
+                              _loadDraftsData();
+                              setState(() {
+                                _selectedProfileTab = 3;
+                              });
+                            },
+                          ),
+                        ),
+                      ),
                     ],
                   ),
                   Container(height: 1, color: Colors.white12),
@@ -4200,37 +5214,70 @@ class _HomeScreenState extends State<HomeScreen> {
                         return _buildSavedReelsGrid();
                       }
 
-                      final List<Map<String, dynamic>> reelsOnly = _profileReels.where((r) {
-                        final vUrl = (r['videoUrl'] ?? r['dealVideo'] ?? r['mediaUrl'] ?? '').toString();
-                        return vUrl.isNotEmpty && vUrl.startsWith('http');
-                      }).toList();
-
-                      final List<Map<String, dynamic>> postsOnly = [..._profilePosts, ..._profileReels.where((r) {
-                        final vUrl = (r['videoUrl'] ?? r['dealVideo'] ?? r['mediaUrl'] ?? '').toString();
-                        return vUrl.isEmpty || !vUrl.startsWith('http') || r['type'] == 'POST';
-                      })];
-
-                      List<Map<String, dynamic>> activeList = _profileReels;
-                      if (_selectedProfileTab == 0) {
-                        activeList = reelsOnly.isNotEmpty ? reelsOnly : _profileReels;
-                      } else if (_selectedProfileTab == 1) {
-                        activeList = postsOnly.isNotEmpty ? postsOnly : _profilePosts;
+                      if (_selectedProfileTab == 3) {
+                        return _buildShopDraftsGrid();
                       }
+
+                      final List<Map<String, dynamic>> activeList = _selectedProfileTab == 0
+                          ? visibleProfileReels
+                          : visibleProfilePosts;
+
                       if (activeList.isEmpty) {
+                        final bool isReels = _selectedProfileTab == 0;
                         return Center(
                           child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 60.0),
+                            padding: const EdgeInsets.symmetric(vertical: 48.0, horizontal: 24.0),
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(
-                                  _selectedProfileTab == 0 ? Icons.video_library_outlined : Icons.grid_on_outlined,
-                                  color: Colors.white24,
-                                  size: 48,
+                                Container(
+                                  width: 80,
+                                  height: 80,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: const Color(0xFF1E1E1E),
+                                    border: Border.all(color: Colors.white24, width: 1.5),
+                                  ),
+                                  child: Icon(
+                                    isReels ? Icons.videocam_outlined : Icons.grid_on_rounded,
+                                    color: const Color(0xFFE9610B),
+                                    size: 38,
+                                  ),
                                 ),
+                                const SizedBox(height: 16),
                                 Text(
-                                  _selectedProfileTab == 0 ? 'No Reels shared yet' : 'No Posts shared yet',
-                                  style: const TextStyle(color: Colors.white54, fontSize: 15),
+                                  isReels ? 'No Reels shared yet' : 'No Posts shared yet',
+                                  style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  isReels
+                                      ? 'When you share video reels, they will appear here.'
+                                      : 'When you share photo posts, they will appear here.',
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(color: Colors.white60, fontSize: 13),
+                                ),
+                                const SizedBox(height: 18),
+                                ElevatedButton.icon(
+                                  onPressed: () {
+                                    Navigator.push(
+                                      context,
+                                      MaterialPageRoute(
+                                        builder: (_) => NewMediaScreen(initialMode: isReels ? 'REEL' : 'POST'),
+                                      ),
+                                    );
+                                  },
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFFE9610B),
+                                    foregroundColor: Colors.white,
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                                    padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 10),
+                                  ),
+                                  icon: Icon(isReels ? Icons.video_call_rounded : Icons.add_photo_alternate_rounded, size: 18),
+                                  label: Text(
+                                    isReels ? 'Create Reel' : 'Create Post',
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                                  ),
                                 ),
                               ],
                             ),
@@ -4251,48 +5298,42 @@ class _HomeScreenState extends State<HomeScreen> {
                         itemCount: activeList.length,
                         itemBuilder: (context, index) {
                           final item = activeList[index];
-                          final rawImageUrl = (item['imageUrl'] ?? item['thumbnailUrl'] ?? item['productImage'] ?? item['dealImage'] ?? '').toString();
-                          final rawVideoUrl = (item['videoUrl'] ?? item['dealVideo'] ?? item['mediaUrl'] ?? item['localVideoPath'] ?? '').toString();
-                          final hasVideo = item['type'] == 'REEL' || rawVideoUrl.isNotEmpty;
-
-                          final bool hasHttpImage = rawImageUrl.isNotEmpty && (rawImageUrl.startsWith('http') || rawImageUrl.startsWith('/'));
+                          final rawImageUrl = resolveImagePath(item);
+                          final rawVideoUrl = (item['videoUrl'] ?? item['dealVideo'] ?? item['mediaUrl'] ?? item['localVideoPath'] ?? '').toString().trim();
+                          final cleanImg = rawImageUrl.startsWith('file://') ? rawImageUrl.replaceFirst('file://', '') : rawImageUrl;
+                          final bool isHttpImg = cleanImg.startsWith('http');
+                          final bool isLocalImg = cleanImg.isNotEmpty && !isHttpImg && File(cleanImg).existsSync();
+                          final bool hasVideo = item['type'] == 'REEL' && rawVideoUrl.isNotEmpty && !rawVideoUrl.endsWith('.jpg') && !rawVideoUrl.endsWith('.jpeg') && !rawVideoUrl.endsWith('.png');
 
                           Widget thumbnailWidget;
-                          if (hasHttpImage) {
-                            thumbnailWidget = Image.network(
-                              rawImageUrl,
+                          if (isHttpImg) {
+                            thumbnailWidget = CachedNetworkImage(
+                              imageUrl: cleanImg,
                               fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) {
+                              placeholder: (_, __) => const ProfileThumbnailPlaceholder(),
+                              errorWidget: (_, __, ___) {
                                 if (rawVideoUrl.isNotEmpty) {
                                   return VideoThumbnailTile(
                                     videoUrl: rawVideoUrl,
-                                    fallbackImageUrl: rawImageUrl,
+                                    fallbackImageUrl: cleanImg,
                                   );
                                 }
-                                return Image.network(
-                                  'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=500',
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) => Container(color: Colors.grey[900], child: const Icon(Icons.image, color: Colors.white38)),
-                                );
+                                return const ProfileThumbnailPlaceholder();
                               },
                             );
-                          } else if (rawImageUrl.isNotEmpty && File(rawImageUrl).existsSync()) {
+                          } else if (isLocalImg) {
                             thumbnailWidget = Image.file(
-                              File(rawImageUrl),
+                              File(cleanImg),
                               fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => Container(color: Colors.grey[900], child: const Icon(Icons.image, color: Colors.white38)),
+                              errorBuilder: (_, __, ___) => const ProfileThumbnailPlaceholder(),
                             );
                           } else if (rawVideoUrl.isNotEmpty) {
                             thumbnailWidget = VideoThumbnailTile(
                               videoUrl: rawVideoUrl,
-                              fallbackImageUrl: rawImageUrl,
+                              fallbackImageUrl: cleanImg,
                             );
                           } else {
-                            thumbnailWidget = Image.network(
-                              'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=500',
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => Container(color: Colors.grey[900], child: const Icon(Icons.image, color: Colors.white38)),
-                            );
+                            thumbnailWidget = const ProfileThumbnailPlaceholder();
                           }
 
                           return GestureDetector(
@@ -4363,8 +5404,10 @@ class _HomeScreenState extends State<HomeScreen> {
                           height: 80,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            image: const DecorationImage(
-                              image: NetworkImage('https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=150'),
+                            image: DecorationImage(
+                              image: (_profilePhotoUrl.isNotEmpty && _profilePhotoUrl.startsWith('http') && !_profilePhotoUrl.contains('photo-1494790108377') && !_profilePhotoUrl.contains('photo-1568901346375'))
+                                  ? NetworkImage(_profilePhotoUrl) as ImageProvider
+                                  : const AssetImage('assets/icons/avatar_placeholder.png'),
                               fit: BoxFit.cover,
                             ),
                             boxShadow: [
@@ -4438,32 +5481,20 @@ class _HomeScreenState extends State<HomeScreen> {
                         MaterialPageRoute(builder: (_) => const SavedReelsScreen()),
                       );
                     }),
-                    _buildCustomerMenuItem(Icons.notifications_none, 'Notification', () {}),
+                    _buildCustomerMenuItem(Icons.notifications_none, 'Notification', _showNotificationsModal),
                     _buildCustomerMenuItem(Icons.lock_outline, 'Account privacy', () {}),
-                    _buildCustomerMenuItem(Icons.favorite_border, 'Favourites', () {}),
-                    _buildCustomerMenuItem(Icons.logout, 'Logout', () async {
-                      try {
-                        final prefs = await SharedPreferences.getInstance();
-                        await prefs.clear();
-                        await ReelsCacheManager.instance.emptyCache();
-                        await FirebaseAuth.instance.signOut();
-                        HomeScreen.newPostNotifier.value = null;
-                        HomeScreen.globalDeletedPostNotifier.value = null;
-                      } catch (_) {}
-                      if (!mounted) return;
-                      setState(() {
-                        _reelsData.clear();
-                        _homeFeedData.clear();
-                        _profileReels.clear();
-                        _profilePosts.clear();
-                        _followingRestaurants.clear();
-                      });
-                      Navigator.pushAndRemoveUntil(
+                    _buildCustomerMenuItem(Icons.favorite_border, 'Favourites', () {
+                      Navigator.push(
                         context,
-                        MaterialPageRoute(builder: (_) => const LoginScreen(initialIsSignUp: false)),
-                        (route) => false,
+                        MaterialPageRoute(
+                          builder: (_) => FavouritesScreen(
+                            homeFeedData: _homeFeedData,
+                            reelsData: _reelsData,
+                          ),
+                        ),
                       );
                     }),
+                    _buildCustomerMenuItem(Icons.logout, 'Logout', _showLogoutConfirmationDialog),
                   ],
                 ),
               ),
@@ -4497,11 +5528,22 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  bool get _isAdminUser {
+    final email = _profileEmail.trim().toLowerCase();
+    final name = _profileName.trim().toLowerCase();
+    final role = _userRole.trim().toLowerCase();
+    return email == 'admin123@gmail.com' ||
+        email == 'admin123' ||
+        name == 'admin123' ||
+        email.startsWith('admin123@') ||
+        role == 'admin';
+  }
+
   @override
   Widget build(BuildContext context) {
-    final bool isWhiteTheme = _activeNavIndex == 0 || _activeNavIndex == 2 || (_activeNavIndex == 3 && _userRole != 'shopowner');
+    final bool isWhiteTheme = !_isAdminUser && (_activeNavIndex == 0 || _activeNavIndex == 2 || (_activeNavIndex == 3 && _userRole != 'shopowner'));
     return PopScope(
-      canPop: _activeNavIndex == 0,
+      canPop: _activeNavIndex == 0 || _isAdminUser,
       onPopInvokedWithResult: (didPop, result) {
         if (didPop) return;
         _handleBackPress();
@@ -4528,20 +5570,19 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildBody() {
-    switch (_activeNavIndex) {
-      case 0:
-        return _buildHomeFeedTab();
-      case 1:
-        return _buildReelsTab();
-      case 2:
-        return _buildSearchTab();
-      case 3:
-        return _userRole == 'shopowner' ? _buildChatListTab() : _buildRestaurantsTab();
-      case 4:
-        return _buildProfileTab();
-      default:
-        return _buildHomeFeedTab();
+    if (_isAdminUser) {
+      return const NewMediaScreen(isStandaloneAdmin: true);
     }
+    return IndexedStack(
+      index: _activeNavIndex.clamp(0, 4),
+      children: [
+        _buildHomeFeedTab(),
+        _buildReelsTab(),
+        _buildSearchTab(),
+        _userRole == 'shopowner' ? _buildChatListTab() : _buildRestaurantsTab(),
+        _buildProfileTab(),
+      ],
+    );
   }
 
   Widget _buildChatListScreenWrapper() {
@@ -5073,6 +6114,21 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildBottomNavigationBar() {
+    if (_isAdminUser) {
+      return Container(
+        color: Colors.black,
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: SafeArea(
+          top: false,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              _buildCreateButton(),
+            ],
+          ),
+        ),
+      );
+    }
     final bool isHome = _activeNavIndex == 0;
     final Color activeColor = isHome ? const Color(0xFFE9610B) : Colors.white;
     final Color inactiveColor = isHome ? Colors.black45 : Colors.white.withOpacity(0.5);
@@ -5087,7 +6143,14 @@ class _HomeScreenState extends State<HomeScreen> {
           mainAxisAlignment: MainAxisAlignment.spaceAround,
           children: [
             _buildNavItem(0, Icons.home, Icons.home_outlined, activeColor, inactiveColor),
-            _buildNavItem(1, Icons.play_circle_filled, Icons.play_circle_outline, activeColor, inactiveColor),
+            _buildNavItem(
+              1,
+              Icons.play_circle_filled,
+              Icons.play_circle_outline,
+              activeColor,
+              inactiveColor,
+              customIconBuilder: (color) => ReelTabIcon(color: color, size: 26),
+            ),
             _userRole == 'shopowner'
                 ? _buildCreateButton()
                 : _buildNavItem(2, Icons.search, Icons.search, activeColor, inactiveColor),
@@ -5101,8 +6164,9 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildNavItem(int index, IconData selectedIcon, IconData outlineIcon, Color activeCol, Color inactiveCol, {String? svgAsset}) {
+  Widget _buildNavItem(int index, IconData selectedIcon, IconData outlineIcon, Color activeCol, Color inactiveCol, {String? svgAsset, Widget Function(Color color)? customIconBuilder}) {
     final bool isActive = _activeNavIndex == index;
+    final Color color = isActive ? activeCol : inactiveCol;
     return Expanded(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -5110,18 +6174,20 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Container(
           height: 48,
           alignment: Alignment.center,
-          child: svgAsset != null
-              ? SvgPicture.asset(
-                  svgAsset,
-                  width: 26,
-                  height: 26,
-                  colorFilter: ColorFilter.mode(isActive ? activeCol : inactiveCol, BlendMode.srcIn),
-                )
-              : Icon(
-                  isActive ? selectedIcon : outlineIcon,
-                  color: isActive ? activeCol : inactiveCol,
-                  size: 28,
-                ),
+          child: customIconBuilder != null
+              ? customIconBuilder(color)
+              : svgAsset != null
+                  ? SvgPicture.asset(
+                      svgAsset,
+                      width: 26,
+                      height: 26,
+                      colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
+                    )
+                  : Icon(
+                      isActive ? selectedIcon : outlineIcon,
+                      color: color,
+                      size: 28,
+                    ),
         ),
       ),
     );
@@ -5256,6 +6322,40 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
+bool isSameReelPost(Map<String, dynamic> a, Map<String, dynamic> b) {
+  final idA = a['id']?.toString().trim();
+  final idB = b['id']?.toString().trim();
+  if (idA != null && idB != null && idA.isNotEmpty && idB.isNotEmpty && idA == idB) return true;
+
+  final sIdA = a['serverId']?.toString().trim();
+  final sIdB = b['serverId']?.toString().trim();
+  if (sIdA != null && sIdA.isNotEmpty && (sIdA == idB || sIdA == sIdB)) return true;
+  if (sIdB != null && sIdB.isNotEmpty && (sIdB == idA || sIdB == sIdA)) return true;
+
+  final fIdA = a['feedItemId']?.toString().trim();
+  final fIdB = b['feedItemId']?.toString().trim();
+  if (fIdA != null && fIdA.isNotEmpty && (fIdA == idB || fIdA == fIdB || fIdA == sIdB)) return true;
+  if (fIdB != null && fIdB.isNotEmpty && (fIdB == idA || fIdB == fIdA || fIdB == sIdA)) return true;
+
+  final vidA = (a['videoUrl'] ?? a['dealVideo'] ?? a['mediaUrl'])?.toString().trim();
+  final vidB = (b['videoUrl'] ?? b['dealVideo'] ?? b['mediaUrl'])?.toString().trim();
+  if (vidA != null && vidB != null && vidA.isNotEmpty && vidB.isNotEmpty && !isGenericMediaUrl(vidA) && vidA == vidB) return true;
+
+  final lVidA = a['localVideoPath']?.toString().trim();
+  final lVidB = b['localVideoPath']?.toString().trim();
+  if (lVidA != null && lVidB != null && lVidA.isNotEmpty && lVidB.isNotEmpty && !isGenericMediaUrl(lVidA) && lVidA == lVidB) return true;
+
+  final imgA = (a['imageUrl'] ?? a['productImage'] ?? a['dealImage'] ?? a['thumbnailUrl'] ?? a['coverUrl'])?.toString().trim();
+  final imgB = (b['imageUrl'] ?? b['productImage'] ?? b['dealImage'] ?? b['thumbnailUrl'] ?? b['coverUrl'])?.toString().trim();
+  if (imgA != null && imgB != null && imgA.isNotEmpty && imgB.isNotEmpty && !isGenericMediaUrl(imgA) && imgA == imgB) return true;
+
+  final lImgA = a['localImagePath']?.toString().trim();
+  final lImgB = b['localImagePath']?.toString().trim();
+  if (lImgA != null && lImgB != null && lImgA.isNotEmpty && lImgB.isNotEmpty && !isGenericMediaUrl(lImgA) && lImgA == lImgB) return true;
+
+  return false;
+}
+
 void showGlobalPostOptionsSheet(BuildContext context, Map<String, dynamic> post, VoidCallback? onDeleteCallback) {
   showModalBottomSheet(
     context: context,
@@ -5277,8 +6377,9 @@ void showGlobalPostOptionsSheet(BuildContext context, Map<String, dynamic> post,
                 final idStr = id?.toString().trim() ?? '';
                 final videoUrl = post['videoUrl']?.toString().trim() ?? '';
                 final localVideoPath = post['localVideoPath']?.toString().trim() ?? '';
+                final localImagePath = post['localImagePath']?.toString().trim() ?? '';
 
-                if (idStr.isEmpty && localVideoPath.isEmpty) {
+                if (idStr.isEmpty && localVideoPath.isEmpty && localImagePath.isEmpty) {
                   debugPrint("[REEL DELETE ERROR] Missing reelId for selected Reel");
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(content: Text('Cannot delete Reel: Missing ID')),
@@ -5292,7 +6393,7 @@ void showGlobalPostOptionsSheet(BuildContext context, Map<String, dynamic> post,
                 debugPrint("[REEL URL]         : $videoUrl");
                 debugPrint("[DELETE REQUEST]   : ${ApiConfig.baseUrl}/user/reels/$idStr");
 
-                // 1. Send API DELETE requests to backend
+                // 1. Send API DELETE requests to all backend endpoints
                 if (idStr.isNotEmpty) {
                   try {
                     final prefs = await SharedPreferences.getInstance();
@@ -5301,19 +6402,21 @@ void showGlobalPostOptionsSheet(BuildContext context, Map<String, dynamic> post,
                       if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
                     };
 
-                    final response = await http.delete(
-                      Uri.parse('${ApiConfig.baseUrl}/user/reels/$idStr'),
-                      headers: headers,
-                    ).catchError((_) => http.Response('', 500));
-                    http.delete(Uri.parse('${ApiConfig.baseUrl}/reels/$idStr'), headers: headers).catchError((_) => http.Response('', 500));
-                    http.delete(Uri.parse('${ApiConfig.baseUrl}/user/delete-reel/$idStr'), headers: headers).catchError((_) => http.Response('', 500));
-                    debugPrint("[DELETE RESPONSE]  : ${response.statusCode}");
+                    final List<String> deleteUrls = [
+                      '${ApiConfig.baseUrl}/user/reels/$idStr',
+                      '${ApiConfig.baseUrl}/reels/$idStr',
+                      '${ApiConfig.baseUrl}/user/delete-reel/$idStr',
+                      '${ApiConfig.baseUrl}/auth/reels/$idStr',
+                    ];
+                    for (final url in deleteUrls) {
+                      http.delete(Uri.parse(url), headers: headers).catchError((_) => http.Response('', 500));
+                    }
                   } catch (e) {
                     debugPrint("API delete error: $e");
                   }
                 }
 
-                // 2. Remove ONLY matching item from memory lists on HomeScreen State
+                // 2. Global notification broadcast to update all open screens instantly
                 HomeScreen.globalDeletedPostNotifier.value = idStr;
 
                 if (onDeleteCallback != null) {
@@ -5327,23 +6430,36 @@ void showGlobalPostOptionsSheet(BuildContext context, Map<String, dynamic> post,
                   }
                 } catch (_) {}
 
-                // 3. Remove from SharedPreferences local cache matching ONLY this unique ID or unique local path
+                // 3. Remove from SharedPreferences local cache matching all identifiers
                 try {
                   final prefs = await SharedPreferences.getInstance();
 
-                  // Add unique ID to deleted IDs list
-                  if (idStr.isNotEmpty) {
-                    final deletedIds = prefs.getStringList('deleted_reel_ids') ?? [];
-                    if (!deletedIds.contains(idStr)) {
-                      deletedIds.add(idStr);
-                      await prefs.setStringList('deleted_reel_ids', deletedIds);
+                  // Add all possible unique IDs & paths to deleted IDs list
+                  final rawDeleted = prefs.getStringList('deleted_reel_ids') ?? [];
+                  final deletedIds = rawDeleted.where((k) => !k.startsWith('http') && !k.startsWith('/') && !k.startsWith('file:') && !k.contains('\\') && !k.contains('/') && !isGenericMediaUrl(k)).toList();
+                  void addDeletedKey(String? k) {
+                    final s = k?.toString().trim() ?? '';
+                    if (s.isNotEmpty && !s.startsWith('http') && !s.startsWith('/') && !s.startsWith('file:') && !s.contains('\\') && !s.contains('/') && !isGenericMediaUrl(s) && !deletedIds.contains(s)) {
+                      deletedIds.add(s);
                     }
                   }
+                  addDeletedKey(idStr);
+                  addDeletedKey(post['id']?.toString());
+                  addDeletedKey(post['serverId']?.toString());
+                  addDeletedKey(post['feedItemId']?.toString());
+                  await prefs.setStringList('deleted_reel_ids', deletedIds);
 
                   bool isThisTarget(Map<String, dynamic> item) {
+                    if (isSameReelPost(item, post)) return true;
                     final itemId = item['id']?.toString().trim();
                     if (idStr.isNotEmpty && itemId != null && itemId == idStr) return true;
+                    final sId = item['serverId']?.toString().trim();
+                    if (idStr.isNotEmpty && sId != null && sId == idStr) return true;
+                    final fId = item['feedItemId']?.toString().trim();
+                    if (idStr.isNotEmpty && fId != null && fId == idStr) return true;
                     if (localVideoPath.isNotEmpty && item['localVideoPath']?.toString().trim() == localVideoPath) return true;
+                    if (localImagePath.isNotEmpty && item['localImagePath']?.toString().trim() == localImagePath) return true;
+                    if (videoUrl.isNotEmpty && item['videoUrl']?.toString().trim() == videoUrl) return true;
                     return false;
                   }
 
@@ -5352,7 +6468,7 @@ void showGlobalPostOptionsSheet(BuildContext context, Map<String, dynamic> post,
                   final updatedLocal = localReelsStrings.where((str) {
                     try {
                       final decoded = jsonDecode(str);
-                      return !isThisTarget(decoded);
+                      return !isThisTarget(decoded is Map ? Map<String, dynamic>.from(decoded) : {});
                     } catch (_) {
                       return true;
                     }
@@ -5375,10 +6491,31 @@ void showGlobalPostOptionsSheet(BuildContext context, Map<String, dynamic> post,
                     await prefs.setString('cached_home_feed_json', jsonEncode(filtered));
                   }
 
-                  // Clean cached profile feeds
+                  // Clean saved_reels_json
+                  final savedJson = prefs.getString('saved_reels_json');
+                  if (savedJson != null && savedJson.isNotEmpty) {
+                    try {
+                      final List<dynamic> decoded = jsonDecode(savedJson);
+                      final filtered = decoded.where((item) => !isThisTarget(Map<String, dynamic>.from(item))).toList();
+                      await prefs.setString('saved_reels_json', jsonEncode(filtered));
+                    } catch (_) {}
+                  }
+
+                  // Clean favourite_items_json
+                  final favJson = prefs.getString('favourite_items_json');
+                  if (favJson != null && favJson.isNotEmpty) {
+                    try {
+                      final List<dynamic> decoded = jsonDecode(favJson);
+                      final filtered = decoded.where((item) => !isThisTarget(Map<String, dynamic>.from(item))).toList();
+                      await prefs.setString('favourite_items_json', jsonEncode(filtered));
+                    } catch (_) {}
+                  }
+
+                  // Clean all cached profile and brand feeds
                   final allKeys = prefs.getKeys();
                   for (final k in allKeys) {
-                    if (k.startsWith('cached_profile_reels_') || k.startsWith('cached_profile_posts_')) {
+                    if (k.startsWith('cached_profile_reels_') || k.startsWith('cached_profile_posts_') ||
+                        k.startsWith('cached_brand_reels_') || k.startsWith('cached_brand_posts_')) {
                       final strVal = prefs.getString(k);
                       if (strVal != null && strVal.isNotEmpty) {
                         try {
@@ -5489,6 +6626,8 @@ class _FeedPostLikeButtonState extends State<FeedPostLikeButton> {
 
         widget.post['isLiked'] = _isLiked;
         widget.post['likes'] = _likesCount.toString();
+
+        await FavouritesManager.toggleFavourite(widget.post, _isLiked);
 
         final currentUsername = prefs.getString('userName') ?? prefs.getString('username') ?? 'balt.user';
         final currentPhoto = prefs.getString('userPhoto') ?? prefs.getString('profilePhoto') ?? '';
@@ -7310,10 +8449,10 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
     final String localVid = post['localVideoPath']?.toString() ?? '';
     final String rawVidUrl = post['videoUrl']?.toString() ?? post['dealVideo']?.toString() ?? post['mediaUrl']?.toString() ?? post['video_url']?.toString() ?? '';
     final String resolvedVid = resolveSourceVideo(post);
-    final String videoUrl = (localVid.isNotEmpty && !localVid.startsWith('http') && File(localVid).existsSync() && File(localVid).lengthSync() > 1000)
-        ? localVid
-        : ((isFinal && rawVidUrl.isNotEmpty)
-            ? rawVidUrl
+    final String videoUrl = (isFinal && rawVidUrl.isNotEmpty && rawVidUrl.startsWith('http'))
+        ? rawVidUrl
+        : ((localVid.isNotEmpty && !localVid.startsWith('http') && File(localVid).existsSync() && File(localVid).lengthSync() > 1000)
+            ? localVid
             : (resolvedVid.isNotEmpty ? resolvedVid : rawVidUrl));
     final imageUrl = post['imageUrl']?.toString() ?? post['thumbnailUrl']?.toString() ?? post['thumbnail']?.toString() ?? post['coverUrl']?.toString() ?? post['localImagePath']?.toString() ?? '';
     final displayUserPhoto = userPhoto.isNotEmpty ? userPhoto : 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png';
@@ -7393,52 +8532,24 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
         // Post Media
         AspectRatio(
           aspectRatio: 9 / 16, // Instagram vertical video ratio
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: (videoUrl.isNotEmpty || checkHasSelectedMusic(post))
-                    ? ClipRRect(
-                        child: FeedVideoPlayerCard(
-                          key: ValueKey('feed_player_${post['id']}_${checkIsFinalComposited(post, videoUrl: videoUrl) ? 'final' : 'pending'}_$videoUrl'),
-                          post: post,
-                          videoUrl: videoUrl,
-                          imageUrl: imageUrl,
-                          isTabActive: _activeNavIndex == 0,
-                          onTapNavigateToReels: () {
-                            _navigateToReelInTab(post);
-                          },
-                        ),
-                      )
-                    : GestureDetector(
-                        onTap: () {
-                          _navigateToReelInTab(post);
-                        },
-                        child: (resolveImagePath(post).isNotEmpty && File(resolveImagePath(post)).existsSync())
-                            ? Image.file(
-                                File(resolveImagePath(post)),
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => Container(color: Colors.grey[300]),
-                              )
-                            : (resolveImagePath(post).isNotEmpty && resolveImagePath(post).startsWith('http')
-                                ? CachedNetworkImage(
-                                    imageUrl: resolveImagePath(post),
-                                    fit: BoxFit.cover,
-                                    memCacheWidth: 1080,
-                                    placeholder: (context, url) => Container(
-                                      color: const Color(0xFF2C2C2E),
-                                      child: const Center(
-                                        child: SizedBox(
-                                          width: 24,
-                                          height: 24,
-                                          child: CircularProgressIndicator(color: Color(0xFFFFD60A), strokeWidth: 2),
-                                        ),
-                                      ),
-                                    ),
-                                    errorWidget: (context, url, error) => Container(color: Colors.grey[300]),
-                                  )
-                                : Container(color: Colors.grey[300])),
-                      ),
-              ),
+          child: Container(
+            color: Colors.black,
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: ClipRRect(
+                    child: FeedVideoPlayerCard(
+                      key: ValueKey('feed_player_${post['id']}_${checkIsFinalComposited(post, videoUrl: videoUrl) ? 'final' : 'pending'}_${videoUrl}_${post['localImagePath'] ?? ''}_${post['imageUrl'] ?? ''}'),
+                      post: post,
+                      videoUrl: videoUrl,
+                      imageUrl: imageUrl,
+                      isTabActive: _activeNavIndex == 0,
+                      onTapNavigateToReels: () {
+                        _navigateToReelInTab(post);
+                      },
+                    ),
+                  ),
+                ),
               if (post['musicName'] != null && post['musicName'].toString().isNotEmpty)
                 Positioned(
                   left: 12,
@@ -7470,6 +8581,7 @@ extension _HomeScreenPostBuilder on _HomeScreenState {
             ],
           ),
         ),
+      ),
 
         if (dealData['dealTitle'] != null && dealData['dealTitle'].toString().isNotEmpty)
           GestureDetector(
@@ -7654,23 +8766,42 @@ int resolveImageDurationMs(Map<String, dynamic>? data) {
   return 7000;
 }
 
+int resolveReelDurationMs(Map<String, dynamic>? data) {
+  if (data == null) return 7000;
+  final clips = data['videoClips'];
+  if (clips is List && clips.isNotEmpty) {
+    int total = 0;
+    for (final c in clips) {
+      if (c is Map) {
+        final start = (c['trimStartMs'] as num?)?.toInt() ?? 0;
+        final end = (c['trimEndMs'] as num?)?.toInt() ?? 0;
+        final speed = (c['speed'] as num?)?.toDouble() ?? 1.0;
+        final rawDur = (c['sourceDurationMs'] as num?)?.toInt() ?? 5000;
+        final effectiveDur = (end > start) ? (end - start) : rawDur;
+        total += ((effectiveDur > 0 ? effectiveDur : 1000) / (speed > 0 ? speed : 1.0)).round();
+      }
+    }
+    if (total > 0) return total;
+  }
+  return resolveImageDurationMs(data);
+}
+
 int resolveMusicTrimDurationMs(Map<String, dynamic>? data) {
   if (data == null) return 7000;
+  final reelDur = resolveReelDurationMs(data);
   final rawClips = data['audioClips'];
   if (rawClips is List && rawClips.isNotEmpty && rawClips.first is Map) {
     final first = rawClips.first;
     final start = (first['trimStartMs'] as num?)?.toInt() ?? 0;
     final end = (first['trimEndMs'] as num?)?.toInt() ?? 0;
-    if (end > start) return end - start;
-    final dur = (first['durationMs'] as num?)?.toInt();
-    if (dur != null && dur > 0) return dur;
+    if (end > start) return (end - start).clamp(1000, reelDur);
   }
   final start = (data['trimStartMs'] as num?)?.toInt() ?? 0;
   final end = (data['trimEndMs'] as num?)?.toInt() ?? 0;
-  if (end > start) return end - start;
+  if (end > start) return (end - start).clamp(1000, reelDur);
   final trimDur = (data['trimDurationMs'] as num?)?.toInt();
-  if (trimDur != null && trimDur > 0) return trimDur;
-  return resolveImageDurationMs(data);
+  if (trimDur != null && trimDur > 0) return trimDur.clamp(1000, reelDur);
+  return reelDur;
 }
 
 bool checkIsFinalComposited(Map<String, dynamic>? data, {String? videoUrl}) {
@@ -7679,10 +8810,8 @@ bool checkIsFinalComposited(Map<String, dynamic>? data, {String? videoUrl}) {
   final String vUrl = (videoUrl != null && videoUrl.isNotEmpty)
       ? videoUrl
       : (data['videoUrl']?.toString() ?? '');
-  final String localVid = data['localVideoPath']?.toString() ?? data['localPath']?.toString() ?? '';
 
   if (vUrl.startsWith('http') && !vUrl.contains('BigBuckBunny')) return true;
-  if (localVid.contains('final_composited_') || localVid.contains('rendered_image_')) return true;
 
   return false;
 }
@@ -7692,7 +8821,7 @@ bool checkIsImageMedia(Map<String, dynamic>? data, {String? videoUrl}) {
 
   final String vUrl = (videoUrl != null && videoUrl.isNotEmpty)
       ? videoUrl
-      : (data['videoUrl']?.toString() ?? '');
+      : (data['videoUrl']?.toString() ?? data['dealVideo']?.toString() ?? data['mediaUrl']?.toString() ?? data['video_url']?.toString() ?? '');
   final String localVid = data['localVideoPath']?.toString() ?? data['localPath']?.toString() ?? '';
 
   if (localVid.endsWith('.mp4') || localVid.endsWith('.mov') || localVid.endsWith('.mkv') || localVid.contains('final_composited_') || localVid.contains('rendered_image_')) {
@@ -7717,6 +8846,13 @@ bool checkIsImageMedia(Map<String, dynamic>? data, {String? videoUrl}) {
 
   final img = data['mediaPath']?.toString() ?? '';
   if (img.isNotEmpty && (img.toLowerCase().endsWith('.jpg') || img.toLowerCase().endsWith('.jpeg') || img.toLowerCase().endsWith('.png') || img.toLowerCase().endsWith('.webp'))) return true;
+
+  // If no valid video source or clips exist, but an image is present, treat as image media
+  final sourceVid = resolveSourceVideo(data);
+  if (sourceVid.isEmpty && (vUrl.isEmpty || !vUrl.startsWith('http'))) {
+    final imgPath = resolveImagePath(data);
+    if (imgPath.isNotEmpty) return true;
+  }
 
   return false;
 }
@@ -7757,24 +8893,76 @@ String resolveImagePath(Map<String, dynamic>? data) {
 
   bool isImageFormat(String p) {
     if (p.isEmpty) return false;
-    final lower = p.toLowerCase().split('?').first;
-    return lower.endsWith('.jpg') || lower.endsWith('.jpeg') || lower.endsWith('.png') || lower.endsWith('.webp') || lower.endsWith('.gif') || (!lower.endsWith('.mp4') && !lower.endsWith('.mov') && !lower.endsWith('.mkv') && !lower.endsWith('.webm'));
+    final clean = p.startsWith('file://') ? p.replaceFirst('file://', '') : p;
+    final lower = clean.toLowerCase().split('?').first;
+    if (lower.endsWith('.mp4') || lower.endsWith('.mov') || lower.endsWith('.mkv') || lower.endsWith('.webm') || lower.endsWith('.avi')) {
+      return false;
+    }
+    return true;
   }
 
-  final local = data['localImagePath']?.toString() ?? '';
-  if (local.isNotEmpty && isImageFormat(local) && (File(local).existsSync() || local.startsWith('http'))) return local;
+  String checkCandidate(dynamic candidate) {
+    if (candidate == null) return '';
+    final str = candidate.toString().trim();
+    if (str.isEmpty) return '';
+    final clean = str.startsWith('file://') ? str.replaceFirst('file://', '') : str;
+    if (isImageFormat(clean)) {
+      if (clean.startsWith('http') || clean.startsWith('https')) return clean;
+      try {
+        if (File(clean).existsSync()) return clean;
+      } catch (_) {}
+    }
+    return '';
+  }
 
-  final cover = data['coverPath']?.toString() ?? data['customCoverPath']?.toString() ?? '';
-  if (cover.isNotEmpty && isImageFormat(cover) && (File(cover).existsSync() || cover.startsWith('http'))) return cover;
+  final candidates = [
+    data['localImagePath'],
+    data['customCoverPath'],
+    data['coverImagePath'],
+    data['coverPath'],
+    data['coverUrl'],
+    data['imageUrl'],
+    data['image'],
+    data['photoUrl'],
+    data['productImage'],
+    data['dealImage'],
+    data['mediaUrl'],
+    data['mediaPath'],
+    data['url'],
+    data['fileUrl'],
+    data['thumbnailUrl'],
+    data['thumbnail'],
+    data['videoUrl'],
+  ];
 
-  final img = data['imageUrl']?.toString() ?? '';
-  if (img.isNotEmpty && isImageFormat(img) && (File(img).existsSync() || img.startsWith('http'))) return img;
+  for (final c in candidates) {
+    final res = checkCandidate(c);
+    if (res.isNotEmpty) return res;
+  }
 
-  final thumb = data['thumbnailUrl']?.toString() ?? data['thumbnail']?.toString() ?? '';
-  if (thumb.isNotEmpty && isImageFormat(thumb) && (File(thumb).existsSync() || thumb.startsWith('http'))) return thumb;
-
-  final media = data['mediaPath']?.toString() ?? '';
-  if (media.isNotEmpty && isImageFormat(media) && (File(media).existsSync() || media.startsWith('http'))) return media;
+  if (data['videoClips'] is List && (data['videoClips'] as List).isNotEmpty) {
+    for (final clip in (data['videoClips'] as List)) {
+      if (clip is Map) {
+        final clipCandidates = [
+          clip['localImagePath'],
+          clip['customCoverPath'],
+          clip['coverImagePath'],
+          clip['coverPath'],
+          clip['mediaPath'],
+          clip['path'],
+          clip['localPath'],
+          clip['imagePath'],
+          clip['mockUrl'],
+          clip['imageUrl'],
+          clip['url'],
+        ];
+        for (final cc in clipCandidates) {
+          final res = checkCandidate(cc);
+          if (res.isNotEmpty) return res;
+        }
+      }
+    }
+  }
 
   return '';
 }
@@ -7831,27 +9019,40 @@ class FeedVideoManager {
   static String? _activeVideoKey;
   static VideoPlayerController? _activeController;
   static AudioPlayer? _activeAudioPlayer;
+  static List<AudioPlayer>? _activeMultiAudioPlayers;
 
-  static void setActive(String key, VideoPlayerController? controller, {AudioPlayer? audioPlayer}) {
+  static void setActive(String key, VideoPlayerController? controller, {AudioPlayer? audioPlayer, List<AudioPlayer>? multiAudioPlayers}) {
     if (_activeVideoKey != null && _activeVideoKey != key) {
       try {
         _activeController?.pause();
         _activeAudioPlayer?.pause();
+        if (_activeMultiAudioPlayers != null) {
+          for (final p in _activeMultiAudioPlayers!) {
+            try { p.pause(); } catch (_) {}
+          }
+        }
       } catch (_) {}
     }
     _activeVideoKey = key;
     _activeController = controller;
     _activeAudioPlayer = audioPlayer;
+    _activeMultiAudioPlayers = multiAudioPlayers;
   }
 
   static void stopAll() {
     try {
       _activeController?.pause();
       _activeAudioPlayer?.pause();
+      if (_activeMultiAudioPlayers != null) {
+        for (final p in _activeMultiAudioPlayers!) {
+          try { p.pause(); } catch (_) {}
+        }
+      }
     } catch (_) {}
     _activeVideoKey = null;
     _activeController = null;
     _activeAudioPlayer = null;
+    _activeMultiAudioPlayers = null;
   }
 
   static bool isActive(String key) {
@@ -7878,6 +9079,10 @@ class ReelPlayer extends StatefulWidget {
 class _ReelPlayerState extends State<ReelPlayer> {
   VideoPlayerController? _controller;
   AudioPlayer? _bgAudioPlayer;
+  final List<AudioPlayer> _multiAudioPlayers = [];
+  List<Map<String, dynamic>> _multiAudioClipsData = [];
+  final Set<int> _homeAudioPlayingClips = <int>{};
+  final Set<int> _homeAudioLoadingClips = <int>{};
   Timer? _imageLoopTimer;
   Timer? _imageClipTimer;
   final ValueNotifier<double> _timelineProgressNotifier = ValueNotifier<double>(0.0);
@@ -7905,6 +9110,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
       ReelAudioManager.setActiveReel(
         reelId,
         bgPlayer: _bgAudioPlayer,
+        multiPlayers: _multiAudioPlayers.isNotEmpty ? _multiAudioPlayers : null,
       );
 
       // 2. Play video if initialized
@@ -7914,11 +9120,16 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
       // 3. Play audio ONLY if this is the active reel and external audio is active
       if (ReelAudioManager.isReelActive(reelId)) {
-        if (_isPlayingWithExternalAudio && _bgAudioPlayer != null && _bgAudioPlayer!.state != PlayerState.playing) {
-          try {
-            debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelPendingAudio] Audio PLAY");
-            _bgAudioPlayer!.resume();
-          } catch (_) {}
+        if (_isPlayingWithExternalAudio) {
+          if (_multiAudioPlayers.isNotEmpty) {
+            final int posMs = _controller?.value.position.inMilliseconds ?? 0;
+            _syncAudioTracksForHome(posMs);
+          } else if (_bgAudioPlayer != null && _bgAudioPlayer!.state != PlayerState.playing) {
+            try {
+              debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelPendingAudio] Audio PLAY");
+              _bgAudioPlayer!.resume();
+            } catch (_) {}
+          }
         }
       }
     } else {
@@ -7929,6 +9140,11 @@ class _ReelPlayerState extends State<ReelPlayer> {
       try {
         _bgAudioPlayer?.pause();
       } catch (_) {}
+      for (final p in _multiAudioPlayers) {
+        try {
+          p.pause();
+        } catch (_) {}
+      }
       if (ReelAudioManager.isReelActive(reelId)) {
         ReelAudioManager.stopAll();
       }
@@ -7971,10 +9187,27 @@ class _ReelPlayerState extends State<ReelPlayer> {
   }
 
   void _loadSavedState() async {
-    final reelId = widget.reelData['id'];
-    if (reelId != null) {
+    final reelId = (widget.reelData['id'] ?? widget.reelData['serverId'] ?? widget.reelData['feedItemId'])?.toString().trim();
+    if (reelId != null && reelId.isNotEmpty) {
       final prefs = await SharedPreferences.getInstance();
-      final isSaved = prefs.getBool('saved_post_$reelId') ?? false;
+      bool isSaved = prefs.getBool('saved_post_$reelId') ?? false;
+      if (!isSaved) {
+        final savedList = prefs.getStringList('saved_posts_ids') ?? [];
+        if (savedList.contains(reelId)) {
+          isSaved = true;
+        }
+      }
+      if (!isSaved) {
+        final savedJson = prefs.getString('saved_reels_json');
+        if (savedJson != null && savedJson.isNotEmpty) {
+          try {
+            final List<dynamic> decoded = jsonDecode(savedJson);
+            if (decoded.any((r) => r is Map && (r['id']?.toString() == reelId || r['serverId']?.toString() == reelId || isSameFeedPost(Map<String, dynamic>.from(r), widget.reelData)))) {
+              isSaved = true;
+            }
+          } catch (_) {}
+        }
+      }
       if (mounted) {
         setState(() {
           _isSaved = isSaved;
@@ -7988,23 +9221,66 @@ class _ReelPlayerState extends State<ReelPlayer> {
   }
 
   void _toggleSave() async {
-    final reelId = widget.reelData['id'];
-    if (reelId == null) return;
+    final reelId = (widget.reelData['id'] ?? widget.reelData['serverId'] ?? widget.reelData['feedItemId'])?.toString().trim();
+    if (reelId == null || reelId.isEmpty) return;
+
+    final bool nextState = !_isSaved;
     setState(() {
-      _isSaved = !_isSaved;
+      _isSaved = nextState;
     });
+
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('saved_post_$reelId', _isSaved);
+    await prefs.setBool('saved_post_$reelId', nextState);
 
     final savedList = prefs.getStringList('saved_posts_ids') ?? [];
-    if (_isSaved) {
-      if (!savedList.contains(reelId.toString())) {
-        savedList.add(reelId.toString());
+    if (nextState) {
+      if (!savedList.contains(reelId)) {
+        savedList.add(reelId);
       }
     } else {
-      savedList.remove(reelId.toString());
+      savedList.remove(reelId);
     }
     await prefs.setStringList('saved_posts_ids', savedList);
+
+    // Sync into saved_reels_json so Saved tab & SavedReelsScreen immediately reflect the saved reel
+    try {
+      List<Map<String, dynamic>> currentSaved = [];
+      final savedJson = prefs.getString('saved_reels_json');
+      if (savedJson != null && savedJson.isNotEmpty) {
+        try {
+          final List<dynamic> decoded = jsonDecode(savedJson);
+          currentSaved = decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        } catch (_) {}
+      }
+
+      final existingIndex = currentSaved.indexWhere((r) =>
+          r['id']?.toString() == reelId ||
+          r['serverId']?.toString() == reelId ||
+          isSameFeedPost(r, widget.reelData));
+
+      if (nextState) {
+        if (existingIndex < 0) {
+          currentSaved.insert(0, cleanFeedItemForJson(widget.reelData));
+        }
+      } else {
+        if (existingIndex >= 0) {
+          currentSaved.removeAt(existingIndex);
+        }
+      }
+      await prefs.setString('saved_reels_json', jsonEncode(currentSaved));
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(nextState ? 'Reel saved to bookmarks!' : 'Reel removed from bookmarks!'),
+            duration: const Duration(seconds: 1),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      debugPrint('Error saving reel to saved_reels_json: $e');
+    }
   }
 
   void _loadLikedState() async {
@@ -8061,6 +9337,8 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
         widget.reelData['isLiked'] = _isLiked;
         widget.reelData['likes'] = _likesCount.toString();
+
+        await FavouritesManager.toggleFavourite(widget.reelData, _isLiked);
         
         final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
         await http.post(
@@ -8087,36 +9365,59 @@ class _ReelPlayerState extends State<ReelPlayer> {
   }
 
   int _resolveMusicTrimStartMs() {
+    num? parseVal(dynamic v) {
+      if (v is num) return v;
+      if (v != null) return num.tryParse(v.toString());
+      return null;
+    }
+
     final rawClips = widget.reelData['audioClips'];
     if (rawClips is List && rawClips.isNotEmpty) {
       final first = rawClips.first;
       if (first is Map) {
-        final ms = (first['trimStartMs'] as num?)?.toInt() 
-            ?? (first['audioStartPosition'] as num?)?.toInt() 
-            ?? (first['audioStartMs'] as num?)?.toInt()
-            ?? (first['startPositionMs'] as num?)?.toInt();
-        if (ms != null && ms > 0) return ms;
+        final val = parseVal(first['trimStartMs'])
+            ?? parseVal(first['audioStartPosition'])
+            ?? parseVal(first['audioStartMs'])
+            ?? parseVal(first['startPositionMs'])
+            ?? parseVal(first['trimStart']);
+        if (val != null && val > 0) {
+          return val > 1000 ? val.round() : (val * 1000).round();
+        }
       }
     }
-    final ms = (widget.reelData['trimStartMs'] as num?)?.toInt() 
-        ?? (widget.reelData['audioStartPosition'] as num?)?.toInt() 
-        ?? (widget.reelData['audioStartMs'] as num?)?.toInt() 
-        ?? (widget.reelData['startPositionMs'] as num?)?.toInt()
-        ?? 0;
-    return ms;
+    final val = parseVal(widget.reelData['trimStartMs'])
+        ?? parseVal(widget.reelData['audioStartPosition'])
+        ?? parseVal(widget.reelData['audioStartMs'])
+        ?? parseVal(widget.reelData['startPositionMs'])
+        ?? parseVal(widget.reelData['trimStart']);
+    if (val != null && val > 0) {
+      return val > 1000 ? val.round() : (val * 1000).round();
+    }
+    return 0;
   }
 
   int _resolveMusicTrimEndMs() {
+    num? parseVal(dynamic v) {
+      if (v is num) return v;
+      if (v != null) return num.tryParse(v.toString());
+      return null;
+    }
+
     final rawClips = widget.reelData['audioClips'];
     if (rawClips is List && rawClips.isNotEmpty) {
       final first = rawClips.first;
       if (first is Map) {
-        final ms = (first['trimEndMs'] as num?)?.toInt() ?? (first['audioEndMs'] as num?)?.toInt();
-        if (ms != null && ms > 0) return ms;
+        final val = parseVal(first['trimEndMs']) ?? parseVal(first['audioEndMs']) ?? parseVal(first['trimEnd']);
+        if (val != null && val > 0) {
+          return val > 1000 ? val.round() : (val * 1000).round();
+        }
       }
     }
-    final ms = (widget.reelData['trimEndMs'] as num?)?.toInt() ?? 0;
-    return ms;
+    final val = parseVal(widget.reelData['trimEndMs']) ?? parseVal(widget.reelData['audioEndMs']) ?? parseVal(widget.reelData['trimEnd']);
+    if (val != null && val > 0) {
+      return val > 1000 ? val.round() : (val * 1000).round();
+    }
+    return 0;
   }
 
   void _initializeAudio() async {
@@ -8130,6 +9431,23 @@ class _ReelPlayerState extends State<ReelPlayer> {
     final int musicStartMs = _resolveMusicTrimStartMs();
     final int musicDurationMs = resolveMusicTrimDurationMs(widget.reelData);
     final int musicStopAtMs = musicStartMs + musicDurationMs;
+    final bool isPost = widget.reelData['type'] == 'POST';
+    final screenTag = isPost ? "HOME" : "REELS";
+
+    debugPrint('[MusicTrim] SCREEN = $screenTag');
+    debugPrint('[MusicTrim] MODE = ${isFinalComposited ? "FINAL" : (hasSelected ? "PENDING" : "ORIGINAL_ONLY")}');
+    debugPrint('[MusicTrim] postId = ${widget.reelData['id']}');
+    debugPrint('[MusicTrim] isVideo = $isVideo');
+    debugPrint('[MusicTrim] hasSelected = $hasSelected');
+    debugPrint('[MusicTrim] isFinalComposited = $isFinalComposited');
+    debugPrint('[MusicTrim] isFocused = ${widget.isFocused}');
+    debugPrint('[MusicTrim] userPaused = $_userPaused');
+    debugPrint('[MusicTrim] videoVolume = $videoVol');
+    debugPrint('[MusicTrim] musicVolume = $musicVol');
+    debugPrint('[MusicTrim] musicStartMs = $musicStartMs');
+    debugPrint('[MusicTrim] musicDurationMs = $musicDurationMs');
+    debugPrint('[MusicTrim] localVideoPath = ${widget.reelData['localVideoPath']}');
+    debugPrint('[MusicTrim] videoUrl = ${widget.reelData['videoUrl']}');
 
     if (isImage && hasSelected && !isFinalComposited) {
       final imagePath = resolveImagePath(widget.reelData);
@@ -8326,7 +9644,13 @@ class _ReelPlayerState extends State<ReelPlayer> {
         final src = soundSource.trim();
         Source source;
         if (src.startsWith('http')) {
-          source = UrlSource(src);
+          final cached = await AudioCacheManager.instance.getCachedFilePath(src);
+          if (cached != null && File(cached).existsSync() && File(cached).lengthSync() > 1000) {
+            source = DeviceFileSource(cached);
+          } else {
+            source = UrlSource(src);
+            AudioCacheManager.instance.preCacheTrack(src).catchError((_) {});
+          }
         } else if (File(src).existsSync()) {
           source = DeviceFileSource(src);
         } else {
@@ -8361,28 +9685,161 @@ class _ReelPlayerState extends State<ReelPlayer> {
       if (!mounted || _userPaused || !widget.isFocused || _bgAudioPlayer == null) return;
       _bgAudioPlayer!.seek(Duration(milliseconds: musicStartMs)).then((_) {
         if (mounted && !_userPaused && widget.isFocused && _bgAudioPlayer != null) {
-          _bgAudioPlayer!.resume();
+          _bgAudioPlayer!.resume().catchError((_) {});
         }
-      });
+      }).catchError((_) {});
     });
   }
 
+  bool _isHomeAudioReady = false;
+
+  void _syncAudioTracksForHome(int posMs) {
+    if (!_isHomeAudioReady || _multiAudioPlayers.isEmpty || _multiAudioClipsData.isEmpty) return;
+    final totalReelMs = resolveReelDurationMs(widget.reelData);
+    final bool isPost = widget.reelData['type'] == 'POST';
+    final screenTag = isPost ? "HOME" : "REELS";
+
+    for (int i = 0; i < _multiAudioPlayers.length && i < _multiAudioClipsData.length; i++) {
+      final p = _multiAudioPlayers[i];
+      final ac = _multiAudioClipsData[i];
+
+      final int startTimeMs = (ac['startTimeMs'] as num?)?.toInt() ?? 0;
+      final int durationMs = (ac['durationMs'] as num?)?.toInt() ?? totalReelMs;
+      final int trimStartMs = (ac['trimStartMs'] as num?)?.toInt() ?? 0;
+      final int endTimeMs = startTimeMs + durationMs;
+
+      final bool inRange = posMs >= startTimeMs && posMs < endTimeMs;
+
+      if (inRange && widget.isFocused && !_userPaused) {
+        if (_homeAudioLoadingClips.contains(i)) continue;
+
+        if (!_homeAudioPlayingClips.contains(i)) {
+          _homeAudioLoadingClips.add(i);
+          _homeAudioPlayingClips.add(i);
+
+          final int elapsedInClip = posMs - startTimeMs;
+          final int targetSourceMs = trimStartMs + elapsedInClip;
+
+          debugPrint('[MusicTrim] SCREEN = $screenTag | Starting audio clip #$i at timeline ${posMs}ms (source seek: ${targetSourceMs}ms)');
+          p.seek(Duration(milliseconds: targetSourceMs)).then((_) {
+            _homeAudioLoadingClips.remove(i);
+            if (widget.isFocused && !_userPaused && mounted && _homeAudioPlayingClips.contains(i)) {
+              p.resume().catchError((_) {});
+            }
+          }).catchError((_) {
+            _homeAudioLoadingClips.remove(i);
+            _homeAudioPlayingClips.remove(i);
+          });
+        }
+      } else {
+        if (_homeAudioPlayingClips.contains(i) || _homeAudioLoadingClips.contains(i)) {
+          _homeAudioPlayingClips.remove(i);
+          _homeAudioLoadingClips.remove(i);
+          p.pause().catchError((_) {});
+        }
+      }
+    }
+  }
+
   Future<void> _setupExternalAudioPlayer() async {
+    _isHomeAudioReady = false;
     final int musicStartMs = _resolveMusicTrimStartMs();
     final int musicDurationMs = resolveMusicTrimDurationMs(widget.reelData);
     final int musicStopAtMs = musicStartMs + musicDurationMs;
     final double musicVol = resolveMusicVolume(widget.reelData);
+    final bool isPost = widget.reelData['type'] == 'POST';
+    final screenTag = isPost ? "HOME" : "REELS";
 
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] hasSelectedMusic = true");
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] audioUrl = ${widget.reelData['audioUrl'] ?? widget.reelData['audioPath'] ?? 'none'}");
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] trimStartMs = $musicStartMs");
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] trimDurationMs = $musicDurationMs");
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] musicStopAtMs = $musicStopAtMs");
-    debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] Loading selected music");
+    debugPrint('[MusicTrim] SCREEN = $screenTag');
+    debugPrint('[MusicTrim] MODE = PENDING');
+    debugPrint('[MusicTrim] videoPosition = 0');
+    debugPrint('[MusicTrim] musicPosition = $musicStartMs');
+    debugPrint('[MusicTrim] musicVolume = $musicVol');
+    debugPrint('[MusicTrim] ${isPost ? "homePendingStartMs" : "reelsPendingStartMs"} = $musicStartMs');
+
+    final rawClips = widget.reelData['audioClips'];
+    if (rawClips is List && rawClips.isNotEmpty) {
+      _multiAudioClipsData = List<Map<String, dynamic>>.from(rawClips);
+      for (final p in _multiAudioPlayers) {
+        p.stop().catchError((_) {});
+        p.dispose().catchError((_) {});
+      }
+      _multiAudioPlayers.clear();
+      _homeAudioPlayingClips.clear();
+      _homeAudioLoadingClips.clear();
+
+      debugPrint('[MusicTrim] SCREEN = $screenTag | Found ${_multiAudioClipsData.length} multi-audio clips');
+
+      for (int i = 0; i < _multiAudioClipsData.length; i++) {
+        final ac = _multiAudioClipsData[i];
+        final player = AudioPlayer();
+        player.setAudioContext(AudioContext(
+          android: const AudioContextAndroid(
+            contentType: AndroidContentType.music,
+            usageType: AndroidUsageType.media,
+            audioFocus: AndroidAudioFocus.none,
+          ),
+          iOS: AudioContextIOS(
+            category: AVAudioSessionCategory.ambient,
+            options: const {},
+          ),
+        )).catchError((_) {});
+        _multiAudioPlayers.add(player);
+
+        final String? soundSource = ac['localPath']?.toString() ?? ac['audioPath']?.toString() ?? ac['audioUrl']?.toString();
+        if (soundSource != null && soundSource.trim().isNotEmpty) {
+          final src = soundSource.trim();
+          Source source;
+          if (src.startsWith('http')) {
+            final cached = await AudioCacheManager.instance.getCachedFilePath(src);
+            if (cached != null && File(cached).existsSync() && File(cached).lengthSync() > 1000) {
+              source = DeviceFileSource(cached);
+            } else {
+              source = UrlSource(src);
+              AudioCacheManager.instance.preCacheTrack(src).catchError((_) {});
+            }
+          } else if (File(src).existsSync()) {
+            source = DeviceFileSource(src);
+          } else {
+            source = UrlSource(src);
+          }
+
+          await player.setSource(source);
+          final double vol = (ac['volume'] as num?)?.toDouble() ?? musicVol;
+          await player.setVolume(vol);
+          await player.setReleaseMode(ReleaseMode.stop);
+          final int trimStart = (ac['trimStartMs'] as num?)?.toInt() ?? 0;
+          final int startTime = (ac['startTimeMs'] as num?)?.toInt() ?? 0;
+          final int durMs = (ac['durationMs'] as num?)?.toInt() ?? 0;
+          debugPrint('[MusicTrim] SCREEN = $screenTag | Clip #$i: "${ac['audioName'] ?? 'Audio'}" | Timeline: ${startTime}ms - ${startTime + durMs}ms (${durMs}ms) | SourceTrim: ${trimStart}ms');
+          if (trimStart > 0) {
+            await player.seek(Duration(milliseconds: trimStart));
+          }
+          if (startTime == 0 && widget.isFocused && !_userPaused) {
+            _homeAudioPlayingClips.add(i);
+            await player.resume();
+          }
+        }
+      }
+
+      if (mounted) {
+        _isHomeAudioReady = true;
+        _isPlayingWithExternalAudio = true;
+        final reelId = widget.reelData['id']?.toString() ?? widget.key?.toString() ?? 'reel';
+        if (widget.isFocused && !_userPaused) {
+          ReelAudioManager.setActiveReel(reelId, multiPlayers: _multiAudioPlayers);
+          if (_isInitialized && _controller != null && !_controller!.value.isPlaying) {
+            _controller!.play();
+          }
+          _syncPlaybackState();
+        }
+      }
+      return;
+    }
 
     try {
       final player = AudioPlayer();
-      await player.setAudioContext(AudioContext(
+      player.setAudioContext(AudioContext(
         android: const AudioContextAndroid(
           contentType: AndroidContentType.music,
           usageType: AndroidUsageType.media,
@@ -8392,10 +9849,9 @@ class _ReelPlayerState extends State<ReelPlayer> {
           category: AVAudioSessionCategory.ambient,
           options: const {},
         ),
-      ));
+      )).catchError((_) {});
 
       String? soundSource;
-      final rawClips = widget.reelData['audioClips'];
       if (rawClips is List && rawClips.isNotEmpty) {
         final first = rawClips.first;
         if (first is Map) {
@@ -8408,7 +9864,13 @@ class _ReelPlayerState extends State<ReelPlayer> {
         final src = soundSource.trim();
         Source source;
         if (src.startsWith('http')) {
-          source = UrlSource(src);
+          final cached = await AudioCacheManager.instance.getCachedFilePath(src);
+          if (cached != null && File(cached).existsSync() && File(cached).lengthSync() > 1000) {
+            source = DeviceFileSource(cached);
+          } else {
+            source = UrlSource(src);
+            AudioCacheManager.instance.preCacheTrack(src).catchError((_) {});
+          }
         } else if (File(src).existsSync()) {
           source = DeviceFileSource(src);
         } else {
@@ -8423,19 +9885,12 @@ class _ReelPlayerState extends State<ReelPlayer> {
         debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] Seeking audio to ${musicStartMs}ms");
         await player.seek(Duration(milliseconds: musicStartMs));
 
-        _audioPosSub?.cancel();
-        _audioPosSub = player.onPositionChanged.listen((pos) {
-          if (pos.inMilliseconds >= musicStopAtMs) {
-            player.pause();
-            player.seek(Duration(milliseconds: musicStartMs));
-          }
-        });
-
         final currentPos = await player.getCurrentPosition();
         debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] Audio position after seek = ${currentPos?.inMilliseconds ?? musicStartMs}ms");
 
         if (mounted) {
           _bgAudioPlayer = player;
+          _isPlayingWithExternalAudio = true;
           final reelId = widget.reelData['id']?.toString() ?? widget.key?.toString() ?? 'reel';
           if (widget.isFocused && !_userPaused) {
             ReelAudioManager.setActiveReel(reelId, bgPlayer: player);
@@ -8454,8 +9909,29 @@ class _ReelPlayerState extends State<ReelPlayer> {
     }
   }
 
+  int _calculateReelTimelinePositionMs() {
+    if (_videoClipsData.length <= 1) {
+      return _controller?.value.position.inMilliseconds ?? 0;
+    }
+    int cumulativeMs = 0;
+    for (int i = 0; i < _currentClipIndex && i < _videoClipsData.length; i++) {
+      final c = _videoClipsData[i];
+      final int trimStart = (c['trimStartMs'] as num?)?.toInt() ?? 0;
+      final int trimEnd = (c['trimEndMs'] as num?)?.toInt() ?? ((c['sourceDurationMs'] as num?)?.toInt() ?? 5000);
+      final double speed = (c['speed'] as num?)?.toDouble() ?? 1.0;
+      final int rawDur = (trimEnd > trimStart) ? (trimEnd - trimStart) : 5000;
+      final int durMs = ((rawDur > 0 ? rawDur : 5000) / (speed > 0 ? speed : 1.0)).round();
+      cumulativeMs += durMs;
+    }
+    final clip = _videoClipsData.isNotEmpty && _currentClipIndex < _videoClipsData.length
+        ? _videoClipsData[_currentClipIndex]
+        : null;
+    final int videoTrimStartMs = (clip?['trimStartMs'] as num?)?.toInt() ?? 0;
+    final int clipPos = (_controller?.value.position.inMilliseconds ?? 0) - videoTrimStartMs;
+    return cumulativeMs + (clipPos > 0 ? clipPos : 0);
+  }
+
   Future<void> _initializeVideo() async {
-    final bool isFinal = checkIsFinalComposited(widget.reelData);
     final localVid = widget.reelData['localVideoPath']?.toString() ?? '';
     final bool hasLocalFile = localVid.isNotEmpty &&
         !localVid.startsWith('http') &&
@@ -8463,28 +9939,19 @@ class _ReelPlayerState extends State<ReelPlayer> {
         File(localVid).lengthSync() > 1000;
 
     String rawPath = '';
-    
-    if (isFinal) {
-      if (hasLocalFile) {
-        rawPath = localVid;
-      } else if (widget.reelData['videoUrl'] != null && widget.reelData['videoUrl'].toString().isNotEmpty) {
-        rawPath = widget.reelData['videoUrl'].toString();
-      }
-    } else if (_videoClipsData.length > 1) {
+    if (hasLocalFile && _videoClipsData.length <= 1) {
+      rawPath = localVid;
+    } else if (_videoClipsData.length > 1 && !checkIsFinalComposited(widget.reelData)) {
       await _loadClipAtIndex(_currentClipIndex);
       return;
     } else {
-      if (hasLocalFile) {
-        rawPath = localVid;
-      } else {
-        final resolved = resolveSourceVideo(widget.reelData);
-        rawPath = resolved.isNotEmpty
-            ? resolved
-            : (widget.reelData['videoUrl'] ??
-                widget.reelData['video_url'] ??
-                widget.reelData['mediaUrl'] ??
-                widget.reelData['video'] ??
-                '');
+      rawPath = resolveSourceVideo(widget.reelData);
+      if (rawPath.isEmpty) {
+        rawPath = (widget.reelData['videoUrl'] ??
+            widget.reelData['video_url'] ??
+            widget.reelData['mediaUrl'] ??
+            widget.reelData['video'] ??
+            '').toString();
       }
     }
 
@@ -8492,6 +9959,12 @@ class _ReelPlayerState extends State<ReelPlayer> {
       await _loadVideoFromUrlOrPath(rawPath, null);
     } else if (_videoClipsData.isNotEmpty) {
       await _loadClipAtIndex(_currentClipIndex);
+    } else {
+      if (mounted) {
+        setState(() {
+          _isInitialized = true;
+        });
+      }
     }
   }
 
@@ -8582,7 +10055,14 @@ class _ReelPlayerState extends State<ReelPlayer> {
   }
 
   Future<void> _loadVideoFromUrlOrPath(String path, Map<String, dynamic>? clipData) async {
-    if (path.isEmpty) return;
+    if (path.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _isInitialized = true;
+        });
+      }
+      return;
+    }
 
     final bool isFinal = checkIsFinalComposited(widget.reelData);
     final localVid = widget.reelData['localVideoPath']?.toString() ?? '';
@@ -8591,15 +10071,8 @@ class _ReelPlayerState extends State<ReelPlayer> {
         File(localVid).existsSync() &&
         File(localVid).lengthSync() > 1000;
 
-    if (isFinal && hasLocalFile) {
+    if (hasLocalFile && _videoClipsData.length <= 1) {
       path = localVid;
-    } else if (!isFinal) {
-      if (_videoClipsData.length <= 1) {
-        final String resolved = resolveSourceVideo(widget.reelData);
-        if (resolved.isNotEmpty) {
-          path = resolved;
-        }
-      }
     }
 
     final oldController = _controller;
@@ -8612,7 +10085,13 @@ class _ReelPlayerState extends State<ReelPlayer> {
 
     try {
       if (cleanPath.startsWith('http')) {
-        _controller = VideoPlayerController.networkUrl(Uri.parse(cleanPath));
+        final cachedInfo = await ReelsCacheManager.instance.getFileFromCache(cleanPath);
+        if (cachedInfo != null && cachedInfo.file.existsSync() && cachedInfo.file.lengthSync() > 1000) {
+          _controller = VideoPlayerController.file(cachedInfo.file);
+        } else {
+          _controller = VideoPlayerController.networkUrl(Uri.parse(cleanPath));
+          ReelsCacheManager.instance.getSingleFile(cleanPath).catchError((_) => null);
+        }
       } else {
         final localFile = File(cleanPath);
         if (localFile.existsSync()) {
@@ -8622,9 +10101,9 @@ class _ReelPlayerState extends State<ReelPlayer> {
         }
       }
 
-      final bool isMultiClipPending = _videoClipsData.length > 1 && !isFinal;
-      await _controller!.initialize();
-      _controller!.setLooping(!isMultiClipPending);
+      final bool shouldLoopController = isFinal || hasLocalFile || _videoClipsData.length <= 1;
+      await _controller!.initialize().timeout(const Duration(seconds: 8));
+      _controller!.setLooping(shouldLoopController);
       _controller!.addListener(_videoListener);
 
       final speed = (clipData?['speed'] as num?)?.toDouble() ?? 1.0;
@@ -8640,6 +10119,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
       debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] initialized = true");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] volume = $effectiveControllerVol");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [PendingVideoAudio] isPlaying = true");
+      debugPrint("[ReelMusicSync] 🎬 Video initialized in HomeScreen (isFinal: $isFinal, shouldLoop: $shouldLoopController, vol: $effectiveControllerVol)");
 
       // DO NOT seek the video controller to the music trimStartMs!
       // Only seek video if a specific video clip has a start trim!
@@ -8654,8 +10134,16 @@ class _ReelPlayerState extends State<ReelPlayer> {
         await _controller!.play();
       }
 
-      if (_isPlayingWithExternalAudio && _bgAudioPlayer != null && widget.isFocused && !_userPaused) {
-        _bgAudioPlayer!.resume();
+      if (_isPlayingWithExternalAudio && widget.isFocused && !_userPaused) {
+        if (_multiAudioPlayers.isNotEmpty) {
+          final int posMs = _controller?.value.position.inMilliseconds ?? 0;
+          _syncAudioTracksForHome(posMs);
+        } else if (_bgAudioPlayer != null) {
+          debugPrint("[ReelMusicSync] 🔊 Starting external music player on video init...");
+          _bgAudioPlayer!.resume().catchError((e) {
+            debugPrint("[ReelMusicSync] ❌ External music resume error: $e");
+          });
+        }
         _syncPlaybackState();
       }
 
@@ -8677,6 +10165,11 @@ class _ReelPlayerState extends State<ReelPlayer> {
       oldController?.dispose();
     } catch (e) {
       debugPrint('Video init error: $e');
+      if (mounted) {
+        setState(() {
+          _isInitialized = true;
+        });
+      }
     }
   }
 
@@ -8734,20 +10227,31 @@ class _ReelPlayerState extends State<ReelPlayer> {
     if (_controller != null && _controller!.value.isInitialized && mounted) {
       _updateTimelineProgress();
       final reelId = widget.reelData['id']?.toString() ?? widget.key?.toString() ?? 'reel';
+      final int posMs = _controller!.value.position.inMilliseconds;
+      final int durMs = _controller!.value.duration.inMilliseconds;
 
       // Sync background audio player with video position ONLY if this reel is active & focused
       if (widget.isFocused && !_userPaused && ReelAudioManager.isReelActive(reelId)) {
-        if (_isPlayingWithExternalAudio && _bgAudioPlayer != null) {
-          if (_controller!.value.isPlaying && _bgAudioPlayer!.state != PlayerState.playing) {
-            _bgAudioPlayer!.resume();
-          } else if (!_controller!.value.isPlaying && _bgAudioPlayer!.state == PlayerState.playing) {
-            _bgAudioPlayer!.pause();
+        if (_isPlayingWithExternalAudio) {
+          if (_multiAudioPlayers.isNotEmpty) {
+            _syncAudioTracksForHome(_calculateReelTimelinePositionMs());
+          } else if (_bgAudioPlayer != null) {
+            if (_controller!.value.isPlaying && _bgAudioPlayer!.state != PlayerState.playing) {
+              _bgAudioPlayer!.resume();
+            } else if (!_controller!.value.isPlaying && _bgAudioPlayer!.state == PlayerState.playing) {
+              _bgAudioPlayer!.pause();
+            }
           }
         }
       } else {
         // Not active - ensure audio is paused
         if (_bgAudioPlayer != null && _bgAudioPlayer!.state == PlayerState.playing) {
           _bgAudioPlayer!.pause();
+        }
+        for (final p in _multiAudioPlayers) {
+          if (p.state == PlayerState.playing) {
+            p.pause().catchError((_) {});
+          }
         }
       }
 
@@ -8757,22 +10261,38 @@ class _ReelPlayerState extends State<ReelPlayer> {
       final int videoTrimStartMs = (clipData?['trimStartMs'] as num?)?.toInt() ?? 0;
       final int videoTrimEndMs = (clipData?['trimEndMs'] as num?)?.toInt() ?? 0;
 
-      final int posMs = _controller!.value.position.inMilliseconds;
-      final int durMs = _controller!.value.duration.inMilliseconds;
-
       final isAtEnd = (!isFinal && videoTrimEndMs > 0 && posMs >= videoTrimEndMs) ||
           (durMs > 0 && (posMs >= durMs - 120 || (!_controller!.value.isPlaying && posMs >= durMs - 400)));
 
       if (isAtEnd) {
         if (_videoClipsData.length > 1 && !isFinal) {
           _currentClipIndex = (_currentClipIndex + 1) % _videoClipsData.length;
-          if (_currentClipIndex == 0 && _isPlayingWithExternalAudio && _bgAudioPlayer != null) {
-            final int musicStartMs = _resolveMusicTrimStartMs();
-            _bgAudioPlayer!.seek(Duration(milliseconds: musicStartMs)).then((_) {
-              if (widget.isFocused && !_userPaused && mounted && _bgAudioPlayer != null) {
-                _bgAudioPlayer!.resume();
+          if (_currentClipIndex == 0 && _isPlayingWithExternalAudio) {
+            if (_multiAudioPlayers.isNotEmpty) {
+              for (int i = 0; i < _multiAudioPlayers.length && i < _multiAudioClipsData.length; i++) {
+                final p = _multiAudioPlayers[i];
+                final ac = _multiAudioClipsData[i];
+                final int startTimeMs = (ac['startTimeMs'] as num?)?.toInt() ?? 0;
+                final int trimStartMs = (ac['trimStartMs'] as num?)?.toInt() ?? 0;
+                if (startTimeMs == 0 && widget.isFocused && !_userPaused && mounted) {
+                  p.seek(Duration(milliseconds: trimStartMs)).then((_) {
+                    if (widget.isFocused && !_userPaused && mounted) {
+                      p.resume();
+                    }
+                  });
+                } else {
+                  p.pause();
+                  p.seek(Duration(milliseconds: trimStartMs));
+                }
               }
-            });
+            } else if (_bgAudioPlayer != null) {
+              final int musicStartMs = _resolveMusicTrimStartMs();
+              _bgAudioPlayer!.seek(Duration(milliseconds: musicStartMs)).then((_) {
+                if (widget.isFocused && !_userPaused && mounted && _bgAudioPlayer != null) {
+                  _bgAudioPlayer!.resume();
+                }
+              });
+            }
           }
           _loadClipAtIndex(_currentClipIndex);
         } else {
@@ -8783,14 +10303,36 @@ class _ReelPlayerState extends State<ReelPlayer> {
             }
           });
 
-          // Restart external audio from music trimStartMs (e.g. 15000ms) on video loop!
-          if (_isPlayingWithExternalAudio && _bgAudioPlayer != null) {
-            final int musicStartMs = _resolveMusicTrimStartMs();
-            _bgAudioPlayer!.seek(Duration(milliseconds: musicStartMs)).then((_) {
-              if (widget.isFocused && !_userPaused && mounted && _bgAudioPlayer != null) {
-                _bgAudioPlayer!.resume();
+          // Restart external audio from music trimStartMs on video loop!
+          if (_isPlayingWithExternalAudio) {
+            _homeAudioLoadingClips.clear();
+            _homeAudioPlayingClips.clear();
+            if (_multiAudioPlayers.isNotEmpty) {
+              for (int i = 0; i < _multiAudioPlayers.length && i < _multiAudioClipsData.length; i++) {
+                final p = _multiAudioPlayers[i];
+                final ac = _multiAudioClipsData[i];
+                final int startTimeMs = (ac['startTimeMs'] as num?)?.toInt() ?? 0;
+                final int trimStartMs = (ac['trimStartMs'] as num?)?.toInt() ?? 0;
+                if (startTimeMs == 0 && widget.isFocused && !_userPaused && mounted) {
+                  _homeAudioPlayingClips.add(i);
+                  p.seek(Duration(milliseconds: trimStartMs)).then((_) {
+                    if (widget.isFocused && !_userPaused && mounted && _homeAudioPlayingClips.contains(i)) {
+                      p.resume();
+                    }
+                  });
+                } else {
+                  p.pause();
+                  p.seek(Duration(milliseconds: trimStartMs));
+                }
               }
-            });
+            } else if (_bgAudioPlayer != null) {
+              final int musicStartMs = _resolveMusicTrimStartMs();
+              _bgAudioPlayer!.seek(Duration(milliseconds: musicStartMs)).then((_) {
+                if (widget.isFocused && !_userPaused && mounted && _bgAudioPlayer != null) {
+                  _bgAudioPlayer!.resume();
+                }
+              });
+            }
           }
         }
       }
@@ -8815,7 +10357,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
     final oldUrl = oldWidget.reelData['videoUrl']?.toString() ?? '';
     final newUrl = widget.reelData['videoUrl']?.toString() ?? '';
 
-    if (wasPending && isNowFinal && (newUrl != oldUrl || _isPlayingWithExternalAudio || _bgAudioPlayer != null)) {
+    if (wasPending && isNowFinal && (newUrl != oldUrl || _isPlayingWithExternalAudio || _bgAudioPlayer != null || _multiAudioPlayers.isNotEmpty)) {
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] pendingPostId = ${oldWidget.reelData['id']}");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] completedPostId = ${widget.reelData['id']}");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] finalVideoUrl = $newUrl");
@@ -8836,6 +10378,11 @@ class _ReelPlayerState extends State<ReelPlayer> {
       _bgAudioPlayer?.stop();
       _bgAudioPlayer?.dispose();
       _bgAudioPlayer = null;
+      for (final p in _multiAudioPlayers) {
+        p.stop().catchError((_) {});
+        p.dispose().catchError((_) {});
+      }
+      _multiAudioPlayers.clear();
       _imageLoopTimer?.cancel();
       _imageLoopTimer = null;
 
@@ -8877,6 +10424,11 @@ class _ReelPlayerState extends State<ReelPlayer> {
     _bgAudioPlayer?.stop();
     _bgAudioPlayer?.dispose();
     _bgAudioPlayer = null;
+    for (final p in _multiAudioPlayers) {
+      p.stop().catchError((_) {});
+      p.dispose().catchError((_) {});
+    }
+    _multiAudioPlayers.clear();
 
     final reelId = widget.reelData['id']?.toString() ?? widget.key?.toString() ?? 'reel';
     if (ReelAudioManager.isReelActive(reelId)) {
@@ -8962,7 +10514,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
     } else if (n.contains('neon')) {
       return const ColorFilter.mode(Color(0x3300FFFF), BlendMode.color);
     } else if (n.contains('cyberpunk')) {
-      return const ColorFilter.mode(Color(0x339400D3), BlendMode.color);
+return const ColorFilter.mode(Color(0x339400D3), BlendMode.color);
     } else if (n.contains('golden')) {
       return const ColorFilter.mode(Color(0x33FF8C00), BlendMode.color);
     }
@@ -8972,6 +10524,19 @@ class _ReelPlayerState extends State<ReelPlayer> {
       0.272, 0.534, 0.131, 0.0, 0.0,
       0.0,   0.0,   0.0,   1.0, 0.0,
     ]);
+  }
+
+  bool _hasBurnedInText(Map<String, dynamic> data) {
+    if (data['hasBurnedInText'] == true) return true;
+    if (data['isFinalComposited'] == true && (data['textClips'] == null || (data['textClips'] as List).isEmpty)) return true;
+    final String localVid = data['localVideoPath']?.toString() ?? data['localPath']?.toString() ?? '';
+    if (localVid.isNotEmpty) {
+      if (localVid.contains('final_composited_') ||
+          localVid.contains('overlay_burned_')) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @override
@@ -9011,13 +10576,23 @@ class _ReelPlayerState extends State<ReelPlayer> {
         }
       } catch (_) {}
     }
-    final imageUrl = widget.reelData['imageUrl'];
+    final imageUrl = widget.reelData['imageUrl'] ?? widget.reelData['productImage'] ?? widget.reelData['dealImage'];
     final clipData = _videoClipsData.isNotEmpty ? _videoClipsData[_currentClipIndex] : null;
     final isFitMode = clipData?['isFitMode'] == true;
     final activeFilterName = clipData?['filterName'] ?? widget.reelData['filterName'];
     final filter = _getFilterByName(activeFilterName);
     final textClips = widget.reelData['textClips'] as List<dynamic>?;
     final stickers = widget.reelData['stickers'] as List<dynamic>?;
+
+    if (isFinal) {
+      final finalUrl = (widget.reelData['videoUrl'] ?? widget.reelData['imageUrl'] ?? '').toString();
+      debugPrint('[TextLifecycle] SCREEN = ${isPost ? "HOME" : "REELS"}');
+      debugPrint('[TextLifecycle] MODE = FINAL');
+      debugPrint('[TextLifecycle] finalUrl = $finalUrl');
+      debugPrint('[MusicTrim] MODE = FINAL');
+      debugPrint('[MusicTrim] embeddedMusic = true');
+      debugPrint('[MusicTrim] externalAudioPlayer = false');
+    }
 
     Widget mediaContent;
 
@@ -9034,7 +10609,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
           child: hasLocalImg
               ? Image.file(
                   File(cleanImgPath),
-                  fit: BoxFit.cover,
+                  fit: BoxFit.contain,
                   width: double.infinity,
                   height: double.infinity,
                   errorBuilder: (_, __, ___) => Container(color: Colors.black),
@@ -9042,7 +10617,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
               : (hasHttpImg
                   ? CachedNetworkImage(
                       imageUrl: cleanImgPath,
-                      fit: BoxFit.cover,
+                      fit: BoxFit.contain,
                       width: double.infinity,
                       height: double.infinity,
                       memCacheWidth: 1080,
@@ -9069,12 +10644,10 @@ class _ReelPlayerState extends State<ReelPlayer> {
                   : Container(color: Colors.black)),
         ),
       );
-    } else if (_isInitialized && _controller != null) {
-      final double ar = _controller!.value.aspectRatio;
-      final bool isVertical = ar <= 1.0;
+    } else if (_isInitialized && _controller != null && _controller!.value.isInitialized) {
       mediaContent = SizedBox.expand(
         child: FittedBox(
-          fit: isFitMode ? BoxFit.contain : (isVertical ? BoxFit.contain : BoxFit.cover),
+          fit: BoxFit.contain,
           child: SizedBox(
             width: _controller!.value.size.width > 0 ? _controller!.value.size.width : 1080,
             height: _controller!.value.size.height > 0 ? _controller!.value.size.height : 1920,
@@ -9103,7 +10676,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
           child: File(cleanClipPath).existsSync()
               ? Image.file(
                   File(cleanClipPath),
-                  fit: isFitMode ? BoxFit.contain : BoxFit.cover,
+                  fit: BoxFit.contain,
                   width: double.infinity,
                   height: double.infinity,
                   errorBuilder: (_, __, ___) => Container(color: Colors.black),
@@ -9111,7 +10684,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
               : (cleanClipPath.startsWith('http')
                   ? CachedNetworkImage(
                       imageUrl: cleanClipPath,
-                      fit: isFitMode ? BoxFit.contain : BoxFit.cover,
+                      fit: BoxFit.contain,
                       width: double.infinity,
                       height: double.infinity,
                     )
@@ -9125,12 +10698,52 @@ class _ReelPlayerState extends State<ReelPlayer> {
               Positioned.fill(
                 child: CachedNetworkImage(
                   imageUrl: imageUrl.toString(),
-                  fit: isFitMode ? BoxFit.contain : BoxFit.cover,
+                  fit: BoxFit.contain,
                   memCacheWidth: 1080,
                   placeholder: (context, url) => Container(color: Colors.black),
                   errorWidget: (context, url, error) => Container(color: Colors.black),
                 ),
               ),
+            if (!_isInitialized)
+              const Center(
+                child: SizedBox(
+                  width: 28,
+                  height: 28,
+                  child: CircularProgressIndicator(
+                    valueColor: AlwaysStoppedAnimation<Color>(Colors.white38),
+                    strokeWidth: 2,
+                  ),
+                ),
+              ),
+          ],
+        );
+      }
+    } else {
+      final String fallbackImg = resolveImagePath(widget.reelData);
+      final String cleanFallback = fallbackImg.startsWith('file://') ? fallbackImg.replaceFirst('file://', '') : fallbackImg;
+      final bool hasLocal = cleanFallback.isNotEmpty && File(cleanFallback).existsSync();
+      final bool hasHttp = cleanFallback.isNotEmpty && cleanFallback.startsWith('http');
+
+      mediaContent = Stack(
+        alignment: Alignment.center,
+        children: [
+          if (hasLocal)
+            Positioned.fill(
+              child: Image.file(File(cleanFallback), fit: BoxFit.contain),
+            )
+          else if (hasHttp)
+            Positioned.fill(
+              child: CachedNetworkImage(
+                imageUrl: cleanFallback,
+                fit: BoxFit.contain,
+                memCacheWidth: 1080,
+                placeholder: (context, url) => Container(color: Colors.black),
+                errorWidget: (context, url, error) => Container(color: Colors.black),
+              ),
+            )
+          else
+            Container(color: Colors.black),
+          if (!_isInitialized)
             const Center(
               child: SizedBox(
                 width: 28,
@@ -9141,33 +10754,6 @@ class _ReelPlayerState extends State<ReelPlayer> {
                 ),
               ),
             ),
-          ],
-        );
-      }
-    } else {
-      mediaContent = Stack(
-        alignment: Alignment.center,
-        children: [
-          if (imageUrl != null && imageUrl.toString().startsWith('http'))
-            Positioned.fill(
-              child: CachedNetworkImage(
-                imageUrl: imageUrl.toString(),
-                fit: isFitMode ? BoxFit.contain : BoxFit.cover,
-                memCacheWidth: 1080,
-                placeholder: (context, url) => Container(color: Colors.black),
-                errorWidget: (context, url, error) => Container(color: Colors.black),
-              ),
-            ),
-          const Center(
-            child: SizedBox(
-              width: 28,
-              height: 28,
-              child: CircularProgressIndicator(
-                valueColor: AlwaysStoppedAnimation<Color>(Colors.white38),
-                strokeWidth: 2,
-              ),
-            ),
-          ),
         ],
       );
     }
@@ -9175,6 +10761,25 @@ class _ReelPlayerState extends State<ReelPlayer> {
     if (filter != null) {
       mediaContent = ColorFiltered(
         colorFilter: filter,
+        child: mediaContent,
+      );
+    }
+
+    final activeClipData = _videoClipsData.isNotEmpty && _currentClipIndex < _videoClipsData.length
+        ? _videoClipsData[_currentClipIndex]
+        : (_videoClipsData.isNotEmpty ? _videoClipsData.first : null);
+    final double clipScale = (activeClipData?['scale'] as num?)?.toDouble() ?? 1.0;
+    final double clipRotation = (activeClipData?['rotation'] as num?)?.toDouble() ?? 0.0;
+    final double clipOffsetX = (activeClipData?['offsetX'] as num?)?.toDouble() ?? 0.0;
+    final double clipOffsetY = (activeClipData?['offsetY'] as num?)?.toDouble() ?? 0.0;
+
+    if (!isFinal && (clipScale != 1.0 || clipRotation != 0.0 || clipOffsetX != 0.0 || clipOffsetY != 0.0)) {
+      mediaContent = Transform(
+        alignment: Alignment.center,
+        transform: Matrix4.identity()
+          ..translate(clipOffsetX, clipOffsetY)
+          ..scale(clipScale)
+          ..rotateZ(clipRotation),
         child: mediaContent,
       );
     }
@@ -9287,31 +10892,39 @@ class _ReelPlayerState extends State<ReelPlayer> {
               ),
 
             // Text Overlay Clips
-            if (textClips != null && textClips.isNotEmpty)
-              for (final tc in textClips)
-                Positioned(
-                  left: (tc['positionDx'] as num? ?? 0.3).toDouble() * MediaQuery.of(context).size.width,
-                  top: (tc['positionDy'] as num? ?? 0.4).toDouble() * MediaQuery.of(context).size.height,
-                  child: Text(
-                    tc['text']?.toString() ?? '',
-                    style: TextStyle(
-                      color: const Color(0xFFFFD60A),
-                      fontSize: (tc['fontSize'] as num?)?.toDouble() ?? 28.0,
-                      fontWeight: FontWeight.w900,
-                      fontStyle: FontStyle.italic,
-                      fontFamily: 'cursive',
-                      shadows: const [
-                        Shadow(offset: Offset(-1.5, -1.5), color: Colors.black87, blurRadius: 2.0),
-                        Shadow(offset: Offset(1.5, -1.5), color: Colors.black87, blurRadius: 2.0),
-                        Shadow(offset: Offset(1.5, 1.5), color: Colors.black87, blurRadius: 2.0),
-                        Shadow(offset: Offset(-1.5, 1.5), color: Colors.black87, blurRadius: 2.0),
-                      ],
-                    ),
-                  ),
-                ),
+            if (!_hasBurnedInText(widget.reelData) && textClips != null && textClips.isNotEmpty)
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final double parentW = constraints.maxWidth;
+                  final double parentH = constraints.maxHeight;
+                  return ValueListenableBuilder<double>(
+                    valueListenable: _timelineProgressNotifier,
+                    builder: (context, progress, child) {
+                      final int currentPosMs = _calculateReelTimelinePositionMs();
+                      final activeClips = getActiveTextClipsFromList(
+                        textClips,
+                        Duration(milliseconds: currentPosMs),
+                        screen: isPost ? 'HOME' : 'REELS',
+                        mode: 'PENDING',
+                      );
+                      return Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          for (final tc in activeClips)
+                            ReelTextOverlayWidget(
+                              clipData: tc,
+                              parentWidth: parentW,
+                              parentHeight: parentH,
+                            ),
+                        ],
+                      );
+                    },
+                  );
+                },
+              ),
 
             // Sticker Overlays
-            if (stickers != null && stickers.isNotEmpty)
+            if (!_hasBurnedInText(widget.reelData) && stickers != null && stickers.isNotEmpty)
               for (int i = 0; i < stickers.length; i++)
                 Positioned(
                   left: 100.0 + (i * 40),
@@ -9709,6 +11322,11 @@ class FeedVideoPlayerCard extends StatefulWidget {
 class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
   VideoPlayerController? _controller;
   AudioPlayer? _bgAudioPlayer;
+  final List<AudioPlayer> _multiAudioPlayers = [];
+  List<Map<String, dynamic>> _multiAudioClipsData = [];
+  final Set<int> _feedAudioPlayingClips = <int>{};
+  final Set<int> _feedAudioLoadingClips = <int>{};
+  bool _isFeedAudioReady = false;
   Timer? _imageLoopTimer;
   Timer? _imageClipTimer;
   List<Map<String, dynamic>> _videoClipsData = [];
@@ -9737,19 +11355,26 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     final String finalUrl = widget.videoUrl;
 
     if (wasPending && isNowFinal && finalUrl.isNotEmpty) {
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] HOME final media ready");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] HOME finalUrl = $finalUrl");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [HomeFinal] disposing pending AudioPlayer");
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [HomeFinal] initializing final VideoPlayerController");
+      debugPrint("[MusicTrim] SCREEN = HOME");
+      debugPrint("[MusicTrim] MODE = FINAL_READY");
+      debugPrint("[MusicTrim] finalUrl = $finalUrl");
 
       _audioPosSub?.cancel();
       _audioPosSub = null;
       _isPlayingWithExternalAudio = false;
+      _isFeedAudioReady = false;
       _imageLoopTimer?.cancel();
       _imageLoopTimer = null;
       _bgAudioPlayer?.stop();
       _bgAudioPlayer?.dispose();
       _bgAudioPlayer = null;
+      for (final p in _multiAudioPlayers) {
+        p.stop().catchError((_) {});
+        p.dispose().catchError((_) {});
+      }
+      _multiAudioPlayers.clear();
+      _feedAudioPlayingClips.clear();
+      _feedAudioLoadingClips.clear();
 
       _controller?.removeListener(_videoListener);
       _controller?.dispose();
@@ -9763,11 +11388,19 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       _audioPosSub?.cancel();
       _audioPosSub = null;
       _isPlayingWithExternalAudio = false;
+      _isFeedAudioReady = false;
       _imageLoopTimer?.cancel();
       _imageLoopTimer = null;
       _bgAudioPlayer?.stop();
       _bgAudioPlayer?.dispose();
       _bgAudioPlayer = null;
+      for (final p in _multiAudioPlayers) {
+        p.stop().catchError((_) {});
+        p.dispose().catchError((_) {});
+      }
+      _multiAudioPlayers.clear();
+      _feedAudioPlayingClips.clear();
+      _feedAudioLoadingClips.clear();
 
       _controller?.removeListener(_videoListener);
       _controller?.dispose();
@@ -9780,13 +11413,65 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     if (!widget.isTabActive) {
       _controller?.pause();
       _bgAudioPlayer?.pause();
+      for (final p in _multiAudioPlayers) {
+        p.pause().catchError((_) {});
+      }
       if (FeedVideoManager.isActive(widget.videoUrl)) {
         FeedVideoManager.stopAll();
       }
     } else if (widget.isTabActive && _isVisible && _isInitialized) {
-      FeedVideoManager.setActive(widget.videoUrl, _controller, audioPlayer: _bgAudioPlayer);
+      FeedVideoManager.setActive(widget.videoUrl, _controller, audioPlayer: _bgAudioPlayer, multiAudioPlayers: _multiAudioPlayers);
       _controller?.play();
       _bgAudioPlayer?.resume();
+      if (_multiAudioPlayers.isNotEmpty) {
+        _syncAudioTracksForFeed(_controller?.value.position.inMilliseconds ?? 0);
+      }
+    }
+  }
+
+  void _syncAudioTracksForFeed(int posMs) {
+    if (!_isFeedAudioReady || _multiAudioPlayers.isEmpty || _multiAudioClipsData.isEmpty) return;
+    final post = widget.post ?? {};
+    final totalReelMs = resolveReelDurationMs(post);
+    for (int i = 0; i < _multiAudioPlayers.length && i < _multiAudioClipsData.length; i++) {
+      final p = _multiAudioPlayers[i];
+      final ac = _multiAudioClipsData[i];
+
+      final int startTimeMs = (ac['startTimeMs'] as num?)?.toInt() ?? 0;
+      final int durationMs = (ac['durationMs'] as num?)?.toInt() ?? totalReelMs;
+      final int trimStartMs = (ac['trimStartMs'] as num?)?.toInt() ?? 0;
+      final int endTimeMs = startTimeMs + durationMs;
+
+      final bool inRange = posMs >= startTimeMs && posMs < endTimeMs;
+
+      if (inRange && widget.isTabActive && _isVisible) {
+        if (_feedAudioLoadingClips.contains(i)) continue;
+
+        if (!_feedAudioPlayingClips.contains(i)) {
+          _feedAudioLoadingClips.add(i);
+          _feedAudioPlayingClips.add(i);
+
+          final int elapsedInClip = posMs - startTimeMs;
+          final int targetSourceMs = trimStartMs + elapsedInClip;
+
+          debugPrint('[MusicTrim] SCREEN = HOME | Starting audio clip #$i at timeline ${posMs}ms (source seek: ${targetSourceMs}ms)');
+          p.seek(Duration(milliseconds: targetSourceMs)).then((_) {
+            _feedAudioLoadingClips.remove(i);
+            if (widget.isTabActive && _isVisible && mounted && _feedAudioPlayingClips.contains(i)) {
+              p.resume().catchError((_) {});
+            }
+          }).catchError((_) {
+            _feedAudioLoadingClips.remove(i);
+            _feedAudioPlayingClips.remove(i);
+          });
+        }
+      } else {
+        if (_feedAudioPlayingClips.contains(i) || _feedAudioLoadingClips.contains(i)) {
+          _feedAudioPlayingClips.remove(i);
+          _feedAudioLoadingClips.remove(i);
+          p.pause().catchError((_) {});
+        }
+      }
     }
   }
 
@@ -9802,6 +11487,28 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     });
   }
 
+  int _calculateReelTimelinePositionMs() {
+    if (_videoClipsData.length <= 1) {
+      return _controller?.value.position.inMilliseconds ?? 0;
+    }
+    int cumulativeMs = 0;
+    for (int i = 0; i < _currentClipIndex && i < _videoClipsData.length; i++) {
+      final c = _videoClipsData[i];
+      final int trimStart = (c['trimStartMs'] as num?)?.toInt() ?? 0;
+      final int trimEnd = (c['trimEndMs'] as num?)?.toInt() ?? ((c['sourceDurationMs'] as num?)?.toInt() ?? 5000);
+      final double speed = (c['speed'] as num?)?.toDouble() ?? 1.0;
+      final int rawDur = (trimEnd > trimStart) ? (trimEnd - trimStart) : 5000;
+      final int durMs = ((rawDur > 0 ? rawDur : 5000) / (speed > 0 ? speed : 1.0)).round();
+      cumulativeMs += durMs;
+    }
+    final clip = _videoClipsData.isNotEmpty && _currentClipIndex < _videoClipsData.length
+        ? _videoClipsData[_currentClipIndex]
+        : null;
+    final int videoTrimStartMs = (clip?['trimStartMs'] as num?)?.toInt() ?? 0;
+    final int clipPos = (_controller?.value.position.inMilliseconds ?? 0) - videoTrimStartMs;
+    return cumulativeMs + (clipPos > 0 ? clipPos : 0);
+  }
+
   void _initController() async {
     final post = widget.post ?? {};
     final bool isFinalComposited = checkIsFinalComposited(post, videoUrl: widget.videoUrl);
@@ -9813,27 +11520,18 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       _videoClipsData = [];
     }
 
-    if (_videoClipsData.length > 1 && !isFinalComposited) {
-      final bool hasSelected = checkHasSelectedMusic(post);
-      final int trimStartMs = (post['trimStartMs'] as num?)?.toInt() ?? 0;
-      if (hasSelected) {
-        _isPlayingWithExternalAudio = true;
-        _initExternalAudio(post, trimStartMs);
-      } else {
-        _isPlayingWithExternalAudio = false;
-        _bgAudioPlayer?.stop();
-        _bgAudioPlayer?.dispose();
-        _bgAudioPlayer = null;
-      }
-      await _loadClipAtIndex(_currentClipIndex);
-      return;
-    }
-
-    // Check if we have a fast local file on this device first (0ms instant playback without buffering over internet!)
-    String path = '';
     final localVid = post['localVideoPath']?.toString() ?? '';
-    if (localVid.isNotEmpty && !localVid.startsWith('http') && File(localVid).existsSync() && File(localVid).lengthSync() > 1000) {
+    final bool hasLocalFile = localVid.isNotEmpty &&
+        !localVid.startsWith('http') &&
+        File(localVid).existsSync() &&
+        File(localVid).lengthSync() > 1000;
+
+    final String vUrl = post['videoUrl']?.toString() ?? widget.videoUrl;
+    String path = '';
+    if (hasLocalFile && _videoClipsData.length <= 1) {
       path = localVid;
+    } else if (isFinalComposited && vUrl.isNotEmpty && vUrl.startsWith('http')) {
+      path = vUrl;
     } else if (!isFinalComposited) {
       final resolved = resolveSourceVideo(post);
       if (resolved.isNotEmpty) {
@@ -9846,6 +11544,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     if (path.isEmpty) {
       path = resolveSourceVideo(post);
     }
+
     final bool hasSelected = checkHasSelectedMusic(post);
     final bool isImage = checkIsImageMedia(post, videoUrl: path);
     final bool isVideo = !isImage;
@@ -9855,6 +11554,33 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     final int trimDurationMs = resolveMusicTrimDurationMs(post);
     final int musicStopAtMs = trimStartMs + trimDurationMs;
     final int imageDurationMs = resolveImageDurationMs(post);
+
+    debugPrint('[MusicTrim] SCREEN = HOME');
+    debugPrint('[MusicTrim] MODE = ${isFinalComposited ? "FINAL" : (hasSelected ? "PENDING" : "ORIGINAL_ONLY")}');
+    debugPrint('[MusicTrim] postId = ${post['id']}');
+    debugPrint('[MusicTrim] isVideo = $isVideo');
+    debugPrint('[MusicTrim] hasSelected = $hasSelected');
+    debugPrint('[MusicTrim] isFinalComposited = $isFinalComposited');
+    debugPrint('[MusicTrim] videoVolume = $videoVol');
+    debugPrint('[MusicTrim] musicVolume = $musicVol');
+    debugPrint('[MusicTrim] trimStartMs = $trimStartMs');
+    debugPrint('[MusicTrim] trimDurationMs = $trimDurationMs');
+    debugPrint('[MusicTrim] localVideoPath = $localVid');
+    debugPrint('[MusicTrim] resolvedVideoPath = $path');
+
+    if (_videoClipsData.length > 1 && !isFinalComposited) {
+      if (hasSelected) {
+        _isPlayingWithExternalAudio = true;
+        _initExternalAudio(post, trimStartMs);
+      } else {
+        _isPlayingWithExternalAudio = false;
+        _bgAudioPlayer?.stop();
+        _bgAudioPlayer?.dispose();
+        _bgAudioPlayer = null;
+      }
+      await _loadClipAtIndex(_currentClipIndex);
+      return;
+    }
 
     // Priority 1: Image media (Pending or Final, with or without music)
     if (isImage) {
@@ -9977,6 +11703,14 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       cleanPath = cleanPath.replaceFirst('file://', '');
     }
     final post = widget.post ?? {};
+    final localVid = post['localVideoPath']?.toString() ?? '';
+    final bool hasLocalFile = localVid.isNotEmpty &&
+        !localVid.startsWith('http') &&
+        File(localVid).existsSync() &&
+        File(localVid).lengthSync() > 1000;
+    if (hasLocalFile && _videoClipsData.length <= 1) {
+      cleanPath = localVid;
+    }
     final bool isFinalComposited = checkIsFinalComposited(post, videoUrl: widget.videoUrl);
     final double videoVol = resolveVideoVolume(post);
     final bool hasSelected = checkHasSelectedMusic(post);
@@ -9987,7 +11721,13 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
 
     try {
       if (cleanPath.startsWith('http')) {
-        _controller = VideoPlayerController.networkUrl(Uri.parse(cleanPath));
+        final cachedInfo = await ReelsCacheManager.instance.getFileFromCache(cleanPath);
+        if (cachedInfo != null && cachedInfo.file.existsSync() && cachedInfo.file.lengthSync() > 1000) {
+          _controller = VideoPlayerController.file(cachedInfo.file);
+        } else {
+          _controller = VideoPlayerController.networkUrl(Uri.parse(cleanPath));
+          ReelsCacheManager.instance.getSingleFile(cleanPath).catchError((_) => null);
+        }
       } else {
         final file = File(cleanPath);
         if (file.existsSync()) {
@@ -10023,16 +11763,20 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
         });
 
         if (widget.isTabActive && _isVisible) {
-          FeedVideoManager.setActive(widget.videoUrl, _controller, audioPlayer: _bgAudioPlayer);
+          FeedVideoManager.setActive(widget.videoUrl, _controller, audioPlayer: _bgAudioPlayer, multiAudioPlayers: _multiAudioPlayers);
           _controller?.play();
         }
       }
 
-      if (hasSelected && !isFinalComposited && _bgAudioPlayer == null) {
+      if (hasSelected && !isFinalComposited && _bgAudioPlayer == null && _multiAudioPlayers.isEmpty) {
         _isPlayingWithExternalAudio = true;
         _initExternalAudio(post, trimStartMs);
-      } else if (_isPlayingWithExternalAudio && _bgAudioPlayer != null && widget.isTabActive && _isVisible) {
-        _bgAudioPlayer!.resume();
+      } else if (_isPlayingWithExternalAudio && widget.isTabActive && _isVisible) {
+        if (_multiAudioPlayers.isNotEmpty) {
+          _syncAudioTracksForFeed(_controller?.value.position.inMilliseconds ?? 0);
+        } else if (_bgAudioPlayer != null) {
+          _bgAudioPlayer!.resume();
+        }
       }
       oldController?.dispose();
     } catch (e) {
@@ -10046,9 +11790,87 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
   }
 
   Future<void> _initExternalAudio(Map<String, dynamic> post, int trimStartMs) async {
+    _isFeedAudioReady = false;
     final int trimDurationMs = resolveMusicTrimDurationMs(post);
-    final int musicStopAtMs = trimStartMs + trimDurationMs;
     final double musicVol = resolveMusicVolume(post);
+
+    final rawClips = post['audioClips'];
+    if (rawClips is List && rawClips.isNotEmpty) {
+      _multiAudioClipsData = List<Map<String, dynamic>>.from(rawClips);
+      for (final p in _multiAudioPlayers) {
+        p.stop().catchError((_) {});
+        p.dispose().catchError((_) {});
+      }
+      _multiAudioPlayers.clear();
+      _feedAudioPlayingClips.clear();
+      _feedAudioLoadingClips.clear();
+
+      debugPrint('[MusicTrim] SCREEN = HOME | Found ${_multiAudioClipsData.length} multi-audio clips');
+      for (int i = 0; i < _multiAudioClipsData.length; i++) {
+        final ac = _multiAudioClipsData[i];
+        final player = AudioPlayer();
+        player.setAudioContext(AudioContext(
+          android: const AudioContextAndroid(
+            contentType: AndroidContentType.music,
+            usageType: AndroidUsageType.media,
+            audioFocus: AndroidAudioFocus.none,
+          ),
+          iOS: AudioContextIOS(
+            category: AVAudioSessionCategory.ambient,
+            options: const {},
+          ),
+        )).catchError((_) {});
+        _multiAudioPlayers.add(player);
+
+        final String? soundSource = ac['localPath']?.toString() ?? ac['audioPath']?.toString() ?? ac['audioUrl']?.toString();
+        if (soundSource != null && soundSource.trim().isNotEmpty) {
+          final src = soundSource.trim();
+          Source source;
+          if (src.startsWith('http')) {
+            final cached = await AudioCacheManager.instance.getCachedFilePath(src);
+            if (cached != null && File(cached).existsSync() && File(cached).lengthSync() > 1000) {
+              source = DeviceFileSource(cached);
+            } else {
+              source = UrlSource(src);
+              AudioCacheManager.instance.preCacheTrack(src).catchError((_) {});
+            }
+          } else if (File(src).existsSync()) {
+            source = DeviceFileSource(src);
+          } else {
+            source = UrlSource(src);
+          }
+
+          await player.setSource(source);
+          final double vol = (ac['volume'] as num?)?.toDouble() ?? musicVol;
+          await player.setVolume(vol);
+          await player.setReleaseMode(ReleaseMode.stop);
+          final int clipTrimStart = (ac['trimStartMs'] as num?)?.toInt() ?? 0;
+          final int startTime = (ac['startTimeMs'] as num?)?.toInt() ?? 0;
+          final int durMs = (ac['durationMs'] as num?)?.toInt() ?? 0;
+          debugPrint('[MusicTrim] SCREEN = HOME | Clip #$i: "${ac['audioName'] ?? 'Audio'}" | Timeline: ${startTime}ms - ${startTime + durMs}ms (${durMs}ms) | SourceTrim: ${clipTrimStart}ms');
+          if (clipTrimStart > 0) {
+            await player.seek(Duration(milliseconds: clipTrimStart));
+          }
+          if (startTime == 0 && widget.isTabActive && _isVisible) {
+            _feedAudioPlayingClips.add(i);
+            await player.resume();
+          }
+        }
+      }
+
+      if (mounted) {
+        _isFeedAudioReady = true;
+        _isPlayingWithExternalAudio = true;
+        if (widget.isTabActive && _isVisible) {
+          FeedVideoManager.setActive(widget.videoUrl, _controller, multiAudioPlayers: _multiAudioPlayers);
+          if (_controller != null && !_controller!.value.isPlaying) {
+            _controller!.play();
+          }
+          _syncAudioTracksForFeed(_controller?.value.position.inMilliseconds ?? 0);
+        }
+      }
+      return;
+    }
 
     try {
       final player = AudioPlayer();
@@ -10067,7 +11889,6 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       _bgAudioPlayer = player;
 
       String? soundSource;
-      final rawClips = post['audioClips'];
       if (rawClips is List && rawClips.isNotEmpty) {
         final first = rawClips.first;
         if (first is Map) {
@@ -10107,6 +11928,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
           await player.seek(Duration(milliseconds: trimStartMs));
         }
 
+        final int musicStopAtMs = trimStartMs + trimDurationMs;
         _audioPosSub?.cancel();
         _audioPosSub = player.onPositionChanged.listen((pos) {
           if (pos.inMilliseconds >= musicStopAtMs) {
@@ -10127,11 +11949,24 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
 
   void _videoListener() {
     if (_controller != null && _controller!.value.isInitialized && mounted) {
-      if (_isPlayingWithExternalAudio && _bgAudioPlayer != null) {
-        if (_controller!.value.isPlaying && _bgAudioPlayer!.state != PlayerState.playing) {
-          _bgAudioPlayer!.resume();
-        } else if (!_controller!.value.isPlaying && _bgAudioPlayer!.state == PlayerState.playing) {
-          _bgAudioPlayer!.pause();
+      if (_isPlayingWithExternalAudio) {
+        final int timelinePosMs = _calculateReelTimelinePositionMs();
+        if (_multiAudioPlayers.isNotEmpty) {
+          if (_controller!.value.isPlaying && widget.isTabActive && _isVisible) {
+            _syncAudioTracksForFeed(timelinePosMs);
+          } else if (!_controller!.value.isPlaying) {
+            for (final p in _multiAudioPlayers) {
+              if (p.state == PlayerState.playing) {
+                p.pause().catchError((_) {});
+              }
+            }
+          }
+        } else if (_bgAudioPlayer != null) {
+          if (_controller!.value.isPlaying && _bgAudioPlayer!.state != PlayerState.playing) {
+            _bgAudioPlayer!.resume();
+          } else if (!_controller!.value.isPlaying && _bgAudioPlayer!.state == PlayerState.playing) {
+            _bgAudioPlayer!.pause();
+          }
         }
       }
 
@@ -10151,13 +11986,36 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       if (isAtEnd) {
         if (_videoClipsData.length > 1 && !isFinal) {
           _currentClipIndex = (_currentClipIndex + 1) % _videoClipsData.length;
-          if (_currentClipIndex == 0 && _isPlayingWithExternalAudio && _bgAudioPlayer != null) {
-            final int musicStartMs = (post['trimStartMs'] as num?)?.toInt() ?? 0;
-            _bgAudioPlayer!.seek(Duration(milliseconds: musicStartMs)).then((_) {
-              if (widget.isTabActive && _isVisible && mounted && _bgAudioPlayer != null) {
-                _bgAudioPlayer!.resume();
+          debugPrint('[MusicTrim] SCREEN = HOME | Advanced to clip #$_currentClipIndex of ${_videoClipsData.length}');
+          if (_currentClipIndex == 0 && _isPlayingWithExternalAudio) {
+            if (_multiAudioPlayers.isNotEmpty) {
+              _feedAudioLoadingClips.clear();
+              _feedAudioPlayingClips.clear();
+              for (int i = 0; i < _multiAudioPlayers.length && i < _multiAudioClipsData.length; i++) {
+                final p = _multiAudioPlayers[i];
+                final ac = _multiAudioClipsData[i];
+                final int startTimeMs = (ac['startTimeMs'] as num?)?.toInt() ?? 0;
+                final int trimStartMs = (ac['trimStartMs'] as num?)?.toInt() ?? 0;
+                if (startTimeMs == 0 && widget.isTabActive && _isVisible && mounted) {
+                  _feedAudioPlayingClips.add(i);
+                  p.seek(Duration(milliseconds: trimStartMs)).then((_) {
+                    if (widget.isTabActive && _isVisible && mounted && _feedAudioPlayingClips.contains(i)) {
+                      p.resume();
+                    }
+                  });
+                } else {
+                  p.pause();
+                  p.seek(Duration(milliseconds: trimStartMs));
+                }
               }
-            });
+            } else if (_bgAudioPlayer != null) {
+              final int musicStartMs = (post['trimStartMs'] as num?)?.toInt() ?? 0;
+              _bgAudioPlayer!.seek(Duration(milliseconds: musicStartMs)).then((_) {
+                if (widget.isTabActive && _isVisible && mounted && _bgAudioPlayer != null) {
+                  _bgAudioPlayer!.resume();
+                }
+              });
+            }
           }
           _loadClipAtIndex(_currentClipIndex);
         } else {
@@ -10166,13 +12024,35 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
               _controller!.play();
             }
           });
-          if (_isPlayingWithExternalAudio && _bgAudioPlayer != null) {
-            final int musicStartMs = (post['trimStartMs'] as num?)?.toInt() ?? 0;
-            _bgAudioPlayer!.seek(Duration(milliseconds: musicStartMs)).then((_) {
-              if (widget.isTabActive && _isVisible && mounted && _bgAudioPlayer != null) {
-                _bgAudioPlayer!.resume();
+          if (_isPlayingWithExternalAudio) {
+            if (_multiAudioPlayers.isNotEmpty) {
+              _feedAudioLoadingClips.clear();
+              _feedAudioPlayingClips.clear();
+              for (int i = 0; i < _multiAudioPlayers.length && i < _multiAudioClipsData.length; i++) {
+                final p = _multiAudioPlayers[i];
+                final ac = _multiAudioClipsData[i];
+                final int startTimeMs = (ac['startTimeMs'] as num?)?.toInt() ?? 0;
+                final int trimStartMs = (ac['trimStartMs'] as num?)?.toInt() ?? 0;
+                if (startTimeMs == 0 && widget.isTabActive && _isVisible && mounted) {
+                  _feedAudioPlayingClips.add(i);
+                  p.seek(Duration(milliseconds: trimStartMs)).then((_) {
+                    if (widget.isTabActive && _isVisible && mounted && _feedAudioPlayingClips.contains(i)) {
+                      p.resume();
+                    }
+                  });
+                } else {
+                  p.pause();
+                  p.seek(Duration(milliseconds: trimStartMs));
+                }
               }
-            });
+            } else if (_bgAudioPlayer != null) {
+              final int musicStartMs = (post['trimStartMs'] as num?)?.toInt() ?? 0;
+              _bgAudioPlayer!.seek(Duration(milliseconds: musicStartMs)).then((_) {
+                if (widget.isTabActive && _isVisible && mounted && _bgAudioPlayer != null) {
+                  _bgAudioPlayer!.resume();
+                }
+              });
+            }
           }
         }
       }
@@ -10195,7 +12075,41 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     _bgAudioPlayer?.stop();
     _bgAudioPlayer?.dispose();
     _bgAudioPlayer = null;
+    for (final p in _multiAudioPlayers) {
+      p.stop().catchError((_) {});
+      p.dispose().catchError((_) {});
+    }
+    _multiAudioPlayers.clear();
+    _feedAudioPlayingClips.clear();
+    _feedAudioLoadingClips.clear();
     super.dispose();
+  }
+
+  Widget _buildTextOverlays(List<dynamic> textClips) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final double parentW = constraints.maxWidth;
+        final double parentH = constraints.maxHeight;
+        final int currentPosMs = _calculateReelTimelinePositionMs();
+        final activeClips = getActiveTextClipsFromList(
+          textClips,
+          Duration(milliseconds: currentPosMs),
+          screen: 'HOME',
+          mode: 'PENDING',
+        );
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            for (final tc in activeClips)
+              ReelTextOverlayWidget(
+                clipData: tc is Map<String, dynamic> ? tc : Map<String, dynamic>.from(tc as Map),
+                parentWidth: parentW,
+                parentHeight: parentH,
+              ),
+          ],
+        );
+      },
+    );
   }
 
   @override
@@ -10203,6 +12117,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     final post = widget.post ?? {};
     final bool isFinalComposited = checkIsFinalComposited(post, videoUrl: widget.videoUrl);
     final bool isImage = checkIsImageMedia(post, videoUrl: widget.videoUrl);
+    final textClips = (post['textClips'] as List<dynamic>? ?? widget.post?['textClips'] as List<dynamic>?);
     final bool isPendingImageWithMusic = isImage && checkHasSelectedMusic(post) && !isFinalComposited;
 
     final bool isMultiClipPending = _videoClipsData.isNotEmpty && !isFinalComposited;
@@ -10232,23 +12147,23 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
         if (imgUrl.startsWith('/') || imgUrl.startsWith('file:')) {
           final filePath = imgUrl.startsWith('file:') ? imgUrl.replaceFirst('file://', '') : imgUrl;
           imageWidget = File(filePath).existsSync()
-              ? Image.file(File(filePath), fit: BoxFit.cover, errorBuilder: (_, __, ___) => Container(color: const Color(0xFF2C2C2E)))
-              : Container(color: const Color(0xFF2C2C2E));
+              ? Image.file(File(filePath), fit: BoxFit.contain, errorBuilder: (_, __, ___) => Container(color: Colors.black))
+              : Container(color: Colors.black);
         } else {
           imageWidget = CachedNetworkImage(
             imageUrl: imgUrl,
-            fit: BoxFit.cover,
+            fit: BoxFit.contain,
             memCacheWidth: 1080,
-            placeholder: (context, url) => Container(color: const Color(0xFF2C2C2E)),
-            errorWidget: (context, url, error) => Container(color: const Color(0xFF2C2C2E)),
+            placeholder: (context, url) => Container(color: Colors.black),
+            errorWidget: (context, url, error) => Container(color: Colors.black),
           );
         }
       } else {
-        imageWidget = Container(color: const Color(0xFF2C2C2E));
+        imageWidget = Container(color: Colors.black);
       }
 
       return Container(
-        color: const Color(0xFF2C2C2E),
+        color: Colors.black,
         child: Stack(
           alignment: Alignment.center,
           children: [
@@ -10274,23 +12189,42 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       if (hasLocal) {
         imageWidget = Image.file(
           File(cleanPath),
-          fit: BoxFit.cover,
+          fit: BoxFit.contain,
           width: double.infinity,
           height: double.infinity,
-          errorBuilder: (_, __, ___) => Container(color: const Color(0xFF2C2C2E)),
+          errorBuilder: (_, __, ___) => Container(color: Colors.black),
         );
       } else if (hasHttp) {
         imageWidget = CachedNetworkImage(
           imageUrl: cleanPath,
-          fit: BoxFit.cover,
+          fit: BoxFit.contain,
           width: double.infinity,
           height: double.infinity,
           memCacheWidth: 1080,
-          placeholder: (context, url) => Container(color: const Color(0xFF2C2C2E)),
-          errorWidget: (context, url, error) => Container(color: const Color(0xFF2C2C2E)),
+          placeholder: (context, url) => Container(color: Colors.black),
+          errorWidget: (context, url, error) => Container(color: Colors.black),
         );
       } else {
-        imageWidget = Container(color: const Color(0xFF2C2C2E));
+        imageWidget = Container(color: Colors.black);
+      }
+
+      final activeClipData = _videoClipsData.isNotEmpty && _currentClipIndex < _videoClipsData.length
+          ? _videoClipsData[_currentClipIndex]
+          : (_videoClipsData.isNotEmpty ? _videoClipsData.first : null);
+      final double clipScale = (activeClipData?['scale'] as num?)?.toDouble() ?? 1.0;
+      final double clipRotation = (activeClipData?['rotation'] as num?)?.toDouble() ?? 0.0;
+      final double clipOffsetX = (activeClipData?['offsetX'] as num?)?.toDouble() ?? 0.0;
+      final double clipOffsetY = (activeClipData?['offsetY'] as num?)?.toDouble() ?? 0.0;
+
+      if (!isFinalComposited && (clipScale != 1.0 || clipRotation != 0.0 || clipOffsetX != 0.0 || clipOffsetY != 0.0)) {
+        imageWidget = Transform(
+          alignment: Alignment.center,
+          transform: Matrix4.identity()
+            ..translate(clipOffsetX, clipOffsetY)
+            ..scale(clipScale)
+            ..rotateZ(clipRotation),
+          child: imageWidget,
+        );
       }
 
       return VisibilityDetector(
@@ -10324,6 +12258,8 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
             alignment: Alignment.center,
             children: [
               imageWidget,
+              if (textClips != null && textClips.isNotEmpty && post['hasBurnedInText'] != true)
+                _buildTextOverlays(textClips),
               if (_isPlayingWithExternalAudio && _bgAudioPlayer != null)
                 Positioned(
                   bottom: 12,
@@ -10370,23 +12306,42 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       if (hasLocal) {
         imageWidget = Image.file(
           File(cleanPath),
-          fit: BoxFit.cover,
+          fit: BoxFit.contain,
           width: double.infinity,
           height: double.infinity,
-          errorBuilder: (_, __, ___) => Container(color: const Color(0xFF2C2C2E)),
+          errorBuilder: (_, __, ___) => Container(color: Colors.black),
         );
       } else if (hasHttp) {
         imageWidget = CachedNetworkImage(
           imageUrl: cleanPath,
-          fit: BoxFit.cover,
+          fit: BoxFit.contain,
           width: double.infinity,
           height: double.infinity,
           memCacheWidth: 1080,
-          placeholder: (context, url) => Container(color: const Color(0xFF2C2C2E)),
-          errorWidget: (context, url, error) => Container(color: const Color(0xFF2C2C2E)),
+          placeholder: (context, url) => Container(color: Colors.black),
+          errorWidget: (context, url, error) => Container(color: Colors.black),
         );
       } else {
-        imageWidget = Container(color: const Color(0xFF2C2C2E));
+        imageWidget = Container(color: Colors.black);
+      }
+
+      final activeClipData = _videoClipsData.isNotEmpty && _currentClipIndex < _videoClipsData.length
+          ? _videoClipsData[_currentClipIndex]
+          : (_videoClipsData.isNotEmpty ? _videoClipsData.first : null);
+      final double clipScale = (activeClipData?['scale'] as num?)?.toDouble() ?? 1.0;
+      final double clipRotation = (activeClipData?['rotation'] as num?)?.toDouble() ?? 0.0;
+      final double clipOffsetX = (activeClipData?['offsetX'] as num?)?.toDouble() ?? 0.0;
+      final double clipOffsetY = (activeClipData?['offsetY'] as num?)?.toDouble() ?? 0.0;
+
+      if (!isFinalComposited && (clipScale != 1.0 || clipRotation != 0.0 || clipOffsetX != 0.0 || clipOffsetY != 0.0)) {
+        imageWidget = Transform(
+          alignment: Alignment.center,
+          transform: Matrix4.identity()
+            ..translate(clipOffsetX, clipOffsetY)
+            ..scale(clipScale)
+            ..rotateZ(clipRotation),
+          child: imageWidget,
+        );
       }
 
       return VisibilityDetector(
@@ -10420,6 +12375,8 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
             alignment: Alignment.center,
             children: [
               imageWidget,
+              if (textClips != null && textClips.isNotEmpty && post['hasBurnedInText'] != true)
+                _buildTextOverlays(textClips),
               if (_isPlayingWithExternalAudio && _bgAudioPlayer != null)
                 Positioned(
                   bottom: 12,
@@ -10514,10 +12471,36 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
         child: Stack(
           alignment: Alignment.center,
           children: [
-            AspectRatio(
-              aspectRatio: _controller!.value.aspectRatio > 0 ? _controller!.value.aspectRatio : 9 / 16,
-              child: VideoPlayer(_controller!),
+            Builder(
+              builder: (context) {
+                final currentClipData = _videoClipsData.isNotEmpty && _currentClipIndex < _videoClipsData.length
+                    ? _videoClipsData[_currentClipIndex]
+                    : (_videoClipsData.isNotEmpty ? _videoClipsData.first : null);
+                final double clipScale = (currentClipData?['scale'] as num?)?.toDouble() ?? 1.0;
+                final double clipRotation = (currentClipData?['rotation'] as num?)?.toDouble() ?? 0.0;
+                final double clipOffsetX = (currentClipData?['offsetX'] as num?)?.toDouble() ?? 0.0;
+                final double clipOffsetY = (currentClipData?['offsetY'] as num?)?.toDouble() ?? 0.0;
+
+                Widget videoWidget = AspectRatio(
+                  aspectRatio: _controller!.value.aspectRatio > 0 ? _controller!.value.aspectRatio : 9 / 16,
+                  child: VideoPlayer(_controller!),
+                );
+                if (!isFinalComposited && (clipScale != 1.0 || clipRotation != 0.0 || clipOffsetX != 0.0 || clipOffsetY != 0.0)) {
+                  videoWidget = Transform(
+                    alignment: Alignment.center,
+                    transform: Matrix4.identity()
+                      ..translate(clipOffsetX, clipOffsetY)
+                      ..scale(clipScale)
+                      ..rotateZ(clipRotation),
+                    child: videoWidget,
+                  );
+                }
+
+                return Center(child: videoWidget);
+              },
             ),
+            if (textClips != null && textClips.isNotEmpty && post['hasBurnedInText'] != true)
+              _buildTextOverlays(textClips),
             if (!_controller!.value.isPlaying)
               Container(
                 width: 50,
@@ -10564,7 +12547,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
                     shape: BoxShape.circle,
                   ),
                   child: Icon(
-                    (_isPlayingWithExternalAudio ? (_bgAudioPlayer?.volume ?? 1.0) > 0.0 : (_controller?.value.volume ?? 1.0) > 0.0)
+                    (_isPlayingWithExternalAudio ? (_bgAudioPlayer?.volume ?? 1.0) : (_controller?.value.volume ?? 1.0)) > 0.0
                         ? Icons.volume_up
                         : Icons.volume_off,
                     color: Colors.white,
@@ -10678,6 +12661,10 @@ class _ProfileReelsPlayerScreenState extends State<ProfileReelsPlayerScreen> {
                     reelData: reelItem,
                     isFocused: !_isAddPageOpen && _currentIndex == index,
                     onDelete: () {
+                      final delId = reelItem['id']?.toString().trim() ?? '';
+                      if (delId.isNotEmpty) {
+                        HomeScreen.globalDeletedPostNotifier.value = delId;
+                      }
                       setState(() {
                         _hasDeletedReels = true;
                         if (reelItem['id'] != null) {
@@ -10719,7 +12706,14 @@ class _ProfileReelsPlayerScreenState extends State<ProfileReelsPlayerScreen> {
           mainAxisAlignment: MainAxisAlignment.spaceAround,
           children: [
             _buildPlayerNavItem(0, Icons.home, Icons.home_outlined, activeColor, inactiveColor),
-            _buildPlayerNavItem(1, Icons.play_circle_filled, Icons.play_circle_outline, activeColor, inactiveColor),
+            _buildPlayerNavItem(
+              1,
+              Icons.play_circle_filled,
+              Icons.play_circle_outline,
+              activeColor,
+              inactiveColor,
+              customIconBuilder: (color) => ReelTabIcon(color: color, size: 26),
+            ),
             _buildPlayerCreateButton(),
             _buildPlayerNavItem(3, Icons.chat_bubble, Icons.chat_bubble_outline, activeColor, inactiveColor, svgAsset: 'assets/icons/chat.svg'),
             _buildPlayerNavItem(4, Icons.person, Icons.person_outline, activeColor, inactiveColor),
@@ -10729,8 +12723,9 @@ class _ProfileReelsPlayerScreenState extends State<ProfileReelsPlayerScreen> {
     );
   }
 
-  Widget _buildPlayerNavItem(int index, IconData selectedIcon, IconData outlineIcon, Color activeCol, Color inactiveCol, {String? svgAsset}) {
+  Widget _buildPlayerNavItem(int index, IconData selectedIcon, IconData outlineIcon, Color activeCol, Color inactiveCol, {String? svgAsset, Widget Function(Color color)? customIconBuilder}) {
     final bool isActive = index == 1; // Play (Reels) tab is active
+    final Color color = isActive ? activeCol : inactiveCol;
     return Expanded(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -10741,18 +12736,20 @@ class _ProfileReelsPlayerScreenState extends State<ProfileReelsPlayerScreen> {
         child: Container(
           height: 48,
           alignment: Alignment.center,
-          child: svgAsset != null
-              ? SvgPicture.asset(
-                  svgAsset,
-                  width: 26,
-                  height: 26,
-                  colorFilter: ColorFilter.mode(isActive ? activeCol : inactiveCol, BlendMode.srcIn),
-                )
-              : Icon(
-                  isActive ? selectedIcon : outlineIcon,
-                  color: isActive ? activeCol : inactiveCol,
-                  size: 28,
-                ),
+          child: customIconBuilder != null
+              ? customIconBuilder(color)
+              : svgAsset != null
+                  ? SvgPicture.asset(
+                      svgAsset,
+                      width: 26,
+                      height: 26,
+                      colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
+                    )
+                  : Icon(
+                      isActive ? selectedIcon : outlineIcon,
+                      color: color,
+                      size: 28,
+                    ),
         ),
       ),
     );
@@ -11141,29 +13138,18 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                       borderRadius: BorderRadius.circular(16),
                       color: const Color(0xFF1E1E1E),
                       border: Border.all(color: Colors.white12),
-                      image: _coverUrl.isNotEmpty
+                      image: (_coverUrl.isNotEmpty && _coverUrl.startsWith('http') && !_coverUrl.contains('photo-1504674900247') && !_coverUrl.contains('photo-1517248135467'))
                           ? DecorationImage(
                               image: NetworkImage(_coverUrl),
                               fit: BoxFit.cover,
                             )
-                          : null,
+                          : const DecorationImage(
+                              image: AssetImage('assets/icons/cover_placeholder.png'),
+                              fit: BoxFit.cover,
+                            ),
                     ),
                     child: Stack(
                       children: [
-                        if (_coverUrl.isEmpty)
-                          Center(
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: const [
-                                Icon(Icons.add_photo_alternate_outlined, color: Colors.white54, size: 36),
-                                SizedBox(height: 6),
-                                Text(
-                                  'Tap to add Shop Cover Image',
-                                  style: TextStyle(color: Colors.white60, fontSize: 13, fontWeight: FontWeight.w600),
-                                ),
-                              ],
-                            ),
-                          ),
                         if (_isUploadingCover)
                           Container(
                             decoration: BoxDecoration(
@@ -11225,11 +13211,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                               ),
                             ],
                             image: DecorationImage(
-                              image: NetworkImage(
-                                _avatarUrl.isNotEmpty
-                                    ? _avatarUrl
-                                    : 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=150',
-                              ),
+                              image: (_avatarUrl.isNotEmpty && _avatarUrl.startsWith('http') && !_avatarUrl.contains('photo-1568901346375'))
+                                  ? NetworkImage(_avatarUrl) as ImageProvider
+                                  : const AssetImage('assets/icons/avatar_placeholder.png'),
                               fit: BoxFit.cover,
                             ),
                           ),
@@ -11445,6 +13429,389 @@ class _SavedReelsScreenState extends State<SavedReelsScreen> {
                     );
                   },
                 )),
+    );
+  }
+}
+
+class FavouritesManager {
+  static Future<void> toggleFavourite(Map<String, dynamic> item, bool isLiked) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final itemId = (item['id'] ?? item['serverId'] ?? item['feedItemId'])?.toString().trim();
+      if (itemId != null && itemId.isNotEmpty) {
+        await prefs.setBool('liked_reel_$itemId', isLiked);
+      }
+
+      final favJson = prefs.getString('favourite_items_json');
+      List<Map<String, dynamic>> currentFavs = [];
+      if (favJson != null && favJson.isNotEmpty) {
+        try {
+          final List<dynamic> decoded = jsonDecode(favJson);
+          currentFavs = decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        } catch (_) {}
+      }
+
+      final existingIndex = currentFavs.indexWhere((r) =>
+          (itemId != null && itemId.isNotEmpty && (r['id']?.toString() == itemId || r['serverId']?.toString() == itemId || r['feedItemId']?.toString() == itemId)) ||
+          isSameFeedPost(r, item));
+
+      if (isLiked) {
+        final cleanItem = cleanFeedItemForJson(item);
+        cleanItem['isLiked'] = true;
+        if (existingIndex < 0) {
+          currentFavs.insert(0, cleanItem);
+        } else {
+          currentFavs[existingIndex] = cleanItem;
+        }
+      } else {
+        if (existingIndex >= 0) {
+          currentFavs.removeAt(existingIndex);
+        }
+      }
+
+      await prefs.setString('favourite_items_json', jsonEncode(currentFavs));
+    } catch (e) {
+      debugPrint('FavouritesManager error: $e');
+    }
+  }
+
+  static Future<List<Map<String, dynamic>>> getFavourites({
+    List<Map<String, dynamic>>? inMemoryFeed,
+    List<Map<String, dynamic>>? inMemoryReels,
+  }) async {
+    final List<Map<String, dynamic>> result = [];
+    try {
+      final prefs = await SharedPreferences.getInstance();
+
+      // 1. Read existing saved favourite items
+      final favJson = prefs.getString('favourite_items_json');
+      if (favJson != null && favJson.isNotEmpty) {
+        try {
+          final List<dynamic> decoded = jsonDecode(favJson);
+          for (final item in decoded) {
+            if (item is Map) {
+              result.add(Map<String, dynamic>.from(item));
+            }
+          }
+        } catch (_) {}
+      }
+
+      // 2. Aggregate candidates from in-memory feed & reels and caches
+      final List<Map<String, dynamic>> candidates = [];
+      if (inMemoryFeed != null) candidates.addAll(inMemoryFeed);
+      if (inMemoryReels != null) candidates.addAll(inMemoryReels);
+
+      void addDecoded(String key) {
+        final s = prefs.getString(key);
+        if (s != null && s.isNotEmpty) {
+          try {
+            final List<dynamic> dec = jsonDecode(s);
+            for (final d in dec) {
+              if (d is Map) candidates.add(Map<String, dynamic>.from(d));
+            }
+          } catch (_) {}
+        }
+      }
+
+      addDecoded('cached_home_feed_json');
+      addDecoded('cached_reels_json');
+      addDecoded('saved_reels_json');
+
+      for (final candidate in candidates) {
+        final id = (candidate['id'] ?? candidate['serverId'] ?? candidate['feedItemId'])?.toString().trim();
+        final bool isLocallyLiked = id != null && id.isNotEmpty && (prefs.getBool('liked_reel_$id') == true);
+        final bool isExplicitLiked = candidate['isLiked'] == true;
+
+        if (isLocallyLiked || isExplicitLiked) {
+          final exists = result.any((r) =>
+              (id != null && id.isNotEmpty && (r['id']?.toString() == id || r['serverId']?.toString() == id || r['feedItemId']?.toString() == id)) ||
+              isSameFeedPost(r, candidate));
+          if (!exists) {
+            final clean = cleanFeedItemForJson(candidate);
+            clean['isLiked'] = true;
+            result.add(clean);
+          }
+        }
+      }
+
+      // 3. Remove any that have been explicitly unliked
+      result.removeWhere((item) {
+        final id = (item['id'] ?? item['serverId'] ?? item['feedItemId'])?.toString().trim();
+        if (id != null && id.isNotEmpty) {
+          final isLikedVal = prefs.getBool('liked_reel_$id');
+          if (isLikedVal == false) return true;
+        }
+        return false;
+      });
+
+      // 4. Save consolidated back to prefs
+      await prefs.setString('favourite_items_json', jsonEncode(result));
+    } catch (e) {
+      debugPrint('FavouritesManager getFavourites error: $e');
+    }
+    return result;
+  }
+}
+
+class FavouritesScreen extends StatefulWidget {
+  final List<Map<String, dynamic>>? homeFeedData;
+  final List<Map<String, dynamic>>? reelsData;
+
+  const FavouritesScreen({
+    super.key,
+    this.homeFeedData,
+    this.reelsData,
+  });
+
+  @override
+  State<FavouritesScreen> createState() => _FavouritesScreenState();
+}
+
+class _FavouritesScreenState extends State<FavouritesScreen> with SingleTickerProviderStateMixin {
+  late TabController _tabController;
+  List<Map<String, dynamic>> _allFavourites = [];
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabController = TabController(length: 3, vsync: this);
+    _loadFavourites();
+  }
+
+  @override
+  void dispose() {
+    _tabController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadFavourites() async {
+    setState(() => _isLoading = true);
+    final favs = await FavouritesManager.getFavourites(
+      inMemoryFeed: widget.homeFeedData,
+      inMemoryReels: widget.reelsData,
+    );
+    if (mounted) {
+      setState(() {
+        _allFavourites = favs;
+        _isLoading = false;
+      });
+    }
+  }
+
+  List<Map<String, dynamic>> get _reels =>
+      _allFavourites.where((item) => !checkIsImageMedia(item)).toList();
+
+  List<Map<String, dynamic>> get _posts =>
+      _allFavourites.where((item) => checkIsImageMedia(item)).toList();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        elevation: 0,
+        title: const Text(
+          'Favourites',
+          style: TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.bold,
+            fontSize: 20,
+          ),
+        ),
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back, color: Colors.white),
+          onPressed: () => Navigator.pop(context),
+        ),
+        bottom: TabBar(
+          controller: _tabController,
+          indicatorColor: const Color(0xFFFFB800),
+          indicatorWeight: 3,
+          labelColor: Colors.white,
+          unselectedLabelColor: Colors.white54,
+          labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+          tabs: [
+            Tab(text: 'All (${_allFavourites.length})'),
+            Tab(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.movie_creation_outlined, size: 16),
+                  const SizedBox(width: 6),
+                  Text('Reels (${_reels.length})'),
+                ],
+              ),
+            ),
+            Tab(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.grid_on_rounded, size: 16),
+                  const SizedBox(width: 6),
+                  Text('Posts (${_posts.length})'),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator(color: Color(0xFFFFB800)))
+          : TabBarView(
+              controller: _tabController,
+              children: [
+                _buildGrid(_allFavourites, 'No favourites yet', 'Reels and posts you like will appear here.'),
+                _buildGrid(_reels, 'No liked reels', 'Reels you like will appear here.'),
+                _buildGrid(_posts, 'No liked posts', 'Photo posts you like will appear here.'),
+              ],
+            ),
+    );
+  }
+
+  Widget _buildGrid(List<Map<String, dynamic>> items, String emptyTitle, String emptySubtitle) {
+    if (items.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32.0),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.white.withOpacity(0.06),
+                ),
+                child: const Icon(Icons.favorite_border, color: Colors.white38, size: 56),
+              ),
+              const SizedBox(height: 18),
+              Text(
+                emptyTitle,
+                style: const TextStyle(color: Colors.white70, fontSize: 18, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                emptySubtitle,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white38, fontSize: 13),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: _loadFavourites,
+      color: const Color(0xFFFFB800),
+      child: GridView.builder(
+        padding: const EdgeInsets.all(4.0),
+        physics: const AlwaysScrollableScrollPhysics(),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 3,
+          crossAxisSpacing: 3.0,
+          mainAxisSpacing: 3.0,
+          childAspectRatio: 1.0,
+        ),
+        itemCount: items.length,
+        itemBuilder: (context, index) {
+          final item = items[index];
+          final rawImageUrl = resolveImagePath(item);
+          final rawVideoUrl = (item['videoUrl'] ?? item['dealVideo'] ?? item['mediaUrl'] ?? item['localVideoPath'] ?? '').toString().trim();
+          final cleanImg = rawImageUrl.startsWith('file://') ? rawImageUrl.replaceFirst('file://', '') : rawImageUrl;
+          final bool isHttpImg = cleanImg.startsWith('http');
+          final bool isLocalImg = cleanImg.isNotEmpty && !isHttpImg && File(cleanImg).existsSync();
+          final bool isImage = checkIsImageMedia(item);
+
+          Widget thumbnailWidget;
+          if (isHttpImg) {
+            thumbnailWidget = CachedNetworkImage(
+              imageUrl: cleanImg,
+              fit: BoxFit.cover,
+              placeholder: (_, __) => Container(color: Colors.grey[900]),
+              errorWidget: (_, __, ___) {
+                if (rawVideoUrl.isNotEmpty) {
+                  return VideoThumbnailTile(videoUrl: rawVideoUrl, fallbackImageUrl: cleanImg);
+                }
+                return Container(color: Colors.grey[900]);
+              },
+            );
+          } else if (isLocalImg) {
+            thumbnailWidget = Image.file(
+              File(cleanImg),
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => Container(color: Colors.grey[900]),
+            );
+          } else if (rawVideoUrl.isNotEmpty) {
+            thumbnailWidget = VideoThumbnailTile(videoUrl: rawVideoUrl, fallbackImageUrl: cleanImg);
+          } else {
+            thumbnailWidget = Container(color: Colors.grey[900]);
+          }
+
+          final String rawLikes = item['likes']?.toString() ?? '1';
+
+          return GestureDetector(
+            onTap: () async {
+              await Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => ProfileReelsPlayerScreen(
+                    reels: items,
+                    initialIndex: index,
+                  ),
+                ),
+              );
+              if (mounted) {
+                _loadFavourites();
+              }
+            },
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                thumbnailWidget,
+                // Top-right media type badge
+                Positioned(
+                  top: 6,
+                  right: 6,
+                  child: Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      color: Colors.black45,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Icon(
+                      isImage ? Icons.image_outlined : Icons.play_arrow_rounded,
+                      color: Colors.white,
+                      size: 16,
+                    ),
+                  ),
+                ),
+                // Bottom-left like count badge
+                Positioned(
+                  bottom: 6,
+                  left: 6,
+                  child: Row(
+                    children: [
+                      const Icon(Icons.favorite, color: Colors.redAccent, size: 14),
+                      const SizedBox(width: 3),
+                      Text(
+                        rawLikes,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          shadows: [Shadow(color: Colors.black87, blurRadius: 4)],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 }
@@ -13011,6 +15378,25 @@ class _SearchLocationScreenState extends State<SearchLocationScreen> {
   }
 }
 
+class ProfileThumbnailPlaceholder extends StatelessWidget {
+  final double iconSize;
+  const ProfileThumbnailPlaceholder({Key? key, this.iconSize = 34}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: const Color(0xFF1E1E22),
+      child: Center(
+        child: Icon(
+          Icons.image_outlined,
+          color: const Color(0xFF5A5A64),
+          size: iconSize,
+        ),
+      ),
+    );
+  }
+}
+
 class VideoThumbnailTile extends StatefulWidget {
   final String videoUrl;
   final String? fallbackImageUrl;
@@ -13200,31 +15586,15 @@ class _VideoThumbnailTileState extends State<VideoThumbnailTile> {
         !fallback.contains('8e84d22af5a169fc');
 
     if (hasValidFallback) {
-      return Image.network(
-        fallback,
+      return CachedNetworkImage(
+        imageUrl: fallback,
         fit: BoxFit.cover,
-        errorBuilder: (context, error, stackTrace) => Container(
-          color: Colors.grey[900],
-          child: const Center(
-            child: Icon(Icons.movie_creation_outlined, color: Colors.white38, size: 24),
-          ),
-        ),
+        placeholder: (context, url) => const ProfileThumbnailPlaceholder(),
+        errorWidget: (context, url, error) => const ProfileThumbnailPlaceholder(),
       );
     }
 
-    return Container(
-      color: Colors.grey[900],
-      child: const Center(
-        child: SizedBox(
-          width: 20,
-          height: 20,
-          child: CircularProgressIndicator(
-            strokeWidth: 2,
-            color: Color(0xFFFFB800),
-          ),
-        ),
-      ),
-    );
+    return const ProfileThumbnailPlaceholder();
   }
 }
 

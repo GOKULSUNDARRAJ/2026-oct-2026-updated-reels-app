@@ -95,8 +95,8 @@ router.post('/admin-login', async (req, res) => {
 
     const token = jwt.sign(
       { role: 'admin', username: adminUser },
-      process.env.JWT_SECRET || 'balt_reels_secret',
-      { expiresIn: '7d' }
+      process.env.JWT_SECRET || 'balt_reels_secret_key_2026',
+      { expiresIn: '30d' }
     );
 
     res.json({ token });
@@ -145,30 +145,121 @@ router.post('/checkRegister', async (req, res) => {
   }
 });
 
-// JWT Authentication Middleware
-const authenticateJWT = (req, res, next) => {
+// JWT Authentication Middleware with Account Deletion Verification
+const authenticateJWT = async (req, res, next) => {
   const authHeader = req.headers.authorization;
-  if (authHeader) {
+  if (authHeader && authHeader.startsWith('Bearer ')) {
     const token = authHeader.split(' ')[1];
-    jwt.verify(token, process.env.JWT_SECRET || 'balt_reels_secret_key_2026', (err, decoded) => {
-      if (err) {
-        // Try fallback secret if needed
-        jwt.verify(token, 'balt_reels_secret', (errFallback, decodedFallback) => {
-          if (errFallback) {
-            return res.status(403).json({ error: 'Forbidden' });
+    
+    let decoded = null;
+    try {
+      decoded = jwt.verify(token, process.env.JWT_SECRET || 'balt_reels_secret_key_2026');
+    } catch (err) {
+      try {
+        decoded = jwt.verify(token, 'balt_reels_secret');
+      } catch (errFallback) {
+        return res.status(403).json({ error: 'Forbidden', message: 'Invalid or expired token' });
+      }
+    }
+
+    if (decoded) {
+      req.user = decoded;
+      // If user id is present, verify account still exists in database
+      if (decoded.id && decoded.role !== 'admin' && decoded.username !== 'admin123') {
+        try {
+          const existingUser = await User.findByPk(decoded.id);
+          if (!existingUser) {
+            return res.status(401).json({
+              error: 'ACCOUNT_DELETED',
+              deleted: true,
+              message: 'Your account has been deleted by an administrator.'
+            });
           }
-          req.user = decodedFallback;
-          next();
-        });
-      } else {
-        req.user = decoded;
-        next();
+          req.currentUser = existingUser;
+        } catch (dbErr) {
+          console.warn('User lookup in authenticateJWT error:', dbErr.message);
+        }
+      }
+      return next();
+    }
+  }
+  return res.status(401).json({ error: 'Unauthorized' });
+};
+
+// GET or POST /api/auth/verify-session — Live Session & Account Existence Heartbeat
+router.all('/verify-session', async (req, res) => {
+  try {
+    let user = null;
+    let userId = req.body?.userId || req.query?.userId;
+    let email = (req.body?.email || req.query?.email || '').toString().trim();
+    let username = (req.body?.username || req.query?.username || '').toString().trim();
+
+    // 1. Try resolving identity from Bearer token
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.split(' ')[1];
+      let decoded = null;
+      try {
+        decoded = jwt.verify(token, process.env.JWT_SECRET || 'balt_reels_secret_key_2026');
+      } catch (_) {
+        try {
+          decoded = jwt.verify(token, 'balt_reels_secret');
+        } catch (_) {}
+      }
+
+      if (decoded) {
+        if (!userId && decoded.id) userId = decoded.id;
+        if (!email && decoded.email) email = decoded.email;
+        if (!username && decoded.username) username = decoded.username;
+      }
+    }
+
+    // 2. Bypass check for local super-admin
+    if (username.toLowerCase() === 'admin123' || email.toLowerCase() === 'admin123@gmail.com') {
+      return res.json({ valid: true, deleted: false, role: 'admin', username: 'admin123' });
+    }
+
+    // 3. Search user by primary key (ID)
+    if (userId) {
+      user = await User.findByPk(userId);
+    }
+
+    // 4. Fallback search by username
+    if (!user && username) {
+      user = await User.findOne({ where: { username } });
+    }
+
+    // 5. Fallback search by email
+    if (!user && email) {
+      user = await User.findOne({ where: { email } });
+    }
+
+    // 6. If user is NOT found, account was deleted by admin!
+    if (!user) {
+      return res.status(401).json({
+        valid: false,
+        deleted: true,
+        error: 'ACCOUNT_DELETED',
+        message: 'Your account has been deleted by an administrator.'
+      });
+    }
+
+    // Account exists and is valid
+    return res.json({
+      valid: true,
+      deleted: false,
+      user: {
+        id: user.id,
+        username: user.username,
+        email: user.email,
+        role: user.role
       }
     });
-  } else {
-    res.status(401).json({ error: 'Unauthorized' });
+  } catch (err) {
+    console.error('Session verify error:', err);
+    res.status(500).json({ error: 'Failed to verify session', details: err.message });
   }
-};
+});
 
 // Expose models
 const { Follower } = require('../models');
@@ -329,6 +420,14 @@ router.get('/profile-stats', authenticateJWT, async (req, res) => {
       attributes: ['username', 'email', 'phoneNumber', 'bio', 'role', 'category', 'website', 'userPhoto']
     });
 
+    if (!user) {
+      return res.status(401).json({
+        error: 'ACCOUNT_DELETED',
+        deleted: true,
+        message: 'Your account has been deleted by an administrator.'
+      });
+    }
+
     res.json({
       id: userId,
       followersCount,
@@ -390,11 +489,12 @@ router.get('/user/following/:userId', authenticateJWT, async (req, res) => {
 const handleShareReel = async (req, res) => {
   try {
     const payload = req.body;
+    const determinedType = payload.type ? payload.type.toString().toUpperCase() : (payload.videoUrl ? 'REEL' : 'POST');
     let reel;
     try {
       reel = await Reel.create({
-        type: payload.type || 'REEL',
-        videoUrl: payload.videoUrl,
+        type: determinedType,
+        videoUrl: payload.videoUrl || null,
         imageUrl: payload.imageUrl,
         username: payload.username,
         caption: payload.caption,
@@ -412,8 +512,8 @@ const handleShareReel = async (req, res) => {
     } catch (createErr) {
       console.error('Reel.create with location failed, retrying without location:', createErr);
       reel = await Reel.create({
-        type: payload.type || 'REEL',
-        videoUrl: payload.videoUrl,
+        type: determinedType,
+        videoUrl: payload.videoUrl || null,
         imageUrl: payload.imageUrl,
         username: payload.username,
         caption: payload.caption,
@@ -591,6 +691,28 @@ router.get('/user/reels/:id/likers', async (req, res) => {
     return res.json(likers);
   } catch (err) {
     console.error('Fetch likers error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// GET /api/user/liked-reels - Fetch reels/posts liked by the user
+router.get('/user/liked-reels', async (req, res) => {
+  try {
+    const targetUser = req.query.username || 'balt.user';
+    const likes = await ReelLike.findAll({
+      where: { username: targetUser },
+      order: [['created_at', 'DESC']]
+    });
+    const reelIds = likes.map(l => l.reel_id);
+    if (reelIds.length === 0) return res.json([]);
+    const reels = await Reel.findAll({
+      where: { id: reelIds }
+    });
+    const reelMap = new Map(reels.map(r => [r.id, r]));
+    const result = reelIds.map(id => reelMap.get(id)).filter(Boolean);
+    return res.json(result);
+  } catch (err) {
+    console.error('Fetch liked reels error:', err);
     return res.status(500).json({ error: 'Internal server error' });
   }
 });
