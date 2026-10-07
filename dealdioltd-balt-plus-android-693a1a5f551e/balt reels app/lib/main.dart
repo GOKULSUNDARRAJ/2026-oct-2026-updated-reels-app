@@ -9,7 +9,7 @@ import 'notification_service.dart';
 import 'splash_screen.dart';
 import 'audio_cache_manager.dart';
 
-const String apiBaseUrl = 'https://reels-app-service.onrender.com';
+const String apiBaseUrl = 'https://reels.cabera.com';
 
 @pragma('vm:entry-point')
 Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
