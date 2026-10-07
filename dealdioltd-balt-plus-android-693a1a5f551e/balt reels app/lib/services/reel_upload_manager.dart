@@ -578,6 +578,45 @@ class ReelUploadManager {
         final mediaContentType = (task.isVideo || isRenderedVideo) ? 'video/mp4' : 'image/jpeg';
 
         final videoUploadFuture = () async {
+          // 1. Direct Server Upload (No Firebase)
+          try {
+            debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Uploading media to server: $uniqueFileName");
+            task = task.copyWith(
+              status: UploadStatus.uploading,
+              progress: 0.35,
+              statusMessage: 'Uploading to server...',
+            );
+            _updateTask(task);
+
+            final bytes = await file.readAsBytes();
+            final uploadUri = Uri.parse('${ApiConfig.baseUrl}/user/upload-media');
+            final response = await http.post(
+              uploadUri,
+              headers: {
+                'Content-Type': mediaContentType,
+                'x-file-name': uniqueFileName,
+              },
+              body: bytes,
+            ).timeout(const Duration(seconds: 180));
+
+            if (response.statusCode == 200) {
+              final data = jsonDecode(response.body);
+              final String url = data['url'] ?? '';
+              if (url.isNotEmpty) {
+                debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Media uploaded directly to server: $url");
+                task = task.copyWith(
+                  status: UploadStatus.uploading,
+                  progress: 0.85,
+                );
+                _updateTask(task);
+                return url;
+              }
+            }
+          } catch (serverErr) {
+            debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Server direct upload failed: $serverErr");
+          }
+
+          // Fallback to Firebase Storage if server direct upload is unreachable
           try {
             final storageRef = FirebaseStorage.instanceFor(bucket: 'thirai-tv.firebasestorage.app').ref().child('reels/$uniqueFileName');
             final uploadTask = storageRef.putFile(
@@ -589,45 +628,21 @@ class ReelUploadManager {
             uploadTask.snapshotEvents.listen((event) {
               if (event.totalBytes > 0) {
                 final double byteFraction = (event.bytesTransferred / event.totalBytes).clamp(0.0, 1.0);
-                final double currentProgress = 0.20 + (byteFraction * 0.65); // 20% -> 85%
+                final double currentProgress = 0.20 + (byteFraction * 0.65);
                 task = task.copyWith(
                   status: UploadStatus.uploading,
                   progress: currentProgress,
                   statusMessage: 'Keep Balt open to finish posting...',
                 );
                 _updateTask(task);
-
-                final int notifProgress = (currentProgress * 100).round();
-                NotificationService().showUploadProgressNotification(
-                  id: notifId,
-                  title: 'Uploading Reel...',
-                  progress: notifProgress.clamp(10, 90),
-                  thumbnailPath: notificationThumbPath,
-                  thumbnailBytes: notificationThumbBytes,
-                );
               }
             });
 
             await uploadTask;
             final downloadUrl = await storageRef.getDownloadURL();
-            debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Media uploaded successfully: $downloadUrl");
             return downloadUrl;
-          } catch (fbErr) {
-            debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Primary bucket error: $fbErr, trying fallback");
-            try {
-              final fallbackRef = FirebaseStorage.instance.ref().child('reels/$uniqueFileName');
-              final uploadTask = fallbackRef.putFile(
-                file,
-                SettableMetadata(contentType: mediaContentType, cacheControl: 'public, max-age=31536000'),
-              );
-              await uploadTask;
-              final fallbackUrl = await fallbackRef.getDownloadURL();
-              debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Fallback media uploaded: $fallbackUrl");
-              return fallbackUrl;
-            } catch (err2) {
-              debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Fallback bucket error: $err2");
-              return null;
-            }
+          } catch (_) {
+            return null;
           }
         }();
 
@@ -654,9 +669,36 @@ class ReelUploadManager {
           }
 
           if (coverToUpload != null && File(coverToUpload).existsSync()) {
+            final thumbFile = File(coverToUpload);
+            final thumbFileName = "thumb_${cleanShopName}_${timestamp}_${coverToUpload.split('/').last}";
+
+            // 1. Direct Server Upload
             try {
-              final thumbFile = File(coverToUpload);
-              final thumbFileName = "thumb_${cleanShopName}_${timestamp}_${coverToUpload.split('/').last}";
+              final thumbBytes = await thumbFile.readAsBytes();
+              final uploadUri = Uri.parse('${ApiConfig.baseUrl}/user/upload-media');
+              final response = await http.post(
+                uploadUri,
+                headers: {
+                  'Content-Type': 'image/jpeg',
+                  'x-file-name': thumbFileName,
+                },
+                body: thumbBytes,
+              ).timeout(const Duration(seconds: 60));
+
+              if (response.statusCode == 200) {
+                final data = jsonDecode(response.body);
+                final String tUrl = data['url'] ?? '';
+                if (tUrl.isNotEmpty) {
+                  debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Thumbnail uploaded to server: $tUrl");
+                  return tUrl;
+                }
+              }
+            } catch (thumbErr) {
+              debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Thumbnail server upload failed: $thumbErr");
+            }
+
+            // Fallback to Firebase Storage
+            try {
               final storageRef = FirebaseStorage.instanceFor(bucket: 'thirai-tv.firebasestorage.app').ref().child('reels/thumbnails/$thumbFileName');
               final uploadTask = storageRef.putFile(
                 thumbFile,
@@ -664,10 +706,8 @@ class ReelUploadManager {
               );
               await uploadTask;
               final tUrl = await storageRef.getDownloadURL();
-              debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Thumbnail uploaded: $tUrl");
               return tUrl;
-            } catch (thumbErr) {
-              debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Thumbnail upload failed: $thumbErr");
+            } catch (_) {
               return null;
             }
           }
