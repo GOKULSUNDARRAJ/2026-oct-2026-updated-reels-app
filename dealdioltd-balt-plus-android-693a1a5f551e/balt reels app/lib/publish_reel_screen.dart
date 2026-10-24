@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -11,6 +13,7 @@ import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'home_screen.dart';
 import 'edit_reel_screen.dart';
+import 'edit_reel/models/edit_reel_models.dart';
 import 'api_config.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
@@ -33,6 +36,9 @@ class PublishReelScreen extends StatefulWidget {
   final List<Map<String, dynamic>>? textClips;
   final List<Map<String, dynamic>>? audioClips;
   final List<String>? stickers;
+  final List<Map<String, double>>? stickerPositions;
+  final List<double>? stickerScales;
+  final List<double>? stickerRotations;
   final int trimStartMs;
   final int trimEndMs;
   final bool isMuted;
@@ -59,6 +65,9 @@ class PublishReelScreen extends StatefulWidget {
     this.textClips,
     this.audioClips,
     this.stickers,
+    this.stickerPositions,
+    this.stickerScales,
+    this.stickerRotations,
     this.trimStartMs = 0,
     this.trimEndMs = 0,
     this.isMuted = false,
@@ -83,6 +92,9 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
   String? _selectedLocation;
   Map<String, dynamic>? _selectedDeal;
   bool _isDealEnabled = false;
+  bool _allowComments = true;
+  bool _allowLikes = true;
+  bool _allowSharing = true;
   bool _isPublishing = false;
   final SegmentPlaybackManager _segmentPlayer = SegmentPlaybackManager();
   VideoPlayerController? _videoPlayerController;
@@ -93,6 +105,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
   String? _customCoverPath;
   Uint8List? _thumbnailBytes;
   bool _isPreviewPlaying = false;
+  Timer? _publishImageTimer;
 
   List<Map<String, dynamic>> _videoClipsData = [];
   int _currentClipIndex = 0;
@@ -348,12 +361,22 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
 
   Future<void> _loadClipAtIndex(int index) async {
     if (index < 0 || index >= _videoClipsData.length) return;
+    _publishImageTimer?.cancel();
     final clip = _videoClipsData[index];
     // Skip image files — VideoPlayer cannot decode them and shows garbled output
     final clipPath = (clip['mediaPath'] ?? clip['mockUrl'] ?? '').toString();
     final lowerPath = clipPath.toLowerCase();
-    if (lowerPath.endsWith('.jpg') || lowerPath.endsWith('.jpeg') || lowerPath.endsWith('.png') || lowerPath.endsWith('.webp')) {
-      debugPrint("LOGCAT_DEBUG: [PublishScreen] Skipping image clip at index $index — not playable in VideoPlayer");
+    final bool isImg = lowerPath.endsWith('.jpg') || lowerPath.endsWith('.jpeg') || lowerPath.endsWith('.png') || lowerPath.endsWith('.webp') || (clip['isVideo'] == false);
+    if (isImg) {
+      debugPrint("LOGCAT_DEBUG: [PublishScreen] Image clip at index $index — scheduling advance");
+      final durMs = (clip['sourceDurationMs'] as num?)?.toInt() ?? widget.imageDurationMs;
+      _publishImageTimer = Timer(Duration(milliseconds: durMs > 0 ? durMs : 3000), () {
+        if (!mounted) return;
+        if (_videoClipsData.length > 1) {
+          _currentClipIndex = (_currentClipIndex + 1) % _videoClipsData.length;
+          _loadClipAtIndex(_currentClipIndex);
+        }
+      });
       return;
     }
     await _loadVideoFromUrlOrPath(clipPath, clip);
@@ -522,6 +545,9 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
           textClips: widget.textClips,
           audioClips: widget.audioClips,
           stickers: widget.stickers,
+          stickerPositions: widget.stickerPositions,
+          stickerScales: widget.stickerScales,
+          stickerRotations: widget.stickerRotations,
           trimStartMs: widget.trimStartMs,
           trimEndMs: widget.trimEndMs,
           isMuted: widget.isMuted,
@@ -541,6 +567,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
 
   @override
   void dispose() {
+    _publishImageTimer?.cancel();
     backgroundExportNotifier.removeListener(_onBackgroundExportComplete);
     backgroundExportNotifier.value = null;
     _captionController.dispose();
@@ -1735,8 +1762,9 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
   }
 
   bool get _isActuallyVideo {
-    if (!widget.isVideo) return false;
     final clips = widget.videoClips;
+    if (clips != null && clips.length > 1) return true;
+    if (RenderManager.instance.isFinalReady && RenderManager.instance.preparedFinalPath != null) return true;
     if (clips != null && clips.isNotEmpty) {
       return clips.any((c) {
         final isVid = c['isVideo'] == true;
@@ -1745,6 +1773,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
         return isVid || (!isImg && path.isNotEmpty && (path.endsWith('.mp4') || path.endsWith('.mov') || path.endsWith('.mkv')));
       });
     }
+    if (!widget.isVideo) return false;
     final path = widget.mediaPath.toLowerCase();
     final isImg = path.endsWith('.jpg') || path.endsWith('.jpeg') || path.endsWith('.png') || path.endsWith('.webp');
     return !isImg && (path.endsWith('.mp4') || path.endsWith('.mov') || (path.isNotEmpty && !path.startsWith('http')));
@@ -1859,6 +1888,9 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       'comments': '0',
       'shares': '0',
       'isLiked': false,
+      'comments_disabled': !_allowComments,
+      'likes_disabled': !_allowLikes,
+      'shares_disabled': !_allowSharing,
       'userPhoto': currentUserPhoto,
       'coverImage': prefs.getString('shopCoverImage') ?? '',
       'shopCoverImage': prefs.getString('shopCoverImage') ?? '',
@@ -1982,6 +2014,9 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       musicVolume: widget.musicVolume,
       alsoShareToFeed: alsoShareToFeed,
       selectedLocation: selectedLocation,
+      commentsDisabled: !_allowComments,
+      likesDisabled: !_allowLikes,
+      sharesDisabled: !_allowSharing,
     );
     ReelUploadManager.instance.startUpload(uploadTask);
 
@@ -2010,6 +2045,9 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     required bool? isMuted,
     required bool alsoShareToFeed,
     required String? selectedLocation,
+    bool commentsDisabled = false,
+    bool likesDisabled = false,
+    bool sharesDisabled = false,
   }) async {
     const int notifId = 999;
     await NotificationService().showUploadProgressNotification(
@@ -2078,39 +2116,26 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
 
         final videoUploadFuture = () async {
           try {
-            final storageRef = FirebaseStorage.instanceFor(bucket: 'thirai-tv.firebasestorage.app').ref().child('reels/$uniqueFileName');
-            final uploadTask = storageRef.putFile(
-              file,
-              SettableMetadata(contentType: isVideo ? 'video/mp4' : 'image/jpeg', cacheControl: 'public, max-age=31536000'),
-            );
-
-            uploadTask.snapshotEvents.listen((event) {
-              if (event.totalBytes > 0) {
-                final progress = (event.bytesTransferred / event.totalBytes * 80).round() + 10;
-                NotificationService().showUploadProgressNotification(
-                  id: notifId,
-                  title: 'Uploading Reel...',
-                  progress: progress.clamp(10, 90),
-                  thumbnailPath: customCoverPath,
-                );
+            final uploadUri = Uri.parse('${ApiConfig.baseUrl}/user/upload-media');
+            final bytes = await file.readAsBytes();
+            final res = await http.post(
+              uploadUri,
+              headers: {
+                'x-file-name': uniqueFileName,
+                'Content-Type': isVideo ? 'video/mp4' : 'image/jpeg',
+              },
+              body: bytes,
+            ).timeout(const Duration(seconds: 180));
+            if (res.statusCode == 200) {
+              final data = jsonDecode(res.body);
+              if (data['url'] != null && data['url'].toString().isNotEmpty) {
+                return data['url'].toString();
               }
-            });
-
-            await uploadTask;
-            return await storageRef.getDownloadURL();
-          } catch (fbErr) {
-            try {
-              final fallbackRef = FirebaseStorage.instance.ref().child('reels/$uniqueFileName');
-              final uploadTask = fallbackRef.putFile(
-                file,
-                SettableMetadata(contentType: isVideo ? 'video/mp4' : 'image/jpeg', cacheControl: 'public, max-age=31536000'),
-              );
-              await uploadTask;
-              return await fallbackRef.getDownloadURL();
-            } catch (_) {
-              return null;
             }
+          } catch (e) {
+            debugPrint("Direct server video upload error: $e");
           }
+          return null;
         }();
 
         final thumbUploadFuture = () async {
@@ -2141,17 +2166,24 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
             final thumbFileName = "thumb_${cleanShopName}_$timestamp.jpg";
             try {
               final customFile = File(coverToUpload);
-              final thumbRef = FirebaseStorage.instanceFor(bucket: 'thirai-tv.firebasestorage.app').ref().child('reels_covers/$thumbFileName');
-              final thumbTask = await thumbRef.putFile(customFile, SettableMetadata(contentType: 'image/jpeg', cacheControl: 'public, max-age=31536000'));
-              return await thumbTask.ref.getDownloadURL();
-            } catch (e) {
-              try {
-                final fallbackRef = FirebaseStorage.instance.ref().child('reels_covers/$thumbFileName');
-                final thumbTask = await fallbackRef.putFile(File(coverToUpload), SettableMetadata(contentType: 'image/jpeg', cacheControl: 'public, max-age=31536000'));
-                return await thumbTask.ref.getDownloadURL();
-              } catch (_) {
-                return null;
+              final thumbBytes = await customFile.readAsBytes();
+              final uploadUri = Uri.parse('${ApiConfig.baseUrl}/user/upload-media');
+              final res = await http.post(
+                uploadUri,
+                headers: {
+                  'x-file-name': thumbFileName,
+                  'Content-Type': 'image/jpeg',
+                },
+                body: thumbBytes,
+              ).timeout(const Duration(seconds: 60));
+              if (res.statusCode == 200) {
+                final data = jsonDecode(res.body);
+                if (data['url'] != null && data['url'].toString().isNotEmpty) {
+                  return data['url'].toString();
+                }
               }
+            } catch (e) {
+              debugPrint("Direct server thumb upload error: $e");
             }
           }
           return null;
@@ -2219,6 +2251,9 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       'comments': '0',
       'shares': '0',
       'isLiked': false,
+      'comments_disabled': commentsDisabled,
+      'likes_disabled': likesDisabled,
+      'shares_disabled': sharesDisabled,
       'userPhoto': currentUserPhoto,
       'coverImage': prefs.getString('shopCoverImage') ?? '',
       'shopCoverImage': prefs.getString('shopCoverImage') ?? '',
@@ -2461,15 +2496,19 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
   }
 
   Widget _buildFallbackThumbnail() {
+    final clipData = _videoClipsData.isNotEmpty ? _videoClipsData[_currentClipIndex] : null;
+    final bool isFitMode = clipData != null ? (clipData['isFitMode'] != false) : true;
+    final BoxFit fitMode = isFitMode ? BoxFit.contain : BoxFit.cover;
+
     if (_customCoverPath != null && _customCoverPath!.isNotEmpty) {
       return _customCoverPath!.startsWith('http')
-          ? Image.network(_customCoverPath!, fit: BoxFit.contain)
-          : Image.file(File(_customCoverPath!), fit: BoxFit.contain);
+          ? Image.network(_customCoverPath!, fit: fitMode)
+          : Image.file(File(_customCoverPath!), fit: fitMode);
     }
     if (_thumbnailBytes != null && _thumbnailBytes!.isNotEmpty) {
       return Image.memory(
         _thumbnailBytes!,
-        fit: BoxFit.contain,
+        fit: fitMode,
         errorBuilder: (_, err, __) {
           debugPrint('[TextRasterTrace] _thumbnailBytes decode failed: $err');
           return Container(color: Colors.black);
@@ -2481,7 +2520,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       if (tb is Uint8List && tb.isNotEmpty) {
         return Image.memory(
           tb,
-          fit: BoxFit.contain,
+          fit: fitMode,
           errorBuilder: (_, err, __) {
             debugPrint('[TextRasterTrace] _videoClipsData thumbnailBytes decode failed: $err');
             return Container(color: Colors.black);
@@ -2502,10 +2541,10 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
         (firstClipPath.endsWith('.jpg') || firstClipPath.endsWith('.jpeg') || firstClipPath.endsWith('.png') || firstClipPath.endsWith('.webp'));
 
     if (hasImage) {
-      return Image.file(File(firstClipPath), fit: BoxFit.contain);
+      return Image.file(File(firstClipPath), fit: fitMode);
     }
     if (firstClipPath.startsWith('http')) {
-      return Image.network(firstClipPath, fit: BoxFit.contain, errorBuilder: (_, __, ___) => Container(color: Colors.black));
+      return Image.network(firstClipPath, fit: fitMode, errorBuilder: (_, __, ___) => Container(color: Colors.black));
     }
 
     return Container(
@@ -2589,7 +2628,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
         backgroundExportNotifier.value == null && 
         (widget.mediaPath.isNotEmpty && !File(widget.mediaPath).existsSync());
     final clipData = _videoClipsData.isNotEmpty ? _videoClipsData[_currentClipIndex] : null;
-    final isFitMode = clipData?['isFitMode'] == true;
+    final bool isFitMode = clipData != null ? (clipData['isFitMode'] != false) : true;
     final activeFilterName = clipData?['filterName'] ?? widget.filterName;
 
     Widget previewMedia;
@@ -2603,7 +2642,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
             final ctrl = activeCtrl ?? _videoPlayerController;
             if (ctrl != null && ctrl.value.isInitialized) {
               return FittedBox(
-                fit: isFitMode ? BoxFit.contain : BoxFit.contain,
+                fit: isFitMode ? BoxFit.contain : BoxFit.cover,
                 child: SizedBox(
                   width: ctrl.value.size.width > 0 ? ctrl.value.size.width : 1080,
                   height: ctrl.value.size.height > 0 ? ctrl.value.size.height : 1920,
@@ -2620,7 +2659,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     }
 
     final filter = _getFilterByName(activeFilterName);
-    if (filter != null) {
+    if (filter != null && !_isCompiledVideoLoaded) {
       previewMedia = ColorFiltered(
         colorFilter: filter,
         child: previewMedia,
@@ -2637,8 +2676,8 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
         alignment: Alignment.center,
         transform: Matrix4.identity()
           ..translate(clipOffsetX * (160.0 / 360.0), clipOffsetY * (284.0 / 640.0))
-          ..scale(clipScale)
-          ..rotateZ(clipRotation),
+          ..rotateZ(clipRotation)
+          ..scale(clipScale),
         child: previewMedia,
       );
     }
@@ -2651,7 +2690,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
           Center(
             child: Container(
               padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
+              decoration: const BoxDecoration(
                 color: Colors.black45,
                 shape: BoxShape.circle,
               ),
@@ -2691,11 +2730,21 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
           if (widget.stickers != null && widget.stickers!.isNotEmpty)
             for (int i = 0; i < widget.stickers!.length; i++)
               Positioned(
-                left: 20.0 + (i * 20),
-                top: 60.0 + (i * 20),
-                child: Text(
-                  widget.stickers![i],
-                  style: const TextStyle(fontSize: 24),
+                left: (widget.stickerPositions != null && i < widget.stickerPositions!.length)
+                    ? ((widget.stickerPositions![i]['dx'] ?? 150.0) * (160.0 / 360.0))
+                    : (20.0 + (i * 20)),
+                top: (widget.stickerPositions != null && i < widget.stickerPositions!.length)
+                    ? ((widget.stickerPositions![i]['dy'] ?? 250.0) * (284.0 / 640.0))
+                    : (60.0 + (i * 20)),
+                child: Transform(
+                  alignment: Alignment.center,
+                  transform: Matrix4.identity()
+                    ..rotateZ((widget.stickerRotations != null && i < widget.stickerRotations!.length) ? widget.stickerRotations![i] : 0.0)
+                    ..scale((widget.stickerScales != null && i < widget.stickerScales!.length) ? widget.stickerScales![i] : 1.0),
+                  child: Text(
+                    widget.stickers![i],
+                    style: const TextStyle(fontSize: 22),
+                  ),
                 ),
               ),
         ],
@@ -2950,6 +2999,129 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                             ),
                           );
                         }).toList(),
+                      ),
+                    ),
+
+                    const SizedBox(height: 14),
+
+                    // Interaction Settings Card (Comments, Likes, Sharing)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1C1C1E),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Padding(
+                            padding: EdgeInsets.only(bottom: 10),
+                            child: Text(
+                              'Interaction Settings',
+                              style: TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                          // Comments Switch
+                          Row(
+                            children: [
+                              Icon(
+                                _allowComments ? Icons.chat_bubble_outline : Icons.speaker_notes_off_outlined,
+                                color: Colors.white,
+                                size: 20,
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text('Comments', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
+                                    Text(
+                                      _allowComments ? 'Allow comments on this post' : 'Comments turned off (hidden)',
+                                      style: TextStyle(color: _allowComments ? Colors.white54 : const Color(0xFFFF9800), fontSize: 12),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Switch(
+                                value: _allowComments,
+                                activeColor: const Color(0xFF007AFF),
+                                onChanged: (val) {
+                                  setState(() {
+                                    _allowComments = val;
+                                  });
+                                },
+                              ),
+                            ],
+                          ),
+                          const Divider(color: Colors.white12, height: 16),
+
+                          // Likes Switch
+                          Row(
+                            children: [
+                              Icon(
+                                _allowLikes ? Icons.favorite_border : Icons.heart_broken_outlined,
+                                color: Colors.white,
+                                size: 20,
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text('Likes', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
+                                    Text(
+                                      _allowLikes ? 'Show likes and allow liking' : 'Likes turned off (hidden)',
+                                      style: TextStyle(color: _allowLikes ? Colors.white54 : const Color(0xFFFF9800), fontSize: 12),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Switch(
+                                value: _allowLikes,
+                                activeColor: const Color(0xFF007AFF),
+                                onChanged: (val) {
+                                  setState(() {
+                                    _allowLikes = val;
+                                  });
+                                },
+                              ),
+                            ],
+                          ),
+                          const Divider(color: Colors.white12, height: 16),
+
+                          // Sharing Switch
+                          Row(
+                            children: [
+                              Icon(
+                                _allowSharing ? Icons.send_rounded : Icons.send_and_archive_outlined,
+                                color: Colors.white,
+                                size: 20,
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text('Sharing', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
+                                    Text(
+                                      _allowSharing ? 'Allow sharing this post' : 'Sharing turned off (hidden)',
+                                      style: TextStyle(color: _allowSharing ? Colors.white54 : const Color(0xFFFF9800), fontSize: 12),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Switch(
+                                value: _allowSharing,
+                                activeColor: const Color(0xFF007AFF),
+                                onChanged: (val) {
+                                  setState(() {
+                                    _allowSharing = val;
+                                  });
+                                },
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
                     ),
 
@@ -3432,6 +3604,9 @@ class ReelVideoPreviewScreen extends StatefulWidget {
   final List<Map<String, dynamic>>? textClips;
   final List<Map<String, dynamic>>? audioClips;
   final List<String>? stickers;
+  final List<Map<String, double>>? stickerPositions;
+  final List<double>? stickerScales;
+  final List<double>? stickerRotations;
   final int trimStartMs;
   final int trimEndMs;
   final bool isMuted;
@@ -3450,6 +3625,9 @@ class ReelVideoPreviewScreen extends StatefulWidget {
     this.textClips,
     this.audioClips,
     this.stickers,
+    this.stickerPositions,
+    this.stickerScales,
+    this.stickerRotations,
     this.trimStartMs = 0,
     this.trimEndMs = 0,
     this.isMuted = false,
@@ -3485,6 +3663,11 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
   bool _isWaitingForNextPortion = false;
   int _waitingPortionIndex = -1;
 
+  TransitionType? _previewTransitionType;
+  double _previewTransitionProgress = 0.0;
+  Map<String, dynamic>? _previewTargetClip;
+  int _previewTargetClipIndex = -1;
+
   bool _isClipReady(int index) {
     if (index < 0 || index >= _videoClipsData.length) return false;
     final clip = _videoClipsData[index];
@@ -3508,11 +3691,10 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
 
   void _onSegmentsReadyUpdated() {
     if (_isDisposed || !mounted || _isCompleted) return;
-    for (int i = 0; i < _videoClipsData.length; i++) {
-      if (_videoClipsData[i]['isVideo'] == true && _isClipReady(i)) {
-        _segmentPlayer.preloadSegment(i);
-      }
-    }
+    // Keep per-clip playback active in ReelVideoPreviewScreen so live transitions,
+    // filters, transforms, text overlays, and stickers match EditReelScreen 1:1
+    // without switching to a master video that would either disable Flutter transitions
+    // or double-apply filters/overlays.
     setState(() {});
     if (_isWaitingForNextPortion && _waitingPortionIndex >= 0) {
       if (_isClipReady(_waitingPortionIndex)) {
@@ -3542,7 +3724,8 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
   }
 
   bool get _isActuallyVideo {
-    if (!widget.isVideo) return false;
+    if (_videoClipsData.length > 1) return true;
+    if (RenderManager.instance.isFinalReady && RenderManager.instance.preparedFinalPath != null) return true;
     if (_videoClipsData.isNotEmpty) {
       return _videoClipsData.any((c) {
         final isVid = c['isVideo'] == true;
@@ -3551,6 +3734,7 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         return isVid || (!isImg && path.isNotEmpty && (path.endsWith('.mp4') || path.endsWith('.mov') || path.endsWith('.mkv')));
       });
     }
+    if (!widget.isVideo) return false;
     final path = widget.mediaPath.toLowerCase();
     final isImg = path.endsWith('.jpg') || path.endsWith('.jpeg') || path.endsWith('.png') || path.endsWith('.webp');
     return !isImg && (path.endsWith('.mp4') || path.endsWith('.mov') || (path.isNotEmpty && !path.startsWith('http')));
@@ -3633,9 +3817,9 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     }
     final totalClips = _videoClipsData.isNotEmpty ? _videoClipsData.length : 1;
     final readyList = RenderManager.instance.readySegments;
-    final masterPath = RenderManager.instance.preparedFinalPath;
 
     final initialList = List<String?>.filled(totalClips, null);
+    final trimStartsList = List<int>.filled(totalClips, 0);
     for (int i = 0; i < totalClips; i++) {
       final c = i < _videoClipsData.length ? _videoClipsData[i] : null;
       final bool isClipVideo = c != null
@@ -3646,12 +3830,15 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         continue;
       }
       final String? pathFromClip = c?['mediaPath']?.toString() ?? c?['mockUrl']?.toString() ?? c?['path']?.toString();
-      if (i < readyList.length && readyList[i] != null && File(readyList[i]!).existsSync()) {
-        initialList[i] = readyList[i];
-      } else if (pathFromClip != null && pathFromClip.isNotEmpty && File(pathFromClip).existsSync()) {
+      if (pathFromClip != null && pathFromClip.isNotEmpty && File(pathFromClip).existsSync()) {
         initialList[i] = pathFromClip;
+        trimStartsList[i] = (c?['trimStartMs'] as num?)?.toInt() ?? 0;
+      } else if (i < readyList.length && readyList[i] != null && File(readyList[i]!).existsSync()) {
+        initialList[i] = readyList[i];
+        trimStartsList[i] = 0;
       } else if (widget.mediaPath.isNotEmpty && File(widget.mediaPath).existsSync()) {
         initialList[i] = widget.mediaPath;
+        trimStartsList[i] = (c?['trimStartMs'] as num?)?.toInt() ?? 0;
       }
     }
     if (initialList[0] == null && widget.isVideo && widget.mediaPath.isNotEmpty && File(widget.mediaPath).existsSync()) {
@@ -3693,8 +3880,9 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
 
     await _segmentPlayer.initialize(
       initialSegments: initialList,
+      segmentTrimStartsMs: trimStartsList,
       totalExpectedSegments: totalClips,
-      masterPath: masterPath,
+      masterPath: null,
       hasBackgroundAudio: hasMusic,
       isMuted: widget.isMuted,
       videoVolume: widget.videoVolume,
@@ -3705,7 +3893,7 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         : _isActuallyVideo;
     if (isFirstClipVideo) {
       final startOffset = _videoClipsData.isNotEmpty ? ((_videoClipsData[0]['trimStartMs'] as num?)?.toInt() ?? 0) : 0;
-      await _segmentPlayer.seekToSegmentAndOffset(0, startOffset, globalTargetMs: 0);
+      await _segmentPlayer.seekToSegmentAndOffset(0, startOffset, globalTargetMs: 0, isManualSeek: true);
     }
     _isVideoReady = true;
     debugPrint('[ReelPreviewLogcat] ✅ _isVideoReady = true for ReelVideoPreviewScreen');
@@ -3997,6 +4185,13 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
   void _syncTimelinePlayback({bool force = false}) {
     if (_isDisposed || !mounted || (!_isVideoReady && !force)) return;
 
+    if (_segmentPlayer.isMasterActive) {
+      if (force && _segmentPlayer.activeController != null && _segmentPlayer.activeController!.value.isInitialized) {
+        _segmentPlayer.activeController!.seekTo(_currentPosition).catchError((_) {});
+      }
+      return;
+    }
+
     int accumulatedMs = 0;
     int targetClipIndex = 0;
     int targetOffsetMs = _currentPosition.inMilliseconds;
@@ -4044,10 +4239,21 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         if (segPath == rawPath || (segPath != null && !segPath.contains('cache'))) {
           clipTrimStart = (clip?['trimStartMs'] as num?)?.toInt() ?? 0;
         }
-        final actualOffset = clipTrimStart + targetOffsetMs;
-        _segmentPlayer.seekToSegmentAndOffset(targetClipIndex, actualOffset, globalTargetMs: _currentPosition.inMilliseconds);
+        final double clipSpeed = (clip?['speed'] as num?)?.toDouble() ?? 1.0;
+        final actualOffset = clipTrimStart + (targetOffsetMs * (clipSpeed > 0 ? clipSpeed : 1.0)).round();
+        _segmentPlayer.seekToSegmentAndOffset(
+          targetClipIndex,
+          actualOffset,
+          globalTargetMs: _currentPosition.inMilliseconds,
+          isManualSeek: force,
+        );
       } else {
         _segmentPlayer.deactivateForImage(targetClipIndex);
+      }
+    } else if (isClipVideo && _isPlaying && !_isWaitingForNextPortion && !_isCompleted) {
+      final ctrl = _segmentPlayer.activeController;
+      if (ctrl != null && ctrl.value.isInitialized && !ctrl.value.isPlaying && !ctrl.value.isBuffering) {
+        ctrl.play().catchError((_) {});
       }
     }
   }
@@ -4079,6 +4285,7 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         _resetAndPlayAudio();
         _currentPlayingClipIndex = -1;
         _syncTimelinePlayback(force: true);
+        _updatePreviewTransition(_currentPosition);
         setState(() {});
         return;
       }
@@ -4086,6 +4293,7 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
       _currentPosition = Duration(milliseconds: nextMs);
       _syncTimelinePlayback();
       _syncAudioTracks();
+      _updatePreviewTransition(_currentPosition);
       setState(() {});
     });
   }
@@ -4121,7 +4329,10 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
 
   void _handleSeek(double localX, double totalWidth) {
     if (totalWidth <= 0 || _totalDuration.inMilliseconds <= 0) return;
-    final double rawFraction = (localX / totalWidth).clamp(0.0, 1.0);
+    const double handleW = 14.0;
+    final double rawFraction = totalWidth > (handleW * 2)
+        ? ((localX - handleW) / (totalWidth - (handleW * 2))).clamp(0.0, 1.0)
+        : (localX / totalWidth).clamp(0.0, 1.0);
     int targetGlobalMs = (rawFraction * _totalDuration.inMilliseconds).round();
 
     debugPrint('[ReelPreviewLogcat] 👆 User sought to: $targetGlobalMs ms / ${_totalDuration.inMilliseconds} ms');
@@ -4156,6 +4367,7 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     _audioLoadingClips.clear();
     _syncTimelinePlayback(force: true);
     _syncAudioTracks();
+    _updatePreviewTransition(_currentPosition);
 
     setState(() {});
   }
@@ -4180,133 +4392,332 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     return LayoutBuilder(
       builder: (context, constraints) {
         final double totalWidth = constraints.maxWidth;
-        int accumulatedMs = 0;
+        if (totalWidth <= 0) return const SizedBox.shrink();
+
+        int totalClipsDurationMs = 0;
+        final List<int> clipDurations = [];
+        final List<int> clipStartOffsets = [];
+
+        for (int i = 0; i < clips.length; i++) {
+          final dur = _getClipDurationMs(i);
+          clipStartOffsets.add(totalClipsDurationMs);
+          clipDurations.add(dur);
+          totalClipsDurationMs += dur;
+        }
+
+        if (totalClipsDurationMs <= 0) totalClipsDurationMs = 1000;
+
+        const double handleW = 14.0;
+        final double trackWidth = (totalWidth - (handleW * 2)).clamp(10.0, totalWidth);
 
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
           onHorizontalDragDown: (details) => _handleSeek(details.localPosition.dx, totalWidth),
           onHorizontalDragUpdate: (details) => _handleSeek(details.localPosition.dx, totalWidth),
           onTapDown: (details) => _handleSeek(details.localPosition.dx, totalWidth),
-          child: Container(
-            height: 48,
-            clipBehavior: Clip.antiAlias,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: Colors.white24, width: 1),
-            ),
-            child: Row(
+          child: SizedBox(
+            height: 50,
+            child: Stack(
+              clipBehavior: Clip.none,
+              alignment: Alignment.centerLeft,
               children: [
-                for (int i = 0; i < clips.length; i++) ...[
-                  if (i > 0)
+                // 1. Base Track: Left Handle + Cards Row + Right Handle
+                Row(
+                  children: [
+                    // Left End Handle [-]
                     Container(
-                      width: 2.0,
-                      height: double.infinity,
-                      color: Colors.white,
-                    ),
-                  () {
-                    final clip = clips[i];
-                    final clipDurMs = _getClipDurationMs(i);
-                    final clipStartMs = accumulatedMs;
-                    final clipEndMs = accumulatedMs + clipDurMs;
-                    accumulatedMs += clipDurMs;
-
-                    final bool isPrepared = _isClipReady(i);
-                    final double clipSec = (clipDurMs / 1000.0);
-
-                    // Calculate progress within this specific clip
-                    final int currentMs = _currentPosition.inMilliseconds;
-                    double clipProgress = 0.0;
-                    if (currentMs >= clipEndMs) {
-                      clipProgress = 1.0;
-                    } else if (currentMs > clipStartMs) {
-                      clipProgress = ((currentMs - clipStartMs) / clipDurMs).clamp(0.0, 1.0);
-                    }
-
-                    // Thumbnail image widget
-                    Widget thumbWidget;
-                    final rawBytes = clip['thumbnailBytes'];
-                    if (rawBytes is Uint8List && rawBytes.isNotEmpty) {
-                      thumbWidget = Image.memory(
-                        rawBytes,
-                        fit: BoxFit.cover,
-                        width: double.infinity,
-                        height: double.infinity,
-                      );
-                    } else {
-                      final p = clip['mediaPath']?.toString() ?? '';
-                      if (p.isNotEmpty && (p.endsWith('.jpg') || p.endsWith('.png') || p.endsWith('.jpeg') || p.endsWith('.webp')) && File(p).existsSync()) {
-                        thumbWidget = Image.file(
-                          File(p),
-                          fit: BoxFit.cover,
-                          width: double.infinity,
-                          height: double.infinity,
-                        );
-                      } else {
-                        thumbWidget = Container(
-                          color: const Color(0xFF1E1E1E),
-                          child: const Center(
-                            child: Icon(Icons.videocam_outlined, color: Colors.white38, size: 20),
-                          ),
-                        );
-                      }
-                    }
-
-                    return Expanded(
-                      flex: (clipDurMs > 0 ? clipDurMs : 1000),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(0),
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            Opacity(
-                              opacity: isPrepared ? 1.0 : 0.45,
-                              child: thumbWidget,
-                            ),
-                            if (!isPrepared)
-                              Container(
-                                color: Colors.black45,
-                                child: const Center(
-                                  child: SizedBox(
-                                    width: 14,
-                                    height: 14,
-                                    child: CircularProgressIndicator(strokeWidth: 1.5, color: Colors.white70),
-                                  ),
-                                ),
-                              ),
-                            if (clipProgress > 0.0)
-                              FractionallySizedBox(
-                                alignment: Alignment.centerLeft,
-                                widthFactor: clipProgress,
-                                child: Container(
-                                  color: Colors.white.withOpacity(0.35),
-                                ),
-                              ),
-                            Positioned(
-                              top: 4,
-                              left: 4,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withOpacity(0.75),
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: Text(
-                                  '${clipSec.toStringAsFixed(1)}s',
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.bold,
-                                    letterSpacing: -0.2,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
+                      width: handleW,
+                      height: 48,
+                      decoration: const BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.only(
+                          topLeft: Radius.circular(8),
+                          bottomLeft: Radius.circular(8),
                         ),
                       ),
-                    );
+                      child: Center(
+                        child: Container(
+                          width: 6,
+                          height: 2,
+                          decoration: BoxDecoration(
+                            color: Colors.black87,
+                            borderRadius: BorderRadius.circular(1),
+                          ),
+                        ),
+                      ),
+                    ),
+
+                    // Cards for all clips side-by-side
+                    Expanded(
+                      child: Row(
+                        children: [
+                          for (int i = 0; i < clips.length; i++) ...[
+                            () {
+                              final clip = clips[i];
+                              final clipDurMs = clipDurations[i];
+                              final clipStartMs = clipStartOffsets[i];
+                              final clipEndMs = clipStartMs + clipDurMs;
+
+                              final bool isPrepared = _isClipReady(i);
+                              final double clipSec = (clipDurMs / 1000.0);
+
+                              // Calculate progress within this specific clip
+                              final int currentMs = _currentPosition.inMilliseconds;
+                              double clipProgress = 0.0;
+                              if (currentMs >= clipEndMs) {
+                                clipProgress = 1.0;
+                              } else if (currentMs > clipStartMs) {
+                                clipProgress = ((currentMs - clipStartMs) / clipDurMs).clamp(0.0, 1.0);
+                              }
+
+                              // Thumbnail image widget
+                              Widget thumbWidget;
+                              final rawBytes = clip['thumbnailBytes'];
+                              if (rawBytes is Uint8List && rawBytes.isNotEmpty) {
+                                thumbWidget = Image.memory(
+                                  rawBytes,
+                                  fit: BoxFit.cover,
+                                  width: double.infinity,
+                                  height: double.infinity,
+                                );
+                              } else {
+                                final p = clip['mediaPath']?.toString() ?? clip['mockUrl']?.toString() ?? '';
+                                final pLower = p.toLowerCase();
+                                final bool isPhoto = p.isNotEmpty &&
+                                    (pLower.endsWith('.jpg') ||
+                                     pLower.endsWith('.jpeg') ||
+                                     pLower.endsWith('.png') ||
+                                     pLower.endsWith('.webp') ||
+                                     pLower.endsWith('.heic'));
+                                if (isPhoto && File(p).existsSync()) {
+                                  thumbWidget = Image.file(
+                                    File(p),
+                                    fit: BoxFit.cover,
+                                    width: double.infinity,
+                                    height: double.infinity,
+                                  );
+                                } else if (p.startsWith('http')) {
+                                  thumbWidget = Image.network(
+                                    p,
+                                    fit: BoxFit.cover,
+                                    width: double.infinity,
+                                    height: double.infinity,
+                                  );
+                                } else {
+                                  thumbWidget = Container(
+                                    color: const Color(0xFF1E1E1E),
+                                    child: const Center(
+                                      child: Icon(Icons.videocam_outlined, color: Colors.white38, size: 20),
+                                    ),
+                                  );
+                                }
+                              }
+
+                              return Expanded(
+                                flex: (clipDurMs > 0 ? clipDurMs : 1000),
+                                child: Container(
+                                  height: 48,
+                                  margin: const EdgeInsets.symmetric(horizontal: 1.0),
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(color: Colors.white24, width: 1.2),
+                                    color: const Color(0xFF1C1C1E),
+                                  ),
+                                  clipBehavior: Clip.antiAlias,
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      Opacity(
+                                        opacity: isPrepared ? 1.0 : 0.45,
+                                        child: thumbWidget,
+                                      ),
+                                      if (!isPrepared)
+                                        Container(
+                                          color: Colors.black45,
+                                          child: const Center(
+                                            child: SizedBox(
+                                              width: 14,
+                                              height: 14,
+                                              child: CircularProgressIndicator(strokeWidth: 1.5, color: Colors.white70),
+                                            ),
+                                          ),
+                                        ),
+                                      if (clipProgress > 0.0)
+                                        FractionallySizedBox(
+                                          alignment: Alignment.centerLeft,
+                                          widthFactor: clipProgress,
+                                          child: Container(
+                                            color: Colors.white.withOpacity(0.35),
+                                          ),
+                                        ),
+                                      Positioned(
+                                        top: 3,
+                                        left: 3,
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: Colors.black.withOpacity(0.75),
+                                            borderRadius: BorderRadius.circular(4),
+                                          ),
+                                          child: Text(
+                                            '${clipSec.toStringAsFixed(1)}s',
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.bold,
+                                              letterSpacing: -0.2,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            }(),
+                          ],
+                        ],
+                      ),
+                    ),
+
+                    // Right End Handle [-]
+                    Container(
+                      width: handleW,
+                      height: 48,
+                      decoration: const BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.only(
+                          topRight: Radius.circular(8),
+                          bottomRight: Radius.circular(8),
+                        ),
+                      ),
+                      child: Center(
+                        child: Container(
+                          width: 6,
+                          height: 2,
+                          decoration: BoxDecoration(
+                            color: Colors.black87,
+                            borderRadius: BorderRadius.circular(1),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+
+                // 2. Seam Transition Badges & Dividers (Overlaid at exact boundaries between handles)
+                for (int i = 1; i < clips.length; i++) ...[
+                  () {
+                    final double seamFraction = (clipStartOffsets[i] / totalClipsDurationMs).clamp(0.0, 1.0);
+                    final double seamX = handleW + (seamFraction * trackWidth);
+                    final clip = clips[i];
+                    final int? tIndex = clip['transitionType'] as int?;
+                    final bool hasTransition = tIndex != null &&
+                        tIndex > 0 &&
+                        tIndex < TransitionType.values.length &&
+                        TransitionType.values[tIndex] != TransitionType.none;
+
+                    if (hasTransition) {
+                      final meta = kAvailableTransitions.firstWhere(
+                        (m) => m.type == TransitionType.values[tIndex],
+                        orElse: () => TransitionEffectMeta(
+                          type: TransitionType.values[tIndex],
+                          name: 'Transition',
+                          icon: Icons.all_out_rounded,
+                          gradientColors: const [Color(0xFF8E2DE2), Color(0xFF4A00E0)],
+                        ),
+                      );
+
+                      return Positioned(
+                        left: (seamX - 13.0).clamp(0.0, totalWidth - 26.0),
+                        top: 12.0, // Vertically centered on the 48/50px track
+                        width: 26,
+                        height: 26,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: meta.gradientColors,
+                            ),
+                            border: Border.all(color: Colors.white, width: 2.0),
+                            boxShadow: [
+                              BoxShadow(
+                                color: meta.gradientColors.first.withOpacity(0.55),
+                                blurRadius: 6,
+                                spreadRadius: 1,
+                              ),
+                            ],
+                          ),
+                          child: Center(
+                            child: Icon(
+                              meta.icon,
+                              color: Colors.white,
+                              size: 13,
+                            ),
+                          ),
+                        ),
+                      );
+                    } else {
+                      return Positioned(
+                        left: (seamX - 11.0).clamp(0.0, totalWidth - 22.0),
+                        top: 13.0,
+                        width: 22,
+                        height: 22,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(6),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Colors.black38,
+                                blurRadius: 4,
+                                spreadRadius: 0.5,
+                              ),
+                            ],
+                          ),
+                          child: Center(
+                            child: Container(
+                              width: 2,
+                              height: 10,
+                              decoration: BoxDecoration(
+                                color: Colors.black,
+                                borderRadius: BorderRadius.circular(1),
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }
                   }(),
                 ],
+
+                // 3. Scrubbing Playhead Indicator Bar
+                () {
+                  final double playheadFrac = totalClipsDurationMs > 0
+                      ? (_currentPosition.inMilliseconds / totalClipsDurationMs).clamp(0.0, 1.0)
+                      : 0.0;
+                  final double playheadX = handleW + (playheadFrac * trackWidth);
+                  return Positioned(
+                    left: (playheadX - 1.5).clamp(0.0, totalWidth - 3.0),
+                    top: 0,
+                    bottom: 0,
+                    width: 3.0,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(1.5),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withOpacity(0.6),
+                            blurRadius: 3,
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }(),
               ],
             ),
           ),
@@ -4513,46 +4924,527 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
     );
   }
 
+  void _updatePreviewTransition(Duration pos) {
+    if (_segmentPlayer.isMasterActive || _videoClipsData.length <= 1) {
+      _previewTransitionType = null;
+      _previewTransitionProgress = 0.0;
+      _previewTargetClip = null;
+      _previewTargetClipIndex = -1;
+      return;
+    }
+
+    int accumulatedMs = 0;
+    int currentClipIndex = 0;
+    int offsetInClipMs = pos.inMilliseconds;
+
+    for (int i = 0; i < _videoClipsData.length; i++) {
+      final dur = _getClipDurationMs(i);
+      if (pos.inMilliseconds < accumulatedMs + dur) {
+        currentClipIndex = i;
+        offsetInClipMs = pos.inMilliseconds - accumulatedMs;
+        break;
+      }
+      accumulatedMs += dur;
+    }
+
+    if (currentClipIndex >= _videoClipsData.length - 1) {
+      _previewTransitionType = null;
+      _previewTransitionProgress = 0.0;
+      _previewTargetClip = null;
+      _previewTargetClipIndex = -1;
+      return;
+    }
+
+    final curClipDur = _getClipDurationMs(currentClipIndex);
+    final msRemaining = curClipDur - offsetInClipMs;
+
+    final nextClipIndex = currentClipIndex + 1;
+    final nextClip = _videoClipsData[nextClipIndex];
+
+    final int nextTrimStart = (nextClip['trimStartMs'] as num?)?.toInt() ?? 0;
+    if (msRemaining <= 1500 && msRemaining > 0 && (nextClip['isVideo'] ?? true) == true) {
+      _segmentPlayer.preloadSegment(nextClipIndex, trimStartMs: nextTrimStart);
+    }
+
+    // Warm-start upcoming video decoder 140ms before clip boundary so it is already decoding frames at 0ms
+    if (_isPlaying && (nextClip['isVideo'] ?? true) == true && msRemaining <= 140 && msRemaining > 0) {
+      final preCtrl = _segmentPlayer.preloadedController;
+      final preIdx = _segmentPlayer.preloadedSegmentIndex;
+      final activeCtrl = _segmentPlayer.activeController;
+      final activeIdx = _segmentPlayer.activeSegmentIndex;
+      final nextSegPath = _segmentPlayer.getSegmentPath(nextClipIndex);
+      if (preCtrl != null && preCtrl.value.isInitialized && preIdx == nextClipIndex && !preCtrl.value.isPlaying) {
+        preCtrl.play();
+      } else if (activeCtrl != null &&
+          activeCtrl.value.isInitialized &&
+          !activeCtrl.value.isPlaying &&
+          (activeIdx == nextClipIndex ||
+              (activeIdx >= 0 && nextSegPath != null && _segmentPlayer.getSegmentPath(activeIdx) == nextSegPath))) {
+        activeCtrl.play();
+      }
+    }
+
+    final int? tIndex = nextClip['transitionType'] as int?;
+    final double? tDurSec = (nextClip['transitionDuration'] as num?)?.toDouble();
+
+    if (tIndex != null && tIndex > 0 && tIndex < TransitionType.values.length) {
+      final tType = TransitionType.values[tIndex];
+      if (tType != TransitionType.none) {
+        final double nextDur = _getClipDurationMs(nextClipIndex).toDouble();
+        final double maxAllowed = math.min(curClipDur.toDouble(), nextDur) * 0.8 / 1000.0;
+        final double effectiveDurSec = (tDurSec ?? 0.5).clamp(0.1, math.max(0.1, maxAllowed));
+        final double transDurMs = effectiveDurSec * 1000.0;
+
+        if (msRemaining <= transDurMs && msRemaining > 0) {
+          _previewTransitionType = tType;
+          _previewTransitionProgress = (1.0 - (msRemaining / transDurMs)).clamp(0.0, 1.0);
+          _previewTargetClip = nextClip;
+          _previewTargetClipIndex = nextClipIndex;
+          return;
+        } else if (msRemaining <= 0 && msRemaining >= -120) {
+          // Hold transition overlay at 1.0 across controller swap to eliminate black frame / flicker
+          _previewTransitionType = tType;
+          _previewTransitionProgress = 1.0;
+          _previewTargetClip = nextClip;
+          _previewTargetClipIndex = nextClipIndex;
+          return;
+        }
+      }
+    }
+
+    _previewTransitionType = null;
+    _previewTransitionProgress = 0.0;
+    _previewTargetClip = null;
+    _previewTargetClipIndex = -1;
+  }
+
+  Widget _buildPreviewTransitionTargetWidget(Map<String, dynamic> clip, int clipIndex) {
+    final bool isFitMode = clip['isFitMode'] != false;
+    final String rawPath = (clip['mediaPath'] ?? clip['mockUrl'] ?? '').toString();
+    final String path = rawPath.startsWith('file://') ? rawPath.substring(7) : rawPath;
+    final String pathLower = path.toLowerCase();
+    final bool isPhoto = path.isNotEmpty &&
+        (pathLower.endsWith('.jpg') ||
+         pathLower.endsWith('.jpeg') ||
+         pathLower.endsWith('.png') ||
+         pathLower.endsWith('.webp') ||
+         pathLower.endsWith('.heic') ||
+         pathLower.endsWith('.heif'));
+    final bool isVideo = !isPhoto && (clip['isVideo'] ?? true) == true;
+
+    Widget targetWidget;
+    bool isTargetCachedSegment = false;
+
+    if (isVideo) {
+      final preloadedCtrl = _segmentPlayer.preloadedController;
+      final preloadedIdx = _segmentPlayer.preloadedSegmentIndex;
+      final activeCtrl = _segmentPlayer.activeController;
+      final activeIdx = _segmentPlayer.activeSegmentIndex;
+      final segPath = _segmentPlayer.getSegmentPath(clipIndex);
+      isTargetCachedSegment = segPath != null && segPath.contains('render_cache');
+
+      final bool isSameVideoAsActive = activeCtrl != null &&
+          activeCtrl.value.isInitialized &&
+          (activeIdx == clipIndex ||
+              (activeIdx >= 0 && segPath != null && _segmentPlayer.getSegmentPath(activeIdx) == segPath));
+
+      if (preloadedCtrl != null && preloadedCtrl.value.isInitialized && preloadedIdx == clipIndex) {
+        final double ar = preloadedCtrl.value.aspectRatio > 0 ? preloadedCtrl.value.aspectRatio : (9 / 16);
+        targetWidget = FittedBox(
+          fit: isFitMode ? BoxFit.contain : BoxFit.cover,
+          child: SizedBox(
+            width: 1000,
+            height: 1000 / ar,
+            child: VideoPlayer(preloadedCtrl),
+          ),
+        );
+      } else if (isSameVideoAsActive) {
+        final double ar = activeCtrl.value.aspectRatio > 0 ? activeCtrl.value.aspectRatio : (9 / 16);
+        targetWidget = FittedBox(
+          fit: isFitMode ? BoxFit.contain : BoxFit.cover,
+          child: SizedBox(
+            width: 1000,
+            height: 1000 / ar,
+            child: VideoPlayer(activeCtrl),
+          ),
+        );
+      } else if (clip['thumbnailBytes'] != null && (clip['thumbnailBytes'] as Uint8List).isNotEmpty) {
+        isTargetCachedSegment = false;
+        targetWidget = Image.memory(
+          clip['thumbnailBytes'] as Uint8List,
+          fit: isFitMode ? BoxFit.contain : BoxFit.cover,
+          width: double.infinity,
+          height: double.infinity,
+        );
+      } else if (path.isNotEmpty && File(path).existsSync()) {
+        targetWidget = Container(
+          color: const Color(0xFF1E1E1E),
+          child: const Center(
+            child: Icon(Icons.videocam_outlined, color: Colors.white38, size: 24),
+          ),
+        );
+      } else {
+        targetWidget = Container(color: Colors.black);
+      }
+    } else {
+      if (path.startsWith('http')) {
+        targetWidget = Image.network(
+          path,
+          fit: isFitMode ? BoxFit.contain : BoxFit.cover,
+          width: double.infinity,
+          height: double.infinity,
+        );
+      } else if (path.isNotEmpty && File(path).existsSync()) {
+        targetWidget = Image.file(
+          File(path),
+          fit: isFitMode ? BoxFit.contain : BoxFit.cover,
+          width: double.infinity,
+          height: double.infinity,
+        );
+      } else if (clip['thumbnailBytes'] != null && (clip['thumbnailBytes'] as Uint8List).isNotEmpty) {
+        targetWidget = Image.memory(
+          clip['thumbnailBytes'] as Uint8List,
+          fit: isFitMode ? BoxFit.contain : BoxFit.cover,
+          width: double.infinity,
+          height: double.infinity,
+        );
+      } else {
+        targetWidget = Container(color: Colors.black);
+      }
+    }
+
+    if (!isTargetCachedSegment) {
+      final String? filterName = clip['filterName']?.toString() ?? widget.filterName;
+      final filter = _getFilterByName(filterName);
+      if (filter != null) {
+        targetWidget = ColorFiltered(colorFilter: filter, child: targetWidget);
+      }
+
+      final double clipScale = (clip['scale'] as num?)?.toDouble() ?? 1.0;
+      final double clipRotation = (clip['rotation'] as num?)?.toDouble() ?? 0.0;
+      final double clipOffsetX = (clip['offsetX'] as num?)?.toDouble() ?? 0.0;
+      final double clipOffsetY = (clip['offsetY'] as num?)?.toDouble() ?? 0.0;
+
+      if (clipScale != 1.0 || clipRotation != 0.0 || clipOffsetX != 0.0 || clipOffsetY != 0.0) {
+        targetWidget = Transform(
+          alignment: Alignment.center,
+          transform: Matrix4.identity()
+            ..translate(clipOffsetX, clipOffsetY)
+            ..rotateZ(clipRotation)
+            ..scale(clipScale),
+          child: SizedBox.expand(child: targetWidget),
+        );
+      } else {
+        targetWidget = SizedBox.expand(child: targetWidget);
+      }
+    } else {
+      targetWidget = SizedBox.expand(child: targetWidget);
+    }
+
+    return targetWidget;
+  }
+
+  Widget _buildPreviewTransitionOverlayWidget(TransitionType type, double progress, Map<String, dynamic> targetClip, int clipIndex) {
+    final double backdropAlpha = (0.38 * math.sin(progress.clamp(0.0, 1.0) * math.pi)).clamp(0.0, 1.0);
+
+    switch (type) {
+      case TransitionType.none:
+        return const SizedBox.shrink();
+      case TransitionType.warp:
+        final double warpProgress = progress.clamp(0.0, 1.0);
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Container(color: Colors.black.withOpacity(backdropAlpha)),
+            Opacity(
+              opacity: warpProgress > 0.05 ? 1.0 : warpProgress * 20.0,
+              child: Transform(
+                transform: Matrix4.identity()..scale(warpProgress.clamp(0.01, 1.0), 1.0),
+                alignment: Alignment.center,
+                child: _buildPreviewTransitionTargetWidget(targetClip, clipIndex),
+              ),
+            ),
+          ],
+        );
+      case TransitionType.spin:
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Container(color: Colors.black.withOpacity(backdropAlpha)),
+            ClipPath(
+              clipper: RadialSweepClipper(progress),
+              child: _buildPreviewTransitionTargetWidget(targetClip, clipIndex),
+            ),
+          ],
+        );
+      case TransitionType.zoom:
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Container(color: Colors.black.withOpacity(backdropAlpha)),
+            ClipRect(
+              child: Transform.scale(
+                scale: progress.clamp(0.01, 1.0),
+                child: _buildPreviewTransitionTargetWidget(targetClip, clipIndex),
+              ),
+            ),
+          ],
+        );
+      case TransitionType.blur:
+        final double sigma = (math.sin(progress * math.pi) * 16.0).clamp(0.05, 20.0);
+        return Opacity(
+          opacity: progress.clamp(0.0, 1.0),
+          child: ClipRect(
+            child: ImageFiltered(
+              imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: 0.1),
+              child: _buildPreviewTransitionTargetWidget(targetClip, clipIndex),
+            ),
+          ),
+        );
+      case TransitionType.fade:
+      case TransitionType.crossFade:
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Container(color: Colors.black.withOpacity(backdropAlpha * 0.85)),
+            Opacity(
+              opacity: progress.clamp(0.0, 1.0),
+              child: _buildPreviewTransitionTargetWidget(targetClip, clipIndex),
+            ),
+          ],
+        );
+      case TransitionType.slide:
+      case TransitionType.slideLeft:
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Container(color: Colors.black.withOpacity(backdropAlpha)),
+            FractionalTranslation(
+              translation: Offset(1.0 - progress, 0.0),
+              child: _buildPreviewTransitionTargetWidget(targetClip, clipIndex),
+            ),
+          ],
+        );
+      case TransitionType.wipe:
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Container(color: Colors.black.withOpacity(backdropAlpha)),
+            ClipRect(
+              clipper: WipeHorizontalClipper(progress),
+              child: _buildPreviewTransitionTargetWidget(targetClip, clipIndex),
+            ),
+          ],
+        );
+      case TransitionType.glitch:
+        final double jitter = math.sin(progress * 40.0) * 14.0 * (1.0 - progress);
+        return Opacity(
+          opacity: progress.clamp(0.0, 1.0),
+          child: Transform.translate(
+            offset: Offset(jitter, 0),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                _buildPreviewTransitionTargetWidget(targetClip, clipIndex),
+                if ((progress * 12).floor() % 2 == 0)
+                  Container(color: const Color(0x3300F0FF)),
+                if ((progress * 12).floor() % 3 == 0)
+                  Container(color: const Color(0x33FF007F)),
+              ],
+            ),
+          ),
+        );
+      case TransitionType.dissolve:
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Container(color: Colors.black.withOpacity(backdropAlpha * 0.85)),
+            Opacity(
+              opacity: progress.clamp(0.0, 1.0),
+              child: _buildPreviewTransitionTargetWidget(targetClip, clipIndex),
+            ),
+          ],
+        );
+      case TransitionType.fadeToBlack:
+        final double opacity = progress < 0.5 ? (progress * 2.0) : ((1.0 - progress) * 2.0);
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            if (progress >= 0.5) _buildPreviewTransitionTargetWidget(targetClip, clipIndex),
+            Container(
+              color: Colors.black.withOpacity(opacity.clamp(0.0, 1.0)),
+            ),
+          ],
+        );
+      case TransitionType.fadeToWhite:
+        final double opacity = progress < 0.5 ? (progress * 2.0) : ((1.0 - progress) * 2.0);
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            if (progress >= 0.5) _buildPreviewTransitionTargetWidget(targetClip, clipIndex),
+            Container(
+              color: Colors.white.withOpacity(opacity.clamp(0.0, 1.0)),
+            ),
+          ],
+        );
+      case TransitionType.slideRight:
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Container(color: Colors.black.withOpacity(backdropAlpha)),
+            FractionalTranslation(
+              translation: Offset(progress - 1.0, 0.0),
+              child: _buildPreviewTransitionTargetWidget(targetClip, clipIndex),
+            ),
+          ],
+        );
+      case TransitionType.slideUp:
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Container(color: Colors.black.withOpacity(backdropAlpha)),
+            FractionalTranslation(
+              translation: Offset(0.0, 1.0 - progress),
+              child: _buildPreviewTransitionTargetWidget(targetClip, clipIndex),
+            ),
+          ],
+        );
+      case TransitionType.slideDown:
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Container(color: Colors.black.withOpacity(backdropAlpha)),
+            FractionalTranslation(
+              translation: Offset(0.0, progress - 1.0),
+              child: _buildPreviewTransitionTargetWidget(targetClip, clipIndex),
+            ),
+          ],
+        );
+      case TransitionType.push:
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Container(color: Colors.black.withOpacity(backdropAlpha)),
+            FractionalTranslation(
+              translation: Offset(1.0 - progress, 0.0),
+              child: _buildPreviewTransitionTargetWidget(targetClip, clipIndex),
+            ),
+          ],
+        );
+      case TransitionType.zoomIn:
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Container(color: Colors.black.withOpacity(backdropAlpha)),
+            Opacity(
+              opacity: progress.clamp(0.0, 1.0),
+              child: Transform.scale(
+                scale: 0.8 + (progress * 0.2),
+                child: _buildPreviewTransitionTargetWidget(targetClip, clipIndex),
+              ),
+            ),
+          ],
+        );
+      case TransitionType.zoomOut:
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Container(color: Colors.black.withOpacity(backdropAlpha)),
+            Opacity(
+              opacity: progress.clamp(0.0, 1.0),
+              child: Transform.scale(
+                scale: 1.2 - (progress * 0.2),
+                child: _buildPreviewTransitionTargetWidget(targetClip, clipIndex),
+              ),
+            ),
+          ],
+        );
+      case TransitionType.flash:
+        final double opacity = progress < 0.5 ? (progress * 2.0) : ((1.0 - progress) * 2.0);
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Opacity(
+              opacity: progress >= 0.5 ? 1.0 : 0.0,
+              child: _buildPreviewTransitionTargetWidget(targetClip, clipIndex),
+            ),
+            Container(
+              color: Colors.white.withOpacity(opacity.clamp(0.0, 1.0)),
+            ),
+          ],
+        );
+      case TransitionType.circleReveal:
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Container(color: Colors.black.withOpacity(backdropAlpha)),
+            ClipOval(
+              child: Center(
+                child: FractionallySizedBox(
+                  widthFactor: progress,
+                  heightFactor: progress,
+                  child: _buildPreviewTransitionTargetWidget(targetClip, clipIndex),
+                ),
+              ),
+            ),
+          ],
+        );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     Map<String, dynamic>? activeClip;
+    int activeClipIndex = 0;
     int accumulatedMs = 0;
     for (int i = 0; i < _videoClipsData.length; i++) {
       final dur = _getClipDurationMs(i);
       if (_currentPosition.inMilliseconds < accumulatedMs + dur) {
         activeClip = _videoClipsData[i];
+        activeClipIndex = i;
         break;
       }
       accumulatedMs += dur;
     }
-    activeClip ??= _videoClipsData.isNotEmpty ? _videoClipsData.last : null;
+    if (activeClip == null && _videoClipsData.isNotEmpty) {
+      activeClip = _videoClipsData.last;
+      activeClipIndex = _videoClipsData.length - 1;
+    }
 
-    final isFitMode = activeClip?['isFitMode'] == true;
+    final bool isFitMode = activeClip != null ? (activeClip['isFitMode'] != false) : true;
     final activeFilterName = activeClip?['filterName'] ?? widget.filterName;
 
     final bool isCurrentClipVideo = activeClip != null
         ? ((activeClip['isVideo'] ?? _isActuallyVideo) == true)
         : _isActuallyVideo;
+    final bool isMasterActive = _segmentPlayer.isMasterActive;
+    final bool shouldShowVideoPlayer = isMasterActive || isCurrentClipVideo;
+    final String? activeSegmentPath = shouldShowVideoPlayer ? _segmentPlayer.getSegmentPath(activeClipIndex) : null;
+    final bool isClipAlreadyRendered = isMasterActive || (activeSegmentPath != null && activeSegmentPath.contains('render_cache'));
 
     Widget mediaWidget;
-    if (isCurrentClipVideo) {
+    if (shouldShowVideoPlayer) {
       mediaWidget = ValueListenableBuilder<VideoPlayerController?>(
         valueListenable: _segmentPlayer.activeControllerNotifier,
         builder: (context, activeCtrl, _) {
           if (activeCtrl != null && activeCtrl.value.isInitialized) {
+            final double ar = activeCtrl.value.aspectRatio > 0 ? activeCtrl.value.aspectRatio : (9 / 16);
             return FittedBox(
               fit: isFitMode ? BoxFit.contain : BoxFit.cover,
               child: SizedBox(
-                width: activeCtrl.value.size.width > 0 ? activeCtrl.value.size.width : 1080,
-                height: activeCtrl.value.size.height > 0 ? activeCtrl.value.size.height : 1920,
+                width: 1000,
+                height: 1000 / ar,
                 child: VideoPlayer(activeCtrl),
               ),
             );
           }
-          if (activeClip?['thumbnailBytes'] != null && (activeClip!['thumbnailBytes'] as Uint8List).isNotEmpty) {
+          final thumbBytes = activeClip?['thumbnailBytes'] as Uint8List?;
+          if (thumbBytes != null && thumbBytes.isNotEmpty) {
             return Image.memory(
-              activeClip!['thumbnailBytes'] as Uint8List,
+              thumbBytes,
               fit: isFitMode ? BoxFit.contain : BoxFit.cover,
+              width: double.infinity,
+              height: double.infinity,
               errorBuilder: (_, err, __) => const Center(child: CircularProgressIndicator(color: Colors.white70)),
             );
           }
@@ -4562,19 +5454,33 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
         },
       );
     } else {
-      String? imagePath = activeClip?['mediaPath']?.toString() ?? activeClip?['mockUrl']?.toString();
-      if (imagePath == null || imagePath.isEmpty) {
-        imagePath = widget.mediaPath;
+      String? rawImagePath = activeClip?['mediaPath']?.toString() ?? activeClip?['mockUrl']?.toString();
+      if (rawImagePath == null || rawImagePath.isEmpty) {
+        rawImagePath = widget.mediaPath;
       }
+      final String imagePath = rawImagePath.startsWith('file://') ? rawImagePath.substring(7) : rawImagePath;
 
+      final thumbBytes = activeClip?['thumbnailBytes'] as Uint8List?;
       if (imagePath.startsWith('http')) {
-        mediaWidget = Image.network(imagePath, fit: isFitMode ? BoxFit.contain : BoxFit.cover);
-      } else if (File(imagePath).existsSync()) {
-        mediaWidget = Image.file(File(imagePath), fit: isFitMode ? BoxFit.contain : BoxFit.cover);
-      } else if (activeClip?['thumbnailBytes'] != null && (activeClip!['thumbnailBytes'] as Uint8List).isNotEmpty) {
-        mediaWidget = Image.memory(
-          activeClip!['thumbnailBytes'] as Uint8List,
+        mediaWidget = Image.network(
+          imagePath,
           fit: isFitMode ? BoxFit.contain : BoxFit.cover,
+          width: double.infinity,
+          height: double.infinity,
+        );
+      } else if (File(imagePath).existsSync()) {
+        mediaWidget = Image.file(
+          File(imagePath),
+          fit: isFitMode ? BoxFit.contain : BoxFit.cover,
+          width: double.infinity,
+          height: double.infinity,
+        );
+      } else if (thumbBytes != null && thumbBytes.isNotEmpty) {
+        mediaWidget = Image.memory(
+          thumbBytes,
+          fit: isFitMode ? BoxFit.contain : BoxFit.cover,
+          width: double.infinity,
+          height: double.infinity,
           errorBuilder: (_, err, __) => Container(color: Colors.black),
         );
       } else {
@@ -4582,33 +5488,34 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
       }
     }
 
-    final filter = _getFilterByName(activeFilterName);
-    if (filter != null) {
-      mediaWidget = ColorFiltered(
-        colorFilter: filter,
-        child: mediaWidget,
-      );
-    }
+    if (!isClipAlreadyRendered) {
+      final filter = _getFilterByName(activeFilterName);
+      if (filter != null) {
+        mediaWidget = ColorFiltered(
+          colorFilter: filter,
+          child: mediaWidget,
+        );
+      }
 
-    final double clipScale = (activeClip?['scale'] as num?)?.toDouble() ?? 1.0;
-    final double clipRotation = (activeClip?['rotation'] as num?)?.toDouble() ?? 0.0;
-    final double clipOffsetX = (activeClip?['offsetX'] as num?)?.toDouble() ?? 0.0;
-    final double clipOffsetY = (activeClip?['offsetY'] as num?)?.toDouble() ?? 0.0;
+      final double clipScale = (activeClip?['scale'] as num?)?.toDouble() ?? 1.0;
+      final double clipRotation = (activeClip?['rotation'] as num?)?.toDouble() ?? 0.0;
+      final double clipOffsetX = (activeClip?['offsetX'] as num?)?.toDouble() ?? 0.0;
+      final double clipOffsetY = (activeClip?['offsetY'] as num?)?.toDouble() ?? 0.0;
 
-    final bool isMasterActive = _segmentPlayer.masterVideoPath != null &&
-        File(_segmentPlayer.masterVideoPath!).existsSync() &&
-        RenderManager.instance.isFinalReady &&
-        RenderManager.instance.preparedFinalPath == _segmentPlayer.masterVideoPath;
-
-    if (!isMasterActive && (clipScale != 1.0 || clipRotation != 0.0 || clipOffsetX != 0.0 || clipOffsetY != 0.0)) {
-      mediaWidget = Transform(
-        alignment: Alignment.center,
-        transform: Matrix4.identity()
-          ..translate(clipOffsetX, clipOffsetY)
-          ..scale(clipScale)
-          ..rotateZ(clipRotation),
-        child: mediaWidget,
-      );
+      if (clipScale != 1.0 || clipRotation != 0.0 || clipOffsetX != 0.0 || clipOffsetY != 0.0) {
+        mediaWidget = Transform(
+          alignment: Alignment.center,
+          transform: Matrix4.identity()
+            ..translate(clipOffsetX, clipOffsetY)
+            ..rotateZ(clipRotation)
+            ..scale(clipScale),
+          child: SizedBox.expand(child: mediaWidget),
+        );
+      } else {
+        mediaWidget = SizedBox.expand(child: mediaWidget);
+      }
+    } else {
+      mediaWidget = SizedBox.expand(child: mediaWidget);
     }
 
     return PopScope(
@@ -4643,7 +5550,21 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
                       return Stack(
                         fit: StackFit.expand,
                         children: [
+                          Positioned.fill(child: Container(color: Colors.black)),
                           mediaWidget,
+
+                          // Smooth Transition Overlay between clips
+                          if (_previewTransitionType != null && _previewTargetClip != null && _previewTransitionProgress > 0.0 && !_segmentPlayer.isMasterActive)
+                            Positioned.fill(
+                              child: IgnorePointer(
+                                child: _buildPreviewTransitionOverlayWidget(
+                                  _previewTransitionType!,
+                                  _previewTransitionProgress,
+                                  _previewTargetClip!,
+                                  _previewTargetClipIndex,
+                                ),
+                              ),
+                            ),
 
                           // Text Clips Overlay strictly based on current video playback position!
                           for (final tc in activeClips)
@@ -4653,11 +5574,21 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
                           if (widget.stickers != null && widget.stickers!.isNotEmpty)
                             for (int i = 0; i < widget.stickers!.length; i++)
                               Positioned(
-                                left: 30.0 + (i * 24),
-                                top: 80.0 + (i * 24),
-                                child: Text(
-                                  widget.stickers![i],
-                                  style: const TextStyle(fontSize: 32),
+                                left: (widget.stickerPositions != null && i < widget.stickerPositions!.length)
+                                    ? ((widget.stickerPositions![i]['dx'] ?? 150.0) * (pW / 360.0))
+                                    : (30.0 + (i * 24)),
+                                top: (widget.stickerPositions != null && i < widget.stickerPositions!.length)
+                                    ? ((widget.stickerPositions![i]['dy'] ?? 250.0) * (pH / 640.0))
+                                    : (80.0 + (i * 24)),
+                                child: Transform(
+                                  alignment: Alignment.center,
+                                  transform: Matrix4.identity()
+                                    ..rotateZ((widget.stickerRotations != null && i < widget.stickerRotations!.length) ? widget.stickerRotations![i] : 0.0)
+                                    ..scale((widget.stickerScales != null && i < widget.stickerScales!.length) ? widget.stickerScales![i] : 1.0),
+                                  child: Text(
+                                    widget.stickers![i],
+                                    style: const TextStyle(fontSize: 48),
+                                  ),
                                 ),
                               ),
                         ],

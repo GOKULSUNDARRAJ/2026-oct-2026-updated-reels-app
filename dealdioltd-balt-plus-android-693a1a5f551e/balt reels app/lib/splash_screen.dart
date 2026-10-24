@@ -84,15 +84,42 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
               }),
             ).timeout(const Duration(seconds: 3));
 
-            if (verifyRes.statusCode == 401 || verifyRes.statusCode == 404) {
+            if (verifyRes.statusCode == 403 || verifyRes.statusCode == 401 || verifyRes.statusCode == 404) {
               final bodyStr = verifyRes.body.toLowerCase();
-              if (bodyStr.contains('account_deleted') || bodyStr.contains('"deleted":true') || bodyStr.contains('deleted')) {
-                debugPrint("LOGCAT_DEBUG: [SplashScreen] Account deleted by admin. Clearing session.");
+              if (bodyStr.contains('suspended') || bodyStr.contains('deactivated') || bodyStr.contains('account_deleted') || bodyStr.contains('"deleted":true') || bodyStr.contains('deleted')) {
+                debugPrint("LOGCAT_DEBUG: [SplashScreen] Account suspended/deactivated/deleted by admin. Clearing session.");
                 await prefs.clear();
                 await FirebaseAuth.instance.signOut();
                 if (mounted) {
+                  String errorMsg = 'Your account has been logged out by the administrator.';
+                  try {
+                    final data = jsonDecode(verifyRes.body);
+                    final isSusp = data['suspended'] == true || data['status'] == 'suspended' || bodyStr.contains('suspended');
+                    final isDeact = data['deactivated'] == true || data['status'] == 'deactivated' || bodyStr.contains('deactivated');
+                    final reason = data['reason'] != null && data['reason'].toString().trim().isNotEmpty ? data['reason'].toString().trim() : null;
+
+                    if (isSusp) {
+                      errorMsg = reason != null
+                          ? 'Your shop account has been suspended by the administrator.\n\nReason: $reason\n\nYou have been logged out. Please contact support for assistance.'
+                          : (data['message'] ?? 'Your shop account has been suspended by the administrator. You have been logged out. Please contact support for assistance.');
+                    } else if (isDeact) {
+                      errorMsg = reason != null
+                          ? 'Your shop account has been deactivated.\n\nReason: $reason\n\nYou have been logged out.'
+                          : (data['message'] ?? 'Your shop account has been deactivated. You have been logged out.');
+                    } else if (data['message'] != null) {
+                      errorMsg = data['message'];
+                    }
+                  } catch (_) {
+                    if (bodyStr.contains('suspended')) {
+                      errorMsg = 'Your shop account has been suspended by the administrator. You have been logged out. Please contact support for assistance.';
+                    } else if (bodyStr.contains('deactivated')) {
+                      errorMsg = 'Your shop account has been deactivated. You have been logged out.';
+                    } else {
+                      errorMsg = 'Your account has been deleted by an administrator.';
+                    }
+                  }
                   Navigator.of(context).pushReplacement(
-                    MaterialPageRoute(builder: (_) => const LoginScreen(initialIsSignUp: false)),
+                    MaterialPageRoute(builder: (_) => LoginScreen(initialIsSignUp: false, initialErrorMessage: errorMsg)),
                   );
                   return;
                 }

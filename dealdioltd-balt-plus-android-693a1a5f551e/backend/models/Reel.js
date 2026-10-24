@@ -69,12 +69,49 @@ const Reel = sequelize.define('Reel', {
     allowNull: false,
     defaultValue: '0'
   },
+  swipes: {
+    type: DataTypes.STRING(20),
+    allowNull: false,
+    defaultValue: '0'
+  },
   userPhoto: {
     type: DataTypes.STRING(512),
     allowNull: true
   },
   location: {
     type: DataTypes.STRING(255),
+    allowNull: true
+  },
+  userId: {
+    type: DataTypes.INTEGER,
+    allowNull: true
+  },
+  isPublished: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: true
+  },
+  status: {
+    type: DataTypes.STRING(50),
+    allowNull: false,
+    defaultValue: 'published'
+  },
+  adminPublished: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: true
+  },
+  shopPublished: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: true
+  },
+  unpublishedReason: {
+    type: DataTypes.STRING(255),
+    allowNull: true
+  },
+  unpublishedAt: {
+    type: DataTypes.DATE,
     allowNull: true
   }
 }, {

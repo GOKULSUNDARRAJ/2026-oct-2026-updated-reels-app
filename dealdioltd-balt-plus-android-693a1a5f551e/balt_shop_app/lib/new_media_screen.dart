@@ -1,0 +1,1578 @@
+import 'dart:io';
+import 'dart:convert';
+import 'dart:typed_data';
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_new/return_code.dart';
+import 'edit_reel_screen.dart';
+import 'edit_post_screen.dart';
+import 'instagram_camera_screen.dart';
+import 'package:photo_manager/photo_manager.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'services/template_service.dart';
+import 'package:cached_network_image/cached_network_image.dart';
+import 'login_screen.dart';
+
+class NewMediaScreen extends StatefulWidget {
+  final bool isStandaloneAdmin;
+  final String initialMode;
+  const NewMediaScreen({super.key, this.isStandaloneAdmin = false, this.initialMode = 'REEL'});
+
+  @override
+  State<NewMediaScreen> createState() => _NewMediaScreenState();
+}
+
+class _NewMediaScreenState extends State<NewMediaScreen> {
+  static List<AssetEntity> _staticAssetsCache = [];
+  final ScrollController _scrollController = ScrollController();
+  late String _activeMode; // 'POST' or 'REEL'
+  bool _isMultipleSelect = false;
+  final List<int> _selectedIndices = [];
+  List<AssetEntity> _assets = [];
+  bool _hasPermission = false;
+  bool _isShopOwner = true;
+  
+  AssetPathEntity? _recentPath;
+  int _currentPage = 0;
+  bool _isLoadingMore = false;
+  bool _hasMoreAssets = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _activeMode = widget.initialMode;
+    if (_staticAssetsCache.isNotEmpty) {
+      _assets = List.from(_staticAssetsCache);
+    }
+    _scrollController.addListener(_onScroll);
+    _checkRole();
+    _requestAssets();
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (_scrollController.position.pixels >= _scrollController.position.maxScrollExtent - 400) {
+      _loadMoreAssets();
+    }
+  }
+
+  Future<void> _checkRole() async {
+    setState(() {
+      _isShopOwner = true;
+    });
+  }
+
+  Future<void> _requestAssets() async {
+    try {
+      final PermissionState ps = await PhotoManager.requestPermissionExtend();
+      if (ps.isAuth) {
+        if (mounted) {
+          setState(() {
+            _hasPermission = true;
+          });
+        }
+        
+        final filterOption = FilterOptionGroup(
+          orders: [
+            const OrderOption(
+              type: OrderOptionType.createDate,
+              asc: false,
+            ),
+          ],
+        );
+
+        final List<AssetPathEntity> paths = await PhotoManager.getAssetPathList(
+          type: RequestType.all,
+          onlyAll: true,
+          filterOption: filterOption,
+        );
+        
+        if (paths.isNotEmpty) {
+          _recentPath = paths.first;
+          _currentPage = 0;
+          _hasMoreAssets = true;
+          
+          final List<AssetEntity> freshAssets = await _recentPath!.getAssetListPaged(
+            page: 0,
+            size: 200,
+          );
+          
+          _staticAssetsCache = List.from(freshAssets);
+          if (mounted) {
+            setState(() {
+              _assets = List.from(freshAssets);
+            });
+          }
+        } else {
+          if (mounted) {
+            setState(() {
+              _assets = [];
+            });
+          }
+        }
+      } else {
+        if (mounted) {
+          setState(() {
+            _hasPermission = false;
+            _assets = [];
+          });
+        }
+      }
+    } catch (e) {
+      debugPrint('Error loading assets: $e');
+    }
+  }
+
+  Future<void> _loadMoreAssets() async {
+    if (_isLoadingMore || !_hasMoreAssets || _recentPath == null) return;
+    _isLoadingMore = true;
+    try {
+      _currentPage++;
+      final List<AssetEntity> newPage = await _recentPath!.getAssetListPaged(
+        page: _currentPage,
+        size: 200,
+      );
+      if (newPage.isEmpty) {
+        _hasMoreAssets = false;
+      } else {
+        if (mounted) {
+          setState(() {
+            _assets.addAll(newPage);
+            _staticAssetsCache = List.from(_assets);
+          });
+        }
+      }
+    } catch (e) {
+      debugPrint('Error loading more assets: $e');
+    } finally {
+      _isLoadingMore = false;
+    }
+  }
+
+  String _formatDurationSeconds(int seconds) {
+    final int m = seconds ~/ 60;
+    final int s = seconds % 60;
+    return '$m:${s.toString().padLeft(2, '0')}';
+  }
+
+  // Mock Gallery data
+  final List<Map<String, dynamic>> _mockGalleryData = [
+    {
+      'type': 'camera', // First item is camera trigger
+    },
+    {
+      'type': 'image',
+      'url': 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=500',
+    },
+    {
+      'type': 'video',
+      'duration': '0:05',
+      'url': 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=500',
+    },
+    {
+      'type': 'video',
+      'duration': '0:07',
+      'url': 'https://images.unsplash.com/photo-1506744038136-46273834b3fb?w=500',
+    },
+    {
+      'type': 'image',
+      'url': 'https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?w=500',
+    },
+    {
+      'type': 'image',
+      'url': 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=500',
+    },
+    {
+      'type': 'video',
+      'duration': '0:12',
+      'url': 'https://images.unsplash.com/photo-1501854140801-50d01698950b?w=500',
+    },
+    {
+      'type': 'image',
+      'url': 'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=500',
+    },
+    {
+      'type': 'image',
+      'url': 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=500',
+    },
+    {
+      'type': 'video',
+      'duration': '0:15',
+      'url': 'https://images.unsplash.com/photo-1447752875215-b2761acb3c5d?w=500',
+    },
+    {
+      'type': 'image',
+      'url': 'https://images.unsplash.com/photo-1470071459604-3b5ec3a7fe05?w=500',
+    },
+    {
+      'type': 'image',
+      'url': 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=500',
+    },
+  ];
+
+  final ImagePicker _picker = ImagePicker();
+
+  Future<void> _pickFromStorage() async {
+    try {
+      final XFile? media = await _picker.pickMedia();
+      if (media != null && mounted) {
+        final isVideo = media.path.toLowerCase().endsWith('.mp4') ||
+            media.path.toLowerCase().endsWith('.mov') ||
+            media.path.toLowerCase().endsWith('.mkv') ||
+            media.path.toLowerCase().endsWith('.avi') ||
+            media.path.toLowerCase().endsWith('.webm');
+        if (_activeMode == 'REEL') {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => EditReelScreen(
+                isVideo: isVideo,
+                mediaPath: media.path,
+              ),
+            ),
+          );
+        } else {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => EditPostScreen(
+                mediaPath: media.path,
+              ),
+            ),
+          );
+        }
+      }
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error picking media: $e')),
+      );
+    }
+  }
+
+  void _openCameraCapture() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => InstagramCameraScreen(initialMode: _activeMode),
+      ),
+    );
+  }
+
+  Future<void> _showDraftsSheet() async {
+    try {
+      final directory = await getApplicationDocumentsDirectory();
+      final file = File('${directory.path}/drafts.json');
+      
+      List<dynamic> drafts = [];
+      if (file.existsSync()) {
+        final content = file.readAsStringSync();
+        if (content.isNotEmpty) {
+          try {
+            drafts = json.decode(content);
+          } catch (_) {
+            drafts = [];
+          }
+        }
+      }
+
+      if (!mounted) return;
+
+      showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: const Color(0xFF141416),
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+        builder: (context) {
+          return StatefulBuilder(
+            builder: (context, setSheetState) {
+              return Container(
+                height: MediaQuery.of(context).size.height * 0.85,
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Drag Handle
+                    Center(
+                      child: Container(
+                        width: 38,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: Colors.white24,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          children: [
+                            const Text(
+                              'Drafts',
+                              style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                            ),
+                            if (drafts.isNotEmpty) ...[
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: Colors.white12,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Text(
+                                  '${drafts.length}',
+                                  style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close_rounded, color: Colors.white70),
+                          onPressed: () => Navigator.pop(context),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    if (drafts.isEmpty)
+                      const Expanded(
+                        child: Center(
+                          child: Text(
+                            'No saved drafts yet.',
+                            style: TextStyle(color: Colors.white38, fontSize: 14),
+                          ),
+                        ),
+                      )
+                    else
+                      Expanded(
+                        child: GridView.builder(
+                          physics: const BouncingScrollPhysics(),
+                          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 3,
+                            crossAxisSpacing: 4,
+                            mainAxisSpacing: 4,
+                            childAspectRatio: 9 / 16,
+                          ),
+                          itemCount: drafts.length,
+                          itemBuilder: (context, idx) {
+                            final draft = drafts[idx] as Map<String, dynamic>;
+                            return GestureDetector(
+                              onTap: () {
+                                Navigator.pop(context); // Close bottom sheet
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (context) => EditReelScreen(
+                                      isVideo: draft['isVideo'] ?? true,
+                                      mediaPath: draft['mediaPath'],
+                                      mockUrl: draft['mockUrl'],
+                                      initialDraft: draft,
+                                    ),
+                                  ),
+                                );
+                              },
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(6),
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    // Thumbnail preview
+                                    DraftGridThumbnail(draft: draft),
+
+                                    // Top-right Reel Icon Badge (matching user reference)
+                                    Positioned(
+                                      top: 6,
+                                      right: 6,
+                                      child: Container(
+                                        padding: const EdgeInsets.all(4),
+                                        decoration: BoxDecoration(
+                                          color: Colors.black.withOpacity(0.55),
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: const Icon(
+                                          Icons.movie_outlined,
+                                          color: Colors.white,
+                                          size: 13,
+                                        ),
+                                      ),
+                                    ),
+
+                                    // Top-left Delete Button
+                                    Positioned(
+                                      top: 5,
+                                      left: 5,
+                                      child: GestureDetector(
+                                        onTap: () async {
+                                          final confirm = await showDialog<bool>(
+                                            context: context,
+                                            builder: (ctx) => AlertDialog(
+                                              backgroundColor: const Color(0xFF212124),
+                                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                                              title: const Text('Discard Draft?', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold)),
+                                              content: const Text('Are you sure you want to delete this draft?', style: TextStyle(color: Colors.white70, fontSize: 14)),
+                                              actions: [
+                                                TextButton(
+                                                  onPressed: () => Navigator.pop(ctx, false),
+                                                  child: const Text('Cancel', style: TextStyle(color: Colors.white60)),
+                                                ),
+                                                TextButton(
+                                                  onPressed: () => Navigator.pop(ctx, true),
+                                                  child: const Text('Delete', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+                                                ),
+                                              ],
+                                            ),
+                                          );
+                                          if (confirm == true) {
+                                            setSheetState(() {
+                                              drafts.removeAt(idx);
+                                            });
+                                            await file.writeAsString(json.encode(drafts));
+                                          }
+                                        },
+                                        child: Container(
+                                          padding: const EdgeInsets.all(3.5),
+                                          decoration: BoxDecoration(
+                                            color: Colors.black.withOpacity(0.6),
+                                            shape: BoxShape.circle,
+                                          ),
+                                          child: const Icon(
+                                            Icons.close_rounded,
+                                            color: Colors.white70,
+                                            size: 13,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+
+                                    // Bottom Gradient overlay with date/time
+                                    Positioned(
+                                      bottom: 0,
+                                      left: 0,
+                                      right: 0,
+                                      child: Container(
+                                        padding: const EdgeInsets.fromLTRB(6, 16, 6, 6),
+                                        decoration: BoxDecoration(
+                                          gradient: LinearGradient(
+                                            begin: Alignment.bottomCenter,
+                                            end: Alignment.topCenter,
+                                            colors: [
+                                              Colors.black.withOpacity(0.75),
+                                              Colors.transparent,
+                                            ],
+                                          ),
+                                        ),
+                                        child: Text(
+                                          draft['dateCreated'] != null
+                                              ? DateTime.parse(draft['dateCreated']).toLocal().toString().substring(11, 16)
+                                              : '',
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
+          );
+        },
+      );
+    } catch (e) {
+      print('Error opening drafts: $e');
+    }
+  }
+
+  Future<void> _showTemplatesSheet() async {
+    List<Map<String, dynamic>> templates = [];
+    try {
+      debugPrint('LOGCAT_DEBUG_TEMPLATE: [Shop UI] Opening Templates sheet. Fetching latest templates from cloud...');
+      templates = await TemplateService.instance.fetchTemplates();
+      debugPrint('LOGCAT_DEBUG_TEMPLATE: [Shop UI] Displaying ${templates.length} templates');
+    } catch (e) {
+      debugPrint('LOGCAT_DEBUG_TEMPLATE: [Shop UI Error] $e');
+    }
+
+    if (!mounted) return;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF141416),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            return Container(
+              height: MediaQuery.of(context).size.height * 0.85,
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 38,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.white24,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          const Text(
+                            'Reels Templates',
+                            style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                          ),
+                          if (templates.isNotEmpty) ...[
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: Colors.white12,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                '${templates.length}',
+                                style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded, color: Colors.white70),
+                        onPressed: () => Navigator.pop(context),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  if (templates.isEmpty)
+                    const Expanded(
+                      child: Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.dashboard_customize_outlined, size: 48, color: Colors.white38),
+                            SizedBox(height: 14),
+                            Text(
+                              'No Templates Available',
+                              style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                            ),
+                            SizedBox(height: 6),
+                            Text(
+                              'Templates created by Admin will appear here.',
+                              style: TextStyle(color: Colors.white54, fontSize: 13),
+                              textAlign: TextAlign.center,
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  else
+                    Expanded(
+                      child: GridView.builder(
+                        physics: const BouncingScrollPhysics(),
+                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 3,
+                          crossAxisSpacing: 4,
+                          mainAxisSpacing: 4,
+                          childAspectRatio: 9 / 16,
+                        ),
+                        itemCount: templates.length,
+                        itemBuilder: (context, idx) {
+                          final t = templates[idx];
+                          final int clipsCount = (t['videoClips'] is List) ? (t['videoClips'] as List).length : 1;
+                          final String title = (t['title'] ?? 'Template').toString();
+
+                          return GestureDetector(
+                            onTap: () {
+                              Navigator.pop(context); // Close bottom sheet
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) => EditReelScreen(
+                                    isVideo: t['isVideo'] ?? true,
+                                    mediaPath: t['mediaPath'],
+                                    mockUrl: t['mockUrl'],
+                                    initialDraft: t,
+                                  ),
+                                ),
+                              );
+                            },
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(6),
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  // Thumbnail Preview
+                                  TemplateGridThumbnail(template: t),
+
+                                  // Subtle gradient overlay for text readability
+                                  Positioned.fill(
+                                    child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        gradient: LinearGradient(
+                                          begin: Alignment.topCenter,
+                                          end: Alignment.bottomCenter,
+                                          colors: [
+                                            Colors.black.withOpacity(0.35),
+                                            Colors.transparent,
+                                            Colors.transparent,
+                                            Colors.black.withOpacity(0.85),
+                                          ],
+                                          stops: const [0.0, 0.25, 0.55, 1.0],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+
+                                  // Top-Right Template Badge Icon
+                                  Positioned(
+                                    top: 6,
+                                    right: 6,
+                                    child: Container(
+                                      padding: const EdgeInsets.all(4),
+                                      decoration: BoxDecoration(
+                                        color: Colors.black.withOpacity(0.55),
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: const Icon(
+                                        Icons.movie_outlined,
+                                        color: Colors.white,
+                                        size: 13,
+                                      ),
+                                    ),
+                                  ),
+
+                                  // Top-Left Admin Delete Button (if admin)
+                                  if (widget.isStandaloneAdmin)
+                                    Positioned(
+                                      top: 5,
+                                      left: 5,
+                                      child: GestureDetector(
+                                        onTap: () async {
+                                          final confirm = await showDialog<bool>(
+                                            context: context,
+                                            builder: (ctx) => AlertDialog(
+                                              backgroundColor: const Color(0xFF212124),
+                                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                                              title: const Text('Delete Template?', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold)),
+                                              content: const Text('Are you sure you want to remove this template?', style: TextStyle(color: Colors.white70, fontSize: 14)),
+                                              actions: [
+                                                TextButton(
+                                                  onPressed: () => Navigator.pop(ctx, false),
+                                                  child: const Text('Cancel', style: TextStyle(color: Colors.white60)),
+                                                ),
+                                                TextButton(
+                                                  onPressed: () => Navigator.pop(ctx, true),
+                                                  child: const Text('Delete', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+                                                ),
+                                              ],
+                                            ),
+                                          );
+                                          if (confirm == true) {
+                                            final templateId = t['id']?.toString() ?? '';
+                                            setModalState(() {
+                                              templates.removeAt(idx);
+                                            });
+                                            if (templateId.isNotEmpty) {
+                                              await TemplateService.instance.deleteTemplate(templateId);
+                                            }
+                                          }
+                                        },
+                                        child: Container(
+                                          padding: const EdgeInsets.all(3.5),
+                                          decoration: BoxDecoration(
+                                            color: Colors.black.withOpacity(0.6),
+                                            shape: BoxShape.circle,
+                                          ),
+                                          child: const Icon(
+                                            Icons.close_rounded,
+                                            color: Colors.white,
+                                            size: 14,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+
+                                  // Bottom Info (Title & Clips count badge)
+                                  Positioned(
+                                    bottom: 6,
+                                    left: 6,
+                                    right: 6,
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          title,
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.bold,
+                                            shadows: [Shadow(color: Colors.black, blurRadius: 4)],
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFF007AFF).withOpacity(0.85),
+                                            borderRadius: BorderRadius.circular(4),
+                                          ),
+                                          child: Text(
+                                            clipsCount > 1 ? '$clipsCount clips' : 'Template',
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 9,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  void _handleItemTap(int index, Map<String, dynamic> item) {
+    if (item['type'] == 'camera') {
+      _openCameraCapture();
+      return;
+    }
+
+    setState(() {
+      if (_isMultipleSelect) {
+        if (_selectedIndices.contains(index)) {
+          _selectedIndices.remove(index);
+        } else {
+          _selectedIndices.add(index);
+        }
+      } else {
+        _selectedIndices.clear();
+        _selectedIndices.add(index);
+        _navigateToDetailsScreen(item);
+      }
+    });
+  }
+
+  Future<void> _navigateToDetailsScreen(Map<String, dynamic> item) async {
+    final asset = item['asset'] as AssetEntity?;
+    if (asset != null) {
+      final File? file = await asset.file;
+      final Uint8List? thumb = await asset.thumbnailData;
+      if (file != null && mounted) {
+        if (_activeMode == 'REEL') {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => EditReelScreen(
+                isVideo: asset.type == AssetType.video,
+                mediaPath: file.path,
+                thumbnailBytes: thumb,
+              ),
+            ),
+          );
+        } else {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => EditPostScreen(
+                mediaPath: file.path,
+                thumbnailBytes: thumb,
+              ),
+            ),
+          );
+        }
+      }
+    } else {
+      final String path = item['url'] ?? item['path'] ?? '';
+      if (_activeMode == 'REEL') {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => EditReelScreen(
+              isVideo: item['type'] == 'video' ||
+                  path.toLowerCase().endsWith('.mp4') ||
+                  path.toLowerCase().endsWith('.mov') ||
+                  path.toLowerCase().endsWith('.webm'),
+              mediaPath: path.startsWith('/') ? path : null,
+              mockUrl: path.startsWith('http') ? path : null,
+            ),
+          ),
+        );
+      } else {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => EditPostScreen(
+              mediaPath: path.startsWith('/') ? path : null,
+              mockUrl: path.startsWith('http') ? path : null,
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _handleAssetTap(AssetEntity asset, int index) async {
+    if (_isMultipleSelect) {
+      setState(() {
+        if (_selectedIndices.contains(index)) {
+          _selectedIndices.remove(index);
+        } else {
+          _selectedIndices.add(index);
+        }
+      });
+    } else {
+      final File? file = await asset.file;
+      final Uint8List? thumb = await asset.thumbnailData;
+      if (file != null && mounted) {
+        if (_activeMode == 'REEL') {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => EditReelScreen(
+                isVideo: asset.type == AssetType.video,
+                mediaPath: file.path,
+                thumbnailBytes: thumb,
+              ),
+            ),
+          );
+        } else {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => EditPostScreen(
+                mediaPath: file.path,
+                thumbnailBytes: thumb,
+              ),
+            ),
+          );
+        }
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<Map<String, dynamic>> displayItems = [];
+    
+    // Always add camera first
+    displayItems.add({'type': 'camera'});
+    
+    if (_assets.isNotEmpty) {
+      // Add real assets
+      for (var asset in _assets) {
+        if (_activeMode == 'POST' && asset.type != AssetType.image) continue;
+        displayItems.add({
+          'type': asset.type == AssetType.video ? 'video' : 'image',
+          'asset': asset,
+          'url': '',
+          'duration': asset.type == AssetType.video ? _formatDurationSeconds(asset.duration) : '',
+        });
+      }
+      
+      // If we are in REEL mode, and the real gallery has NO videos, let's inject the mock videos so the user can test!
+      final bool hasRealVideo = _assets.any((asset) => asset.type == AssetType.video);
+      if (_activeMode == 'REEL' && !hasRealVideo) {
+        for (var mockItem in _mockGalleryData) {
+          if (mockItem['type'] == 'video') {
+            displayItems.add(mockItem);
+          }
+        }
+      }
+    } else {
+      // Use mock fallback
+      for (var mockItem in _mockGalleryData) {
+        if (mockItem['type'] == 'camera') continue;
+        if (_activeMode == 'POST' && mockItem['type'] != 'image') continue;
+        displayItems.add(mockItem);
+      }
+    }
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: SafeArea(
+        child: Stack(
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // 1. Top Header Bar
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      IconButton(
+                        icon: Icon(
+                          widget.isStandaloneAdmin ? Icons.logout_rounded : Icons.close_rounded,
+                          color: Colors.white,
+                          size: 26,
+                        ),
+                        onPressed: () async {
+                          if (widget.isStandaloneAdmin) {
+                            final confirm = await showDialog<bool>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                backgroundColor: const Color(0xFF212124),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                                title: const Text('Logout', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                                content: const Text('Are you sure you want to log out from admin?', style: TextStyle(color: Colors.white70)),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(ctx, false),
+                                    child: const Text('Cancel', style: TextStyle(color: Colors.white60)),
+                                  ),
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(ctx, true),
+                                    child: const Text('Logout', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (confirm == true) {
+                              final prefs = await SharedPreferences.getInstance();
+                              await prefs.clear();
+                              if (context.mounted) {
+                                Navigator.pushAndRemoveUntil(
+                                  context,
+                                  MaterialPageRoute(builder: (_) => const LoginScreen()),
+                                  (route) => false,
+                                );
+                              }
+                            }
+                          } else {
+                            Navigator.pop(context);
+                          }
+                        },
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(),
+                      ),
+                      Text(
+                        _activeMode == 'REEL' ? 'New reel' : 'New post',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                      const SizedBox(width: 28), // Spacer to keep title centered
+                    ],
+                  ),
+                ),
+
+                // 2. Drafts & Templates Row (Only visible in REEL mode)
+                if (_activeMode == 'REEL')
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            onPressed: _showDraftsSheet,
+                            icon: const Icon(Icons.grid_view_rounded, size: 18),
+                            label: const Text('Drafts'),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF1C1C1E),
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              padding: const EdgeInsets.symmetric(vertical: 14),
+                              elevation: 0,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            onPressed: _showTemplatesSheet,
+                            icon: const Icon(Icons.copy_rounded, size: 18),
+                            label: const Text('Templates'),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF1C1C1E),
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              padding: const EdgeInsets.symmetric(vertical: 14),
+                              elevation: 0,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                // 3. Dropdown & Multiple Select bar
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      GestureDetector(
+                        onTap: _pickFromStorage,
+                        child: Row(
+                          children: const [
+                            Text(
+                              'Recents',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            SizedBox(width: 4),
+                            Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white, size: 20),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                // 4. Media Grid
+                Expanded(
+                  child: GridView.builder(
+                    controller: _scrollController,
+                    padding: const EdgeInsets.symmetric(horizontal: 1),
+                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 3,
+                      crossAxisSpacing: 1,
+                      mainAxisSpacing: 1,
+                    ),
+                    itemCount: displayItems.length,
+                    itemBuilder: (context, index) {
+                      final item = displayItems[index];
+                      final bool isSelected = _selectedIndices.contains(index);
+
+                      if (item['type'] == 'camera') {
+                        return GestureDetector(
+                          onTap: _openCameraCapture,
+                          child: Container(
+                            color: const Color(0xFF1C1C1E),
+                            child: const Center(
+                              child: Icon(
+                                Icons.camera_alt_outlined,
+                                color: Colors.white,
+                                size: 32,
+                              ),
+                            ),
+                          ),
+                        );
+                      }
+
+                      final AssetEntity? entity = item['asset'];
+
+                      return GestureDetector(
+                        onTap: () {
+                          if (entity != null) {
+                            _handleAssetTap(entity, index);
+                          } else {
+                            _handleItemTap(index, item);
+                          }
+                        },
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            if (entity != null)
+                              FutureBuilder<dynamic>(
+                                future: entity.thumbnailData,
+                                builder: (context, snap) {
+                                  if (snap.connectionState == ConnectionState.done && snap.data != null) {
+                                    return Image.memory(
+                                      snap.data as dynamic,
+                                      fit: BoxFit.cover,
+                                    );
+                                  }
+                                  return Container(
+                                    color: const Color(0xFF1C1C1E),
+                                    child: const Center(
+                                      child: SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 1.5,
+                                          valueColor: AlwaysStoppedAnimation<Color>(Colors.white24),
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              )
+                            else
+                              Image.network(
+                                item['url'] ?? '',
+                                fit: BoxFit.cover,
+                              ),
+                            if (isSelected) Container(color: Colors.black26),
+                            if (item['type'] == 'video')
+                              Positioned(
+                                bottom: 6,
+                                right: 6,
+                                child: Text(
+                                  item['duration'] ?? '',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    shadows: [Shadow(color: Colors.black, blurRadius: 4)],
+                                  ),
+                                ),
+                              ),
+                            if (_isMultipleSelect)
+                              Positioned(
+                                top: 8,
+                                right: 8,
+                                child: Container(
+                                  width: 22,
+                                  height: 22,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    border: Border.all(color: Colors.white, width: 1.5),
+                                    color: isSelected ? Colors.blue : Colors.transparent,
+                                  ),
+                                  child: isSelected
+                                      ? Center(
+                                          child: Text(
+                                            '${_selectedIndices.indexOf(index) + 1}',
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                        )
+                                      : null,
+                                ),
+                              ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+
+            // 5. Bottom Segmented Selector Pill (POST / REEL)
+            if (!widget.isStandaloneAdmin)
+              Positioned(
+                bottom: 24,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: Container(
+                    height: 48,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF1C1C1E).withOpacity(0.95),
+                      borderRadius: BorderRadius.circular(30),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.4),
+                          blurRadius: 10,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _buildModeButton('POST'),
+                        const SizedBox(width: 4),
+                        _buildModeButton('REEL'),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildModeButton(String mode) {
+    final bool isActive = _activeMode == mode;
+    return GestureDetector(
+      onTap: () {
+        setState(() {
+          _activeMode = mode;
+          _selectedIndices.clear();
+        });
+        _requestAssets();
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+        decoration: BoxDecoration(
+          color: isActive ? Colors.white.withOpacity(0.08) : Colors.transparent,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Text(
+          mode,
+          style: TextStyle(
+            color: isActive ? Colors.white : Colors.white70,
+            fontSize: 13,
+            fontWeight: isActive ? FontWeight.w900 : FontWeight.bold,
+            letterSpacing: 1.2,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class DraftGridThumbnail extends StatefulWidget {
+  final Map<String, dynamic> draft;
+  const DraftGridThumbnail({super.key, required this.draft});
+
+  @override
+  State<DraftGridThumbnail> createState() => _DraftGridThumbnailState();
+}
+
+class _DraftGridThumbnailState extends State<DraftGridThumbnail> {
+  File? _thumbFile;
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadThumbnail();
+  }
+
+  Future<void> _loadThumbnail() async {
+    try {
+      final draft = widget.draft;
+      final String? customCover = draft['customCoverPath'] ?? draft['coverImagePath'];
+      if (customCover != null && customCover.isNotEmpty && File(customCover).existsSync()) {
+        if (mounted) {
+          setState(() {
+            _thumbFile = File(customCover);
+            _isLoading = false;
+          });
+        }
+        return;
+      }
+
+      String? mediaPath;
+      bool isVideo = draft['isVideo'] ?? true;
+      if (draft['videoClips'] is List && (draft['videoClips'] as List).isNotEmpty) {
+        final firstClip = (draft['videoClips'] as List).first;
+        mediaPath = firstClip['mediaPath']?.toString();
+        if (firstClip['isVideo'] != null) isVideo = firstClip['isVideo'] == true;
+      }
+      if (mediaPath == null || mediaPath.isEmpty) {
+        mediaPath = draft['mediaPath']?.toString();
+      }
+
+      if (mediaPath != null && mediaPath.isNotEmpty && File(mediaPath).existsSync()) {
+        final isImage = mediaPath.toLowerCase().endsWith('.png') ||
+            mediaPath.toLowerCase().endsWith('.jpg') ||
+            mediaPath.toLowerCase().endsWith('.jpeg') ||
+            mediaPath.toLowerCase().endsWith('.webp') ||
+            !isVideo;
+
+        if (isImage) {
+          if (mounted) {
+            setState(() {
+              _thumbFile = File(mediaPath!);
+              _isLoading = false;
+            });
+          }
+          return;
+        }
+
+        // Check cached thumbnail file on disk
+        final docsDir = await getApplicationDocumentsDirectory();
+        final draftId = draft['id'] ?? 'draft_${mediaPath.hashCode}';
+        final cachedPath = '${docsDir.path}/thumb_$draftId.jpg';
+        final cachedFile = File(cachedPath);
+        if (cachedFile.existsSync() && cachedFile.lengthSync() > 100) {
+          if (mounted) {
+            setState(() {
+              _thumbFile = cachedFile;
+              _isLoading = false;
+            });
+          }
+          return;
+        }
+
+        // Generate thumbnail via FFmpeg
+        final cmd = '-y -i "$mediaPath" -ss 00:00:00 -vframes 1 -f image2 "$cachedPath"';
+        final session = await FFmpegKit.execute(cmd);
+        final returnCode = await session.getReturnCode();
+        if (returnCode != null && returnCode.isValueSuccess() && cachedFile.existsSync()) {
+          if (mounted) {
+            setState(() {
+              _thumbFile = cachedFile;
+              _isLoading = false;
+            });
+          }
+          return;
+        }
+      }
+    } catch (_) {}
+
+    if (mounted) {
+      setState(() {
+        _isLoading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_thumbFile != null && _thumbFile!.existsSync()) {
+      return Image.file(
+        _thumbFile!,
+        fit: BoxFit.cover,
+        width: double.infinity,
+        height: double.infinity,
+      );
+    }
+    if (_isLoading) {
+      return Container(
+        color: const Color(0xFF2C2C2E),
+        child: const Center(
+          child: SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white30),
+          ),
+        ),
+      );
+    }
+    return Container(
+      color: const Color(0xFF2C2C2E),
+      child: const Center(
+        child: Icon(Icons.movie_outlined, color: Colors.white38, size: 28),
+      ),
+    );
+  }
+}
+
+class TemplateGridThumbnail extends StatefulWidget {
+  final Map<String, dynamic> template;
+  const TemplateGridThumbnail({super.key, required this.template});
+
+  @override
+  State<TemplateGridThumbnail> createState() => _TemplateGridThumbnailState();
+}
+
+class _TemplateGridThumbnailState extends State<TemplateGridThumbnail> {
+  File? _thumbFile;
+  String? _networkThumbUrl;
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadThumbnail();
+  }
+
+  Future<void> _loadThumbnail() async {
+    try {
+      final t = widget.template;
+
+      // 1. Check direct cover fields (URL first)
+      final cover = (t['cover'] ?? t['coverUrl'] ?? t['customCoverUrl'] ?? '').toString().trim();
+      if (cover.isNotEmpty && cover.startsWith('http')) {
+        if (mounted) {
+          setState(() {
+            _networkThumbUrl = cover;
+            _isLoading = false;
+          });
+        }
+        return;
+      }
+
+      final localCover = (t['coverPath'] ?? t['customCoverPath'] ?? t['coverImagePath'] ?? '').toString().trim();
+      final cleanLocal = localCover.startsWith('file://') ? localCover.replaceFirst('file://', '') : localCover;
+      if (cleanLocal.isNotEmpty && File(cleanLocal).existsSync()) {
+        if (mounted) {
+          setState(() {
+            _thumbFile = File(cleanLocal);
+            _isLoading = false;
+          });
+        }
+        return;
+      }
+
+      // 2. Check clips
+      String? clipPath;
+      String? clipUrl;
+      if (t['videoClips'] is List && (t['videoClips'] as List).isNotEmpty) {
+        for (final c in (t['videoClips'] as List)) {
+          if (c is Map) {
+            final cu = (c['cover'] ?? c['coverUrl'] ?? c['mockUrl'] ?? c['mediaUrl'] ?? '').toString().trim();
+            if (cu.isNotEmpty && cu.startsWith('http')) {
+              clipUrl = cu;
+              break;
+            }
+            final cp = (c['coverPath'] ?? c['customCoverPath'] ?? c['localImagePath'] ?? c['mediaPath'] ?? '').toString().trim();
+            final cleanCp = cp.startsWith('file://') ? cp.replaceFirst('file://', '') : cp;
+            if (cleanCp.isNotEmpty && File(cleanCp).existsSync()) {
+              clipPath = cleanCp;
+              break;
+            }
+          }
+        }
+      }
+
+      if (clipUrl != null && clipUrl.isNotEmpty) {
+        if (mounted) {
+          setState(() {
+            _networkThumbUrl = clipUrl;
+            _isLoading = false;
+          });
+        }
+        return;
+      }
+
+      if (clipPath != null && clipPath.isNotEmpty) {
+        final lower = clipPath.toLowerCase().split('?').first;
+        final isImage = lower.endsWith('.jpg') || lower.endsWith('.jpeg') || lower.endsWith('.png') || lower.endsWith('.webp');
+        if (isImage) {
+          if (mounted) {
+            setState(() {
+              _thumbFile = File(clipPath!);
+              _isLoading = false;
+            });
+          }
+          return;
+        }
+
+        // Extract FFmpeg video thumbnail
+        final docsDir = await getApplicationDocumentsDirectory();
+        final templateId = t['id'] ?? 'template_${clipPath.hashCode}';
+        final cachedPath = '${docsDir.path}/thumb_$templateId.jpg';
+        final cachedFile = File(cachedPath);
+        if (cachedFile.existsSync() && cachedFile.lengthSync() > 100) {
+          if (mounted) {
+            setState(() {
+              _thumbFile = cachedFile;
+              _isLoading = false;
+            });
+          }
+          return;
+        }
+
+        final cmd = '-y -i "$clipPath" -ss 00:00:00 -vframes 1 -f image2 "$cachedPath"';
+        final session = await FFmpegKit.execute(cmd);
+        final returnCode = await session.getReturnCode();
+        if (returnCode != null && returnCode.isValueSuccess() && cachedFile.existsSync()) {
+          if (mounted) {
+            setState(() {
+              _thumbFile = cachedFile;
+              _isLoading = false;
+            });
+          }
+          return;
+        }
+      }
+    } catch (_) {}
+
+    if (mounted) {
+      setState(() {
+        _isLoading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_networkThumbUrl != null && _networkThumbUrl!.isNotEmpty) {
+      return CachedNetworkImage(
+        imageUrl: _networkThumbUrl!,
+        fit: BoxFit.cover,
+        width: double.infinity,
+        height: double.infinity,
+        placeholder: (_, __) => Container(
+          color: const Color(0xFF2C2C2E),
+          child: const Center(
+            child: SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white30),
+            ),
+          ),
+        ),
+        errorWidget: (_, __, ___) => Container(
+          color: const Color(0xFF2C2C2E),
+          child: const Center(
+            child: Icon(Icons.movie_outlined, color: Colors.white38, size: 28),
+          ),
+        ),
+      );
+    }
+
+    if (_thumbFile != null && _thumbFile!.existsSync()) {
+      return Image.file(
+        _thumbFile!,
+        fit: BoxFit.cover,
+        width: double.infinity,
+        height: double.infinity,
+      );
+    }
+
+    if (_isLoading) {
+      return Container(
+        color: const Color(0xFF2C2C2E),
+        child: const Center(
+          child: SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white30),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      color: const Color(0xFF2C2C2E),
+      child: const Center(
+        child: Icon(Icons.movie_outlined, color: Colors.white38, size: 28),
+      ),
+    );
+  }
+}
+

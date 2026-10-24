@@ -1,0 +1,67 @@
+{
+  "project_info": {
+    "project_number": "602608475232",
+    "project_id": "reels-app-b2f42",
+    "storage_bucket": "reels-app-b2f42.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:602608475232:android:9b31e98c3355c11c477705",
+        "android_client_info": {
+          "package_name": "com.example.balt_reels_app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAf67826QyjtzP-OQGv2pmlzPuDXtqb4-c"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:602608475232:android:ad78f9b57c051ac9477705",
+        "android_client_info": {
+          "package_name": "com.example.balt_shop_app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAf67826QyjtzP-OQGv2pmlzPuDXtqb4-c"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:602608475232:android:d4276fd7a5a61acd477705",
+        "android_client_info": {
+          "package_name": "com.example.balt_user_app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAf67826QyjtzP-OQGv2pmlzPuDXtqb4-c"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

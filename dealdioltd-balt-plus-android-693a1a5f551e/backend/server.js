@@ -7,9 +7,10 @@ const adminRoutes = require('./routes/adminRoutes');
 const ChatMessage = require('./models/ChatMessage');
 
 const path = require('path');
-const admin = require('firebase-admin');
+let admin = null;
 
 try {
+  admin = require('firebase-admin');
   const serviceAccount = require('./serviceAccountKey.json');
   if (!admin.apps.length) {
     admin.initializeApp({
@@ -30,8 +31,8 @@ app.use((req, res, next) => {
   console.log(`[REQUEST] ${req.method} ${req.url}`);
   next();
 });
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: '50mb' }));
+app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
 // Routes
 app.get('/api', (req, res) => {
@@ -61,12 +62,19 @@ app.use('/api', adminRoutes);
 
 // Serve Static Frontend (Admin Panel)
 const adminPanelPath = path.join(__dirname, '../admin-panel/dist');
-app.use(express.static(adminPanelPath));
+app.use(express.static(adminPanelPath, {
+  setHeaders: (res, filePath) => {
+    if (filePath.endsWith('index.html')) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    }
+  }
+}));
 
 app.get('*', (req, res, next) => {
   if (req.url.startsWith('/api')) {
     return res.status(404).json({ error: 'Route not found' });
   }
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   res.sendFile(path.join(adminPanelPath, 'index.html'), (err) => {
     if (err) {
       res.status(404).json({ error: 'Route not found' });
@@ -88,10 +96,15 @@ app.listen(PORT, async () => {
     await sequelize.query(`ALTER TABLE reels_users ADD COLUMN fcmToken VARCHAR(512) NULL;`).catch(() => {});
     await sequelize.query(`ALTER TABLE reels_users ADD COLUMN category VARCHAR(100) NULL;`).catch(() => {});
     await sequelize.query(`ALTER TABLE reels_users ADD COLUMN website VARCHAR(255) NULL;`).catch(() => {});
+    await sequelize.query(`ALTER TABLE reels_users ADD COLUMN cover VARCHAR(512) NULL;`).catch(() => {});
+    await sequelize.query(`ALTER TABLE reels_users ADD COLUMN statusReason TEXT NULL;`).catch(() => {});
+    await sequelize.query(`ALTER TABLE reels_users ADD COLUMN statusUpdatedAt DATETIME NULL;`).catch(() => {});
+    await sequelize.query(`ALTER TABLE reels_users ADD COLUMN statusUpdatedBy VARCHAR(150) NULL;`).catch(() => {});
     await sequelize.query(`ALTER TABLE reels ADD COLUMN location VARCHAR(255) NULL;`).catch(() => {});
     await sequelize.query(`ALTER TABLE reels ADD COLUMN type VARCHAR(20) DEFAULT 'REEL';`).catch(() => {});
     await sequelize.query(`ALTER TABLE reels ADD COLUMN isMuted TINYINT(1) DEFAULT 0;`).catch(() => {});
     await sequelize.query(`ALTER TABLE reels ADD COLUMN userPhoto VARCHAR(512) NULL;`).catch(() => {});
+    await sequelize.query(`ALTER TABLE reels ADD COLUMN swipes VARCHAR(20) DEFAULT '0';`).catch(() => {});
   } catch (_) {}
 
   sequelize.sync()
@@ -113,6 +126,28 @@ app.listen(PORT, async () => {
         await sequelize.query(`ALTER TABLE reels ADD COLUMN type VARCHAR(20) DEFAULT 'REEL';`).catch(() => {});
         await sequelize.query(`ALTER TABLE reels ADD COLUMN isMuted TINYINT(1) DEFAULT 0;`).catch(() => {});
         await sequelize.query(`ALTER TABLE reels ADD COLUMN userPhoto VARCHAR(512) NULL;`).catch(() => {});
+        await sequelize.query(`ALTER TABLE reels ADD COLUMN swipes VARCHAR(20) DEFAULT '0';`).catch(() => {});
+        await sequelize.query(`UPDATE reels SET swipes = '0' WHERE swipes IS NULL OR swipes = '';`).catch(() => {});
+        await sequelize.query(`
+          CREATE TABLE IF NOT EXISTS reel_swipes (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            reel_id INT NOT NULL,
+            user_key VARCHAR(150) NOT NULL,
+            username VARCHAR(150) NOT NULL,
+            user_photo VARCHAR(512) NULL,
+            swipe_count INT DEFAULT 1,
+            deal_swipe_count INT DEFAULT 0,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY unique_reel_user (reel_id, user_key)
+          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        `).catch(() => {});
+        await sequelize.query(`
+          INSERT IGNORE INTO reel_swipes (reel_id, user_key, username, swipe_count, deal_swipe_count, updated_at)
+          VALUES (363, 'gokulsundar4545', 'gokulsundar4545', 4, 0, NOW());
+        `).catch(() => {});
+        await sequelize.query(`
+          UPDATE reels SET swipes = '4' WHERE id = 363 AND (swipes = '0' OR swipes IS NULL);
+        `).catch(() => {});
         const User = require('./models/User');
         const Reel = require('./models/Reel');
         const ReelLike = require('./models/ReelLike');

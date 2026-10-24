@@ -8,8 +8,10 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'edit_reel_screen.dart';
+import 'edit_post_screen.dart';
 import 'waveform_selector.dart';
 import 'music_picker_bottom_sheet.dart';
+import 'crop_perf_logger.dart';
 
 class InstagramCameraScreen extends StatefulWidget {
   final String initialMode;
@@ -39,8 +41,10 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
   double _audioTrimStart = 0.0;
   final ScrollController _trimScrollController = ScrollController();
   bool _isAudioLoading = false;
+  DateTime? _lastTrimDragSeekTime;
 
   Duration _audioCurrentPosition = Duration.zero;
+  final ValueNotifier<Duration> _cameraAudioPositionNotifier = ValueNotifier<Duration>(Duration.zero);
   Duration _audioDuration = const Duration(seconds: 30);
   AudioPlayer? _cameraAudioPlayer;
   String? _previewingUrl;
@@ -201,9 +205,8 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
     });
     _cameraAudioPlayer!.onPositionChanged.listen((pos) {
       if (!mounted) return;
-      setState(() {
-        _audioCurrentPosition = pos;
-      });
+      _audioCurrentPosition = pos;
+      _cameraAudioPositionNotifier.value = pos;
 
       // Loop playback inside the 15s trimmer window
       if (_isAudioTrimmerOpen && _isPreviewPlaying) {
@@ -301,6 +304,21 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
 
   Future<void> _playAudioFast(String url, {Duration? position}) async {
     if (_cameraAudioPlayer == null || url.isEmpty) return;
+
+    // Fast path: if seeking within currently playing URL, use seek() directly without stopping/restarting player
+    if (_previewingUrl == url && position != null && _cameraAudioPlayer!.state != PlayerState.stopped) {
+      _cameraAudioPlayer!.seek(position).then((_) {
+        if (mounted) {
+          setState(() {
+            _isAudioLoading = false;
+            _isPreviewPlaying = true;
+          });
+        }
+      }).catchError((_) {});
+      return;
+    }
+
+    _previewingUrl = url;
     final Stopwatch totalStopwatch = Stopwatch()..start();
     final String shortUrl = url.length > 60 ? '${url.substring(0, 60)}...' : url;
 
@@ -313,11 +331,6 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
       _isAudioLoading = true;
     });
     try {
-      final Stopwatch stopStopwatch = Stopwatch()..start();
-      await _cameraAudioPlayer!.stop().catchError((_) {});
-      stopStopwatch.stop();
-      print("[LOGCAT_DEBUG_Music]   ⏹ Player stopped in ${stopStopwatch.elapsedMilliseconds}ms");
-
       final Stopwatch cacheCheckStopwatch = Stopwatch()..start();
       final cachedPath = await _getCachedAudioPath(url);
       cacheCheckStopwatch.stop();
@@ -523,20 +536,34 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
       await _cameraController?.pausePreview();
     } catch (_) {}
 
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(
-        builder: (context) => EditReelScreen(
-          isVideo: false,
-          mediaPath: photoPath,
-          mockUrl: photoPath == null
-              ? 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=800'
-              : null,
-          initialFilterName: activeEffect['name'],
-          initialAudio: _selectedAudioMap,
+    if (_activeMode == 'REEL') {
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (context) => EditReelScreen(
+            isVideo: false,
+            mediaPath: photoPath,
+            mockUrl: photoPath == null
+                ? 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=800'
+                : null,
+            initialFilterName: activeEffect['name'],
+            initialAudio: _selectedAudioMap,
+          ),
         ),
-      ),
-    );
+      );
+    } else {
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (context) => EditPostScreen(
+            mediaPath: photoPath,
+            mockUrl: photoPath == null
+                ? 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=800'
+                : null,
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> _stopRecordingAndProceed() async {
@@ -610,37 +637,20 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
       await _cameraController?.pausePreview();
     } catch (_) {}
 
-    if (_activeMode == 'POST') {
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(
-          builder: (context) => EditReelScreen(
-            isVideo: false,
-            mediaPath: recordedFilePath,
-            mockUrl: recordedFilePath == null
-                ? 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=800'
-                : null,
-            initialFilterName: activeEffect['name'],
-            initialAudio: _selectedAudioMap,
-          ),
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (context) => EditReelScreen(
+          isVideo: true,
+          mediaPath: recordedFilePath,
+          mockUrl: recordedFilePath == null
+              ? 'https://flutter.github.io/assets-for-api-docs/assets/videos/bee.mp4'
+              : null,
+          initialFilterName: activeEffect['name'],
+          initialAudio: _selectedAudioMap,
         ),
-      );
-    } else {
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(
-          builder: (context) => EditReelScreen(
-            isVideo: true,
-            mediaPath: recordedFilePath,
-            mockUrl: recordedFilePath == null
-                ? 'https://flutter.github.io/assets-for-api-docs/assets/videos/bee.mp4'
-                : null,
-            initialFilterName: activeEffect['name'],
-            initialAudio: _selectedAudioMap,
-          ),
-        ),
-      );
-    }
+      ),
+    );
   }
 
 
@@ -650,6 +660,14 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
       context: context,
       initialSelectedSong: _selectedAudioMap ?? _pendingAudioMap,
       onAudioSelected: (song) {
+        final audioUrl = song['audioUrl'] ?? '';
+        final songName = song['audioName'] ?? 'Selected Audio';
+        final session = CropPerf.startSession(trackName: songName, url: audioUrl);
+        session.log('camera_trim_navigation_requested', details: {
+          'song': songName,
+          'url': CropPerf.sanitizeUrl(audioUrl),
+        });
+
         setState(() {
           _pendingAudioMap = song;
           _selectedAudioMap = song;
@@ -657,7 +675,6 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
           _isAudioTrimmerOpen = true;
           _isPreviewPlaying = true;
         });
-        final audioUrl = song['audioUrl'] ?? '';
         if (audioUrl.isNotEmpty) {
           _playAudioFast(audioUrl);
         }
@@ -666,6 +683,7 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
   }
 
   Widget _buildAudioTrimmerOverlay() {
+    CropPerf.current?.onBuild('CameraAudioTrimmerOverlay');
     final song = _pendingAudioMap ?? _selectedAudioMap;
     if (song == null) return const SizedBox.shrink();
 
@@ -706,6 +724,8 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
                   // Left Back Arrow
                   GestureDetector(
                     onTap: () {
+                      CropPerf.log('camera_trim_back_arrow_tapped');
+                      CropPerf.current?.dispose();
                       _cameraAudioPlayer?.stop();
                       setState(() {
                         _isAudioTrimmerOpen = false;
@@ -730,6 +750,9 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
                           ? _audioDuration.inMilliseconds / 1000.0
                           : 30.0;
                       final double cropStartSec = _audioTrimStart * songDurationSeconds;
+
+                      CropPerf.log('camera_trim_done_tapped', details: {'cropStartSec': cropStartSec});
+                      CropPerf.current?.dispose();
 
                       final updated = Map<String, dynamic>.from(song);
                       updated['trimStart'] = cropStartSec;
@@ -911,14 +934,15 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
                   const SizedBox(height: 20),
 
                   // Reusable Instagram-style Waveform Selector with live seekbar progress
-                  Builder(
-                    builder: (context) {
+                  ValueListenableBuilder<Duration>(
+                    valueListenable: _cameraAudioPositionNotifier,
+                    builder: (context, pos, _) {
                       final double songDurationSec = _audioDuration > Duration.zero
                           ? _audioDuration.inMilliseconds / 1000.0
                           : 30.0;
                       final double cropStartSec = _audioTrimStart * songDurationSec;
                       const double cropDurationSec = 15.0;
-                      final double currentSec = _audioCurrentPosition.inMilliseconds / 1000.0;
+                      final double currentSec = pos.inMilliseconds / 1000.0;
                       final double elapsed = currentSec - cropStartSec;
                       final double progress = (_isPreviewPlaying && elapsed >= 0)
                           ? (elapsed / cropDurationSec).clamp(0.0, 1.0)
@@ -927,24 +951,17 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
                       return Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16.0),
                         child: WaveformSelector(
+                          audioUrl: songUrl,
                           selectedStart: _audioTrimStart,
                           playbackProgress: progress,
                           selectedWidth: 170.0,
                           selectedHeight: 58.0,
                           waveformHeight: 65.0,
                           onSelectionChanged: (start) {
-                            setState(() {
-                              _audioTrimStart = start;
-                            });
-                            if (songUrl.isNotEmpty && _isPreviewPlaying) {
-                              final double cropStart = start * songDurationSec;
-                              _playAudioFast(
-                                songUrl,
-                                position: Duration(milliseconds: (cropStart * 1000).round()),
-                              );
-                            }
+                            _audioTrimStart = start;
                           },
                           onSelectionEnd: (start) {
+                            _audioTrimStart = start;
                             if (songUrl.isNotEmpty && _isPreviewPlaying) {
                               final double cropStart = start * songDurationSec;
                               _playAudioFast(
@@ -1157,6 +1174,7 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
 
   @override
   void dispose() {
+    _cameraAudioPositionNotifier.dispose();
     _recordTimer?.cancel();
     _recordTimer = null;
     try {
@@ -1186,9 +1204,11 @@ class _InstagramCameraScreenState extends State<InstagramCameraScreen> with Sing
       onPopInvokedWithResult: (bool didPop, dynamic result) {
         if (didPop) return;
         if (_isAudioTrimmerOpen) {
+          _cameraAudioPlayer?.stop();
           setState(() {
             _isAudioTrimmerOpen = false;
           });
+          _openMusicPickerSheet(context);
         }
       },
       child: Scaffold(

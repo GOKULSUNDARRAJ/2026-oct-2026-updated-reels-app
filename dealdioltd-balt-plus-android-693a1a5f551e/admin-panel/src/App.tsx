@@ -1,197 +1,680 @@
-import { useState, useEffect } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
-import { LayoutDashboard, LogOut, X, Users, Store, Search, MapPin, Pencil, Trash2, Plus, Tag, Utensils, Check } from 'lucide-react';
+import { 
+  Users, Video, AlertCircle, Trash2, CheckCircle, Store, LogOut, Tag, Plus, 
+  Utensils, Search, Pencil, Eye, EyeOff, Upload, RefreshCw, AlertTriangle, X,
+  LayoutDashboard, Bell, Settings as SettingsIcon, ChevronDown, ChevronLeft,
+  ChevronRight, Menu, ShieldCheck, Image as ImageIcon, Globe,
+  MapPin, Sparkles, ArrowUpRight, Play, Clock, Check
+} from 'lucide-react';
 import './App.css';
+import { MerchantDetailsView } from './MerchantDetails';
+import { WeeklyHoursEditor, parseOpeningHoursToSchedule } from './WeeklyHoursEditor';
 
-const API_BASE = window.location.hostname === 'localhost' ? 'http://localhost:3000/api' : '/api';
+const API_BASE = window.location.origin.includes('localhost:5173') 
+  ? 'http://localhost:3001/api' 
+  : (window.location.origin.includes('localhost') ? `${window.location.origin}/api` : '/api');
 
-// --- Login Component ---
+const DEFAULT_PLACEHOLDER = '/placeholder.png';
+
+function parseBioMetadata(rawBio: string) {
+  if (!rawBio) return { bio: '', category: '', website: '', email: '', coverImage: '' };
+  let bio = rawBio;
+  let category = '';
+  let website = '';
+  let email = '';
+  let coverImage = '';
+
+  const extractMarkerVal = (text: string, markers: string[]) => {
+    for (const m of markers) {
+      const idx = text.indexOf(m);
+      if (idx >= 0) {
+        const start = idx + m.length;
+        let end = text.indexOf('\n', start);
+        if (end < 0) end = text.length;
+        const val = text.substring(start, end).trim();
+        if (val) return val;
+      }
+    }
+    return '';
+  };
+
+  const catMarkers = ['[CAT]', '§CAT§', '||CAT||', ' CAT '];
+  const webMarkers = ['[WEB]', '§WEB§', '||WEB||', ' WEB '];
+  const emaMarkers = ['[EMA]', '§EMA§', '||EMA||', ' EMA '];
+  const covMarkers = ['[COV]', '§COV§', '||COV||', ' COV '];
+
+  let firstDelimIdx = rawBio.length;
+  for (const markers of [catMarkers, webMarkers, emaMarkers, covMarkers]) {
+    for (const m of markers) {
+      const idx = rawBio.indexOf(m);
+      if (idx >= 0 && idx < firstDelimIdx) {
+        firstDelimIdx = idx;
+      }
+    }
+  }
+
+  bio = rawBio.substring(0, firstDelimIdx).trim();
+  category = extractMarkerVal(rawBio, catMarkers);
+  website = extractMarkerVal(rawBio, webMarkers);
+  email = extractMarkerVal(rawBio, emaMarkers);
+  coverImage = extractMarkerVal(rawBio, covMarkers);
+
+  return { bio, category, website, email, coverImage };
+}
+
+// =========================================================
+// LOGIN SCREEN (MODERN SAAS LOGIN)
+// =========================================================
 function Login({ onLogin }: { onLogin: (token: string) => void }) {
-  const [username, setUsername] = useState('');
+  const [username, setUsername] = useState('admin');
   const [password, setPassword] = useState('');
+  const [showPass, setShowPass] = useState(false);
   const [error, setError] = useState('');
-  
-  const handleLogin = async (e: React.FormEvent) => {
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError('');
+    setLoading(true);
     try {
       const res = await axios.post(`${API_BASE}/auth/admin-login`, {
-        username,
-        password
+        username: username.trim(),
+        password: password.trim()
       });
       if (res.data && res.data.token) {
         onLogin(res.data.token);
       } else {
-        setError('Invalid server response structure');
+        setError('Invalid admin credentials');
       }
     } catch (err: any) {
-      setError(err.response?.data?.error || 'Login failed. Ensure backend is running.');
+      setError(err.response?.data?.message || err.response?.data?.error || 'Invalid admin credentials');
+    } finally {
+      setLoading(false);
     }
   };
 
   return (
-    <div className="login-container">
-      <div className="login-box">
-        <h2>Admin Panel Login</h2>
-        {error && <p className="error">{error}</p>}
-        <form onSubmit={handleLogin}>
-          <div className="form-group">
-            <label>Username</label>
-            <input 
-              type="text" 
-              value={username} 
-              onChange={(e) => setUsername(e.target.value)} 
-              placeholder="admin" 
-              required 
+    <div style={{
+      minHeight: '100vh',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      background: 'radial-gradient(circle at top left, #1E293B 0%, #0B1120 60%, #090D16 100%)',
+      padding: '24px'
+    }}>
+      <div style={{
+        width: '100%',
+        maxWidth: '430px',
+        backgroundColor: '#FFFFFF',
+        borderRadius: '20px',
+        padding: '38px 34px',
+        boxShadow: '0 25px 60px rgba(0, 0, 0, 0.45)',
+        border: '1px solid rgba(255,255,255,0.1)'
+      }}>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginBottom: '28px' }}>
+          <div className="saas-brand-logo" style={{ width: '52px', height: '52px', borderRadius: '14px', marginBottom: '14px' }}>
+            <Play size={24} fill="white" color="white" style={{ marginLeft: '2px' }} />
+          </div>
+          <h1 style={{ fontSize: '23px', fontWeight: 800, color: '#0F172A', margin: '0 0 4px 0', letterSpacing: '-0.02em' }}>
+            B/alt Reels Admin
+          </h1>
+          <p style={{ fontSize: '13px', color: '#64748B', margin: 0, fontWeight: 500 }}>
+            Sign in to manage merchants, reels, deals &amp; moderation
+          </p>
+        </div>
+
+        {error && (
+          <div style={{
+            padding: '11px 14px',
+            borderRadius: '10px',
+            backgroundColor: '#FFF1F2',
+            border: '1px solid #FECDD3',
+            color: '#E11D48',
+            fontSize: '13px',
+            fontWeight: 600,
+            marginBottom: '18px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px'
+          }}>
+            <AlertCircle size={16} />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit}>
+          <div style={{ marginBottom: '16px' }}>
+            <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>
+              Admin Username / Email
+            </label>
+            <input
+              type="text"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="admin"
+              required
+              style={{
+                width: '100%',
+                padding: '11px 14px',
+                borderRadius: '10px',
+                border: '1px solid #CBD5E1',
+                fontSize: '14px',
+                color: '#0F172A',
+                backgroundColor: '#F8FAFC'
+              }}
             />
           </div>
-          <div className="form-group">
-            <label>Password</label>
-            <input 
-              type="password" 
-              value={password} 
-              onChange={(e) => setPassword(e.target.value)} 
-              placeholder="••••••••" 
-              required 
-            />
+
+          <div style={{ marginBottom: '22px' }}>
+            <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>
+              Password
+            </label>
+            <div style={{ position: 'relative' }}>
+              <input
+                type={showPass ? 'text' : 'password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                required
+                style={{
+                  width: '100%',
+                  padding: '11px 40px 11px 14px',
+                  borderRadius: '10px',
+                  border: '1px solid #CBD5E1',
+                  fontSize: '14px',
+                  color: '#0F172A',
+                  backgroundColor: '#F8FAFC'
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPass(!showPass)}
+                style={{
+                  position: 'absolute',
+                  right: '10px',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  background: 'none',
+                  border: 'none',
+                  color: '#64748B',
+                  padding: '4px',
+                  display: 'flex',
+                  alignItems: 'center'
+                }}
+              >
+                {showPass ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
           </div>
-          <button type="submit">Login</button>
+
+          <button
+            type="submit"
+            disabled={loading}
+            className="btn-saas btn-saas-primary btn-saas-rect"
+            style={{ width: '100%', padding: '12px', fontSize: '14px', fontWeight: 700 }}
+          >
+            {loading ? 'Signing in...' : 'Sign In to Dashboard'}
+          </button>
         </form>
       </div>
     </div>
   );
 }
 
-const DEFAULT_DEAL_TEMPLATES: Record<string, any[]> = {
-  'Recommended': [
-    { id: 'curry-meal', title: 'Curry, Rice & Naan Deal', description: 'Complete single meal', product: 'Chicken Tikka Masala', price: '£13.99', channel: 'In restaurant only', buy: 'Chicken Tikka Masala', get: 'Rice & Naan' },
-    { id: 'biryani-combo', title: 'Biryani & Starter Combo', description: 'Selected biryani and starter', product: 'Chicken Biryani & Samosa', price: '£14.99', channel: 'In restaurant & Takeaway', buy: 'Chicken Biryani', get: 'Samosa Starter' },
-    { id: 'free-naan', title: 'Free Naan with Any Curry', description: 'Selected breads', product: 'Chicken Tikka Masala', price: '£11.99', channel: 'App, delivery & collection', buy: 'Chicken Tikka Masala', get: 'Garlic Naan' },
-    { id: 'family-feast', title: 'Family Curry Feast', description: 'Serves four', product: 'Family Feast Bundle', price: '£29.99', channel: 'In restaurant only', buy: '4 Curries & Rice', get: 'Naans & Drinks' }
-  ],
-  'Meal deals': [
-    { id: 'burger-meal', title: 'Burger, Fries & Drink Deal', description: 'Burger + fries + drink', product: 'Classic Smash Burger', price: '£11.99', channel: 'App, delivery & collection', buy: 'Smash Burger', get: 'Fries & Drink' },
-    { id: 'pizza-wings', title: 'Pizza & Wings Combo', description: 'Medium Pizza + 6 Wings', product: 'Pepperoni Pizza & Wings', price: '£16.99', channel: 'Delivery & Takeaway', buy: 'Medium Pizza', get: '6 Wings' }
-  ],
-  'Buy more, save more': [
-    { id: 'bogo-biryani', title: 'Buy 1 Get 1 Free Biryani', description: 'Buy 1 Get 1 Free', product: 'Chicken Biryani', price: '£10.99', channel: 'In restaurant & Takeaway', buy: 'Chicken Biryani', get: 'Pepsi 25ml' },
-    { id: 'two-curries', title: 'Any 2 Curries for £20', description: 'Selected main curries', product: '2 Main Curries', price: '£20.00', channel: 'In restaurant only', buy: '1st Curry', get: '2nd Curry' }
-  ],
-  'Free extras': [
-    { id: 'free-drink', title: 'Free Soft Drink with Meal', description: 'Refreshing drink add-on', product: 'Main Meal Package', price: '£8.99', channel: 'App, delivery & collection', buy: 'Main Meal', get: 'Soft Drink' },
-    { id: 'free-starter', title: 'Free Starter over £20', description: 'Automatic basket reward', product: 'Main Orders', price: '£20.00', channel: 'Delivery & Takeaway', buy: 'Main Dishes', get: 'Free Starter' }
-  ],
-  'Quiet-time offers': [
-    { id: 'curry-night', title: 'Wednesday Curry Night', description: 'Repeats every Wednesday', product: 'Special Curry Set', price: '£10.50', channel: 'In restaurant only', buy: 'Curry Set', get: '20% Discount' },
-    { id: 'lunch-box', title: 'Lunch Box Special', description: 'Mon-Fri 12 PM - 3 PM', product: 'Express Lunch Box', price: '£8.50', channel: 'Collection only', buy: 'Lunch Box', get: 'Discounted Price' }
-  ]
-};
+// =========================================================
+// REDESIGNED SHOP CARD FOR MERCHANT LIST
+// =========================================================
+function ShopCard({
+  shop,
+  onSelect,
+  onEdit,
+  onDelete
+}: {
+  shop: any;
+  onSelect: () => void;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  const [showCredentials, setShowCredentials] = useState(false);
+  const [showAllHours, setShowAllHours] = useState(false);
+  const parsedBio = parseBioMetadata(shop.bio || '');
+  const effectiveCover = shop.coverImage || shop.cover || parsedBio.coverImage || DEFAULT_PLACEHOLDER;
+  const effectiveCategory = shop.category || parsedBio.category || 'Restaurant & Cafe';
+  const effectiveBio = parsedBio.bio || shop.bio || '';
+  const effectiveWebsite = shop.website || parsedBio.website || '';
+  const effectiveEmail = shop.email || parsedBio.email || '';
 
-const DEFAULT_MENU_ITEMS: any[] = [
-  { id: 1, name: 'Chicken Tikka Masala', price: '£12.99', category: 'Curries', description: 'Creamy tikka masala with spiced chicken' },
-  { id: 2, name: 'Chicken Biryani', price: '£10.99', category: 'Rice', description: 'Fragrant basmati rice with tender chicken' },
-  { id: 3, name: 'Garlic Naan', price: '£3.50', category: 'Breads', description: 'Freshly baked garlic naan' },
-  { id: 4, name: 'Classic Smash Burger', price: '£9.99', category: 'Burgers', description: 'Juicy smash beef burger with cheese' },
-  { id: 5, name: 'Pepperoni Pizza', price: '£13.50', category: 'Pizzas', description: 'Stone-baked pizza topped with spicy pepperoni' },
-  { id: 6, name: 'Samosa Starter', price: '£4.50', category: 'Starters', description: 'Crispy spiced vegetable samosas' }
-];
+  const fullSchedule = parseOpeningHoursToSchedule(shop.openingHours);
+  const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const todayName = dayNames[new Date().getDay()];
+  const todayIdx = fullSchedule.findIndex((d) => d.day.toLowerCase() === todayName.toLowerCase());
+  const orderedSchedule = todayIdx >= 0 ? [...fullSchedule.slice(todayIdx), ...fullSchedule.slice(0, todayIdx)] : fullSchedule;
+  const todayItem = orderedSchedule[0] || { day: todayName, isOpen: true, openTime: '10:00 AM', closeTime: '10:00 PM' };
 
-const mergeDealTemplatesHelper = (stored: Record<string, any[]>) => {
-  if (stored && typeof stored === 'object' && Object.keys(stored).length > 0) {
-    return stored;
-  }
-  return JSON.parse(JSON.stringify(DEFAULT_DEAL_TEMPLATES));
-};
+  const statusNormalized = (shop.status || 'active').toLowerCase();
 
-const mergeMenuItemsHelper = (stored: any[]) => {
-  if (!Array.isArray(stored)) return DEFAULT_MENU_ITEMS;
-  const existingNames = new Set(DEFAULT_MENU_ITEMS.map(m => m.name.toLowerCase()));
-  const customItems = stored.filter(m => m.name && !existingNames.has(m.name.toLowerCase()));
-  return [...customItems, ...DEFAULT_MENU_ITEMS];
-};
+  return (
+    <div
+      onClick={onSelect}
+      className="saas-card saas-card-hover"
+      style={{
+        overflow: 'hidden',
+        display: 'flex',
+        flexDirection: 'column',
+        cursor: 'pointer',
+        position: 'relative'
+      }}
+    >
+      {/* Top Cover Banner */}
+      <div style={{ height: '128px', width: '100%', backgroundColor: '#0F172A', position: 'relative', overflow: 'hidden' }}>
+        <img
+          src={effectiveCover}
+          alt={shop.username}
+          onError={(e) => { e.currentTarget.src = DEFAULT_PLACEHOLDER; }}
+          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+        />
+        <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(to top, rgba(15,23,42,0.55), rgba(15,23,42,0.05))' }} />
 
-// --- Dashboard Component ---
-function Dashboard({ token, onLogout }: { token: string, onLogout: () => void }) {
+        {/* Top-Left Category Badge */}
+        <span style={{
+          position: 'absolute',
+          top: '12px',
+          left: '12px',
+          padding: '4px 10px',
+          borderRadius: '999px',
+          fontSize: '11px',
+          fontWeight: 700,
+          backgroundColor: 'rgba(15, 23, 42, 0.78)',
+          color: '#FFFFFF',
+          backdropFilter: 'blur(4px)'
+        }}>
+          🍔 {effectiveCategory}
+        </span>
+
+        {/* Top-Right Status Pill */}
+        <span
+          className={`status-pill ${statusNormalized}`}
+          style={{ position: 'absolute', top: '12px', right: '12px', boxShadow: '0 2px 6px rgba(0,0,0,0.15)' }}
+        >
+          {statusNormalized === 'suspended' ? 'Suspended' : statusNormalized === 'deactivated' ? 'Deactivated' : 'Active'}
+        </span>
+      </div>
+
+      {/* Card Body */}
+      <div style={{ padding: '0 18px 18px 18px', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+        <div>
+          {/* Overlapping Avatar + Quick Actions */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: '-30px', marginBottom: '12px', position: 'relative', zIndex: 2 }}>
+            <div style={{
+              width: '62px',
+              height: '62px',
+              borderRadius: '50%',
+              border: '3px solid #FFFFFF',
+              backgroundColor: '#F05123',
+              overflow: 'hidden',
+              boxShadow: '0 4px 10px rgba(15, 23, 42, 0.12)',
+              flexShrink: 0
+            }}>
+              <img
+                src={shop.userPhoto || DEFAULT_PLACEHOLDER}
+                alt={shop.username}
+                onError={(e) => { e.currentTarget.src = DEFAULT_PLACEHOLDER; }}
+                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+              />
+            </div>
+
+            <div style={{ display: 'flex', gap: '6px' }} onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                onClick={onEdit}
+                className="btn-saas btn-saas-secondary btn-saas-rect"
+                style={{ padding: '6px 10px', fontSize: '12px' }}
+                title="Edit Shop Profile"
+              >
+                <Pencil size={13} /> Edit
+              </button>
+              <button
+                type="button"
+                onClick={onDelete}
+                className="btn-saas btn-saas-danger-soft btn-saas-rect"
+                style={{ padding: '6px 9px', fontSize: '12px' }}
+                title="Delete Shop"
+              >
+                <Trash2 size={13} />
+              </button>
+            </div>
+          </div>
+
+          {/* Shop Name & ID */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '4px' }}>
+            <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800, color: '#0F172A', display: 'flex', alignItems: 'center', gap: '6px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {shop.username}
+              {shop.isVerified && <ShieldCheck size={16} color="#2563EB" />}
+            </h3>
+            <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#64748B', flexShrink: 0 }}>
+              #{String(shop.id).padStart(4, '0')}
+            </span>
+          </div>
+
+          <p style={{ margin: '0 0 12px 0', fontSize: '12.5px', color: '#64748B', lineHeight: 1.4, minHeight: '34px', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+            {effectiveBio || 'Manage reels, posts, followers, and opening hours for this merchant.'}
+          </p>
+
+          {/* Compact Location & Hours Summary */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', padding: '10px 12px', backgroundColor: '#F8FAFC', borderRadius: '10px', border: '1px solid #E2E8F0', marginBottom: '12px', fontSize: '12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#334155' }}>
+              <MapPin size={13} color="#E11D48" style={{ flexShrink: 0 }} />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {shop.address || shop.location || 'London / Chennai'}
+              </span>
+            </div>
+
+            <div
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowAllHours(!showAllHours);
+              }}
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#334155', cursor: 'pointer' }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <Clock size={13} color="#1E3A8A" style={{ flexShrink: 0 }} />
+                <span style={{ fontWeight: 700, color: todayItem.isOpen ? '#16A34A' : '#EF4444' }}>
+                  {todayItem.isOpen ? 'Open:' : 'Closed:'}
+                </span>
+                <span style={{ fontWeight: 600, color: '#0F172A' }}>
+                  {todayItem.isOpen ? `${todayItem.openTime} - ${todayItem.closeTime}` : 'Closed Today'}
+                </span>
+              </div>
+              <span style={{ fontSize: '10px', color: '#64748B' }}>{showAllHours ? '▲' : '▼'}</span>
+            </div>
+
+            {showAllHours && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                style={{ marginTop: '6px', paddingTop: '6px', borderTop: '1px solid #E2E8F0', display: 'flex', flexDirection: 'column', gap: '3px' }}
+              >
+                {orderedSchedule.map((d, idx) => (
+                  <div key={d.day} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11.5px', fontWeight: idx === 0 ? 700 : 500, color: idx === 0 ? '#0F172A' : '#64748B' }}>
+                    <span>{d.day}</span>
+                    <span>{d.isOpen ? `${d.openTime} - ${d.closeTime}` : 'Closed'}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {effectiveWebsite && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }} onClick={(e) => e.stopPropagation()}>
+                <Globe size={13} color="#2563EB" />
+                <a
+                  href={effectiveWebsite.startsWith('http') ? effectiveWebsite : `https://${effectiveWebsite}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{ color: '#2563EB', fontWeight: 600, textDecoration: 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                >
+                  {effectiveWebsite}
+                </a>
+              </div>
+            )}
+          </div>
+
+          {/* Masked Credentials Bar */}
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              padding: '8px 12px',
+              backgroundColor: '#FFFFFF',
+              borderRadius: '10px',
+              border: '1px solid #E2E8F0',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '8px',
+              marginBottom: '12px',
+              fontSize: '11.5px'
+            }}
+          >
+            <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#475569' }}>
+              <strong style={{ color: '#0F172A' }}>Login:</strong>{' '}
+              {showCredentials
+                ? `${effectiveEmail || 'N/A'} / ${shop.password || '••••'}`
+                : (effectiveEmail.includes('@') ? `${effectiveEmail.slice(0, 2)}••••@${effectiveEmail.split('@')[1]}` : '••••••••')}
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowCredentials(!showCredentials)}
+              style={{
+                padding: '3px 8px',
+                borderRadius: '6px',
+                border: '1px solid #CBD5E1',
+                backgroundColor: '#F8FAFC',
+                fontSize: '11px',
+                fontWeight: 600,
+                color: '#334155',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                flexShrink: 0
+              }}
+            >
+              {showCredentials ? <EyeOff size={11} /> : <Eye size={11} />}
+              {showCredentials ? 'Hide' : 'Show'}
+            </button>
+          </div>
+        </div>
+
+        {/* Footer CTA */}
+        <button
+          type="button"
+          onClick={onSelect}
+          className="btn-saas btn-saas-dark btn-saas-rect"
+          style={{ width: '100%', padding: '9px 14px', fontSize: '12.5px', justifyContent: 'space-between' }}
+        >
+          <span>Manage Shop, Reels &amp; Posts</span>
+          <ArrowUpRight size={15} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// =========================================================
+// MAIN SAAS DASHBOARD SHELL & ALL ADMIN PAGES
+// =========================================================
+function Dashboard({ token, onLogout }: { token: string; onLogout: () => void }) {
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'merchants' | 'deal-templates' | 'menu-items' | 'notifications' | 'settings'>('merchants');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const [globalSearch, setGlobalSearch] = useState('');
+  const [showGlobalSearchResults, setShowGlobalSearchResults] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  // Toast notifications
+  const [toasts, setToasts] = useState<Array<{ id: number; message: string; type: 'success' | 'error' | 'info' }>>([]);
+  const showToast = (message: string, type: 'success' | 'error' | 'info' = 'success') => {
+    const id = Date.now() + Math.random();
+    setToasts((prev) => [...prev, { id, message, type }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3500);
+  };
+
+  // Core data states
   const [users, setUsers] = useState<any[]>([]);
-  const [stats, setStats] = useState({ totalUsers: 0 });
-  const [roleFilter, setRoleFilter] = useState<'all' | 'customer' | 'shopowner'>('all');
-  const [activeTab, setActiveTab] = useState<'merchants' | 'deal-templates' | 'menu-items'>('merchants');
+  const [reels, setReels] = useState<any[]>([]);
+  const [dealTemplates, setDealTemplates] = useState<any[]>([]);
+  const [menuItems, setMenuItems] = useState<any[]>([]);
+  const [loadingData, setLoadingData] = useState(false);
 
-  // Deal Templates state with LocalStorage persistence fallback
-  const [dealTemplates, setDealTemplates] = useState<Record<string, any[]>>(() => {
-    try {
-      const saved = localStorage.getItem('admin_deal_templates');
-      return mergeDealTemplatesHelper(saved ? JSON.parse(saved) : {});
-    } catch (_) {
-      return DEFAULT_DEAL_TEMPLATES;
-    }
-  });
-  const [showAddTemplateModal, setShowAddTemplateModal] = useState(false);
-  const [filterRestaurantType, setFilterRestaurantType] = useState<string>('all');
-  const [filterCategory, setFilterCategory] = useState<string>('all');
-  const [tplRestaurantType, setTplRestaurantType] = useState('Indian / curry');
-  const [tplCategory, setTplCategory] = useState('Recommended');
-  const [customCategory, setCustomCategory] = useState('');
-  const [isCustomCat, setIsCustomCat] = useState(false);
-  const [tplTitle, setTplTitle] = useState('');
-  const [tplDescription, setTplDescription] = useState('');
-  const [tplBuy, setTplBuy] = useState('');
-  const [tplGet, setTplGet] = useState('');
-  const [tplPrice, setTplPrice] = useState('£12.99');
-  const [tplChannel, setTplChannel] = useState('In restaurant only');
+  // Merchant Accounts View state
+  const [selectedMerchantId, setSelectedMerchantId] = useState<number | null>(null);
+  const [merchantSubView, setMerchantSubView] = useState<'shops' | 'customers'>('shops');
+  const [merchantSearch, setMerchantSearch] = useState('');
+  const [merchantStatusFilter, setMerchantStatusFilter] = useState<'all' | 'active' | 'suspended' | 'deactivated'>('all');
+  const [merchantViewMode, setMerchantViewMode] = useState<'grid' | 'table'>('grid');
 
-  // Menu Items state with LocalStorage persistence fallback
-  const [menuItems, setMenuItems] = useState<any[]>(() => {
-    try {
-      const saved = localStorage.getItem('admin_menu_items');
-      return mergeMenuItemsHelper(saved ? JSON.parse(saved) : []);
-    } catch (_) {
-      return DEFAULT_MENU_ITEMS;
-    }
-  });
-  const [showAddMenuModal, setShowAddMenuModal] = useState(false);
-  const [menuName, setMenuName] = useState('');
-  const [menuPrice, setMenuPrice] = useState('£9.99');
-  const [menuCategory, setMenuCategory] = useState('Curries');
-  const [menuDesc, setMenuDesc] = useState('');
+  // Delete Shop Modal State (from list)
+  const [shopToDelete, setShopToDelete] = useState<any | null>(null);
+  const [isDeletingShopFromList, setIsDeletingShopFromList] = useState(false);
 
-  useEffect(() => {
-    try {
-      if (Object.keys(dealTemplates).length > 0) {
-        localStorage.setItem('admin_deal_templates', JSON.stringify(dealTemplates));
-      }
-    } catch (_) {}
-  }, [dealTemplates]);
+  // Add / Edit Shop Modal State
+  const [showShopModal, setShowShopModal] = useState(false);
+  const [editingShopId, setEditingShopId] = useState<number | null>(null);
+  const [shopUsername, setShopUsername] = useState('');
+  const [shopEmail, setShopEmail] = useState('');
+  const [shopPassword, setShopPassword] = useState('');
+  const [shopPhone, setShopPhone] = useState('');
+  const [shopBio, setShopBio] = useState('');
+  const [shopLocation, setShopLocation] = useState('');
+  const [shopAddress, setShopAddress] = useState('');
+  const [shopLatitude, setShopLatitude] = useState(51.5074);
+  const [shopLongitude, setShopLongitude] = useState(-0.1278);
+  const [shopOpeningHours, setShopOpeningHours] = useState('Mon - Sun: 10:00 AM - 10:00 PM');
+  const [shopCategory, setShopCategory] = useState('Chicken Burger');
+  const [shopWebsite, setShopWebsite] = useState('');
+  const [shopCoverImage, setShopCoverImage] = useState('');
+  const [shopPhoto, setShopPhoto] = useState('');
+  const [shopStatus, setShopStatus] = useState('active');
+  const [shopStatusReason, setShopStatusReason] = useState('');
+  const [isUploadingShopCover, setIsUploadingShopCover] = useState(false);
+  const [isUploadingShopAvatar, setIsUploadingShopAvatar] = useState(false);
+  const shopCoverInputRef = useRef<HTMLInputElement>(null);
+  const shopAvatarInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    try {
-      if (menuItems.length > 0) {
-        localStorage.setItem('admin_menu_items', JSON.stringify(menuItems));
-      }
-    } catch (_) {}
-  }, [menuItems]);
-
-  // Modal states for creating shop owner / restaurant
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [newUsername, setNewUsername] = useState('');
-  const [newEmail, setNewEmail] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [newPhone, setNewPhone] = useState('');
-  const [shopLocation, setShopLocation] = useState('Lakshmi Towers, Chennai');
-  const [shopAddress, setShopAddress] = useState("Director's Colony, Kodambakkam, Chennai, Tamil Nadu");
-  const [shopLat, setShopLat] = useState(13.0527);
-  const [shopLng, setShopLng] = useState(80.2233);
-  const [modalError, setModalError] = useState('');
-
-  // Interactive Web Map & Autocomplete state
+  // Map Picker Modal State
   const [showMapModal, setShowMapModal] = useState(false);
   const [mapSearchQuery, setMapSearchQuery] = useState('');
   const [isGeocoding, setIsGeocoding] = useState(false);
   const [searchResults, setSearchResults] = useState<any[]>([]);
   const [suggestions, setSuggestions] = useState<any[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
-  const [editingUser, setEditingUser] = useState<any | null>(null);
 
+  const presetLocations = [
+    { name: 'Lakshmi Towers', address: "Director's Colony, Kodambakkam, Chennai", lat: 13.0527, lng: 80.2233, tag: 'Near You' },
+    { name: 'Balt Rewards (Park Rd)', address: '18-20, Park Rd, London, N8 8TD', lat: 51.5833, lng: -0.1167, tag: 'Popular' },
+    { name: 'Balt Express (High St)', address: '42 High Street, London, N8 7NX', lat: 51.5890, lng: -0.1120, tag: 'Express' },
+    { name: 'Balt Superstore (Broadway)', address: '105 Broadway, Crouch End, London', lat: 51.5780, lng: -0.1240, tag: 'Superstore' },
+  ];
+
+  // Deal Templates State
+  const [selectedTemplateCategory, setSelectedTemplateCategory] = useState('All Categories');
+  const [showTemplateModal, setShowTemplateModal] = useState(false);
+  const [tplTitle, setTplTitle] = useState('');
+  const [tplSubtitle, setTplSubtitle] = useState('');
+  const [tplPrice, setTplPrice] = useState('');
+  const [tplCategory, setTplCategory] = useState('Burgers & Fast Food');
+  const [tplImageUrl, setTplImageUrl] = useState('');
+
+  // Menu Items State
+  const [menuSearchQuery, setMenuSearchQuery] = useState('');
+  const [selectedMenuCategory, setSelectedMenuCategory] = useState('All');
+  const [showMenuModal, setShowMenuModal] = useState(false);
+  const [menuName, setMenuName] = useState('');
+  const [menuCategory, setMenuCategory] = useState('Burgers');
+  const [menuPrice, setMenuPrice] = useState('');
+  const [menuDescription, setMenuDescription] = useState('');
+  const [menuImageUrl, setMenuImageUrl] = useState('');
+  const [menuShopName, setMenuShopName] = useState('All Shops');
+  const [menuIsAvailable, setMenuIsAvailable] = useState(true);
+
+  // Notifications State
+  const [readNotifIds, setReadNotifIds] = useState<string[]>([]);
+  const [notifFilter, setNotifFilter] = useState<'all' | 'unread'>('all');
+
+  // Ctrl+K Global Search Shortcut
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  useEffect(() => {
+    fetchData();
+  }, [activeTab]);
+
+  const fetchData = async () => {
+    setLoadingData(true);
+    try {
+      const config = { headers: { Authorization: `Bearer ${token}` } };
+      const [usersRes, reelsRes, tplRes, menuRes] = await Promise.allSettled([
+        axios.get(`${API_BASE}/admin/users`, config),
+        axios.get(`${API_BASE}/reels`, config),
+        axios.get(`${API_BASE}/deals/templates`, config),
+        axios.get(`${API_BASE}/menu/items`, config),
+      ]);
+
+      if (usersRes.status === 'fulfilled' && Array.isArray(usersRes.value.data)) {
+        setUsers(usersRes.value.data);
+      }
+      if (reelsRes.status === 'fulfilled') {
+        const rData = reelsRes.value.data;
+        if (Array.isArray(rData)) setReels(rData);
+        else if (Array.isArray(rData?.reels)) setReels(rData.reels);
+      }
+      if (tplRes.status === 'fulfilled' && tplRes.value.data) {
+        const td = tplRes.value.data;
+        if (Array.isArray(td)) {
+          setDealTemplates(td);
+        } else if (typeof td === 'object') {
+          const flat: any[] = [];
+          Object.keys(td).forEach((cat) => {
+            if (Array.isArray(td[cat])) {
+              td[cat].forEach((item: any) => flat.push({ ...item, category: item.category || cat, subtitle: item.subtitle || item.description || item.get || '' }));
+            }
+          });
+          setDealTemplates(flat);
+        }
+      }
+      if (menuRes.status === 'fulfilled' && Array.isArray(menuRes.value.data)) {
+        setMenuItems(menuRes.value.data);
+      }
+    } catch (err) {
+      console.error('Failed to fetch dashboard data:', err);
+    } finally {
+      setLoadingData(false);
+    }
+  };
+
+  // Upload File Helper for Add/Edit Shop Modal
+  const handleShopModalFileUpload = async (file: File, target: 'cover' | 'avatar') => {
+    if (target === 'cover') setIsUploadingShopCover(true);
+    else setIsUploadingShopAvatar(true);
+
+    try {
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const base64Data = reader.result as string;
+          const config = { headers: { Authorization: `Bearer ${token}` } };
+          const res = await axios.post(`${API_BASE}/admin/upload`, {
+            base64Data,
+            fileName: file.name,
+            mimeType: file.type
+          }, config);
+          if (target === 'cover') setShopCoverImage(res.data.url);
+          else setShopPhoto(res.data.url);
+          showToast('Image uploaded successfully!', 'success');
+        } catch (err: any) {
+          showToast(err.response?.data?.error || 'Failed to upload image', 'error');
+        } finally {
+          setIsUploadingShopCover(false);
+          setIsUploadingShopAvatar(false);
+        }
+      };
+      reader.readAsDataURL(file);
+    } catch (_) {
+      setIsUploadingShopCover(false);
+      setIsUploadingShopAvatar(false);
+    }
+  };
+
+  // Geocoding helpers for Map Modal
   const handleSearchInputChange = async (val: string) => {
     setMapSearchQuery(val);
     if (val.trim().length >= 2) {
@@ -201,18 +684,16 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
         if (res.ok) {
           const data = await res.json();
           if (Array.isArray(data)) {
-            const parsed = data.map((item: any) => {
-              const displayStr = item.display_name || '';
-              const parts = displayStr.split(',');
+            setSuggestions(data.map((item: any) => {
+              const parts = (item.display_name || '').split(',');
               return {
                 name: parts[0]?.trim() || val,
-                address: parts.slice(1, 4).join(',').trim() || displayStr,
+                address: parts.slice(1, 4).join(',').trim() || item.display_name,
                 lat: parseFloat(item.lat),
                 lng: parseFloat(item.lon),
-                tag: item.type ? item.type.toUpperCase() : 'LOCATION',
+                tag: item.type ? item.type.toUpperCase() : 'LOCATION'
               };
-            });
-            setSuggestions(parsed);
+            }));
             return;
           }
         }
@@ -223,1355 +704,2043 @@ function Dashboard({ token, onLogout }: { token: string, onLogout: () => void })
     }
   };
 
-  const presetLocations = [
-    { name: 'Lakshmi Towers', address: "Director's Colony, Kodambakkam, Chennai", lat: 13.0527, lng: 80.2233, tag: 'Near You' },
-    { name: 'Balt Rewards (Park Rd)', address: '18-20, Park Rd, London, N8 8TD', lat: 51.5833, lng: -0.1167, tag: 'Popular' },
-    { name: 'Balt Express (High St)', address: '42 High Street, London, N8 7NX', lat: 51.5890, lng: -0.1120, tag: 'Express' },
-    { name: 'Balt Superstore (Broadway)', address: '105 Broadway, Crouch End, London', lat: 51.5780, lng: -0.1240, tag: 'Superstore' },
-  ];
-
-  const openEditMapModal = (user: any) => {
-    setEditingUser(user);
-    setShopLocation(user.location || 'Salem');
-    setShopAddress(user.address || `${user.location || 'Salem'}, Verified Location`);
-    setShopLat(user.latitude || 13.0527);
-    setShopLng(user.longitude || 80.2233);
-    setShowMapModal(true);
-  };
-
-  const handleConfirmLocationSave = async () => {
-    if (editingUser) {
-      try {
-        const config = { headers: { Authorization: `Bearer ${token}` } };
-        await axios.put(`${API_BASE}/admin/users/${editingUser.id}/location`, {
-          location: shopLocation,
-          address: shopAddress,
-          latitude: shopLat,
-          longitude: shopLng,
-        }, config);
-
-        setUsers(prev => prev.map(u => u.id === editingUser.id ? { ...u, location: shopLocation, address: shopAddress, latitude: shopLat, longitude: shopLng } : u));
-        alert(`Location for "${editingUser.username || 'User'}" updated to "${shopLocation}"!`);
-      } catch (err) {
-        console.error("Failed to update user location", err);
-        setUsers(prev => prev.map(u => u.id === editingUser.id ? { ...u, location: shopLocation, address: shopAddress, latitude: shopLat, longitude: shopLng } : u));
-      }
-      setEditingUser(null);
-    }
-    setShowMapModal(false);
-  };
-
   const handleMapSearch = async (query: string) => {
     if (!query.trim()) return;
     setIsGeocoding(true);
     try {
-      // Fetch geocoded location from OpenStreetMap Nominatim API
-      const response = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(query)}&format=json&addressdetails=1&limit=5`);
-      if (response.ok) {
-        const data = await response.json();
+      const res = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(query)}&format=json&addressdetails=1&limit=5`);
+      if (res.ok) {
+        const data = await res.json();
         if (Array.isArray(data) && data.length > 0) {
           const parsed = data.map((item: any) => {
-            const displayStr = item.display_name || '';
-            const parts = displayStr.split(',');
+            const parts = (item.display_name || '').split(',');
             return {
               name: parts[0]?.trim() || query,
-              address: parts.slice(1, 4).join(',').trim() || displayStr,
+              address: parts.slice(1, 4).join(',').trim() || item.display_name,
               lat: parseFloat(item.lat),
               lng: parseFloat(item.lon),
-              tag: item.type ? item.type.toUpperCase() : 'SEARCH RESULT',
+              tag: item.type ? item.type.toUpperCase() : 'LOCATION'
             };
           });
-
           setSearchResults(parsed);
-          const top = parsed[0];
-          setShopLocation(top.name);
-          setShopAddress(top.address);
-          setShopLat(top.lat);
-          setShopLng(top.lng);
+          setShopLocation(parsed[0].name);
+          setShopAddress(parsed[0].address);
+          setShopLatitude(parsed[0].lat);
+          setShopLongitude(parsed[0].lng);
           setIsGeocoding(false);
           return;
         }
       }
-    } catch (err) {
-      console.error("Geocoding failed:", err);
-    }
-
-    // Fallback if search network has no results
+    } catch (_) {}
     setShopLocation(query.trim());
     setShopAddress(`${query.trim()}, Verified Location`);
     setIsGeocoding(false);
   };
 
-  const fetchData = async () => {
+  // Delete User / Customer
+  const deleteUser = async (id: number) => {
+    if (!window.confirm('Are you sure you want to delete this user account?')) return;
+    try {
+      await axios.delete(`${API_BASE}/admin/users/${id}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      setUsers(users.filter((u) => u.id !== id));
+      showToast('User account deleted.', 'success');
+    } catch (_) {
+      showToast('Failed to delete user.', 'error');
+    }
+  };
+
+  // Delete Shop from List
+  const handleConfirmDeleteShopFromList = async () => {
+    if (!shopToDelete) return;
+    try {
+      setIsDeletingShopFromList(true);
+      await axios.delete(`${API_BASE}/admin/merchants/${shopToDelete.id}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      setUsers((prev) => prev.filter((u) => u.id !== shopToDelete.id));
+      showToast(`Shop "${shopToDelete.username}" deleted successfully.`, 'success');
+      setShopToDelete(null);
+    } catch (err: any) {
+      showToast(err.response?.data?.error || 'Failed to delete shop', 'error');
+    } finally {
+      setIsDeletingShopFromList(false);
+    }
+  };
+
+  // Open Create Shop Modal
+  const openCreateShopModal = () => {
+    setEditingShopId(null);
+    setShopUsername('');
+    setShopEmail('');
+    setShopPassword('');
+    setShopPhone('');
+    setShopBio('');
+    setShopLocation('');
+    setShopAddress('');
+    setShopLatitude(51.5074);
+    setShopLongitude(-0.1278);
+    setShopOpeningHours('Mon - Sun: 10:00 AM - 10:00 PM');
+    setShopCategory('Chicken Burger');
+    setShopWebsite('');
+    setShopCoverImage('');
+    setShopPhoto('');
+    setShopStatus('active');
+    setShopStatusReason('');
+    setShowShopModal(true);
+  };
+
+  // Open Edit Shop Modal
+  const openEditShopModal = (shop: any) => {
+    const pb = parseBioMetadata(shop.bio || '');
+    setEditingShopId(shop.id);
+    setShopUsername(shop.username || '');
+    setShopEmail(shop.email || pb.email || '');
+    setShopPassword('');
+    setShopPhone(shop.phoneNumber || '');
+    setShopBio(pb.bio || shop.bio || '');
+    setShopLocation(shop.location || '');
+    setShopAddress(shop.address || '');
+    setShopLatitude(shop.latitude ? Number(shop.latitude) : 51.5074);
+    setShopLongitude(shop.longitude ? Number(shop.longitude) : -0.1278);
+    setShopOpeningHours(shop.openingHours || 'Mon - Sun: 10:00 AM - 10:00 PM');
+    setShopCategory(shop.category || pb.category || 'Restaurant & Cafe');
+    setShopWebsite(shop.website || pb.website || '');
+    setShopCoverImage(shop.coverImage || shop.cover || pb.coverImage || '');
+    setShopPhoto(shop.userPhoto || '');
+    setShopStatus(shop.status || 'active');
+    setShopStatusReason(shop.statusReason || '');
+    setShowShopModal(true);
+  };
+
+  const handleSaveShop = async (e: React.FormEvent) => {
+    e.preventDefault();
     try {
       const config = { headers: { Authorization: `Bearer ${token}` } };
-      const [usersRes, statsRes, tplRes, menuRes] = await Promise.all([
-        axios.get(`${API_BASE}/admin/users`, config).catch((err) => {
-          if (err.response?.status === 401) onLogout();
-          return { data: [] };
-        }),
-        axios.get(`${API_BASE}/admin/dashboard-stats`, config).catch((err) => {
-          if (err.response?.status === 401) onLogout();
-          return { data: { totalUsers: 0 } };
-        }),
-        axios.get(`${API_BASE}/deals/templates`).catch(() => ({ data: {} })),
-        axios.get(`${API_BASE}/menu/items`).catch(() => ({ data: [] })),
-      ]);
-      setUsers(usersRes.data);
-      setStats({
-        totalUsers: statsRes.data?.totalUsers ?? usersRes.data.length
-      });
-      if (tplRes.data && typeof tplRes.data === 'object') {
-        setDealTemplates(tplRes.data);
-        try {
-          localStorage.setItem('admin_deal_templates', JSON.stringify(tplRes.data));
-        } catch (_) {}
-      }
-
-      if (menuRes.data && Array.isArray(menuRes.data) && menuRes.data.length > 0) {
-        setMenuItems(prev => {
-          const existingIds = new Set(menuRes.data.map((m: any) => m.id));
-          const localOnly = prev.filter(m => !existingIds.has(m.id));
-          return [...menuRes.data, ...localOnly];
-        });
-      }
-    } catch (err) {
-      console.error("Failed to fetch data. Is the backend running?", err);
-    }
-  };
-
-  const handleAddTemplate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const catKey = (isCustomCat && customCategory.trim()) ? customCategory.trim() : (tplCategory || 'Recommended');
-    const newTpl = {
-      id: `tpl_${Date.now()}`,
-      restaurantType: tplRestaurantType,
-      title: tplTitle || 'New Deal',
-      description: tplDescription || 'Special Offer',
-      product: tplBuy || 'Main Item',
-      price: tplPrice || '£10.00',
-      channel: tplChannel || 'In restaurant only',
-      buy: tplBuy || 'Main Item',
-      get: tplGet || 'Special Offer'
-    };
-
-    // Instantly update UI locally
-    setDealTemplates(prev => {
-      const next = { ...prev };
-      if (!next[catKey]) next[catKey] = [];
-      next[catKey] = [newTpl, ...next[catKey]];
-      return next;
-    });
-
-    setShowAddTemplateModal(false);
-    setTplTitle('');
-    setTplDescription('');
-    setTplBuy('');
-    setTplGet('');
-    setCustomCategory('');
-    setIsCustomCat(false);
-
-    // Sync to Backend API
-    try {
-      const config = { headers: { Authorization: `Bearer ${token || 'admin-token'}` } };
-      const payload = {
-        category: catKey,
-        restaurantType: tplRestaurantType,
-        title: newTpl.title,
-        description: newTpl.description,
-        product: newTpl.product,
-        price: newTpl.price,
-        channel: newTpl.channel,
-        buy: newTpl.buy,
-        get: newTpl.get,
-      };
-      await axios.post(`${API_BASE}/deals/templates`, payload, config).catch(() => {
-        return axios.post(`${API_BASE}/admin/deals/templates`, payload, config);
-      });
-    } catch (err) {
-      console.warn("Backend sync failed, template saved in local state:", err);
-    }
-  };
-
-  const handleDeleteTemplate = async (id: string) => {
-    if (!window.confirm('Delete this deal template?')) return;
-    setDealTemplates(prev => {
-      const next = { ...prev };
-      Object.keys(next).forEach(cat => {
-        next[cat] = next[cat].filter(t => t.id !== id);
-      });
-      return next;
-    });
-
-    try {
-      const config = { headers: { Authorization: `Bearer ${token || 'admin-token'}` } };
-      await axios.delete(`${API_BASE}/deals/templates/${id}`, config).catch(() => {
-        return axios.delete(`${API_BASE}/admin/deals/templates/${id}`, config);
-      });
-    } catch (err) {
-      console.warn("Backend delete sync error:", err);
-    }
-  };
-
-  const handleAddMenuItem = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const newItem = {
-      id: Date.now(),
-      name: menuName || 'New Item',
-      price: menuPrice || '£9.99',
-      category: menuCategory || 'Curries',
-      description: menuDesc || ''
-    };
-
-    // Instantly update UI locally
-    setMenuItems(prev => [newItem, ...prev]);
-
-    setShowAddMenuModal(false);
-    setMenuName('');
-    setMenuDesc('');
-
-    // Sync to Backend API
-    try {
-      const config = { headers: { Authorization: `Bearer ${token || 'admin-token'}` } };
-      const payload = {
-        name: newItem.name,
-        price: newItem.price,
-        category: newItem.category,
-        description: newItem.description,
-      };
-      await axios.post(`${API_BASE}/menu/items`, payload, config).catch(() => {
-        return axios.post(`${API_BASE}/admin/menu/items`, payload, config);
-      });
-    } catch (err) {
-      console.warn("Backend sync failed, menu item saved in local state:", err);
-    }
-  };
-
-  const handleDeleteMenuItem = async (id: number) => {
-    if (!window.confirm('Delete this menu item?')) return;
-    setMenuItems(prev => prev.filter(m => m.id !== id));
-
-    try {
-      const config = { headers: { Authorization: `Bearer ${token || 'admin-token'}` } };
-      await axios.delete(`${API_BASE}/menu/items/${id}`, config).catch(() => {
-        return axios.delete(`${API_BASE}/admin/menu/items/${id}`, config);
-      });
-    } catch (err) {
-      console.warn("Backend delete sync error:", err);
-    }
-  };
-
-  useEffect(() => {
-    fetchData();
-  }, [token]);
-
-  const handleDelete = async (id: number) => {
-    if (!window.confirm('Are you sure you want to delete this user?')) return;
-    try {
-      const config = { headers: { Authorization: `Bearer ${token}` } };
-      await axios.delete(`${API_BASE}/admin/users/${id}`, config);
-      fetchData();
-    } catch (err) {
-      console.error("Failed to delete user", err);
-      alert('Failed to delete user');
-    }
-  };
-
-  const handleCreateShopOwner = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setModalError('');
-    try {
-      const config = { headers: { Authorization: `Bearer ${token}` } };
-      await axios.post(`${API_BASE}/admin/create-shopowner`, {
-        username: newUsername,
-        email: newEmail,
-        password: newPassword,
-        phoneNumber: newPhone,
+      const payload: any = {
+        username: shopUsername,
+        email: shopEmail,
+        phoneNumber: shopPhone,
+        bio: shopBio,
         location: shopLocation,
         address: shopAddress,
-        latitude: shopLat,
-        longitude: shopLng,
-      }, config);
-      
-      setNewUsername('');
-      setNewEmail('');
-      setNewPassword('');
-      setShowAddModal(false);
+        latitude: shopLatitude,
+        longitude: shopLongitude,
+        openingHours: shopOpeningHours,
+        category: shopCategory,
+        website: shopWebsite,
+        coverImage: shopCoverImage,
+        userPhoto: shopPhoto,
+        status: shopStatus,
+        reason: shopStatus !== 'active' ? shopStatusReason.trim() : null,
+        role: 'shop'
+      };
+      if (shopPassword.trim()) payload.password = shopPassword.trim();
+
+      if (editingShopId) {
+        await axios.put(`${API_BASE}/admin/merchants/${editingShopId}`, payload, config);
+        showToast('Shop profile updated successfully!', 'success');
+      } else {
+        await axios.post(`${API_BASE}/admin/create-shopowner`, payload, config);
+        showToast('New merchant shop created!', 'success');
+      }
+      setShowShopModal(false);
       fetchData();
     } catch (err: any) {
-      if (err.response?.status === 401) {
-        setModalError('Session expired. Redirecting to login...');
-        setTimeout(() => {
-          onLogout();
-        }, 1000);
-        return;
-      }
-      setModalError(err.response?.data?.error || 'Failed to create shop owner / restaurant');
+      showToast(err.response?.data?.message || err.response?.data?.error || 'Failed to save shop', 'error');
     }
   };
 
-  const [tableSearchQuery, setTableSearchQuery] = useState('');
-
-  const getInitials = (name: string) => {
-    if (!name) return 'U';
-    const parts = name.trim().split(' ');
-    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-    return name.substring(0, 2).toUpperCase();
-  };
-
-  const getAvatarBg = (user: any) => {
-    if (user.role === 'shopowner') {
-      return user.id % 2 === 0 ? '#E95325' : '#1E5A50';
+  // Deal Template Handlers
+  const handleAddTemplate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const config = { headers: { Authorization: `Bearer ${token}` } };
+      const payload = {
+        title: tplTitle,
+        subtitle: tplSubtitle,
+        description: tplSubtitle,
+        price: tplPrice,
+        category: tplCategory,
+        imageUrl: tplImageUrl || 'https://images.unsplash.com/photo-1550547660-d9450f859349?w=500'
+      };
+      const res = await axios.post(`${API_BASE}/deals/templates`, payload, config);
+      setDealTemplates([{ id: res.data?.id || Date.now(), ...payload }, ...dealTemplates]);
+      setShowTemplateModal(false);
+      setTplTitle('');
+      setTplSubtitle('');
+      setTplPrice('');
+      setTplImageUrl('');
+      showToast('Deal template created!', 'success');
+    } catch (_) {
+      showToast('Failed to create deal template', 'error');
     }
-    return '#2C3A5A';
   };
 
-  const customersList = users.filter(u => u.role !== 'shopowner');
-  const shopOwnersList = users.filter(u => u.role === 'shopowner');
+  const deleteTemplate = async (id: number) => {
+    if (!window.confirm('Delete this deal template?')) return;
+    try {
+      await axios.delete(`${API_BASE}/deals/templates/${id}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      setDealTemplates(dealTemplates.filter((t) => t.id !== id));
+      showToast('Deal template deleted.', 'success');
+    } catch (_) {
+      showToast('Failed to delete template', 'error');
+    }
+  };
 
-  const filteredUsers = roleFilter === 'customer' 
-    ? customersList 
-    : roleFilter === 'shopowner' 
-      ? shopOwnersList 
-      : users;
+  // Menu Item Handlers
+  const handleAddMenuItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const config = { headers: { Authorization: `Bearer ${token}` } };
+      const payload = {
+        name: menuName,
+        category: menuCategory,
+        price: menuPrice,
+        description: menuDescription,
+        imageUrl: menuImageUrl || 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=500',
+        shopName: menuShopName,
+        isAvailable: menuIsAvailable
+      };
+      const res = await axios.post(`${API_BASE}/menu/items`, payload, config);
+      setMenuItems([{ id: res.data?.id || Date.now(), ...payload }, ...menuItems]);
+      setShowMenuModal(false);
+      setMenuName('');
+      setMenuPrice('');
+      setMenuDescription('');
+      setMenuImageUrl('');
+      showToast('Menu item added!', 'success');
+    } catch (_) {
+      showToast('Failed to add menu item', 'error');
+    }
+  };
 
-  const searchedUsers = filteredUsers.filter(u => {
-    if (!tableSearchQuery.trim()) return true;
-    const q = tableSearchQuery.toLowerCase();
-    return (
-      (u.username && u.username.toLowerCase().includes(q)) ||
-      (u.email && u.email.toLowerCase().includes(q)) ||
-      (u.phoneNumber && u.phoneNumber.toLowerCase().includes(q)) ||
-      (u.location && u.location.toLowerCase().includes(q))
-    );
+  const deleteMenuItem = async (id: number) => {
+    if (!window.confirm('Delete this menu item?')) return;
+    try {
+      await axios.delete(`${API_BASE}/menu/items/${id}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      setMenuItems(menuItems.filter((m) => m.id !== id));
+      showToast('Menu item removed.', 'success');
+    } catch (_) {
+      showToast('Failed to delete menu item', 'error');
+    }
+  };
+
+  // Computed Platform Statistics
+  const shopUsers = users.filter((u) => u.role === 'shopowner' || u.role === 'shop');
+  const regularUsers = users.filter((u) => u.role !== 'shopowner' && u.role !== 'shop' && u.role !== 'admin');
+  const activeMerchantsCount = shopUsers.filter((s) => (s.status || 'active').toLowerCase() === 'active').length;
+  const suspendedOrDeactivatedCount = shopUsers.filter((s) => (s.status || 'active').toLowerCase() !== 'active').length;
+
+  const totalReelsCount = reels.filter((r) => (r.type || 'REEL').toUpperCase() === 'REEL').length || reels.length;
+  const totalPostsCount = reels.filter((r) => (r.type || '').toUpperCase() === 'POST').length;
+  const totalFollowersCount = regularUsers.length;
+  const unpublishedContentCount = reels.filter((r) => r.adminPublished === false || r.status === 'unpublished_by_admin' || r.status === 'unpublished').length;
+  const pendingModerationCount = suspendedOrDeactivatedCount + unpublishedContentCount;
+
+  // Filtered Merchant Shops
+  const filteredShops = shopUsers.filter((s) => {
+    const q = merchantSearch.toLowerCase().trim();
+    const matchesSearch = !q ||
+      (s.username || '').toLowerCase().includes(q) ||
+      (s.email || '').toLowerCase().includes(q) ||
+      (s.category || '').toLowerCase().includes(q) ||
+      (s.location || '').toLowerCase().includes(q) ||
+      String(s.id).includes(q);
+    const statusNorm = (s.status || 'active').toLowerCase();
+    const matchesStatus = merchantStatusFilter === 'all' || statusNorm === merchantStatusFilter;
+    return matchesSearch && matchesStatus;
   });
 
+  // Dynamic Notifications List built from real platform data
+  const platformNotifications = [
+    ...shopUsers.slice(0, 4).map((s) => ({
+      id: `shop-${s.id}`,
+      title: `Merchant Active: ${s.username}`,
+      desc: `Shop account #${String(s.id).padStart(4, '0')} (${s.category || 'Restaurant'}) is registered on B/alt.`,
+      time: s.created_at ? new Date(s.created_at).toLocaleDateString('en-GB') : 'Recent',
+      type: (s.status || 'active') === 'active' ? 'shop' : 'alert',
+      shopId: s.id
+    })),
+    ...reels.slice(0, 3).map((r) => ({
+      id: `reel-${r.id}`,
+      title: `New ${r.type === 'POST' ? 'Post' : 'Reel'} Published (#${r.id})`,
+      desc: r.caption ? r.caption.slice(0, 70) : 'Media content uploaded to platform feed.',
+      time: r.created_at ? new Date(r.created_at).toLocaleDateString('en-GB') : 'Recent',
+      type: 'content',
+      shopId: r.user_id || r.userId
+    }))
+  ];
+  const unreadNotificationsCount = Math.max(0, platformNotifications.filter((n) => !readNotifIds.includes(n.id)).length);
+
+  // Global search results
+  const globalSearchMatchedShops = globalSearch.trim()
+    ? shopUsers.filter((s) =>
+        (s.username || '').toLowerCase().includes(globalSearch.toLowerCase()) ||
+        (s.category || '').toLowerCase().includes(globalSearch.toLowerCase()) ||
+        String(s.id).includes(globalSearch)
+      ).slice(0, 5)
+    : [];
+
   return (
-    <div className="dashboard-layout">
-      <aside className="sidebar">
-        <h2>B/alt. Admin</h2>
-        <nav style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-          <a 
-            href="#" 
-            className={activeTab === 'merchants' ? 'active' : ''}
-            onClick={(e) => { e.preventDefault(); setActiveTab('merchants'); }}
-          >
-            <LayoutDashboard size={18} /> Merchant Accounts
-          </a>
-          <a 
-            href="#" 
-            className={activeTab === 'deal-templates' ? 'active' : ''}
-            onClick={(e) => { e.preventDefault(); setActiveTab('deal-templates'); }}
-          >
-            <Tag size={18} /> Deal Templates
-          </a>
-          <a 
-            href="#" 
-            className={activeTab === 'menu-items' ? 'active' : ''}
-            onClick={(e) => { e.preventDefault(); setActiveTab('menu-items'); }}
-          >
-            <Utensils size={18} /> Shop Menu Items
-          </a>
-        </nav>
-        <button className="logout-btn" onClick={onLogout}><LogOut size={18} /> Logout</button>
-      </aside>
-      
-      <main className="content" style={{ backgroundColor: '#FAFAFC', padding: '32px 40px' }}>
-        {activeTab === 'merchants' && (
-          <>
-            {/* Header Breadcrumb & Title */}
-            <div style={{ marginBottom: '24px' }}>
-              <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#64748B', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: '8px' }}>
-                ACCOUNTS &gt; Shop owners &amp; locations
-              </div>
-              <h1 style={{ fontSize: '32px', fontWeight: '800', color: '#0F172A', margin: 0, fontFamily: 'sans-serif' }}>
-                Merchant accounts
-              </h1>
-              <p style={{ margin: '6px 0 0 0', color: '#64748B', fontSize: '14px' }}>
-                Track every shop owner, their login, and where their pin sits on the map.
-              </p>
+    <div className="saas-shell" onClick={() => { setShowProfileMenu(false); setShowGlobalSearchResults(false); }}>
+      {/* =========================================================
+          1. DARK NAVY COLLAPSIBLE SIDEBAR
+          ========================================================= */}
+      <aside className={`saas-sidebar ${sidebarCollapsed ? 'collapsed' : ''} ${mobileSidebarOpen ? 'mobile-open' : ''}`}>
+        {/* Brand Header */}
+        <div className="saas-sidebar-brand">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', overflow: 'hidden' }}>
+            <div className="saas-brand-logo">
+              <Play size={18} fill="white" color="white" style={{ marginLeft: '2px' }} />
             </div>
-
-            {/* 3 Summary Stat Cards with Colored Circle Accent Badges */}
-            <div className="stats-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '16px', marginBottom: '28px' }}>
-              {/* Card 1 */}
-              <div style={{ backgroundColor: 'white', padding: '20px 24px', borderRadius: '16px', border: '1px solid #E2E8F0', position: 'relative', overflow: 'hidden', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-                <div style={{ fontSize: '13px', color: '#334155', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
-                  <Users size={16} color="#334155" /> Total registered users
+            {!sidebarCollapsed && (
+              <div style={{ overflow: 'hidden' }}>
+                <div style={{ fontSize: '16.5px', fontWeight: 800, color: '#FFFFFF', letterSpacing: '-0.02em', whiteSpace: 'nowrap' }}>
+                  Reels Admin
                 </div>
-                <div style={{ fontSize: '28px', fontWeight: '800', color: '#0F172A' }}>{stats.totalUsers}</div>
-                <div style={{ position: 'absolute', top: '-14px', right: '-14px', width: '58px', height: '58px', borderRadius: '50%', backgroundColor: '#181829' }} />
-              </div>
-
-              {/* Card 2 */}
-              <div style={{ backgroundColor: 'white', padding: '20px 24px', borderRadius: '16px', border: '1px solid #E2E8F0', position: 'relative', overflow: 'hidden', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-                <div style={{ fontSize: '13px', color: '#334155', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
-                  <Users size={16} color="#334155" /> Customer accounts
-                </div>
-                <div style={{ fontSize: '28px', fontWeight: '800', color: '#0F172A' }}>{customersList.length}</div>
-                <div style={{ position: 'absolute', top: '-14px', right: '-14px', width: '58px', height: '58px', borderRadius: '50%', backgroundColor: '#2D4270' }} />
-              </div>
-
-              {/* Card 3 */}
-              <div style={{ backgroundColor: 'white', padding: '20px 24px', borderRadius: '16px', border: '1px solid #E2E8F0', position: 'relative', overflow: 'hidden', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-                <div style={{ fontSize: '13px', color: '#334155', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
-                  <Store size={16} color="#E95325" /> Shop owners / restaurants
-                </div>
-                <div style={{ fontSize: '28px', fontWeight: '800', color: '#0F172A' }}>{shopOwnersList.length}</div>
-                <div style={{ position: 'absolute', top: '-14px', right: '-14px', width: '58px', height: '58px', borderRadius: '50%', backgroundColor: '#E95325' }} />
-              </div>
-            </div>
-
-            {/* Filter Tabs Bar + Add Shop Owner Button */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <button
-                  onClick={() => setRoleFilter('all')}
-                  style={{
-                    padding: '8px 16px',
-                    borderRadius: '20px',
-                    border: '1px solid #E2E8F0',
-                    backgroundColor: roleFilter === 'all' ? '#0F172A' : 'white',
-                    color: roleFilter === 'all' ? 'white' : '#64748B',
-                    fontSize: '13px',
-                    fontWeight: '600',
-                    cursor: 'pointer'
-                  }}
-                >
-                  All users ({users.length})
-                </button>
-                <button
-                  onClick={() => setRoleFilter('customer')}
-                  style={{
-                    padding: '8px 16px',
-                    borderRadius: '20px',
-                    border: '1px solid #E2E8F0',
-                    backgroundColor: roleFilter === 'customer' ? '#0F172A' : 'white',
-                    color: roleFilter === 'customer' ? 'white' : '#64748B',
-                    fontSize: '13px',
-                    fontWeight: '600',
-                    cursor: 'pointer'
-                  }}
-                >
-                  Customers {customersList.length}
-                </button>
-                <button
-                  onClick={() => setRoleFilter('shopowner')}
-                  style={{
-                    padding: '8px 16px',
-                    borderRadius: '20px',
-                    border: '1px solid #E2E8F0',
-                    backgroundColor: roleFilter === 'shopowner' ? '#0F172A' : 'white',
-                    color: roleFilter === 'shopowner' ? 'white' : '#64748B',
-                    fontSize: '13px',
-                    fontWeight: '600',
-                    cursor: 'pointer'
-                  }}
-                >
-                  Shop owners {shopOwnersList.length}
-                </button>
-              </div>
-
-              <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
-                <button
-                  onClick={() => setShowAddModal(true)}
-                  style={{
-                    padding: '9px 18px',
-                    backgroundColor: '#E95325',
-                    color: 'white',
-                    border: 'none',
-                    borderRadius: '10px',
-                    fontWeight: 'bold',
-                    fontSize: '13px',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    boxShadow: '0 2px 6px rgba(233, 83, 37, 0.25)',
-                    whiteSpace: 'nowrap'
-                  }}
-                >
-                  <Plus size={16} /> Add Shop Owner
-                </button>
-
-                <div style={{ position: 'relative', width: '240px' }}>
-                  <Search size={16} color="#94A3B8" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }} />
-                  <input 
-                    type="text" 
-                    value={tableSearchQuery} 
-                    onChange={(e) => setTableSearchQuery(e.target.value)}
-                    placeholder="Search accounts..." 
-                    style={{ width: '100%', padding: '9px 14px 9px 36px', borderRadius: '10px', border: '1px solid #E2E8F0', fontSize: '13px', outline: 'none', backgroundColor: 'white', boxSizing: 'border-box' }}
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* High-Fidelity Data Table Container */}
-            <div className="table-container" style={{ backgroundColor: 'white', borderRadius: '16px', padding: '24px', border: '1px solid #E2E8F0', boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
-              <h2 style={{ fontSize: '16px', fontWeight: '700', marginBottom: '20px', color: '#0F172A', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <MapPin size={18} color="#0F172A" />
-                {roleFilter === 'customer' ? 'Customer login details' : 'Shop merchant details & map locations'}
-              </h2>
-
-              <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-                <thead>
-                  <tr style={{ backgroundColor: 'white', textAlign: 'left', borderBottom: '1.5px solid #F1F5F9' }}>
-                    <th style={{ padding: '12px 14px', fontSize: '11px', fontWeight: 'bold', color: '#64748B', letterSpacing: '0.06em', textTransform: 'uppercase' }}>ACCOUNT</th>
-                    <th style={{ padding: '12px 14px', fontSize: '11px', fontWeight: 'bold', color: '#64748B', letterSpacing: '0.06em', textTransform: 'uppercase' }}>EMAIL</th>
-                    <th style={{ padding: '12px 14px', fontSize: '11px', fontWeight: 'bold', color: '#64748B', letterSpacing: '0.06em', textTransform: 'uppercase' }}>PHONE</th>
-                    <th style={{ padding: '12px 14px', fontSize: '11px', fontWeight: 'bold', color: '#64748B', letterSpacing: '0.06em', textTransform: 'uppercase' }}>ROLE</th>
-                    <th style={{ padding: '12px 14px', fontSize: '11px', fontWeight: 'bold', color: '#64748B', letterSpacing: '0.06em', textTransform: 'uppercase' }}>LOCATION</th>
-                    <th style={{ padding: '12px 14px', fontSize: '11px', fontWeight: 'bold', color: '#64748B', letterSpacing: '0.06em', textTransform: 'uppercase' }}>JOINED</th>
-                    <th style={{ padding: '12px 14px', fontSize: '11px', fontWeight: 'bold', color: '#64748B', letterSpacing: '0.06em', textTransform: 'uppercase', textAlign: 'right' }}>ACTIONS</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {searchedUsers.map((user) => (
-                    <tr key={user.id} style={{ borderBottom: '1px solid #F8FAFC' }}>
-                      <td style={{ padding: '16px 14px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                          <div style={{ 
-                            width: '36px', 
-                            height: '36px', 
-                            borderRadius: '50%', 
-                            backgroundColor: getAvatarBg(user),
-                            color: 'white',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            fontSize: '12px',
-                            fontWeight: 'bold'
-                          }}>
-                            {getInitials(user.username)}
-                          </div>
-                          <div>
-                            <div style={{ fontWeight: 'bold', color: '#0F172A', fontSize: '14px' }}>{user.username || 'User'}</div>
-                            <div style={{ fontSize: '11px', color: '#94A3B8' }}>ID #{user.id.toString().padStart(4, '0')}</div>
-                          </div>
-                        </div>
-                      </td>
-                      <td style={{ padding: '16px 14px', fontSize: '13px', color: '#475569' }}>{user.email || 'N/A'}</td>
-                      <td style={{ padding: '16px 14px', fontSize: '13px', color: '#475569' }}>{user.phoneNumber || 'N/A'}</td>
-                      <td style={{ padding: '16px 14px' }}>
-                        <span style={{ 
-                          padding: '4px 10px', 
-                          borderRadius: '12px', 
-                          fontSize: '12px', 
-                          fontWeight: 'bold',
-                          backgroundColor: user.role === 'shopowner' ? '#FFEDD5' : '#EFF6FF',
-                          color: user.role === 'shopowner' ? '#C2410C' : '#1D4ED8'
-                        }}>
-                          {user.role === 'shopowner' ? 'Shop owner' : 'user'}
-                        </span>
-                      </td>
-                      <td style={{ padding: '16px 14px', fontSize: '13px', color: '#334155', fontWeight: '500' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                          <MapPin size={14} color="#64748B" />
-                          {user.location || 'Vadapalani'}
-                        </div>
-                      </td>
-                      <td style={{ padding: '16px 14px', fontSize: '13px', color: '#64748B' }}>
-                        {user.created_at ? new Date(user.created_at).toLocaleDateString() : '8/4/2026'}
-                      </td>
-                      <td style={{ padding: '16px 14px', textAlign: 'right' }}>
-                        <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
-                          <button 
-                            onClick={() => openEditMapModal(user)}
-                            style={{ padding: '6px 14px', backgroundColor: 'white', color: '#0F172A', border: '1px solid #E2E8F0', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: '600', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-                          >
-                            <Pencil size={13} color="#475569" /> Edit location
-                          </button>
-                          <button 
-                            onClick={() => handleDelete(user.id)}
-                            style={{ padding: '6px 12px', backgroundColor: 'white', color: '#0F172A', border: 'none', cursor: 'pointer', fontSize: '12px', fontWeight: '600', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
-                          >
-                            <Trash2 size={13} color="#475569" /> Delete
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                  {searchedUsers.length === 0 && (
-                    <tr>
-                      <td colSpan={7} style={{ textAlign: 'center', padding: '32px', color: '#64748b' }}>No accounts found.</td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </>
-        )}
-
-        {/* DEAL TEMPLATES TAB */}
-        {activeTab === 'deal-templates' && (
-          <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
-              <div>
-                <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#64748B', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: '4px' }}>
-                  DEALS &amp; TEMPLATES &gt; MANAGED DEALS
-                </div>
-                <h1 style={{ fontSize: '32px', fontWeight: '800', color: '#0F172A', margin: 0 }}>
-                  Deal Templates Manager
-                </h1>
-                <p style={{ margin: '4px 0 0 0', color: '#64748B', fontSize: '14px' }}>
-                  Add, customize, and publish deal templates directly to the mobile app for all shop owners.
-                </p>
-              </div>
-              <button
-                onClick={() => setShowAddTemplateModal(true)}
-                style={{ backgroundColor: '#0B6638', color: 'white', border: 'none', padding: '12px 20px', borderRadius: '10px', fontWeight: 'bold', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', boxShadow: '0 2px 6px rgba(11, 102, 56, 0.25)' }}
-              >
-                <Plus size={18} /> Add New Deal Template
-              </button>
-            </div>
-
-            {/* Restaurant Type Filter Bar */}
-            <div style={{ backgroundColor: 'white', padding: '10px 16px', borderRadius: '12px', border: '1px solid #E2E8F0', marginBottom: '24px', display: 'flex', alignItems: 'center', gap: '10px', overflowX: 'auto', width: '100%', boxSizing: 'border-box' }}>
-              <span style={{ fontSize: '12px', fontWeight: 'bold', color: '#475569', display: 'inline-flex', alignItems: 'center', gap: '5px', whiteSpace: 'nowrap', flexShrink: 0 }}>
-                <Utensils size={14} color="#0B6638" /> Filter:
-              </span>
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', overflowX: 'auto', flexWrap: 'nowrap', flexShrink: 0 }}>
-                {[
-                  { key: 'all', label: 'All Types' },
-                  { key: 'Indian / curry', label: '🍛 Indian / curry' },
-                  { key: 'Smash burger / fast food', label: '🍔 Smash burger' },
-                  { key: 'Pizza / Italian', label: '🍕 Pizza / Italian' },
-                  { key: 'Chinese / Asian', label: '🥢 Chinese / Asian' },
-                  { key: 'Coffee / Bakery / Dessert', label: '☕ Coffee / Bakery' }
-                ].map(item => {
-                  const isSel = filterRestaurantType === item.key;
-                  return (
-                    <button
-                      key={item.key}
-                      onClick={() => setFilterRestaurantType(item.key)}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        width: 'auto',
-                        minWidth: 'auto',
-                        padding: '6px 12px',
-                        borderRadius: '20px',
-                        border: isSel ? '1.5px solid #0B6638' : '1px solid #CBD5E1',
-                        backgroundColor: isSel ? '#0B6638' : '#F8FAFC',
-                        color: isSel ? 'white' : '#334155',
-                        fontSize: '12px',
-                        fontWeight: isSel ? 'bold' : '500',
-                        cursor: 'pointer',
-                        whiteSpace: 'nowrap',
-                        flexShrink: 0,
-                        transition: 'all 0.15s ease'
-                      }}
-                    >
-                      {item.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Category Choice Pills Bar */}
-            {Object.keys(dealTemplates).length > 0 && (
-              <div style={{ backgroundColor: 'white', padding: '12px 20px', borderRadius: '14px', border: '1px solid #E2E8F0', marginBottom: '24px', display: 'flex', alignItems: 'center', gap: '10px', overflowX: 'auto', width: '100%', boxSizing: 'border-box' }}>
-                <span style={{ fontSize: '12px', fontWeight: 'bold', color: '#475569', display: 'inline-flex', alignItems: 'center', gap: '5px', whiteSpace: 'nowrap', flexShrink: 0 }}>
-                  <Tag size={14} color="#0B6638" /> Category:
-                </span>
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', overflowX: 'auto', flexWrap: 'nowrap', flexShrink: 0 }}>
-                  {['all', ...Object.keys(dealTemplates)].map(catKey => {
-                    const isSel = filterCategory === catKey;
-                    const label = catKey === 'all' ? 'All Categories' : catKey;
-                    return (
-                      <button
-                        key={catKey}
-                        onClick={() => setFilterCategory(catKey)}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          gap: '6px',
-                          width: 'auto',
-                          minWidth: 'auto',
-                          padding: '7px 16px',
-                          borderRadius: '24px',
-                          border: 'none',
-                          backgroundColor: isSel ? '#0B6638' : '#F0F4F0',
-                          color: isSel ? 'white' : '#1F291F',
-                          fontSize: '13px',
-                          fontWeight: isSel ? 'bold' : '600',
-                          cursor: 'pointer',
-                          whiteSpace: 'nowrap',
-                          flexShrink: 0,
-                          transition: 'all 0.15s ease',
-                          boxShadow: isSel ? '0 2px 6px rgba(11, 102, 56, 0.25)' : 'none'
-                        }}
-                      >
-                        {isSel && <Check size={14} color="white" />}
-                        {label}
-                      </button>
-                    );
-                  })}
+                <div style={{ fontSize: '10.5px', color: '#94A3B8', fontWeight: 500, whiteSpace: 'nowrap' }}>
+                  Manage • Moderate • Grow
                 </div>
               </div>
             )}
+          </div>
 
-            {Object.keys(dealTemplates).length === 0 ? (
-              <div style={{ backgroundColor: 'white', borderRadius: '16px', padding: '40px', textAlign: 'center', border: '1px solid #E2E8F0' }}>
-                <p style={{ color: '#64748B', fontSize: '15px' }}>No custom deal templates yet. Click "+ Add New Deal Template" above!</p>
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+            style={{
+              width: '26px',
+              height: '26px',
+              borderRadius: '7px',
+              border: '1px solid rgba(255,255,255,0.1)',
+              backgroundColor: 'rgba(255,255,255,0.04)',
+              color: '#94A3B8',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0
+            }}
+            title={sidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
+          >
+            {sidebarCollapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
+          </button>
+        </div>
+
+        {/* Navigation Links */}
+        <nav className="saas-nav-list">
+          <button
+            className={`saas-nav-item ${activeTab === 'dashboard' && !selectedMerchantId ? 'active' : ''}`}
+            onClick={() => {
+              setSelectedMerchantId(null);
+              setActiveTab('dashboard');
+              setMobileSidebarOpen(false);
+            }}
+            title="Dashboard"
+          >
+            <LayoutDashboard size={18} style={{ flexShrink: 0 }} />
+            {!sidebarCollapsed && <span>Dashboard</span>}
+          </button>
+
+          <button
+            className={`saas-nav-item ${(activeTab === 'merchants' || selectedMerchantId !== null) ? 'active' : ''}`}
+            onClick={() => {
+              setSelectedMerchantId(null);
+              setActiveTab('merchants');
+              setMobileSidebarOpen(false);
+            }}
+            title="Merchant Accounts"
+          >
+            <Store size={18} style={{ flexShrink: 0 }} />
+            {!sidebarCollapsed && <span>Merchant Accounts</span>}
+          </button>
+
+          <button
+            className={`saas-nav-item ${activeTab === 'deal-templates' && !selectedMerchantId ? 'active' : ''}`}
+            onClick={() => {
+              setSelectedMerchantId(null);
+              setActiveTab('deal-templates');
+              setMobileSidebarOpen(false);
+            }}
+            title="Deal Templates"
+          >
+            <Tag size={18} style={{ flexShrink: 0 }} />
+            {!sidebarCollapsed && <span>Deal Templates</span>}
+          </button>
+
+          <button
+            className={`saas-nav-item ${activeTab === 'menu-items' && !selectedMerchantId ? 'active' : ''}`}
+            onClick={() => {
+              setSelectedMerchantId(null);
+              setActiveTab('menu-items');
+              setMobileSidebarOpen(false);
+            }}
+            title="Shop Menu Items"
+          >
+            <Utensils size={18} style={{ flexShrink: 0 }} />
+            {!sidebarCollapsed && <span>Shop Menu Items</span>}
+          </button>
+
+          <div className="saas-nav-divider" />
+
+          <button
+            className={`saas-nav-item ${activeTab === 'notifications' && !selectedMerchantId ? 'active' : ''}`}
+            onClick={() => {
+              setSelectedMerchantId(null);
+              setActiveTab('notifications');
+              setMobileSidebarOpen(false);
+            }}
+            title="Notifications"
+          >
+            <Bell size={18} style={{ flexShrink: 0 }} />
+            {!sidebarCollapsed && <span>Notifications</span>}
+            {!sidebarCollapsed && unreadNotificationsCount > 0 && (
+              <span className="saas-nav-badge">{unreadNotificationsCount}</span>
+            )}
+          </button>
+
+          <button
+            className={`saas-nav-item ${activeTab === 'settings' && !selectedMerchantId ? 'active' : ''}`}
+            onClick={() => {
+              setSelectedMerchantId(null);
+              setActiveTab('settings');
+              setMobileSidebarOpen(false);
+            }}
+            title="Settings"
+          >
+            <SettingsIcon size={18} style={{ flexShrink: 0 }} />
+            {!sidebarCollapsed && <span>Settings</span>}
+          </button>
+        </nav>
+
+        {/* Bottom Admin Profile & Logout */}
+        <div className="saas-sidebar-footer">
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: sidebarCollapsed ? 'center' : 'space-between',
+            padding: '10px 10px',
+            borderRadius: '12px',
+            backgroundColor: 'rgba(255, 255, 255, 0.04)',
+            border: '1px solid rgba(255, 255, 255, 0.06)'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', overflow: 'hidden' }}>
+              <div style={{
+                width: '34px',
+                height: '34px',
+                borderRadius: '50%',
+                background: 'linear-gradient(135deg, #E2E8F0 0%, #CBD5E1 100%)',
+                color: '#0F172A',
+                fontWeight: 800,
+                fontSize: '13px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0
+              }}>
+                A
               </div>
-            ) : (
-              Object.entries(dealTemplates).map(([cat, tpls]) => {
-                if (filterCategory !== 'all' && filterCategory !== cat) return null;
+              {!sidebarCollapsed && (
+                <div style={{ overflow: 'hidden' }}>
+                  <div style={{ fontSize: '13px', fontWeight: 700, color: '#FFFFFF', whiteSpace: 'nowrap' }}>Admin</div>
+                  <div style={{ fontSize: '11px', color: '#94A3B8', whiteSpace: 'nowrap' }}>Super Admin</div>
+                </div>
+              )}
+            </div>
 
-                const filteredTpls = tpls.filter((tpl: any) => {
-                  if (filterRestaurantType === 'all') return true;
-                  if (tpl.restaurantType) return tpl.restaurantType === filterRestaurantType;
-                  const searchStr = (tpl.title + ' ' + (tpl.buy || tpl.product || '')).toLowerCase();
-                  if (filterRestaurantType === 'Indian / curry') return /curry|biryani|naan|thali/i.test(searchStr);
-                  if (filterRestaurantType === 'Smash burger / fast food') return /burger|fries/i.test(searchStr);
-                  if (filterRestaurantType === 'Pizza / Italian') return /pizza|wings|garlic bread/i.test(searchStr);
-                  if (filterRestaurantType === 'Chinese / Asian') return /chinese|wok|noodle|spring roll|dim sum|rice box/i.test(searchStr);
-                  if (filterRestaurantType === 'Coffee / Bakery / Dessert') return /coffee|pastry|cake|croissant|latte/i.test(searchStr);
-                  return true;
-                });
+            {!sidebarCollapsed && (
+              <button
+                type="button"
+                onClick={onLogout}
+                title="Sign Out"
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: '#94A3B8',
+                  padding: '6px',
+                  borderRadius: '8px',
+                  display: 'flex',
+                  alignItems: 'center'
+                }}
+              >
+                <LogOut size={16} />
+              </button>
+            )}
+          </div>
+        </div>
+      </aside>
 
-                if (filteredTpls.length === 0) return null;
+      {/* =========================================================
+          2. MAIN WORKSPACE (STICKY HEADER + CONTENT)
+          ========================================================= */}
+      <div className={`saas-main ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+        {/* Sticky Top Header Bar */}
+        <header className="saas-topbar">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1 }}>
+            {/* Mobile Hamburger Button */}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setMobileSidebarOpen(!mobileSidebarOpen);
+              }}
+              style={{
+                display: window.innerWidth <= 1024 ? 'inline-flex' : 'none',
+                width: '36px',
+                height: '36px',
+                borderRadius: '8px',
+                border: '1px solid #E2E8F0',
+                backgroundColor: '#FFFFFF',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: '#334155'
+              }}
+            >
+              <Menu size={18} />
+            </button>
 
-                return (
-                  <div key={cat} style={{ marginBottom: '32px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '16px' }}>
-                      <h3 style={{ fontSize: '18px', fontWeight: '800', color: '#0F172A', margin: 0 }}>
-                        🏷️ Category: {cat} ({filteredTpls.length})
-                      </h3>
+            {/* Global Search Box */}
+            <div className="saas-search-box" onClick={(e) => e.stopPropagation()}>
+              <Search size={15} color="#94A3B8" style={{ position: 'absolute', left: '14px', pointerEvents: 'none' }} />
+              <input
+                ref={searchInputRef}
+                type="text"
+                className="saas-search-input"
+                placeholder="Search shops, reels, posts..."
+                value={globalSearch}
+                onFocus={() => setShowGlobalSearchResults(true)}
+                onChange={(e) => {
+                  setGlobalSearch(e.target.value);
+                  setShowGlobalSearchResults(true);
+                }}
+              />
+              <span className="saas-kbd">Ctrl + K</span>
+
+              {/* Quick Global Search Dropdown */}
+              {showGlobalSearchResults && globalSearch.trim().length > 0 && (
+                <div style={{
+                  position: 'absolute',
+                  top: '46px',
+                  left: 0,
+                  right: 0,
+                  backgroundColor: '#FFFFFF',
+                  borderRadius: '14px',
+                  border: '1px solid #E2E8F0',
+                  boxShadow: '0 16px 32px rgba(15, 23, 42, 0.14)',
+                  padding: '8px',
+                  zIndex: 100
+                }}>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748B', padding: '6px 10px', textTransform: 'uppercase' }}>
+                    Merchant Shops ({globalSearchMatchedShops.length})
+                  </div>
+                  {globalSearchMatchedShops.length === 0 ? (
+                    <div style={{ padding: '12px 10px', fontSize: '13px', color: '#64748B' }}>
+                      No matching shops found for "{globalSearch}"
                     </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '16px' }}>
-                      {filteredTpls.map((tpl: any) => (
-                        <div key={tpl.id} style={{ backgroundColor: 'white', borderRadius: '14px', padding: '18px', border: '1px solid #E2E8F0', boxShadow: '0 2px 8px rgba(0,0,0,0.04)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+                  ) : (
+                    globalSearchMatchedShops.map((shop) => (
+                      <div
+                        key={shop.id}
+                        onClick={() => {
+                          setSelectedMerchantId(shop.id);
+                          setActiveTab('merchants');
+                          setShowGlobalSearchResults(false);
+                          setGlobalSearch('');
+                        }}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          padding: '8px 10px',
+                          borderRadius: '10px',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                          <img
+                            src={shop.userPhoto || DEFAULT_PLACEHOLDER}
+                            alt=""
+                            onError={(e) => { e.currentTarget.src = DEFAULT_PLACEHOLDER; }}
+                            style={{ width: '30px', height: '30px', borderRadius: '50%', objectFit: 'cover' }}
+                          />
                           <div>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginBottom: '8px' }}>
-                              <span style={{ fontSize: '16px', fontWeight: 'bold', color: '#0F172A', wordBreak: 'break-word' }}>{tpl.title}</span>
+                            <div style={{ fontSize: '13px', fontWeight: 700, color: '#0F172A' }}>{shop.username}</div>
+                            <div style={{ fontSize: '11px', color: '#64748B' }}>{shop.category || 'Restaurant'} • #{String(shop.id).padStart(4, '0')}</div>
+                          </div>
+                        </div>
+                        <ArrowUpRight size={14} color="#64748B" />
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Right Header Controls: Notification Bell + Admin Profile Menu */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+            {/* Notification Bell */}
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedMerchantId(null);
+                setActiveTab('notifications');
+              }}
+              style={{
+                position: 'relative',
+                width: '38px',
+                height: '38px',
+                borderRadius: '50%',
+                border: '1px solid #E2E8F0',
+                backgroundColor: '#FFFFFF',
+                color: '#334155',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center'
+              }}
+              title="Notifications"
+            >
+              <Bell size={17} />
+              {unreadNotificationsCount > 0 && (
+                <span style={{
+                  position: 'absolute',
+                  top: '-3px',
+                  right: '-3px',
+                  backgroundColor: '#EF4444',
+                  color: '#FFFFFF',
+                  fontSize: '10px',
+                  fontWeight: 800,
+                  width: '18px',
+                  height: '18px',
+                  borderRadius: '50%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  border: '2px solid #FFFFFF'
+                }}>
+                  {unreadNotificationsCount}
+                </span>
+              )}
+            </button>
+
+            {/* Admin Profile Dropdown Trigger */}
+            <div style={{ position: 'relative' }} onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                onClick={() => setShowProfileMenu(!showProfileMenu)}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '10px',
+                  background: 'transparent',
+                  border: 'none',
+                  padding: '4px 6px',
+                  borderRadius: '999px'
+                }}
+              >
+                <div style={{
+                  width: '36px',
+                  height: '36px',
+                  borderRadius: '50%',
+                  backgroundColor: '#0F172A',
+                  color: '#FFFFFF',
+                  fontWeight: 700,
+                  fontSize: '14px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}>
+                  A
+                </div>
+                <div style={{ textAlign: 'left', lineHeight: 1.25 }}>
+                  <div style={{ fontSize: '13px', fontWeight: 700, color: '#0F172A' }}>Admin</div>
+                  <div style={{ fontSize: '11px', color: '#64748B' }}>Super Admin</div>
+                </div>
+                <ChevronDown size={14} color="#64748B" />
+              </button>
+
+              {showProfileMenu && (
+                <div style={{
+                  position: 'absolute',
+                  top: '48px',
+                  right: 0,
+                  width: '200px',
+                  backgroundColor: '#FFFFFF',
+                  borderRadius: '14px',
+                  border: '1px solid #E2E8F0',
+                  boxShadow: '0 14px 28px rgba(15, 23, 42, 0.14)',
+                  padding: '6px',
+                  zIndex: 100
+                }}>
+                  <button
+                    onClick={() => {
+                      setShowProfileMenu(false);
+                      setSelectedMerchantId(null);
+                      setActiveTab('dashboard');
+                    }}
+                    style={{ width: '100%', padding: '9px 12px', border: 'none', background: 'transparent', borderRadius: '8px', fontSize: '13px', fontWeight: 600, color: '#1E293B', display: 'flex', alignItems: 'center', gap: '8px', textAlign: 'left' }}
+                  >
+                    <LayoutDashboard size={15} color="#64748B" /> Dashboard Overview
+                  </button>
+                  <button
+                    onClick={() => {
+                      setShowProfileMenu(false);
+                      setSelectedMerchantId(null);
+                      setActiveTab('settings');
+                    }}
+                    style={{ width: '100%', padding: '9px 12px', border: 'none', background: 'transparent', borderRadius: '8px', fontSize: '13px', fontWeight: 600, color: '#1E293B', display: 'flex', alignItems: 'center', gap: '8px', textAlign: 'left' }}
+                  >
+                    <SettingsIcon size={15} color="#64748B" /> Platform Settings
+                  </button>
+                  <div style={{ height: '1px', backgroundColor: '#F1F5F9', margin: '4px 0' }} />
+                  <button
+                    onClick={onLogout}
+                    style={{ width: '100%', padding: '9px 12px', border: 'none', background: 'transparent', borderRadius: '8px', fontSize: '13px', fontWeight: 600, color: '#E11D48', display: 'flex', alignItems: 'center', gap: '8px', textAlign: 'left' }}
+                  >
+                    <LogOut size={15} /> Sign Out
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+
+        {/* Main Content Workspace */}
+        <main className="saas-content">
+          {/* =========================================================
+              MERCHANT / SHOP DETAILS VIEW (WHEN A SHOP IS SELECTED)
+              ========================================================= */}
+          {selectedMerchantId !== null ? (
+            <MerchantDetailsView
+              merchantId={selectedMerchantId}
+              token={token}
+              onBack={() => {
+                setSelectedMerchantId(null);
+                fetchData();
+              }}
+              onUpdated={() => fetchData()}
+            />
+          ) : (
+            <>
+              {/* =========================================================
+                  PAGE 1: DASHBOARD OVERVIEW (6 KPI CARDS + ACTIVITY)
+                  ========================================================= */}
+              {activeTab === 'dashboard' && (
+                <div className="fade-in">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '22px', gap: '16px', flexWrap: 'wrap' }}>
+                    <div>
+                      <h1 style={{ fontSize: '24px', fontWeight: 800, color: '#0F172A', margin: '0 0 4px 0', letterSpacing: '-0.02em' }}>
+                        Dashboard Overview
+                      </h1>
+                      <p style={{ fontSize: '13.5px', color: '#64748B', margin: 0 }}>
+                        Real-time statistics across B/alt merchant shops, short reels, posts, followers, and content moderation
+                      </p>
+                    </div>
+                    <div style={{ display: 'flex', gap: '10px' }}>
+                      <button
+                        onClick={fetchData}
+                        className="btn-saas btn-saas-secondary"
+                      >
+                        <RefreshCw size={14} className={loadingData ? 'animate-spin' : ''} /> Refresh
+                      </button>
+                      <button
+                        onClick={openCreateShopModal}
+                        className="btn-saas btn-saas-primary"
+                      >
+                        <Plus size={15} /> Add New Shop
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 6 Key Statistics Cards */}
+                  <div className="dashboard-kpi-grid">
+                    {/* 1. Total Merchants */}
+                    <div
+                      onClick={() => { setActiveTab('merchants'); setMerchantSubView('shops'); setMerchantStatusFilter('all'); }}
+                      className="saas-card saas-card-hover"
+                      style={{ padding: '20px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+                        <div style={{ width: '48px', height: '48px', borderRadius: '14px', backgroundColor: '#EFF6FF', color: '#2563EB', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                          <Store size={22} />
+                        </div>
+                        <div>
+                          <div style={{ fontSize: '12.5px', fontWeight: 600, color: '#64748B', marginBottom: '4px' }}>Total Merchants</div>
+                          <div style={{ fontSize: '28px', fontWeight: 800, color: '#0F172A', lineHeight: 1 }}>{shopUsers.length}</div>
+                        </div>
+                      </div>
+                      <span className="status-pill active">Registered</span>
+                    </div>
+
+                    {/* 2. Active Merchants */}
+                    <div
+                      onClick={() => { setActiveTab('merchants'); setMerchantSubView('shops'); setMerchantStatusFilter('active'); }}
+                      className="saas-card saas-card-hover"
+                      style={{ padding: '20px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+                        <div style={{ width: '48px', height: '48px', borderRadius: '14px', backgroundColor: '#DCFCE7', color: '#16A34A', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                          <ShieldCheck size={22} />
+                        </div>
+                        <div>
+                          <div style={{ fontSize: '12.5px', fontWeight: 600, color: '#64748B', marginBottom: '4px' }}>Active Merchants</div>
+                          <div style={{ fontSize: '28px', fontWeight: 800, color: '#0F172A', lineHeight: 1 }}>{activeMerchantsCount}</div>
+                        </div>
+                      </div>
+                      <span className="status-pill active">
+                        {shopUsers.length > 0 ? `${Math.round((activeMerchantsCount / shopUsers.length) * 100)}% Live` : '100% Live'}
+                      </span>
+                    </div>
+
+                    {/* 3. Total Reels */}
+                    <div
+                      onClick={() => setActiveTab('merchants')}
+                      className="saas-card saas-card-hover"
+                      style={{ padding: '20px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+                        <div style={{ width: '48px', height: '48px', borderRadius: '14px', backgroundColor: '#FFE4E6', color: '#F43F5E', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                          <Video size={22} />
+                        </div>
+                        <div>
+                          <div style={{ fontSize: '12.5px', fontWeight: 600, color: '#64748B', marginBottom: '4px' }}>Total Reels</div>
+                          <div style={{ fontSize: '28px', fontWeight: 800, color: '#0F172A', lineHeight: 1 }}>{totalReelsCount}</div>
+                        </div>
+                      </div>
+                      <span style={{ fontSize: '12px', fontWeight: 700, color: '#16A34A' }}>↑ Short Videos</span>
+                    </div>
+
+                    {/* 4. Total Posts */}
+                    <div
+                      onClick={() => setActiveTab('merchants')}
+                      className="saas-card saas-card-hover"
+                      style={{ padding: '20px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+                        <div style={{ width: '48px', height: '48px', borderRadius: '14px', backgroundColor: '#D1FAE5', color: '#10B981', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                          <ImageIcon size={22} />
+                        </div>
+                        <div>
+                          <div style={{ fontSize: '12.5px', fontWeight: 600, color: '#64748B', marginBottom: '4px' }}>Total Posts</div>
+                          <div style={{ fontSize: '28px', fontWeight: 800, color: '#0F172A', lineHeight: 1 }}>{totalPostsCount}</div>
+                        </div>
+                      </div>
+                      <span style={{ fontSize: '12px', fontWeight: 700, color: '#059669' }}>Photo Deals</span>
+                    </div>
+
+                    {/* 5. Total Followers / Users */}
+                    <div
+                      onClick={() => { setActiveTab('merchants'); setMerchantSubView('customers'); }}
+                      className="saas-card saas-card-hover"
+                      style={{ padding: '20px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+                        <div style={{ width: '48px', height: '48px', borderRadius: '14px', backgroundColor: '#F3E8FF', color: '#8B5CF6', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                          <Users size={22} />
+                        </div>
+                        <div>
+                          <div style={{ fontSize: '12.5px', fontWeight: 600, color: '#64748B', marginBottom: '4px' }}>Total Followers &amp; Users</div>
+                          <div style={{ fontSize: '28px', fontWeight: 800, color: '#0F172A', lineHeight: 1 }}>{totalFollowersCount}</div>
+                        </div>
+                      </div>
+                      <span style={{ fontSize: '12px', fontWeight: 700, color: '#8B5CF6' }}>Mobile App</span>
+                    </div>
+
+                    {/* 6. Pending Moderation */}
+                    <div
+                      onClick={() => { setActiveTab('merchants'); setMerchantSubView('shops'); }}
+                      className="saas-card saas-card-hover"
+                      style={{ padding: '20px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+                        <div style={{ width: '48px', height: '48px', borderRadius: '14px', backgroundColor: '#FEF3C7', color: '#D97706', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                          <AlertCircle size={22} />
+                        </div>
+                        <div>
+                          <div style={{ fontSize: '12.5px', fontWeight: 600, color: '#64748B', marginBottom: '4px' }}>Pending Moderation</div>
+                          <div style={{ fontSize: '28px', fontWeight: 800, color: '#0F172A', lineHeight: 1 }}>{pendingModerationCount}</div>
+                        </div>
+                      </div>
+                      <span className={`status-pill ${pendingModerationCount > 0 ? 'suspended' : 'active'}`}>
+                        {pendingModerationCount > 0 ? 'Needs Review' : 'All Clear'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Merchant Activity & Quick Actions Split */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 2fr) minmax(300px, 1fr)', gap: '20px' }}>
+                    {/* Left: Merchant Shops Directory Table */}
+                    <div className="saas-card" style={{ overflow: 'hidden' }}>
+                      <div style={{ padding: '18px 22px', borderBottom: '1px solid #E2E8F0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <div>
+                          <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0F172A' }}>Recent Merchant Accounts</h3>
+                          <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: '#64748B' }}>Click any shop to manage its reels, posts, opening hours, and moderation</p>
+                        </div>
+                        <button
+                          onClick={() => setActiveTab('merchants')}
+                          className="btn-saas btn-saas-secondary"
+                          style={{ fontSize: '12px', padding: '6px 12px' }}
+                        >
+                          View All ({shopUsers.length})
+                        </button>
+                      </div>
+
+                      <div style={{ overflowX: 'auto' }}>
+                        <table className="saas-table">
+                          <thead>
+                            <tr>
+                              <th>Shop Profile</th>
+                              <th>Category</th>
+                              <th>Location</th>
+                              <th>Status</th>
+                              <th style={{ textAlign: 'right' }}>Action</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {shopUsers.slice(0, 6).map((shop) => {
+                              const pb = parseBioMetadata(shop.bio || '');
+                              const cat = shop.category || pb.category || 'Restaurant';
+                              const statusNorm = (shop.status || 'active').toLowerCase();
+                              return (
+                                <tr key={shop.id} onClick={() => setSelectedMerchantId(shop.id)} style={{ cursor: 'pointer' }}>
+                                  <td>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                      <img
+                                        src={shop.userPhoto || DEFAULT_PLACEHOLDER}
+                                        alt={shop.username}
+                                        onError={(e) => { e.currentTarget.src = DEFAULT_PLACEHOLDER; }}
+                                        style={{ width: '36px', height: '36px', borderRadius: '50%', objectFit: 'cover', border: '1px solid #E2E8F0' }}
+                                      />
+                                      <div>
+                                        <div style={{ fontWeight: 700, color: '#0F172A', fontSize: '13.5px' }}>{shop.username}</div>
+                                        <div style={{ fontSize: '11.5px', color: '#64748B' }}>#{String(shop.id).padStart(4, '0')}</div>
+                                      </div>
+                                    </div>
+                                  </td>
+                                  <td>
+                                    <span style={{ fontSize: '12.5px', fontWeight: 600, color: '#334155' }}>🍔 {cat}</span>
+                                  </td>
+                                  <td style={{ fontSize: '12.5px', color: '#64748B', maxWidth: '200px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    {shop.location || shop.address || 'London, UK'}
+                                  </td>
+                                  <td>
+                                    <span className={`status-pill ${statusNorm}`}>
+                                      {statusNorm === 'suspended' ? 'Suspended' : statusNorm === 'deactivated' ? 'Deactivated' : 'Active'}
+                                    </span>
+                                  </td>
+                                  <td style={{ textAlign: 'right' }}>
+                                    <button
+                                      onClick={(e) => { e.stopPropagation(); setSelectedMerchantId(shop.id); }}
+                                      className="btn-saas btn-saas-secondary btn-saas-rect"
+                                      style={{ padding: '6px 12px', fontSize: '12px' }}
+                                    >
+                                      Open Shop <ArrowUpRight size={13} />
+                                    </button>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    {/* Right: Platform Summary & Quick Shortcuts */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+                      <div className="saas-card" style={{ padding: '20px' }}>
+                        <h3 style={{ margin: '0 0 14px 0', fontSize: '15px', fontWeight: 800, color: '#0F172A' }}>Quick Admin Actions</h3>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                          <button
+                            onClick={openCreateShopModal}
+                            className="btn-saas btn-saas-primary btn-saas-rect"
+                            style={{ width: '100%', justifyContent: 'flex-start', padding: '11px 14px' }}
+                          >
+                            <Plus size={16} /> Onboard New Merchant Shop
+                          </button>
+                          <button
+                            onClick={() => { setActiveTab('deal-templates'); setShowTemplateModal(true); }}
+                            className="btn-saas btn-saas-secondary btn-saas-rect"
+                            style={{ width: '100%', justifyContent: 'flex-start', padding: '11px 14px' }}
+                          >
+                            <Tag size={15} color="#F05123" /> Create New Deal Template ({dealTemplates.length})
+                          </button>
+                          <button
+                            onClick={() => { setActiveTab('menu-items'); setShowMenuModal(true); }}
+                            className="btn-saas btn-saas-secondary btn-saas-rect"
+                            style={{ width: '100%', justifyContent: 'flex-start', padding: '11px 14px' }}
+                          >
+                            <Utensils size={15} color="#2563EB" /> Add Shop Menu Item ({menuItems.length})
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="saas-card" style={{ padding: '20px' }}>
+                        <h3 style={{ margin: '0 0 12px 0', fontSize: '15px', fontWeight: 800, color: '#0F172A' }}>Catalog &amp; Health Summary</h3>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', fontSize: '13px' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <span style={{ color: '#64748B' }}>Active Deal Templates</span>
+                            <strong style={{ color: '#0F172A' }}>{dealTemplates.length}</strong>
+                          </div>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <span style={{ color: '#64748B' }}>Master Shop Menu Items</span>
+                            <strong style={{ color: '#0F172A' }}>{menuItems.length}</strong>
+                          </div>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <span style={{ color: '#64748B' }}>Suspended / Deactivated Shops</span>
+                            <strong style={{ color: suspendedOrDeactivatedCount > 0 ? '#E11D48' : '#16A34A' }}>{suspendedOrDeactivatedCount}</strong>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* =========================================================
+                  PAGE 2: MERCHANT ACCOUNTS (SHOPS & CUSTOMERS)
+                  ========================================================= */}
+              {activeTab === 'merchants' && (
+                <div className="fade-in">
+                  {/* Header */}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', gap: '16px', flexWrap: 'wrap' }}>
+                    <div>
+                      <h1 style={{ fontSize: '24px', fontWeight: 800, color: '#0F172A', margin: '0 0 4px 0', letterSpacing: '-0.02em' }}>
+                        Merchant Accounts &amp; Directory
+                      </h1>
+                      <p style={{ fontSize: '13.5px', color: '#64748B', margin: 0 }}>
+                        Manage merchant shop profiles, opening hours, reels, posts, and mobile app customers
+                      </p>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+                      <button
+                        onClick={openCreateShopModal}
+                        className="btn-saas btn-saas-primary"
+                        style={{ padding: '10px 18px' }}
+                      >
+                        <Plus size={16} /> Add New Shop
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Sub-Navigation & Filters Bar */}
+                  <div className="saas-card" style={{ padding: '14px 18px', marginBottom: '20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
+                    {/* Left: Segmented Switcher (Shops vs Customers) */}
+                    <div style={{ display: 'flex', backgroundColor: '#F1F5F9', padding: '4px', borderRadius: '10px', gap: '4px' }}>
+                      <button
+                        type="button"
+                        onClick={() => setMerchantSubView('shops')}
+                        style={{
+                          padding: '7px 16px',
+                          borderRadius: '8px',
+                          border: 'none',
+                          fontSize: '13px',
+                          fontWeight: 700,
+                          backgroundColor: merchantSubView === 'shops' ? '#FFFFFF' : 'transparent',
+                          color: merchantSubView === 'shops' ? '#0F172A' : '#64748B',
+                          boxShadow: merchantSubView === 'shops' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px'
+                        }}
+                      >
+                        <Store size={14} color={merchantSubView === 'shops' ? '#F05123' : '#64748B'} />
+                        Shop Accounts ({shopUsers.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMerchantSubView('customers')}
+                        style={{
+                          padding: '7px 16px',
+                          borderRadius: '8px',
+                          border: 'none',
+                          fontSize: '13px',
+                          fontWeight: 700,
+                          backgroundColor: merchantSubView === 'customers' ? '#FFFFFF' : 'transparent',
+                          color: merchantSubView === 'customers' ? '#0F172A' : '#64748B',
+                          boxShadow: merchantSubView === 'customers' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px'
+                        }}
+                      >
+                        <Users size={14} color={merchantSubView === 'customers' ? '#2563EB' : '#64748B'} />
+                        Customer Accounts ({regularUsers.length})
+                      </button>
+                    </div>
+
+                    {/* Right: Search + Status Filter + Grid/Table View Toggle */}
+                    {merchantSubView === 'shops' && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                        <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                          <Search size={14} color="#94A3B8" style={{ position: 'absolute', left: '12px' }} />
+                          <input
+                            type="text"
+                            placeholder="Filter shops by name, ID, city..."
+                            value={merchantSearch}
+                            onChange={(e) => setMerchantSearch(e.target.value)}
+                            style={{
+                              padding: '8px 12px 8px 34px',
+                              borderRadius: '10px',
+                              border: '1px solid #CBD5E1',
+                              fontSize: '13px',
+                              width: '230px'
+                            }}
+                          />
+                        </div>
+
+                        <select
+                          value={merchantStatusFilter}
+                          onChange={(e) => setMerchantStatusFilter(e.target.value as any)}
+                          style={{
+                            padding: '8px 12px',
+                            borderRadius: '10px',
+                            border: '1px solid #CBD5E1',
+                            fontSize: '13px',
+                            fontWeight: 600,
+                            color: '#334155',
+                            backgroundColor: '#FFFFFF'
+                          }}
+                        >
+                          <option value="all">All Status ({shopUsers.length})</option>
+                          <option value="active">Active ({activeMerchantsCount})</option>
+                          <option value="suspended">Suspended</option>
+                          <option value="deactivated">Deactivated</option>
+                        </select>
+
+                        <div style={{ display: 'flex', backgroundColor: '#F1F5F9', padding: '3px', borderRadius: '8px' }}>
+                          <button
+                            type="button"
+                            onClick={() => setMerchantViewMode('grid')}
+                            style={{
+                              padding: '5px 10px',
+                              borderRadius: '6px',
+                              border: 'none',
+                              fontSize: '12px',
+                              fontWeight: 600,
+                              backgroundColor: merchantViewMode === 'grid' ? '#FFFFFF' : 'transparent',
+                              color: merchantViewMode === 'grid' ? '#0F172A' : '#64748B'
+                            }}
+                          >
+                            Cards
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setMerchantViewMode('table')}
+                            style={{
+                              padding: '5px 10px',
+                              borderRadius: '6px',
+                              border: 'none',
+                              fontSize: '12px',
+                              fontWeight: 600,
+                              backgroundColor: merchantViewMode === 'table' ? '#FFFFFF' : 'transparent',
+                              color: merchantViewMode === 'table' ? '#0F172A' : '#64748B'
+                            }}
+                          >
+                            Table
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* SHOPS SUB-VIEW */}
+                  {merchantSubView === 'shops' ? (
+                    filteredShops.length === 0 ? (
+                      <div className="saas-card" style={{ padding: '56px 24px', textAlign: 'center', color: '#64748B' }}>
+                        <Store size={42} color="#CBD5E1" style={{ margin: '0 auto 12px auto' }} />
+                        <p style={{ fontWeight: 700, fontSize: '16px', color: '#0F172A', margin: '0 0 6px 0' }}>No matching merchant shops</p>
+                        <p style={{ fontSize: '13px', margin: '0 0 18px 0' }}>Try clearing your search filter or onboard a new merchant shop.</p>
+                        <button onClick={openCreateShopModal} className="btn-saas btn-saas-primary">
+                          <Plus size={15} /> Add New Shop
+                        </button>
+                      </div>
+                    ) : merchantViewMode === 'grid' ? (
+                      <div className="reels-grid">
+                        {filteredShops.map((shop) => (
+                          <ShopCard
+                            key={shop.id}
+                            shop={shop}
+                            onSelect={() => setSelectedMerchantId(shop.id)}
+                            onEdit={() => openEditShopModal(shop)}
+                            onDelete={() => setShopToDelete(shop)}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="saas-table-container">
+                        <table className="saas-table">
+                          <thead>
+                            <tr>
+                              <th>ID</th>
+                              <th>Shop Profile</th>
+                              <th>Category</th>
+                              <th>Email &amp; Credentials</th>
+                              <th>Location</th>
+                              <th>Status</th>
+                              <th style={{ textAlign: 'right' }}>Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {filteredShops.map((shop) => {
+                              const pb = parseBioMetadata(shop.bio || '');
+                              const cat = shop.category || pb.category || 'Restaurant';
+                              const statusNorm = (shop.status || 'active').toLowerCase();
+                              return (
+                                <tr key={shop.id} onClick={() => setSelectedMerchantId(shop.id)} style={{ cursor: 'pointer' }}>
+                                  <td style={{ fontWeight: 700, color: '#64748B' }}>#{String(shop.id).padStart(4, '0')}</td>
+                                  <td>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                      <img
+                                        src={shop.userPhoto || DEFAULT_PLACEHOLDER}
+                                        alt=""
+                                        onError={(e) => { e.currentTarget.src = DEFAULT_PLACEHOLDER; }}
+                                        style={{ width: '38px', height: '38px', borderRadius: '50%', objectFit: 'cover', border: '1px solid #E2E8F0' }}
+                                      />
+                                      <div>
+                                        <div style={{ fontWeight: 700, color: '#0F172A' }}>{shop.username}</div>
+                                        <div style={{ fontSize: '11.5px', color: '#64748B' }}>Joined {new Date(shop.created_at || Date.now()).toLocaleDateString('en-GB')}</div>
+                                      </div>
+                                    </div>
+                                  </td>
+                                  <td><span style={{ fontWeight: 600 }}>🍔 {cat}</span></td>
+                                  <td style={{ fontSize: '12.5px', color: '#475569' }}>{shop.email || pb.email || 'N/A'}</td>
+                                  <td style={{ fontSize: '12.5px', color: '#64748B' }}>{shop.location || shop.address || 'London'}</td>
+                                  <td>
+                                    <span className={`status-pill ${statusNorm}`}>
+                                      {statusNorm === 'suspended' ? 'Suspended' : statusNorm === 'deactivated' ? 'Deactivated' : 'Active'}
+                                    </span>
+                                  </td>
+                                  <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
+                                    <div style={{ display: 'inline-flex', gap: '6px' }}>
+                                      <button
+                                        onClick={() => setSelectedMerchantId(shop.id)}
+                                        className="btn-saas btn-saas-secondary btn-saas-rect"
+                                        style={{ padding: '6px 10px', fontSize: '12px' }}
+                                      >
+                                        Manage
+                                      </button>
+                                      <button
+                                        onClick={() => openEditShopModal(shop)}
+                                        className="btn-saas btn-saas-secondary btn-saas-rect"
+                                        style={{ padding: '6px 9px' }}
+                                      >
+                                        <Pencil size={13} />
+                                      </button>
+                                      <button
+                                        onClick={() => setShopToDelete(shop)}
+                                        className="btn-saas btn-saas-danger-soft btn-saas-rect"
+                                        style={{ padding: '6px 9px' }}
+                                      >
+                                        <Trash2 size={13} />
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )
+                  ) : (
+                    /* CUSTOMERS SUB-VIEW */
+                    <div className="saas-table-container">
+                      <table className="saas-table">
+                        <thead>
+                          <tr>
+                            <th>ID</th>
+                            <th>Customer</th>
+                            <th>Email</th>
+                            <th>Role</th>
+                            <th>Joined</th>
+                            <th style={{ textAlign: 'right' }}>Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {regularUsers.map((u) => (
+                            <tr key={u.id}>
+                              <td style={{ fontWeight: 700, color: '#64748B' }}>#{u.id}</td>
+                              <td>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                  <img
+                                    src={u.userPhoto || DEFAULT_PLACEHOLDER}
+                                    alt={u.username}
+                                    onError={(e) => { e.currentTarget.src = DEFAULT_PLACEHOLDER; }}
+                                    style={{ width: '34px', height: '34px', borderRadius: '50%', objectFit: 'cover' }}
+                                  />
+                                  <span style={{ fontWeight: 700, color: '#0F172A' }}>{u.username}</span>
+                                </div>
+                              </td>
+                              <td style={{ color: '#475569' }}>{u.email}</td>
+                              <td>
+                                <span className="status-pill active" style={{ backgroundColor: '#EFF6FF', color: '#2563EB' }}>
+                                  Customer
+                                </span>
+                              </td>
+                              <td style={{ color: '#64748B', fontSize: '12.5px' }}>
+                                {u.created_at ? new Date(u.created_at).toLocaleDateString('en-GB') : 'Active'}
+                              </td>
+                              <td style={{ textAlign: 'right' }}>
+                                <button
+                                  onClick={() => deleteUser(u.id)}
+                                  className="btn-saas btn-saas-danger-soft btn-saas-rect"
+                                  style={{ padding: '6px 12px', fontSize: '12px' }}
+                                >
+                                  <Trash2 size={13} /> Delete
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* =========================================================
+                  PAGE 3: DEAL TEMPLATES
+                  ========================================================= */}
+              {activeTab === 'deal-templates' && (
+                <div className="fade-in">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', gap: '16px', flexWrap: 'wrap' }}>
+                    <div>
+                      <h1 style={{ fontSize: '24px', fontWeight: 800, color: '#0F172A', margin: '0 0 4px 0', letterSpacing: '-0.02em' }}>
+                        Ready-to-Use Deal Templates ({dealTemplates.length})
+                      </h1>
+                      <p style={{ fontSize: '13.5px', color: '#64748B', margin: 0 }}>
+                        Pre-configured promotional templates that merchants can use for instant campaign launches
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => setShowTemplateModal(true)}
+                      className="btn-saas btn-saas-primary"
+                    >
+                      <Plus size={15} /> Add Deal Template
+                    </button>
+                  </div>
+
+                  {/* Category Filter Pills */}
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '22px' }}>
+                    {[
+                      'All Categories',
+                      'Burgers & Fast Food',
+                      'Chicken & Wings',
+                      'Pizza & Italian',
+                      'Desserts & Bakery',
+                      'Drinks & Mocktails',
+                      'Student & Lunch Combos'
+                    ].map((cat) => (
+                      <button
+                        key={cat}
+                        onClick={() => setSelectedTemplateCategory(cat)}
+                        className="btn-saas"
+                        style={{
+                          backgroundColor: selectedTemplateCategory === cat ? '#0F172A' : '#FFFFFF',
+                          color: selectedTemplateCategory === cat ? '#FFFFFF' : '#475569',
+                          borderColor: selectedTemplateCategory === cat ? '#0F172A' : '#E2E8F0',
+                          fontSize: '12.5px',
+                          padding: '7px 14px'
+                        }}
+                      >
+                        {cat}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="reels-grid">
+                    {dealTemplates
+                      .filter((t) => selectedTemplateCategory === 'All Categories' || t.category === selectedTemplateCategory)
+                      .map((tpl) => (
+                        <div key={tpl.id} className="saas-card saas-card-hover" style={{ overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+                          <div style={{ height: '175px', position: 'relative', backgroundColor: '#0F172A', overflow: 'hidden' }}>
+                            <img
+                              src={tpl.imageUrl || DEFAULT_PLACEHOLDER}
+                              alt={tpl.title}
+                              onError={(e) => { e.currentTarget.src = DEFAULT_PLACEHOLDER; }}
+                              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                            />
+                            <span style={{
+                              position: 'absolute',
+                              top: '12px',
+                              left: '12px',
+                              padding: '4px 10px',
+                              borderRadius: '999px',
+                              backgroundColor: 'rgba(15, 23, 42, 0.78)',
+                              color: '#FFFFFF',
+                              fontSize: '11px',
+                              fontWeight: 700
+                            }}>
+                              {tpl.category || 'Deal Template'}
+                            </span>
+                            <span style={{
+                              position: 'absolute',
+                              bottom: '12px',
+                              right: '12px',
+                              padding: '5px 12px',
+                              borderRadius: '999px',
+                              backgroundColor: '#F05123',
+                              color: '#FFFFFF',
+                              fontSize: '13px',
+                              fontWeight: 800,
+                              boxShadow: '0 2px 8px rgba(0,0,0,0.25)'
+                            }}>
+                              {tpl.price}
+                            </span>
+                          </div>
+                          <div style={{ padding: '16px', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+                            <div>
+                              <h3 style={{ margin: '0 0 4px 0', fontSize: '16px', fontWeight: 800, color: '#0F172A' }}>{tpl.title}</h3>
+                              <p style={{ margin: '0 0 14px 0', fontSize: '13px', color: '#64748B', lineHeight: 1.4 }}>{tpl.subtitle}</p>
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '12px', borderTop: '1px solid #F1F5F9' }}>
+                              <span style={{ fontSize: '11.5px', color: '#94A3B8', fontWeight: 600 }}>Template #{tpl.id}</span>
                               <button
-                                onClick={() => handleDeleteTemplate(tpl.id)}
-                                style={{
-                                  backgroundColor: '#FEE2E2',
-                                  color: '#DC2626',
-                                  border: 'none',
-                                  padding: '8px 24px',
-                                  borderRadius: '10px',
-                                  cursor: 'pointer',
-                                  fontSize: '13px',
-                                  fontWeight: 'bold',
-                                  flex: '1',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  minWidth: '140px',
-                                  transition: 'all 0.15s ease',
-                                }}
+                                onClick={() => deleteTemplate(tpl.id)}
+                                className="btn-saas btn-saas-danger-soft btn-saas-rect"
+                                style={{ padding: '6px 12px', fontSize: '12px' }}
                               >
-                                Delete
+                                <Trash2 size={13} /> Delete
                               </button>
                             </div>
-                            <p style={{ fontSize: '13px', color: '#64748B', margin: '0 0 12px 0' }}>{tpl.description}</p>
-                            <div style={{ backgroundColor: '#F8FAFC', padding: '10px 12px', borderRadius: '8px', fontSize: '12px', color: '#334155' }}>
-                              <div><strong>Buy Item:</strong> {tpl.buy || tpl.product}</div>
-                              <div><strong>Get Item:</strong> {tpl.get || 'Special Offer'}</div>
-                              <div><strong>Channel:</strong> {tpl.channel}</div>
-                              {tpl.restaurantType && (
-                                <div style={{ marginTop: '4px', color: '#0B6638', fontWeight: 'bold' }}><strong>Type:</strong> {tpl.restaurantType}</div>
-                              )}
-                            </div>
-                          </div>
-                          <div style={{ marginTop: '14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '10px', borderTop: '1px solid #F1F5F9' }}>
-                            <span style={{ fontSize: '16px', fontWeight: '800', color: '#0B6638' }}>{tpl.price}</span>
-                            <span style={{ fontSize: '11px', padding: '3px 9px', borderRadius: '12px', backgroundColor: '#F0FDF4', color: '#166534', fontWeight: 'bold' }}>Active Template</span>
                           </div>
                         </div>
                       ))}
+                  </div>
+                </div>
+              )}
+
+              {/* =========================================================
+                  PAGE 4: SHOP MENU ITEMS
+                  ========================================================= */}
+              {activeTab === 'menu-items' && (
+                <div className="fade-in">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', gap: '16px', flexWrap: 'wrap' }}>
+                    <div>
+                      <h1 style={{ fontSize: '24px', fontWeight: 800, color: '#0F172A', margin: '0 0 4px 0', letterSpacing: '-0.02em' }}>
+                        Shop Menu Items ({menuItems.length})
+                      </h1>
+                      <p style={{ fontSize: '13.5px', color: '#64748B', margin: 0 }}>
+                        Manage food &amp; drink catalog items available across merchant shops
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => setShowMenuModal(true)}
+                      className="btn-saas btn-saas-primary"
+                    >
+                      <Plus size={15} /> Add Menu Item
+                    </button>
+                  </div>
+
+                  {/* Filter Bar */}
+                  <div className="saas-card" style={{ padding: '14px 18px', marginBottom: '20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                    <div style={{ position: 'relative', flex: 1, minWidth: '240px', maxWidth: '380px' }}>
+                      <Search size={15} color="#94A3B8" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }} />
+                      <input
+                        type="text"
+                        placeholder="Search menu item name, shop, or description..."
+                        value={menuSearchQuery}
+                        onChange={(e) => setMenuSearchQuery(e.target.value)}
+                        style={{ width: '100%', padding: '9px 12px 9px 36px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '13.5px' }}
+                      />
+                    </div>
+
+                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                      {['All', 'Burgers', 'Chicken & Wings', 'Pizza', 'Sides & Fries', 'Drinks', 'Desserts'].map((cat) => (
+                        <button
+                          key={cat}
+                          onClick={() => setSelectedMenuCategory(cat)}
+                          className="btn-saas"
+                          style={{
+                            padding: '6px 13px',
+                            fontSize: '12px',
+                            backgroundColor: selectedMenuCategory === cat ? '#0F172A' : '#F8FAFC',
+                            color: selectedMenuCategory === cat ? '#FFFFFF' : '#475569',
+                            borderColor: selectedMenuCategory === cat ? '#0F172A' : '#E2E8F0'
+                          }}
+                        >
+                          {cat}
+                        </button>
+                      ))}
                     </div>
                   </div>
-                );
-              })
-            )}
-          </div>
-        )}
 
-        {/* SHOP MENU ITEMS TAB */}
-        {activeTab === 'menu-items' && (
-          <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
-              <div>
-                <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#64748B', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: '4px' }}>
-                  MENU &amp; PRODUCTS &gt; MASTER CATALOG
+                  <div className="saas-table-container">
+                    <table className="saas-table">
+                      <thead>
+                        <tr>
+                          <th>Item</th>
+                          <th>Category</th>
+                          <th>Shop</th>
+                          <th>Price</th>
+                          <th>Status</th>
+                          <th style={{ textAlign: 'right' }}>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {menuItems
+                          .filter((item) => {
+                            const matchesCat = selectedMenuCategory === 'All' || item.category === selectedMenuCategory;
+                            const q = menuSearchQuery.toLowerCase();
+                            const matchesSearch = !q ||
+                              (item.name || '').toLowerCase().includes(q) ||
+                              (item.description || '').toLowerCase().includes(q) ||
+                              (item.shopName || '').toLowerCase().includes(q);
+                            return matchesCat && matchesSearch;
+                          })
+                          .map((item) => (
+                            <tr key={item.id}>
+                              <td>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                                  <img
+                                    src={item.imageUrl || DEFAULT_PLACEHOLDER}
+                                    alt={item.name}
+                                    onError={(e) => { e.currentTarget.src = DEFAULT_PLACEHOLDER; }}
+                                    style={{ width: '44px', height: '44px', borderRadius: '10px', objectFit: 'cover', border: '1px solid #E2E8F0' }}
+                                  />
+                                  <div>
+                                    <div style={{ fontWeight: 700, color: '#0F172A', fontSize: '14px' }}>{item.name}</div>
+                                    <div style={{ fontSize: '12px', color: '#64748B', maxWidth: '300px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                      {item.description}
+                                    </div>
+                                  </div>
+                                </div>
+                              </td>
+                              <td>
+                                <span style={{ padding: '4px 10px', borderRadius: '8px', backgroundColor: '#F1F5F9', color: '#334155', fontSize: '12px', fontWeight: 600 }}>
+                                  {item.category}
+                                </span>
+                              </td>
+                              <td style={{ fontWeight: 600, color: '#334155' }}>{item.shopName || 'All Shops'}</td>
+                              <td>
+                                <span style={{ fontWeight: 800, color: '#16A34A', fontSize: '14px' }}>{item.price}</span>
+                              </td>
+                              <td>
+                                <span className={`status-pill ${item.isAvailable !== false ? 'active' : 'deactivated'}`}>
+                                  {item.isAvailable !== false ? 'Available' : 'Sold Out'}
+                                </span>
+                              </td>
+                              <td style={{ textAlign: 'right' }}>
+                                <button
+                                  onClick={() => deleteMenuItem(item.id)}
+                                  className="btn-saas btn-saas-danger-soft btn-saas-rect"
+                                  style={{ padding: '6px 12px', fontSize: '12px' }}
+                                >
+                                  <Trash2 size={13} /> Delete
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
-                <h1 style={{ fontSize: '32px', fontWeight: '800', color: '#0F172A', margin: 0 }}>
-                  Shop Menu Items Manager
-                </h1>
-                <p style={{ margin: '4px 0 0 0', color: '#64748B', fontSize: '14px' }}>
-                  Add and manage menu items available across registered restaurants and mobile app deal creation dropdowns.
-                </p>
-              </div>
-              <button
-                onClick={() => setShowAddMenuModal(true)}
-                style={{ backgroundColor: '#E95325', color: 'white', border: 'none', padding: '12px 20px', borderRadius: '10px', fontWeight: 'bold', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', boxShadow: '0 2px 6px rgba(233, 83, 37, 0.25)' }}
-              >
-                <Plus size={18} /> Add New Menu Item
+              )}
+
+              {/* =========================================================
+                  PAGE 5: NOTIFICATIONS CENTER
+                  ========================================================= */}
+              {activeTab === 'notifications' && (
+                <div className="fade-in">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', gap: '16px', flexWrap: 'wrap' }}>
+                    <div>
+                      <h1 style={{ fontSize: '24px', fontWeight: 800, color: '#0F172A', margin: '0 0 4px 0', letterSpacing: '-0.02em' }}>
+                        Notifications &amp; Activity Feed
+                      </h1>
+                      <p style={{ fontSize: '13.5px', color: '#64748B', margin: 0 }}>
+                        Recent merchant onboarding, reel uploads, and moderation alerts
+                      </p>
+                    </div>
+                    <div style={{ display: 'flex', gap: '10px' }}>
+                      <div style={{ display: 'flex', backgroundColor: '#F1F5F9', padding: '3px', borderRadius: '8px' }}>
+                        <button
+                          type="button"
+                          onClick={() => setNotifFilter('all')}
+                          style={{ padding: '5px 12px', borderRadius: '6px', border: 'none', fontSize: '12px', fontWeight: 600, backgroundColor: notifFilter === 'all' ? '#FFFFFF' : 'transparent', color: notifFilter === 'all' ? '#0F172A' : '#64748B' }}
+                        >
+                          All
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setNotifFilter('unread')}
+                          style={{ padding: '5px 12px', borderRadius: '6px', border: 'none', fontSize: '12px', fontWeight: 600, backgroundColor: notifFilter === 'unread' ? '#FFFFFF' : 'transparent', color: notifFilter === 'unread' ? '#0F172A' : '#64748B' }}
+                        >
+                          Unread ({unreadNotificationsCount})
+                        </button>
+                      </div>
+                      <button
+                        onClick={() => setReadNotifIds(platformNotifications.map((n) => n.id))}
+                        className="btn-saas btn-saas-secondary"
+                      >
+                        <Check size={14} /> Mark All as Read
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="saas-card" style={{ overflow: 'hidden' }}>
+                    {platformNotifications.filter((n) => notifFilter === 'all' || !readNotifIds.includes(n.id)).length === 0 ? (
+                      <div style={{ padding: '48px', textAlign: 'center', color: '#64748B' }}>
+                        <Bell size={38} color="#CBD5E1" style={{ margin: '0 auto 10px auto' }} />
+                        <p style={{ fontWeight: 700, color: '#0F172A', margin: 0 }}>No notifications right now</p>
+                      </div>
+                    ) : (
+                      platformNotifications
+                        .filter((n) => notifFilter === 'all' || !readNotifIds.includes(n.id))
+                        .map((n, idx, arr) => {
+                          const isRead = readNotifIds.includes(n.id);
+                          return (
+                            <div
+                              key={n.id}
+                              onClick={() => {
+                                if (!isRead) setReadNotifIds([...readNotifIds, n.id]);
+                                if (n.shopId) {
+                                  setSelectedMerchantId(n.shopId);
+                                  setActiveTab('merchants');
+                                }
+                              }}
+                              style={{
+                                padding: '16px 22px',
+                                borderBottom: idx < arr.length - 1 ? '1px solid #F1F5F9' : 'none',
+                                backgroundColor: isRead ? '#FFFFFF' : '#F8FAFC',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '16px',
+                                cursor: 'pointer'
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+                                <div style={{
+                                  width: '40px',
+                                  height: '40px',
+                                  borderRadius: '12px',
+                                  backgroundColor: n.type === 'content' ? '#FFE4E6' : '#EFF6FF',
+                                  color: n.type === 'content' ? '#F43F5E' : '#2563EB',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  flexShrink: 0
+                                }}>
+                                  {n.type === 'content' ? <Video size={18} /> : <Store size={18} />}
+                                </div>
+                                <div>
+                                  <div style={{ fontSize: '14px', fontWeight: isRead ? 600 : 800, color: '#0F172A', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                    {n.title}
+                                    {!isRead && <span style={{ width: '7px', height: '7px', borderRadius: '50%', backgroundColor: '#F05123' }} />}
+                                  </div>
+                                  <div style={{ fontSize: '12.5px', color: '#64748B', marginTop: '2px' }}>{n.desc}</div>
+                                </div>
+                              </div>
+                              <div style={{ fontSize: '12px', color: '#94A3B8', whiteSpace: 'nowrap' }}>{n.time}</div>
+                            </div>
+                          );
+                        })
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* =========================================================
+                  PAGE 6: PLATFORM SETTINGS
+                  ========================================================= */}
+              {activeTab === 'settings' && (
+                <div className="fade-in">
+                  <div style={{ marginBottom: '22px' }}>
+                    <h1 style={{ fontSize: '24px', fontWeight: 800, color: '#0F172A', margin: '0 0 4px 0', letterSpacing: '-0.02em' }}>
+                      Platform Settings &amp; Administration
+                    </h1>
+                    <p style={{ fontSize: '13.5px', color: '#64748B', margin: 0 }}>
+                      Configure B/alt Admin Panel preferences, moderation policies, and system endpoints
+                    </p>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '20px' }}>
+                    <div className="saas-card" style={{ padding: '24px' }}>
+                      <h3 style={{ margin: '0 0 14px 0', fontSize: '16px', fontWeight: 800, color: '#0F172A', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <ShieldCheck size={18} color="#F05123" /> Administrator Profile
+                      </h3>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', fontSize: '13.5px' }}>
+                        <div style={{ padding: '12px', backgroundColor: '#F8FAFC', borderRadius: '10px', border: '1px solid #E2E8F0' }}>
+                          <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>Role</div>
+                          <div style={{ fontWeight: 700, color: '#0F172A', marginTop: '2px' }}>Super Administrator (Full Access)</div>
+                        </div>
+                        <div style={{ padding: '12px', backgroundColor: '#F8FAFC', borderRadius: '10px', border: '1px solid #E2E8F0' }}>
+                          <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>Connected API Server</div>
+                          <div style={{ fontWeight: 600, color: '#2563EB', marginTop: '2px' }}>{window.location.origin}/api</div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="saas-card" style={{ padding: '24px' }}>
+                      <h3 style={{ margin: '0 0 14px 0', fontSize: '16px', fontWeight: 800, color: '#0F172A', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <Sparkles size={18} color="#16A34A" /> Content &amp; Moderation Status
+                      </h3>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', fontSize: '13.5px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', padding: '12px', backgroundColor: '#F8FAFC', borderRadius: '10px', border: '1px solid #E2E8F0' }}>
+                          <span style={{ color: '#475569', fontWeight: 600 }}>Auto-Publish Verified Shop Reels</span>
+                          <span className="status-pill active">Enabled</span>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', padding: '12px', backgroundColor: '#F8FAFC', borderRadius: '10px', border: '1px solid #E2E8F0' }}>
+                          <span style={{ color: '#475569', fontWeight: 600 }}>Real-Time Comment Moderation</span>
+                          <span className="status-pill active">Active</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </main>
+      </div>
+
+      {/* =========================================================
+          MODALS (CREATE / EDIT SHOP, MAP PICKER, DEAL TEMPLATE, MENU ITEM, DELETE CONFIRM)
+          ========================================================= */}
+
+      {/* 1. ADD / EDIT SHOP MODAL */}
+      {showShopModal && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '20px' }}>
+          <div style={{ backgroundColor: '#FFFFFF', borderRadius: '18px', width: '100%', maxWidth: '820px', maxHeight: '90vh', overflowY: 'auto', padding: '28px', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+              <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>
+                {editingShopId ? 'Edit Shop Profile' : 'Onboard New Merchant Shop'}
+              </h2>
+              <button onClick={() => setShowShopModal(false)} style={{ background: 'none', border: 'none', color: '#64748B' }}>
+                <X size={20} />
               </button>
             </div>
 
-            <div style={{ backgroundColor: 'white', borderRadius: '16px', border: '1px solid #E2E8F0', overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
-                <thead>
-                  <tr style={{ backgroundColor: '#F8FAFC', borderBottom: '1px solid #E2E8F0', color: '#475569', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                    <th style={{ padding: '14px 20px' }}>Item Name</th>
-                    <th style={{ padding: '14px 20px' }}>Category</th>
-                    <th style={{ padding: '14px 20px' }}>Price</th>
-                    <th style={{ padding: '14px 20px' }}>Description</th>
-                    <th style={{ padding: '14px 20px', textAlign: 'right' }}>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {menuItems.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} style={{ padding: '32px', textAlign: 'center', color: '#64748B' }}>
-                        No menu items added yet. Click "+ Add New Menu Item" above!
-                      </td>
-                    </tr>
-                  ) : (
-                    menuItems.map((item) => (
-                      <tr key={item.id} style={{ borderBottom: '1px solid #F1F5F9' }}>
-                        <td style={{ padding: '16px 20px', fontWeight: 'bold', color: '#0F172A' }}>🍲 {item.name}</td>
-                        <td style={{ padding: '16px 20px' }}>
-                          <span style={{ fontSize: '12px', padding: '4px 10px', borderRadius: '12px', backgroundColor: '#EFF6FF', color: '#1D4ED8', fontWeight: 'bold' }}>
-                            {item.category || 'General'}
-                          </span>
-                        </td>
-                        <td style={{ padding: '16px 20px', fontWeight: 'bold', color: '#0B6638' }}>{item.price}</td>
-                        <td style={{ padding: '16px 20px', color: '#64748B', fontSize: '13px' }}>{item.description || '-'}</td>
-                        <td style={{ padding: '16px 20px', textAlign: 'right' }}>
-                          <button
-                            onClick={() => handleDeleteMenuItem(item.id)}
-                            style={{ backgroundColor: '#FEE2E2', color: '#DC2626', border: 'none', padding: '6px 12px', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold', fontSize: '12px' }}
-                          >
-                            Delete
-                          </button>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-      </main>
-
-      {/* --- ADD RESTAURANT / SHOP MODAL WITH INTERACTIVE MAP PICKER --- */}
-      {showAddModal && (
-        <div className="modal-overlay" style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0,0,0,0.6)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000 }}>
-          <div className="modal-content" style={{ backgroundColor: 'white', padding: '28px', borderRadius: '16px', width: '480px', maxHeight: '90vh', overflowY: 'auto', position: 'relative', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.2)' }}>
-            <button 
-              onClick={() => setShowAddModal(false)} 
-              style={{ 
-                position: 'absolute', 
-                top: '20px', 
-                right: '20px', 
-                width: '32px', 
-                height: '32px', 
-                minWidth: '32px',
-                padding: 0, 
-                backgroundColor: '#F1F5F9', 
-                border: 'none', 
-                borderRadius: '50%', 
-                cursor: 'pointer', 
-                color: '#64748B', 
-                display: 'flex', 
-                alignItems: 'center', 
-                justifyContent: 'center',
-                zIndex: 10
-              }}
-            >
-              <X size={18} />
-            </button>
-            <h3 style={{ margin: '0 0 4px 0', fontSize: '22px', color: '#0F172A', fontWeight: 'bold' }}>Create Shop / Restaurant</h3>
-            <p style={{ margin: '0 0 18px 0', fontSize: '13px', color: '#64748b' }}>Choose shop location using interactive map picker</p>
-            
-            {modalError && <p className="error" style={{ color: '#EF4444', marginBottom: '15px', padding: '10px', backgroundColor: '#FEF2F2', borderRadius: '6px', fontSize: '13px' }}>{modalError}</p>}
-            
-            <form onSubmit={handleCreateShopOwner}>
-              <div className="form-group" style={{ marginBottom: '14px' }}>
-                <label style={{ display: 'block', marginBottom: '6px', fontWeight: 'bold', fontSize: '13px' }}>Shop / Restaurant Name</label>
-                <input 
-                  type="text" 
-                  value={newUsername} 
-                  onChange={(e) => setNewUsername(e.target.value)} 
-                  placeholder="e.g. Balt Express / McDonald's" 
-                  required 
-                  style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }}
-                />
-              </div>
-              <div className="form-group" style={{ marginBottom: '14px' }}>
-                <label style={{ display: 'block', marginBottom: '6px', fontWeight: 'bold', fontSize: '13px' }}>Merchant Email Address</label>
-                <input 
-                  type="email" 
-                  value={newEmail} 
-                  onChange={(e) => setNewEmail(e.target.value)} 
-                  placeholder="owner@baltexpress.com" 
-                  required 
-                  style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }}
-                />
-              </div>
-              <div className="form-group" style={{ marginBottom: '14px' }}>
-                <label style={{ display: 'block', marginBottom: '6px', fontWeight: 'bold', fontSize: '13px' }}>Temporary Password</label>
-                <input 
-                  type="password" 
-                  value={newPassword} 
-                  onChange={(e) => setNewPassword(e.target.value)} 
-                  placeholder="••••••••" 
-                  required 
-                  style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }}
-                />
-              </div>
-              <div className="form-group" style={{ marginBottom: '14px' }}>
-                <label style={{ display: 'block', marginBottom: '6px', fontWeight: 'bold', fontSize: '13px' }}>Phone Number</label>
-                <input 
-                  type="text" 
-                  value={newPhone} 
-                  onChange={(e) => setNewPhone(e.target.value)} 
-                  placeholder="e.g. 044 23 335 5564" 
-                  style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }}
-                />
+            <form onSubmit={handleSaveShop}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px', marginBottom: '14px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Shop Name *</label>
+                  <input type="text" value={shopUsername} onChange={(e) => setShopUsername(e.target.value)} required placeholder="e.g. Mcdonalds" style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13.5px' }} />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Business Category</label>
+                  <input type="text" value={shopCategory} onChange={(e) => setShopCategory(e.target.value)} placeholder="e.g. Chicken Burger" style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13.5px' }} />
+                </div>
               </div>
 
-              {/* --- INTERACTIVE SHOP LOCATION MAP SELECTION FIELD --- */}
-              <div className="form-group" style={{ marginBottom: '20px' }}>
-                <label style={{ display: 'block', marginBottom: '6px', fontWeight: 'bold', fontSize: '13px', color: '#0F172A' }}>Shop Location (Map Picker)</label>
-                <div 
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px', marginBottom: '14px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Shop Login Email *</label>
+                  <input type="email" value={shopEmail} onChange={(e) => setShopEmail(e.target.value)} required placeholder="shop@mydd.app" style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13.5px' }} />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>
+                    {editingShopId ? 'Password (leave blank to keep current)' : 'Password *'}
+                  </label>
+                  <input type="password" value={shopPassword} onChange={(e) => setShopPassword(e.target.value)} required={!editingShopId} placeholder="••••••••" style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13.5px' }} />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px', marginBottom: '14px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Phone Number</label>
+                  <input type="text" value={shopPhone} onChange={(e) => setShopPhone(e.target.value)} placeholder="+44 20 7946 0921" style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13.5px' }} />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Website URL</label>
+                  <input type="text" value={shopWebsite} onChange={(e) => setShopWebsite(e.target.value)} placeholder="www.mcdonalds.com" style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13.5px' }} />
+                </div>
+              </div>
+
+              <div style={{ marginBottom: '14px' }}>
+                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Bio / Tagline</label>
+                <input type="text" value={shopBio} onChange={(e) => setShopBio(e.target.value)} placeholder="Fast Food • Fresh Burgers & Deals" style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13.5px' }} />
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px', marginBottom: '14px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>City / Location</label>
+                  <input type="text" value={shopLocation} onChange={(e) => setShopLocation(e.target.value)} placeholder="London, UK" style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13.5px' }} />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Full Street Address</label>
+                  <input type="text" value={shopAddress} onChange={(e) => setShopAddress(e.target.value)} placeholder="Johanna St Lower Marsh, London SE1 7RH, UK" style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13.5px' }} />
+                </div>
+              </div>
+
+              <div style={{ marginBottom: '16px' }}>
+                <WeeklyHoursEditor value={shopOpeningHours} onChange={setShopOpeningHours} />
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px', marginBottom: '16px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Cover Banner URL</label>
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    <input type="text" value={shopCoverImage} onChange={(e) => setShopCoverImage(e.target.value)} placeholder="https://..." style={{ flex: 1, padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px' }} />
+                    <button type="button" onClick={() => shopCoverInputRef.current?.click()} className="btn-saas btn-saas-secondary btn-saas-rect">
+                      <Upload size={14} /> {isUploadingShopCover ? '...' : 'Upload'}
+                    </button>
+                    <input ref={shopCoverInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={(e) => { if (e.target.files?.[0]) handleShopModalFileUpload(e.target.files[0], 'cover'); }} />
+                  </div>
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Shop Logo URL</label>
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    <input type="text" value={shopPhoto} onChange={(e) => setShopPhoto(e.target.value)} placeholder="https://..." style={{ flex: 1, padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px' }} />
+                    <button type="button" onClick={() => shopAvatarInputRef.current?.click()} className="btn-saas btn-saas-secondary btn-saas-rect">
+                      <Upload size={14} /> {isUploadingShopAvatar ? '...' : 'Upload'}
+                    </button>
+                    <input ref={shopAvatarInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={(e) => { if (e.target.files?.[0]) handleShopModalFileUpload(e.target.files[0], 'avatar'); }} />
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ marginBottom: '18px' }}>
+                <div
                   onClick={() => setShowMapModal(true)}
-                  style={{ padding: '14px', borderRadius: '12px', border: '2px solid #E9610B', backgroundColor: '#FFF7ED', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '12px' }}
+                  style={{ padding: '12px 16px', borderRadius: '10px', border: '1.5px dashed #CBD5E1', backgroundColor: '#F8FAFC', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
                 >
-                  <div style={{ backgroundColor: '#E9610B', width: '38px', height: '38px', borderRadius: '50%', display: 'flex', justifyContent: 'center', alignItems: 'center', color: 'white' }}>
-                    📍
-                  </div>
-                  <div style={{ flex: 1 }}>
-                    <div style={{ fontWeight: 'bold', fontSize: '15px', color: '#0F172A', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      {shopLocation}
-                      <span style={{ fontSize: '11px', padding: '2px 8px', borderRadius: '8px', backgroundColor: '#FFEDD5', color: '#C2410C', fontWeight: 'bold' }}>Near You</span>
-                    </div>
-                    <div style={{ fontSize: '12px', color: '#64748B', marginTop: '2px' }}>{shopAddress}</div>
-                  </div>
-                  <span style={{ color: '#E9610B', fontWeight: 'bold', fontSize: '13px' }}>Edit Pin Map 📍</span>
+                  <span style={{ fontSize: '13px', fontWeight: 600, color: '#334155' }}>
+                    📍 {shopLocation || 'Click to pick exact shop GPS coordinates on map'} ({shopLatitude.toFixed(4)}, {shopLongitude.toFixed(4)})
+                  </span>
+                  <span style={{ fontSize: '12px', fontWeight: 700, color: '#F05123' }}>Pick on Map 📍</span>
                 </div>
               </div>
 
-              <button type="submit" style={{ width: '100%', padding: '12px', backgroundColor: '#E9610B', color: 'white', border: 'none', borderRadius: '8px', fontSize: '16px', fontWeight: 'bold', cursor: 'pointer' }}>
-                Register & Create Shop
-              </button>
+              <div style={{ display: 'flex', gap: '12px' }}>
+                <button type="button" onClick={() => setShowShopModal(false)} style={{ flex: 1, padding: '12px', borderRadius: '10px', border: 'none', backgroundColor: '#F1F5F9', color: '#475569', fontWeight: 700 }}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn-saas btn-saas-primary btn-saas-rect" style={{ flex: 2, padding: '12px', fontSize: '14px' }}>
+                  {editingShopId ? 'Save Shop Changes' : 'Create Shop Account'}
+                </button>
+              </div>
             </form>
           </div>
         </div>
       )}
 
-      {/* --- INTERACTIVE MAP LOCATION PICKER MODAL --- */}
+      {/* 2. MAP MODAL FOR SHOP */}
       {showMapModal && (
-        <div className="modal-overlay" style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0,0,0,0.7)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1100 }}>
-          <div className="modal-content" style={{ backgroundColor: 'white', padding: '24px', borderRadius: '16px', width: '580px', maxHeight: '92vh', overflowY: 'auto', position: 'relative' }}>
-            <button 
-              onClick={() => setShowMapModal(false)} 
-              style={{ 
-                position: 'absolute', 
-                top: '20px', 
-                right: '20px', 
-                width: '32px', 
-                height: '32px', 
-                minWidth: '32px',
-                padding: 0, 
-                backgroundColor: '#F1F5F9', 
-                border: 'none', 
-                borderRadius: '50%', 
-                cursor: 'pointer', 
-                color: '#64748B', 
-                display: 'flex', 
-                alignItems: 'center', 
-                justifyContent: 'center',
-                zIndex: 10
-              }}
-            >
-              <X size={18} />
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.7)', backdropFilter: 'blur(4px)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1100, padding: '20px' }}>
+          <div style={{ backgroundColor: 'white', padding: '24px', borderRadius: '18px', width: '100%', maxWidth: '560px', maxHeight: '90vh', overflowY: 'auto', position: 'relative' }}>
+            <button onClick={() => setShowMapModal(false)} style={{ position: 'absolute', top: '18px', right: '18px', background: '#F1F5F9', border: 'none', borderRadius: '50%', width: '32px', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <X size={16} />
             </button>
-            
-            <h3 style={{ margin: '0 0 6px 0', fontSize: '20px', fontWeight: 'bold', color: '#0F172A' }}>
-              {editingUser ? `Edit Location for "${editingUser.username || 'Shop'}"` : 'Select Shop Location on Map'}
-            </h3>
-            <p style={{ margin: '0 0 16px 0', fontSize: '13px', color: '#64748b' }}>Pick location pin or search store city address (e.g. Salem, Chennai, London)</p>
-
-            {/* Search Bar with Live Instant Autocomplete Dropdown */}
-            <form onSubmit={(e) => { e.preventDefault(); handleMapSearch(mapSearchQuery); setShowSuggestions(false); }} style={{ display: 'grid', gridTemplateColumns: '1fr 140px', gap: '10px', marginBottom: '16px', width: '100%', position: 'relative' }}>
-              <div style={{ position: 'relative', width: '100%' }}>
-                <input 
-                  type="text" 
-                  value={mapSearchQuery} 
-                  onChange={(e) => handleSearchInputChange(e.target.value)}
-                  onFocus={() => { if (suggestions.length > 0) setShowSuggestions(true); }}
-                  placeholder="Type location (e.g. Salem, Chennai, London)..." 
-                  style={{ width: '100%', height: '42px', padding: '0 14px', borderRadius: '8px', border: '1.5px solid #CBD5E1', fontSize: '14px', boxSizing: 'border-box', outline: 'none' }}
-                />
-
-                {/* Instant Floating Autocomplete Dropdown Menu */}
-                {showSuggestions && suggestions.length > 0 && (
-                  <div 
-                    style={{
-                      position: 'absolute',
-                      top: '46px',
-                      left: 0,
-                      right: 0,
-                      backgroundColor: 'white',
-                      borderRadius: '10px',
-                      boxShadow: '0 10px 25px rgba(0,0,0,0.2)',
-                      border: '1px solid #CBD5E1',
-                      maxHeight: '230px',
-                      overflowY: 'auto',
-                      zIndex: 2000,
-                      padding: '4px 0'
-                    }}
-                  >
-                    {suggestions.map((item, idx) => (
-                      <div
-                        key={idx}
-                        onClick={() => {
-                          setShopLocation(item.name);
-                          setShopAddress(item.address);
-                          setShopLat(item.lat);
-                          setShopLng(item.lng);
-                          setMapSearchQuery(item.name);
-                          setShowSuggestions(false);
-                        }}
-                        style={{
-                          padding: '10px 14px',
-                          borderBottom: idx < suggestions.length - 1 ? '1px solid #F1F5F9' : 'none',
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          backgroundColor: 'white'
-                        }}
-                        onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#FFF7ED')}
-                        onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'white')}
-                      >
-                        <div style={{ flex: 1, overflow: 'hidden' }}>
-                          <div style={{ fontWeight: 'bold', fontSize: '14px', color: '#0F172A' }}>
-                            📍 {item.name}
-                          </div>
-                          <div style={{ fontSize: '12px', color: '#64748B', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            {item.address}
-                          </div>
-                        </div>
-                        <span style={{ fontSize: '10px', padding: '2px 6px', borderRadius: '4px', backgroundColor: '#FFEDD5', color: '#C2410C', fontWeight: 'bold', marginLeft: '8px' }}>
-                          {item.tag}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <button 
-                type="submit"
-                disabled={isGeocoding}
-                style={{ width: '100%', height: '42px', backgroundColor: '#E9610B', color: 'white', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', fontSize: '14px' }}
-              >
-                {isGeocoding ? 'Searching...' : 'Search'}
-              </button>
-            </form>
-
-            {/* Search Results List (if query searched) */}
-            {searchResults.length > 0 && (
-              <div style={{ marginBottom: '14px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#E9610B' }}>SEARCH RESULTS</div>
-                {searchResults.map((res, idx) => (
-                  <div 
-                    key={idx}
-                    onClick={() => {
-                      setShopLocation(res.name);
-                      setShopAddress(res.address);
-                      setShopLat(res.lat);
-                      setShopLng(res.lng);
-                    }}
-                    style={{
-                      padding: '10px 12px',
-                      borderRadius: '8px',
-                      border: shopLocation === res.name ? '2px solid #E9610B' : '1px solid #E2E8F0',
-                      backgroundColor: shopLocation === res.name ? '#FFF7ED' : '#F8FAFC',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center'
-                    }}
-                  >
-                    <div>
-                      <div style={{ fontWeight: 'bold', fontSize: '14px', color: '#0F172A' }}>📍 {res.name}</div>
-                      <div style={{ fontSize: '12px', color: '#64748B' }}>{res.address}</div>
+            <h3 style={{ margin: '0 0 12px 0', fontSize: '18px', fontWeight: 800 }}>Select Store Location</h3>
+            <form onSubmit={(e) => { e.preventDefault(); handleMapSearch(mapSearchQuery); setShowSuggestions(false); }} style={{ display: 'flex', gap: '8px', marginBottom: '14px', position: 'relative' }}>
+              <input type="text" value={mapSearchQuery} onChange={(e) => handleSearchInputChange(e.target.value)} placeholder="Search city or street..." style={{ flex: 1, padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1' }} />
+              <button type="submit" className="btn-saas btn-saas-primary btn-saas-rect">{isGeocoding ? '...' : 'Search'}</button>
+              {showSuggestions && suggestions.length > 0 && (
+                <div style={{ position: 'absolute', top: '44px', left: 0, right: 0, backgroundColor: '#FFFFFF', borderRadius: '10px', border: '1px solid #CBD5E1', boxShadow: '0 10px 25px rgba(0,0,0,0.15)', zIndex: 20 }}>
+                  {suggestions.map((s, idx) => (
+                    <div key={idx} onClick={() => { setShopLocation(s.name); setShopAddress(s.address); setShopLatitude(s.lat); setShopLongitude(s.lng); setShowSuggestions(false); }} style={{ padding: '8px 12px', cursor: 'pointer', borderBottom: '1px solid #F1F5F9', fontSize: '12.5px' }}>
+                      <strong>📍 {s.name}</strong> — {s.address}
                     </div>
-                    <span style={{ fontSize: '11px', padding: '2px 6px', borderRadius: '4px', backgroundColor: '#FFEDD5', color: '#C2410C', fontWeight: 'bold' }}>
-                      {res.tag}
-                    </span>
+                  ))}
+                </div>
+              )}
+            </form>
+            {searchResults.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginBottom: '10px' }}>
+                {searchResults.map((res, idx) => (
+                  <div key={idx} onClick={() => { setShopLocation(res.name); setShopAddress(res.address); setShopLatitude(res.lat); setShopLongitude(res.lng); }} style={{ padding: '6px 10px', borderRadius: '6px', backgroundColor: '#FFF7ED', border: '1px solid #FED7AA', fontSize: '12px', cursor: 'pointer' }}>
+                    <strong>📍 {res.name}</strong> ({res.address})
                   </div>
                 ))}
               </div>
             )}
-
-            {/* Interactive OpenStreetMap Embed Canvas with Marker Pin & Green Circle */}
-            <div style={{ position: 'relative', width: '100%', height: '260px', borderRadius: '12px', overflow: 'hidden', marginBottom: '16px', border: '2px solid #CBD5E1', backgroundColor: '#F1F5F9' }}>
+            <div style={{ height: '250px', borderRadius: '12px', overflow: 'hidden', border: '1px solid #CBD5E1', marginBottom: '14px' }}>
               <iframe
-                title="Interactive Shop Map"
+                title="Shop Location Map"
                 width="100%"
                 height="100%"
                 style={{ border: 0 }}
-                src={`https://www.openstreetmap.org/export/embed.html?bbox=${shopLng - 0.03}%2C${shopLat - 0.03}%2C${shopLng + 0.03}%2C${shopLat + 0.03}&layer=mapnik&marker=${shopLat}%2C${shopLng}`}
+                src={`https://www.openstreetmap.org/export/embed.html?bbox=${shopLongitude - 0.03}%2C${shopLatitude - 0.03}%2C${shopLongitude + 0.03}%2C${shopLatitude + 0.03}&layer=mapnik&marker=${shopLatitude}%2C${shopLongitude}`}
               />
-
-              {/* Green Radius Coverage Zone Overlay */}
-              <div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', width: '140px', height: '140px', borderRadius: '50%', backgroundColor: 'rgba(76, 175, 80, 0.22)', border: '2px solid #4CAF50', pointerEvents: 'none' }} />
-
-              {/* Selected Location Pill Badge */}
-              <div style={{ position: 'absolute', bottom: '10px', left: '10px', padding: '6px 12px', borderRadius: '20px', backgroundColor: 'rgba(15, 23, 42, 0.88)', color: 'white', fontSize: '12px', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                📍 {shopLocation} ({shopLat.toFixed(4)}, {shopLng.toFixed(4)})
-              </div>
             </div>
-
-            {/* Popular Preset Store Locations */}
-            <h4 style={{ margin: '0 0 10px 0', fontSize: '13px', color: '#475569', fontWeight: 'bold' }}>POPULAR PRESET STORE LOCATIONS</h4>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '20px' }}>
-              {presetLocations.map((item, idx) => (
-                <div 
-                  key={idx}
-                  onClick={() => {
-                    setShopLocation(item.name);
-                    setShopAddress(item.address);
-                    setShopLat(item.lat);
-                    setShopLng(item.lng);
-                  }}
-                  style={{
-                    padding: '10px 14px',
-                    borderRadius: '10px',
-                    border: shopLocation === item.name ? '2px solid #E9610B' : '1px solid #E2E8F0',
-                    backgroundColor: shopLocation === item.name ? '#FFF7ED' : 'white',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center'
-                  }}
-                >
-                  <div>
-                    <div style={{ fontWeight: 'bold', fontSize: '14px', color: '#0F172A' }}>📍 {item.name}</div>
-                    <div style={{ fontSize: '12px', color: '#64748B' }}>{item.address}</div>
-                  </div>
-                  <span style={{ fontSize: '11px', padding: '2px 8px', borderRadius: '6px', backgroundColor: shopLocation === item.name ? '#FFEDD5' : '#F1F5F9', color: shopLocation === item.name ? '#C2410C' : '#64748B', fontWeight: 'bold' }}>
-                    {item.tag}
-                  </span>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '16px' }}>
+              {presetLocations.map((loc, i) => (
+                <div key={i} onClick={() => { setShopLocation(loc.name); setShopAddress(loc.address); setShopLatitude(loc.lat); setShopLongitude(loc.lng); }} style={{ padding: '8px 12px', borderRadius: '8px', border: '1px solid #E2E8F0', cursor: 'pointer', fontSize: '12.5px' }}>
+                  <strong>📍 {loc.name}</strong> — {loc.address}
                 </div>
               ))}
             </div>
-
-            <button 
-              type="button" 
-              onClick={handleConfirmLocationSave}
-              style={{ width: '100%', padding: '12px', backgroundColor: '#0F172A', color: 'white', border: 'none', borderRadius: '8px', fontSize: '15px', fontWeight: 'bold', cursor: 'pointer' }}
-            >
-              {editingUser ? `Save Location for "${editingUser.username || 'User'}" 📍` : 'Confirm Shop Location'}
+            <button type="button" onClick={() => setShowMapModal(false)} className="btn-saas btn-saas-dark btn-saas-rect" style={{ width: '100%', padding: '11px' }}>
+              Confirm Location
             </button>
           </div>
         </div>
       )}
 
-      {/* ADD DEAL TEMPLATE MODAL */}
-      {showAddTemplateModal && (
-        <div style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0,0,0,0.6)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000 }}>
-          <div style={{ backgroundColor: 'white', padding: '28px', borderRadius: '16px', width: '480px', position: 'relative', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.2)' }}>
-            <button onClick={() => setShowAddTemplateModal(false)} style={{ position: 'absolute', top: '20px', right: '20px', backgroundColor: '#F1F5F9', border: 'none', borderRadius: '50%', width: '32px', height: '32px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <X size={18} color="#64748B" />
-            </button>
-            <h3 style={{ margin: '0 0 16px 0', fontSize: '20px', fontWeight: 'bold', color: '#0F172A' }}>🏷️ Add New Deal Template</h3>
+      {/* 3. ADD DEAL TEMPLATE MODAL */}
+      {showTemplateModal && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '20px' }}>
+          <div style={{ backgroundColor: '#FFFFFF', borderRadius: '18px', width: '100%', maxWidth: '480px', padding: '28px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
+              <h2 style={{ margin: 0, fontSize: '19px', fontWeight: 800 }}>Create Deal Template</h2>
+              <button onClick={() => setShowTemplateModal(false)} style={{ background: 'none', border: 'none', color: '#64748B' }}><X size={20} /></button>
+            </div>
             <form onSubmit={handleAddTemplate}>
-              <div style={{ marginBottom: '14px' }}>
-                <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', color: '#475569', marginBottom: '6px' }}>Restaurant Type</label>
-                <select 
-                  value={tplRestaurantType} 
-                  onChange={(e) => setTplRestaurantType(e.target.value)} 
-                  style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }}
-                >
-                  <option value="Indian / curry">Indian / curry</option>
-                  <option value="Smash burger / fast food">Smash burger / fast food</option>
-                  <option value="Pizza / Italian">Pizza / Italian</option>
-                  <option value="Chinese / Asian">Chinese / Asian</option>
-                  <option value="Coffee / Bakery / Dessert">Coffee / Bakery / Dessert</option>
-                </select>
+              <div style={{ marginBottom: '12px' }}>
+                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '6px' }}>Deal Title *</label>
+                <input type="text" value={tplTitle} onChange={(e) => setTplTitle(e.target.value)} required placeholder="e.g. 2-for-1 Zinger Burger" style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1' }} />
               </div>
-              <div style={{ marginBottom: '14px' }}>
-                <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', color: '#475569', marginBottom: '6px' }}>Category</label>
-                <select 
-                  value={isCustomCat ? '__custom__' : tplCategory} 
-                  onChange={(e) => {
-                    if (e.target.value === '__custom__') {
-                      setIsCustomCat(true);
-                      setCustomCategory('');
-                    } else {
-                      setIsCustomCat(false);
-                      setTplCategory(e.target.value);
-                    }
-                  }} 
-                  style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }}
-                >
-                  {Array.from(new Set([
-                    'Recommended',
-                    'Meal deals',
-                    'Buy more, save more',
-                    'Free extras',
-                    'Quiet-time offers',
-                    ...Object.keys(dealTemplates)
-                  ])).map(cat => (
-                    <option key={cat} value={cat}>{cat}</option>
-                  ))}
-                  <option value="__custom__">➕ + Add New Custom Category...</option>
-                </select>
-
-                {isCustomCat && (
-                  <input
-                    type="text"
-                    value={customCategory}
-                    onChange={(e) => setCustomCategory(e.target.value)}
-                    placeholder="Enter new category name (e.g. Weekend Deals)"
-                    required
-                    style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1.5px solid #0B6638', fontSize: '14px', marginTop: '8px', boxSizing: 'border-box' }}
-                  />
-                )}
+              <div style={{ marginBottom: '12px' }}>
+                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '6px' }}>Subtitle / Offer Details *</label>
+                <input type="text" value={tplSubtitle} onChange={(e) => setTplSubtitle(e.target.value)} required placeholder="Includes regular fries & drink" style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1' }} />
               </div>
-              <div style={{ marginBottom: '14px' }}>
-                <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', color: '#475569', marginBottom: '6px' }}>Template Title</label>
-                <input type="text" value={tplTitle} onChange={(e) => setTplTitle(e.target.value)} placeholder="e.g. Curry, Rice & Naan Deal" required style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }} />
-              </div>
-              <div style={{ marginBottom: '14px' }}>
-                <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', color: '#475569', marginBottom: '6px' }}>Description</label>
-                <input type="text" value={tplDescription} onChange={(e) => setTplDescription(e.target.value)} placeholder="e.g. Complete single meal" required style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }} />
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '12px' }}>
                 <div>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', color: '#475569', marginBottom: '6px' }}>Buy Product</label>
-                  <input type="text" value={tplBuy} onChange={(e) => setTplBuy(e.target.value)} placeholder="e.g. Chicken Tikka" required style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }} />
+                  <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '6px' }}>Price / Discount *</label>
+                  <input type="text" value={tplPrice} onChange={(e) => setTplPrice(e.target.value)} required placeholder="£6.99" style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1' }} />
                 </div>
                 <div>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', color: '#475569', marginBottom: '6px' }}>Get Product</label>
-                  <input type="text" value={tplGet} onChange={(e) => setTplGet(e.target.value)} placeholder="e.g. Rice & Naan" required style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }} />
-                </div>
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '20px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', color: '#475569', marginBottom: '6px' }}>Price</label>
-                  <input type="text" value={tplPrice} onChange={(e) => setTplPrice(e.target.value)} placeholder="£13.99" required style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }} />
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', color: '#475569', marginBottom: '6px' }}>Available Through</label>
-                  <select value={tplChannel} onChange={(e) => setTplChannel(e.target.value)} style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }}>
-                    <option value="In restaurant only">In restaurant only</option>
-                    <option value="Delivery & Takeaway">Delivery & Takeaway</option>
-                    <option value="App, delivery & collection">App, delivery & collection</option>
-                    <option value="In restaurant & Takeaway">In restaurant & Takeaway</option>
+                  <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '6px' }}>Category</label>
+                  <select value={tplCategory} onChange={(e) => setTplCategory(e.target.value)} style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF' }}>
+                    <option value="Burgers & Fast Food">Burgers &amp; Fast Food</option>
+                    <option value="Chicken & Wings">Chicken &amp; Wings</option>
+                    <option value="Pizza & Italian">Pizza &amp; Italian</option>
+                    <option value="Desserts & Bakery">Desserts &amp; Bakery</option>
+                    <option value="Drinks & Mocktails">Drinks &amp; Mocktails</option>
+                    <option value="Student & Lunch Combos">Student &amp; Lunch Combos</option>
                   </select>
                 </div>
               </div>
-              <button type="submit" style={{ width: '100%', padding: '12px', backgroundColor: '#0B6638', color: 'white', border: 'none', borderRadius: '8px', fontSize: '15px', fontWeight: 'bold', cursor: 'pointer' }}>
-                Publish Deal Template 🚀
-              </button>
+              <div style={{ marginBottom: '18px' }}>
+                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '6px' }}>Image URL</label>
+                <input type="text" value={tplImageUrl} onChange={(e) => setTplImageUrl(e.target.value)} placeholder="https://..." style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1' }} />
+              </div>
+              <div style={{ display: 'flex', gap: '10px' }}>
+                <button type="button" onClick={() => setShowTemplateModal(false)} style={{ flex: 1, padding: '11px', borderRadius: '10px', border: 'none', backgroundColor: '#F1F5F9', fontWeight: 700 }}>Cancel</button>
+                <button type="submit" className="btn-saas btn-saas-primary btn-saas-rect" style={{ flex: 2, padding: '11px' }}>Save Template</button>
+              </div>
             </form>
           </div>
         </div>
       )}
 
-      {/* ADD MENU ITEM MODAL */}
-      {showAddMenuModal && (
-        <div style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0,0,0,0.6)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000 }}>
-          <div style={{ backgroundColor: 'white', padding: '28px', borderRadius: '16px', width: '440px', position: 'relative', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.2)' }}>
-            <button onClick={() => setShowAddMenuModal(false)} style={{ position: 'absolute', top: '20px', right: '20px', backgroundColor: '#F1F5F9', border: 'none', borderRadius: '50%', width: '32px', height: '32px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <X size={18} color="#64748B" />
-            </button>
-            <h3 style={{ margin: '0 0 16px 0', fontSize: '20px', fontWeight: 'bold', color: '#0F172A' }}>🍲 Add New Shop Menu Item</h3>
+      {/* 4. ADD MENU ITEM MODAL */}
+      {showMenuModal && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '20px' }}>
+          <div style={{ backgroundColor: '#FFFFFF', borderRadius: '18px', width: '100%', maxWidth: '480px', padding: '28px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
+              <h2 style={{ margin: 0, fontSize: '19px', fontWeight: 800 }}>Add Shop Menu Item</h2>
+              <button onClick={() => setShowMenuModal(false)} style={{ background: 'none', border: 'none', color: '#64748B' }}><X size={20} /></button>
+            </div>
             <form onSubmit={handleAddMenuItem}>
+              <div style={{ marginBottom: '12px' }}>
+                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '6px' }}>Item Name *</label>
+                <input type="text" value={menuName} onChange={(e) => setMenuName(e.target.value)} required placeholder="e.g. Spicy Chicken Burger" style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1' }} />
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '12px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '6px' }}>Price *</label>
+                  <input type="text" value={menuPrice} onChange={(e) => setMenuPrice(e.target.value)} required placeholder="£5.49" style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1' }} />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '6px' }}>Category</label>
+                  <select value={menuCategory} onChange={(e) => setMenuCategory(e.target.value)} style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF' }}>
+                    <option value="Burgers">Burgers</option>
+                    <option value="Chicken & Wings">Chicken &amp; Wings</option>
+                    <option value="Pizza">Pizza</option>
+                    <option value="Sides & Fries">Sides &amp; Fries</option>
+                    <option value="Drinks">Drinks</option>
+                    <option value="Desserts">Desserts</option>
+                  </select>
+                </div>
+              </div>
+              <div style={{ marginBottom: '12px' }}>
+                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '6px' }}>Assign to Shop</label>
+                <input type="text" value={menuShopName} onChange={(e) => setMenuShopName(e.target.value)} placeholder="All Shops" style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1' }} />
+              </div>
+              <div style={{ marginBottom: '12px' }}>
+                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '6px' }}>Description</label>
+                <textarea value={menuDescription} onChange={(e) => setMenuDescription(e.target.value)} rows={2} placeholder="Crispy fillet with lettuce & signature sauce" style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1' }} />
+              </div>
               <div style={{ marginBottom: '14px' }}>
-                <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', color: '#475569', marginBottom: '6px' }}>Item Name</label>
-                <input type="text" value={menuName} onChange={(e) => setMenuName(e.target.value)} placeholder="e.g. Chicken Tikka Masala" required style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }} />
+                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '6px' }}>Image URL</label>
+                <input type="text" value={menuImageUrl} onChange={(e) => setMenuImageUrl(e.target.value)} placeholder="https://..." style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1' }} />
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', color: '#475569', marginBottom: '6px' }}>Category</label>
-                  <input type="text" value={menuCategory} onChange={(e) => setMenuCategory(e.target.value)} placeholder="e.g. Curries" required style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }} />
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', color: '#475569', marginBottom: '6px' }}>Price</label>
-                  <input type="text" value={menuPrice} onChange={(e) => setMenuPrice(e.target.value)} placeholder="£12.99" required style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }} />
-                </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '18px' }}>
+                <input type="checkbox" id="menuAvail" checked={menuIsAvailable} onChange={(e) => setMenuIsAvailable(e.target.checked)} />
+                <label htmlFor="menuAvail" style={{ fontSize: '13px', color: '#334155', fontWeight: 500, cursor: 'pointer' }}>Available in shop menu</label>
               </div>
-              <div style={{ marginBottom: '20px' }}>
-                <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', color: '#475569', marginBottom: '6px' }}>Description</label>
-                <input type="text" value={menuDesc} onChange={(e) => setMenuDesc(e.target.value)} placeholder="e.g. Creamy tikka masala with spiced chicken" style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }} />
+              <div style={{ display: 'flex', gap: '10px' }}>
+                <button type="button" onClick={() => setShowMenuModal(false)} style={{ flex: 1, padding: '11px', borderRadius: '10px', border: 'none', backgroundColor: '#F1F5F9', fontWeight: 700 }}>Cancel</button>
+                <button type="submit" className="btn-saas btn-saas-primary btn-saas-rect" style={{ flex: 2, padding: '11px' }}>Add Menu Item</button>
               </div>
-              <button type="submit" style={{ width: '100%', padding: '12px', backgroundColor: '#E95325', color: 'white', border: 'none', borderRadius: '8px', fontSize: '15px', fontWeight: 'bold', cursor: 'pointer' }}>
-                Save Menu Item 🍲
-              </button>
             </form>
           </div>
         </div>
       )}
+
+      {/* 5. DELETE SHOP CONFIRMATION MODAL (FROM LIST) */}
+      {shopToDelete && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.72)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1200, padding: '20px' }}>
+          <div style={{ backgroundColor: 'white', borderRadius: '18px', width: '100%', maxWidth: '450px', padding: '28px', textAlign: 'center' }}>
+            <div style={{ width: '56px', height: '56px', borderRadius: '50%', backgroundColor: '#FEE2E2', color: '#DC2626', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 14px auto' }}>
+              <AlertTriangle size={28} />
+            </div>
+            <h3 style={{ margin: '0 0 8px 0', fontSize: '19px', fontWeight: 800, color: '#0F172A' }}>Delete Merchant Shop?</h3>
+            <p style={{ margin: '0 0 20px 0', fontSize: '13.5px', color: '#64748B', lineHeight: 1.5 }}>
+              Permanently delete <strong style={{ color: '#0F172A' }}>{shopToDelete.username}</strong> (#{String(shopToDelete.id).padStart(4, '0')}) and all its reels, posts, likes, and comments?
+            </p>
+            <div style={{ display: 'flex', gap: '12px' }}>
+              <button onClick={() => setShopToDelete(null)} disabled={isDeletingShopFromList} style={{ flex: 1, padding: '11px', borderRadius: '10px', border: 'none', backgroundColor: '#F1F5F9', fontWeight: 700 }}>
+                Cancel
+              </button>
+              <button onClick={handleConfirmDeleteShopFromList} disabled={isDeletingShopFromList} style={{ flex: 1.2, padding: '11px', borderRadius: '10px', border: 'none', backgroundColor: '#DC2626', color: 'white', fontWeight: 700 }}>
+                {isDeletingShopFromList ? 'Deleting...' : 'Yes, Delete Shop'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================
+          FLOATING TOAST NOTIFICATIONS
+          ========================================================= */}
+      <div style={{ position: 'fixed', bottom: '24px', right: '24px', display: 'flex', flexDirection: 'column', gap: '10px', zIndex: 2000 }}>
+        {toasts.map((t) => (
+          <div
+            key={t.id}
+            className="fade-in"
+            style={{
+              padding: '12px 18px',
+              borderRadius: '12px',
+              backgroundColor: t.type === 'error' ? '#991B1B' : '#0F172A',
+              color: '#FFFFFF',
+              fontSize: '13px',
+              fontWeight: 600,
+              boxShadow: '0 10px 25px rgba(15, 23, 42, 0.25)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px'
+            }}
+          >
+            {t.type === 'error' ? <AlertCircle size={16} color="#FCA5A5" /> : <CheckCircle size={16} color="#4ADE80" />}
+            <span>{t.message}</span>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
 
-// --- Main App ---
-function App() {
-  const [token, setToken] = useState<string | null>(localStorage.getItem('adminToken'));
+export default function App() {
+  const [token, setToken] = useState<string | null>(localStorage.getItem('admin_token'));
 
   const handleLogin = (newToken: string) => {
-    localStorage.setItem('adminToken', newToken);
+    localStorage.setItem('admin_token', newToken);
     setToken(newToken);
   };
 
   const handleLogout = () => {
-    localStorage.removeItem('adminToken');
+    localStorage.removeItem('admin_token');
     setToken(null);
   };
 
-  useEffect(() => {
-    const interceptor = axios.interceptors.response.use(
-      (response) => response,
-      (error) => {
-        if (error.response?.status === 401 && 
-           (error.response?.data?.error === 'Invalid or expired token' || 
-            error.response?.data?.error === 'No token provided' ||
-            error.response?.data?.error === 'Admin access required')) {
-          localStorage.removeItem('adminToken');
-          setToken(null);
-        }
-        return Promise.reject(error);
-      }
-    );
-    return () => {
-      axios.interceptors.response.eject(interceptor);
-    };
-  }, []);
-
-  return (
-    <BrowserRouter>
-      <Routes>
-        <Route 
-          path="/login" 
-          element={!token ? <Login onLogin={handleLogin} /> : <Navigate to="/" />} 
-        />
-        <Route 
-          path="/" 
-          element={token ? <Dashboard token={token} onLogout={handleLogout} /> : <Navigate to="/login" />} 
-        />
-      </Routes>
-    </BrowserRouter>
-  );
+  return token ? <Dashboard token={token} onLogout={handleLogout} /> : <Login onLogin={handleLogin} />;
 }
-
-export default App;

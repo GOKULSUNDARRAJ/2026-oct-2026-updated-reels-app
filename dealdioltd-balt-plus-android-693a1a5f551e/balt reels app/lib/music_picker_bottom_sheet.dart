@@ -2,11 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:http/http.dart' as http;
 import 'package:audioplayers/audioplayers.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'audio_cache_manager.dart';
+import 'crop_perf_logger.dart';
 
 /// Shows the unified common Music Picker Bottom Sheet for both Camera and Edit screens.
 Future<void> showCommonMusicPickerBottomSheet({
@@ -14,6 +17,9 @@ Future<void> showCommonMusicPickerBottomSheet({
   Map<String, dynamic>? initialSelectedSong,
   required Function(Map<String, dynamic> selectedSong) onAudioSelected,
 }) {
+  CropPerf.log('music_picker_sheet_show_requested', details: {
+    'initialSong': initialSelectedSong != null ? initialSelectedSong['audioName'] : 'none',
+  });
   return showModalBottomSheet(
     context: context,
     isScrollControlled: true,
@@ -23,6 +29,7 @@ Future<void> showCommonMusicPickerBottomSheet({
     ),
     builder: (modalContext) => MusicPickerBottomSheet(
       initialSelectedSong: initialSelectedSong,
+      onClose: () => Navigator.pop(modalContext),
       onAudioSelected: (song) {
         Navigator.pop(modalContext);
         onAudioSelected(song);
@@ -34,11 +41,21 @@ Future<void> showCommonMusicPickerBottomSheet({
 class MusicPickerBottomSheet extends StatefulWidget {
   final Map<String, dynamic>? initialSelectedSong;
   final Function(Map<String, dynamic> selectedSong) onAudioSelected;
+  final VoidCallback? onClose;
+  final double? sheetHeight;
+  final bool isExpanded;
+  final VoidCallback? onExpand;
+  final VoidCallback? onCollapse;
 
   const MusicPickerBottomSheet({
     Key? key,
     this.initialSelectedSong,
     required this.onAudioSelected,
+    this.onClose,
+    this.sheetHeight,
+    this.isExpanded = false,
+    this.onExpand,
+    this.onCollapse,
   }) : super(key: key);
 
   @override
@@ -49,6 +66,9 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
   final ScrollController _onlineScrollController = ScrollController();
   final TextEditingController _searchController = TextEditingController();
   Timer? _searchDebounce;
+
+  late bool _isExpanded;
+  double _dragDeltaY = 0.0;
 
   AudioPlayer? _player;
   StreamSubscription? _posSub;
@@ -73,10 +93,28 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
   bool _isAudioLoading = false;
   Duration _currentPosition = Duration.zero;
   Duration _totalDuration = const Duration(seconds: 30);
+  int _activePlayRequestId = 0;
+  Stopwatch? _tapStopwatch;
 
   @override
   void initState() {
     super.initState();
+    _isExpanded = widget.isExpanded;
+    final session = CropPerf.startSession(
+      trackName: widget.initialSelectedSong?['audioName'] ?? 'MusicPicker',
+      url: widget.initialSelectedSong?['audioUrl'] ?? 'picker_init',
+    );
+    session.log('music_picker_opened', details: {
+      'hasInitialSong': widget.initialSelectedSong != null,
+      'songName': widget.initialSelectedSong?['audioName'] ?? 'none',
+      'url': CropPerf.sanitizeUrl(widget.initialSelectedSong?['audioUrl'] ?? ''),
+    });
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      session.onFirstFrame();
+      session.log('music_picker_first_frame_rendered');
+    });
+
     _pendingAudioMap = widget.initialSelectedSong;
     _initAudioPlayer();
     _performSearch('');
@@ -88,6 +126,28 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
         }
       }
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant MusicPickerBottomSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isExpanded != oldWidget.isExpanded) {
+      _isExpanded = widget.isExpanded;
+    }
+  }
+
+  void _triggerExpand() {
+    if (!_isExpanded) {
+      _isExpanded = true;
+      widget.onExpand?.call();
+    }
+  }
+
+  void _triggerCollapse() {
+    if (_isExpanded) {
+      _isExpanded = false;
+      widget.onCollapse?.call();
+    }
   }
 
   void _initAudioPlayer() {
@@ -128,6 +188,20 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
           _isPlaying = state == PlayerState.playing;
           if (state == PlayerState.playing) {
             _isAudioLoading = false;
+            if (_tapStopwatch != null && _tapStopwatch!.isRunning) {
+              final audibleMs = _tapStopwatch!.elapsedMilliseconds;
+              CropPerf.log('picker_playback_audible', details: {
+                'timeToAudiblePlaybackMs': audibleMs,
+                'reqId': _activePlayRequestId,
+              });
+              if (audibleMs > 1000) {
+                CropPerf.log('picker_playback_audible_slow', details: {
+                  'durationMs': audibleMs,
+                  'thresholdMs': 1000,
+                }, isWarning: true);
+              }
+              _tapStopwatch!.stop();
+            }
           }
         });
       }
@@ -136,6 +210,8 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
 
   @override
   void dispose() {
+    CropPerf.log('music_picker_disposed');
+    CropPerf.current?.dispose();
     _searchDebounce?.cancel();
     _searchController.dispose();
     _onlineScrollController.dispose();
@@ -179,6 +255,9 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
   Future<void> _performSearch(String query) async {
     final term = query.trim().isEmpty ? 'anirudh' : query.trim();
     final cacheKey = 'search_${term.toLowerCase()}_page_1';
+    final searchSw = Stopwatch()..start();
+
+    CropPerf.log('picker_search_start', details: {'term': term});
 
     // 1. Instant Cache-First Display (0ms load time)
     final cachedJson = await AudioCacheManager.instance.getApiCache(cacheKey);
@@ -188,6 +267,11 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
         final cachedList = _parseApiSongs(decoded);
         if (cachedList.isNotEmpty && mounted) {
           final bool apiHasMore = decoded['hasMore'] == true || cachedList.length >= 20;
+          CropPerf.log('picker_search_cache_hit', details: {
+            'term': term,
+            'cachedCount': cachedList.length,
+            'durationMs': searchSw.elapsedMilliseconds,
+          });
           setState(() {
             _apiSongs = cachedList;
             _hasMoreOnline = apiHasMore;
@@ -197,6 +281,7 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
         }
       } catch (_) {}
     } else {
+      CropPerf.log('picker_search_cache_miss', details: {'term': term});
       if (mounted) {
         setState(() {
           _isLoading = true;
@@ -209,6 +294,7 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
 
     // 2. Fetch latest from Network & update cache
     try {
+      final netSw = Stopwatch()..start();
       final response = await http.get(
         Uri.parse('http://aruvi.thirai.net/api/search?q=${Uri.encodeComponent(term)}&page=1&limit=20'),
       ).timeout(const Duration(seconds: 8));
@@ -217,6 +303,12 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
         final fetchedList = _parseApiSongs(decoded);
         final bool apiHasMore = decoded['hasMore'] == true || fetchedList.length >= 20;
         await AudioCacheManager.instance.saveApiCache(cacheKey, response.body);
+        CropPerf.log('picker_search_api_success', details: {
+          'term': term,
+          'durationMs': netSw.elapsedMilliseconds,
+          'songsCount': fetchedList.length,
+          'hasMore': apiHasMore,
+        });
         if (mounted) {
           setState(() {
             _apiSongs = fetchedList;
@@ -227,6 +319,10 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
         return;
       }
     } catch (e) {
+      CropPerf.log('picker_search_api_error', details: {
+        'term': term,
+        'error': e.toString(),
+      }, isWarning: true);
       debugPrint('Error fetching online songs: $e');
     }
     if (mounted) {
@@ -238,6 +334,7 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
 
   Future<void> _loadMoreOnline() async {
     if (_isMoreLoading || !_hasMoreOnline) return;
+    CropPerf.log('picker_load_more_start', details: {'page': _currentOnlinePage + 1});
     setState(() {
       _isMoreLoading = true;
       _currentOnlinePage++;
@@ -245,6 +342,7 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
     try {
       final term = _searchQuery.trim().isEmpty ? 'anirudh' : _searchQuery.trim();
       final cacheKey = 'search_${term.toLowerCase()}_page_$_currentOnlinePage';
+      final loadMoreSw = Stopwatch()..start();
 
       final response = await http.get(
         Uri.parse('http://aruvi.thirai.net/api/search?q=${Uri.encodeComponent(term)}&page=$_currentOnlinePage&limit=20'),
@@ -254,6 +352,11 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
         final fetchedList = _parseApiSongs(decoded);
         final bool apiHasMore = decoded['hasMore'] == true || fetchedList.length >= 20;
         await AudioCacheManager.instance.saveApiCache(cacheKey, response.body);
+        CropPerf.log('picker_load_more_success', details: {
+          'page': _currentOnlinePage,
+          'durationMs': loadMoreSw.elapsedMilliseconds,
+          'addedCount': fetchedList.length,
+        });
         if (mounted) {
           setState(() {
             _apiSongs.addAll(fetchedList);
@@ -264,6 +367,7 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
         return;
       }
     } catch (e) {
+      CropPerf.log('picker_load_more_error', details: {'error': e.toString()}, isWarning: true);
       debugPrint('Error loading more online songs: $e');
     }
     if (mounted) {
@@ -274,6 +378,8 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
   }
 
   Future<void> _fetchLocalSongs() async {
+    CropPerf.log('picker_fetch_local_start');
+    final localSw = Stopwatch()..start();
     setState(() {
       _isLoadingLocal = true;
     });
@@ -281,12 +387,14 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
       final bool permissionGranted = await Permission.storage.request().isGranted ||
           await Permission.audio.request().isGranted;
       if (!permissionGranted) {
+        CropPerf.log('picker_fetch_local_denied_permission', isWarning: true);
         if (mounted) setState(() => _isLoadingLocal = false);
         return;
       }
 
       final List<AssetPathEntity> paths = await PhotoManager.getAssetPathList(type: RequestType.audio);
       if (paths.isEmpty) {
+        CropPerf.log('picker_fetch_local_empty');
         if (mounted) setState(() => _isLoadingLocal = false);
         return;
       }
@@ -304,6 +412,10 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
           });
         }
       }
+      CropPerf.log('picker_fetch_local_success', details: {
+        'durationMs': localSw.elapsedMilliseconds,
+        'count': tempLocalList.length,
+      });
       if (mounted) {
         setState(() {
           _localSongs = tempLocalList;
@@ -311,17 +423,24 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
         });
       }
     } catch (e) {
+      CropPerf.log('picker_fetch_local_error', details: {'error': e.toString()}, isWarning: true);
       debugPrint('Error fetching local files: $e');
       if (mounted) setState(() => _isLoadingLocal = false);
     }
   }
 
   Future<void> _fetchDownloadedSongs() async {
+    CropPerf.log('picker_fetch_downloaded_start');
+    final dlSw = Stopwatch()..start();
     setState(() {
       _isLoadingDownloads = true;
     });
     try {
       final list = await AudioCacheManager.instance.getDownloadedSongs();
+      CropPerf.log('picker_fetch_downloaded_success', details: {
+        'durationMs': dlSw.elapsedMilliseconds,
+        'count': list.length,
+      });
       if (mounted) {
         setState(() {
           _downloadedSongs = list;
@@ -329,6 +448,7 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
         });
       }
     } catch (e) {
+      CropPerf.log('picker_fetch_downloaded_error', details: {'error': e.toString()}, isWarning: true);
       debugPrint('Error fetching downloaded songs: $e');
       if (mounted) setState(() => _isLoadingDownloads = false);
     }
@@ -336,28 +456,116 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
 
   Future<void> _playSong(Map<String, dynamic> song) async {
     final String url = song['audioUrl'] ?? '';
-    if (url.isEmpty || _player == null) return;
+    final String songName = song['audioName'] ?? 'Unknown Track';
+    if (url.isEmpty || _player == null) {
+      CropPerf.log('picker_play_ignored_empty_url_or_player');
+      return;
+    }
+
+    // Toggle play/pause immediately if tapping the currently selected song
+    if (_pendingAudioMap != null && _pendingAudioMap!['audioUrl'] == url && !_isAudioLoading) {
+      if (_isPlaying) {
+        await _player!.pause();
+        if (mounted) setState(() => _isPlaying = false);
+        CropPerf.log('picker_toggle_pause', details: {'song': songName});
+      } else {
+        await _player!.resume();
+        if (mounted) setState(() => _isPlaying = true);
+        CropPerf.log('picker_toggle_resume', details: {'song': songName});
+      }
+      return;
+    }
+
+    final int reqId = ++_activePlayRequestId;
+    final Stopwatch sw = Stopwatch()..start();
+    _tapStopwatch = sw;
+
+    CropPerf.log('picker_song_tapped', details: {
+      'song': songName,
+      'url': CropPerf.sanitizeUrl(url),
+      'reqId': reqId,
+    });
 
     setState(() {
       _pendingAudioMap = song;
       _isAudioLoading = true;
       _isPlaying = true;
     });
+    CropPerf.log('picker_loading_state_rendered', details: {
+      'elapsedMs': sw.elapsedMilliseconds,
+      'reqId': reqId,
+    });
 
     try {
-      final cachedPath = await AudioCacheManager.instance.getCachedFilePath(url);
-      await _player!.stop().catchError((_) {});
+      final lookupSw = Stopwatch()..start();
+      // 1. Check synchronous cache first (0ms latency)
+      String? sourcePath = AudioCacheManager.instance.getCachedFilePathSync(url);
 
-      if (cachedPath != null && File(cachedPath).existsSync()) {
-        await _player!.play(DeviceFileSource(cachedPath)).catchError((_) {});
-      } else if (url.startsWith('http')) {
-        await _player!.play(UrlSource(url)).catchError((_) {});
-      } else if (File(url).existsSync()) {
-        await _player!.play(DeviceFileSource(url)).catchError((_) {});
+      // 2. Check disk cache if not in memory
+      if (sourcePath == null) {
+        sourcePath = await AudioCacheManager.instance.getCachedFilePath(url);
       }
+      final lookupDuration = lookupSw.elapsedMilliseconds;
+      final bool isCacheHit = sourcePath != null && File(sourcePath).existsSync();
+
+      CropPerf.log(isCacheHit ? 'picker_cache_hit' : 'picker_cache_miss', details: {
+        'lookupDurationMs': lookupDuration,
+        'path': isCacheHit ? sourcePath : 'network',
+      });
+
+      // Drop stale requests if user tapped another song in the meantime
+      if (reqId != _activePlayRequestId || !mounted) {
+        CropPerf.log('picker_stale_request_dropped', details: {
+          'reqId': reqId,
+          'activeReqId': _activePlayRequestId,
+        }, isWarning: true);
+        return;
+      }
+
+      Source source;
+      if (isCacheHit) {
+        source = DeviceFileSource(sourcePath);
+        CropPerf.log('picker_audio_source_cached', details: {'path': sourcePath});
+      } else if (url.startsWith('http')) {
+        source = UrlSource(url);
+        CropPerf.log('picker_audio_source_network_url', details: {'url': CropPerf.sanitizeUrl(url)});
+        // Pre-cache remote song in the background for instant future playback
+        AudioCacheManager.instance.preCacheTrack(url);
+      } else if (File(url).existsSync()) {
+        source = DeviceFileSource(url);
+        CropPerf.log('picker_audio_source_local_file', details: {'path': url});
+      } else {
+        CropPerf.log('picker_audio_source_invalid', details: {'url': CropPerf.sanitizeUrl(url)}, isWarning: true);
+        if (mounted) setState(() => _isAudioLoading = false);
+        return;
+      }
+
+      final prepareDuration = sw.elapsedMilliseconds;
+      CropPerf.log('picker_audio_prepare_complete', details: {
+        'durationMs': prepareDuration,
+        'reqId': reqId,
+      });
+
+      // Start playback without redundant, blocking await stop() roundtrips
+      await _player!.play(source).catchError((e) {
+        CropPerf.log('picker_playback_error', details: {'error': e.toString(), 'reqId': reqId}, isWarning: true);
+        debugPrint('Error playing preview: $e');
+        if (reqId == _activePlayRequestId && mounted) {
+          setState(() {
+            _isAudioLoading = false;
+            _isPlaying = false;
+          });
+        }
+      });
     } catch (e) {
+      CropPerf.log('picker_playback_exception', details: {'error': e.toString(), 'reqId': reqId}, isWarning: true);
       debugPrint('Error playing preview: $e');
-      if (mounted) setState(() => _isAudioLoading = false);
+      if (reqId == _activePlayRequestId && mounted) {
+        setState(() {
+          _isAudioLoading = false;
+          _isPlaying = false;
+        });
+      }
     }
   }
 
@@ -378,36 +586,116 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
 
   @override
   Widget build(BuildContext context) {
+    CropPerf.current?.onBuild('MusicPickerBottomSheet');
+    final double? actualHeight = widget.sheetHeight;
+
     return Container(
       padding: EdgeInsets.only(
-        top: 16,
+        top: 10,
         left: 16,
         right: 16,
         bottom: MediaQuery.of(context).viewInsets.bottom + 16,
       ),
-      height: MediaQuery.of(context).size.height * 0.75,
+      height: actualHeight,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Drag handle
-          Center(
+          // Drag handle with interactive drag-up to expand and drag-down to collapse/dismiss
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onVerticalDragStart: (_) {
+              _dragDeltaY = 0.0;
+            },
+            onVerticalDragUpdate: (details) {
+              _dragDeltaY += details.delta.dy;
+            },
+            onVerticalDragEnd: (details) {
+              final double velocity = details.primaryVelocity ?? 0.0;
+              if (velocity < -80 || _dragDeltaY < -25) {
+                _triggerExpand();
+              } else if (velocity > 80 || _dragDeltaY > 25) {
+                if (_isExpanded) {
+                  _triggerCollapse();
+                } else {
+                  _player?.stop().catchError((_) {});
+                  widget.onClose?.call();
+                }
+              }
+              _dragDeltaY = 0.0;
+            },
+            onTap: () {
+              if (_isExpanded) {
+                _triggerCollapse();
+              } else {
+                _triggerExpand();
+              }
+            },
             child: Container(
-              width: 38,
-              height: 4,
-              decoration: BoxDecoration(
-                color: Colors.white24,
-                borderRadius: BorderRadius.circular(2),
+              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 40),
+              color: Colors.transparent,
+              child: Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.white24,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
               ),
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 10),
 
-          // Header Title
-          const Text(
-            'Background Music 🎵',
-            style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+          // Header Title and optional Close button (supports dragging down to collapse/dismiss)
+          GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onVerticalDragStart: (_) {
+              _dragDeltaY = 0.0;
+            },
+            onVerticalDragUpdate: (details) {
+              _dragDeltaY += details.delta.dy;
+            },
+            onVerticalDragEnd: (details) {
+              final double velocity = details.primaryVelocity ?? 0.0;
+              if (velocity < -80 || _dragDeltaY < -25) {
+                _triggerExpand();
+              } else if (velocity > 80 || _dragDeltaY > 25) {
+                if (_isExpanded) {
+                  _triggerCollapse();
+                } else {
+                  _player?.stop().catchError((_) {});
+                  widget.onClose?.call();
+                }
+              }
+              _dragDeltaY = 0.0;
+            },
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Background Music 🎵',
+                  style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                ),
+                if (widget.onClose != null)
+                  GestureDetector(
+                    onTap: () {
+                      _player?.stop().catchError((_) {});
+                      widget.onClose?.call();
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: const BoxDecoration(
+                        color: Color(0xFF24252A),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(Icons.close_rounded, color: Colors.white70, size: 18),
+                    ),
+                  ),
+              ],
+            ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
 
           // Source Toggles Row (Online / Media / Downloads)
           Row(
@@ -437,8 +725,12 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
               child: TextField(
                 controller: _searchController,
                 style: const TextStyle(color: Colors.white, fontSize: 14),
+                onTap: () {
+                  _triggerExpand();
+                },
                 onChanged: (val) {
                   _searchQuery = val;
+                  CropPerf.log('picker_search_input', details: {'query': val});
                   if (_searchDebounce?.isActive ?? false) _searchDebounce!.cancel();
                   _searchDebounce = Timer(const Duration(milliseconds: 450), () {
                     _performSearch(val);
@@ -470,9 +762,34 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
             const SizedBox(height: 12),
           ],
 
-          // Main Song List View
+          // Main Song List View wrapped with NotificationListener for scroll-based expand/collapse
           Expanded(
-            child: _buildSongListForCurrentMode(),
+            child: NotificationListener<ScrollNotification>(
+              onNotification: (notification) {
+                if (notification is UserScrollNotification) {
+                  if (notification.direction == ScrollDirection.reverse && !_isExpanded) {
+                    _triggerExpand();
+                  } else if (notification.direction == ScrollDirection.forward &&
+                      notification.metrics.pixels <= 0 &&
+                      _isExpanded) {
+                    _triggerCollapse();
+                  }
+                } else if (notification is ScrollUpdateNotification) {
+                  final double delta = notification.scrollDelta ?? 0.0;
+                  if (delta > 2.0 && !_isExpanded) {
+                    _triggerExpand();
+                  } else if (delta < -2.0 && notification.metrics.pixels <= 0 && _isExpanded) {
+                    _triggerCollapse();
+                  }
+                } else if (notification is OverscrollNotification) {
+                  if (notification.overscroll < -2.0 && _isExpanded) {
+                    _triggerCollapse();
+                  }
+                }
+                return false;
+              },
+              child: _buildSongListForCurrentMode(),
+            ),
           ),
 
           // Floating Mini Player Card
@@ -486,6 +803,10 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
     final isSelected = _sheetSourceMode == mode;
     return GestureDetector(
       onTap: () {
+        CropPerf.log('picker_tab_switched', details: {
+          'from': _sheetSourceMode,
+          'to': mode,
+        });
         setState(() {
           _sheetSourceMode = mode;
         });
@@ -613,12 +934,28 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
             ClipRRect(
               borderRadius: BorderRadius.circular(10),
               child: imageUrl.isNotEmpty
-                  ? Image.network(
-                      imageUrl,
+                  ? CachedNetworkImage(
+                      imageUrl: imageUrl,
                       width: 48,
                       height: 48,
                       fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => Container(
+                      progressIndicatorBuilder: (context, url, downloadProgress) => Container(
+                        width: 48,
+                        height: 48,
+                        color: const Color(0xFF24252A),
+                        child: Center(
+                          child: SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              value: downloadProgress.progress,
+                              strokeWidth: 2,
+                              valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFFFFD60A)),
+                            ),
+                          ),
+                        ),
+                      ),
+                      errorWidget: (_, __, ___) => Container(
                         width: 48,
                         height: 48,
                         color: Colors.white12,
@@ -716,12 +1053,28 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
                 ClipRRect(
                   borderRadius: BorderRadius.circular(8),
                   child: imageUrl.isNotEmpty
-                      ? Image.network(
-                          imageUrl,
+                      ? CachedNetworkImage(
+                          imageUrl: imageUrl,
                           width: 42,
                           height: 42,
                           fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => Container(
+                          progressIndicatorBuilder: (context, url, downloadProgress) => Container(
+                            width: 42,
+                            height: 42,
+                            color: const Color(0xFF24252A),
+                            child: Center(
+                              child: SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  value: downloadProgress.progress,
+                                  strokeWidth: 2,
+                                  valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFFFFD60A)),
+                                ),
+                              ),
+                            ),
+                          ),
+                          errorWidget: (_, __, ___) => Container(
                             width: 42,
                             height: 42,
                             color: Colors.white12,
@@ -781,7 +1134,17 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
                 GestureDetector(
                   onTap: () {
                     if (_pendingAudioMap != null) {
+                      final Stopwatch confirmSw = Stopwatch()..start();
+                      CropPerf.log('picker_confirm_arrow_tapped', details: {
+                        'song': _pendingAudioMap?['audioName'] ?? 'Selected Audio',
+                        'url': CropPerf.sanitizeUrl(_pendingAudioMap?['audioUrl'] ?? ''),
+                      });
+                      // Immediately stop picker preview so it doesn't overlap with editor audio
+                      _player?.stop().catchError((_) {});
                       widget.onAudioSelected(_pendingAudioMap!);
+                      CropPerf.log('picker_confirm_arrow_ready', details: {
+                        'readinessMs': confirmSw.elapsedMilliseconds,
+                      });
                     }
                   },
                   child: Container(

@@ -8,6 +8,9 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'notification_service.dart';
 import 'splash_screen.dart';
 import 'audio_cache_manager.dart';
+import 'services/account_status_manager.dart';
+
+import 'package:visibility_detector/visibility_detector.dart';
 
 const String apiBaseUrl = 'https://reels.cabera.com';
 
@@ -17,6 +20,9 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
     await Firebase.initializeApp();
     debugPrint("Handling background FCM message: ${message.messageId}");
     await NotificationService().init();
+    if (message.data.containsKey('status') || message.data['type'] == 'SHOP_STATUS_CHANGED' || message.data['type'] == 'ACCOUNT_STATUS_CHANGED') {
+      AccountStatusManager.instance.handleStatusChangeEvent(message.data);
+    }
     final String rawTitle = (message.notification?.title ?? message.data['title'] ?? message.data['fromUsername'] ?? 'Balt App').toString();
     final String rawBody = (message.notification?.body ?? message.data['body'] ?? message.data['messageText'] ?? message.data['message'] ?? '').toString();
     if (rawTitle.isNotEmpty && rawBody.isNotEmpty) {
@@ -76,6 +82,7 @@ Future<void> _initNoMediaDirectories() async {
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  VisibilityDetectorController.instance.updateInterval = Duration.zero;
   
   // Catch any unhandled asynchronous errors globally (e.g. from third-party plugins)
   PlatformDispatcher.instance.onError = (error, stack) {
@@ -89,6 +96,9 @@ void main() async {
   } catch (e) {
     debugPrint('Firebase initialization failed: $e');
   }
+
+  // Initialize AccountStatusManager singleton for real-time status updates and automatic logout
+  AccountStatusManager.instance.init();
 
   // Run background directory cleanup and audio preload asynchronously
   Future.microtask(() {
@@ -105,7 +115,8 @@ class MyApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Balt Reels',
+      navigatorKey: AccountStatusManager.navigatorKey,
+      title: 'Insta Marketing',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         brightness: Brightness.dark,

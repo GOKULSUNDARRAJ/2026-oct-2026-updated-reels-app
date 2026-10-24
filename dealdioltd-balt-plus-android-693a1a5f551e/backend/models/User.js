@@ -36,7 +36,7 @@ const User = sequelize.define('User', {
     allowNull: true
   },
   bio: {
-    type: DataTypes.STRING(255),
+    type: DataTypes.TEXT,
     allowNull: true,
     defaultValue: 'Welcome to our restaurant profile!'
   },
@@ -51,9 +51,61 @@ const User = sequelize.define('User', {
     defaultValue: 'www.mcdonalds.com'
   },
   userPhoto: {
-    type: DataTypes.STRING(255),
+    type: DataTypes.TEXT,
     allowNull: true,
-    defaultValue: 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=150'
+    defaultValue: ''
+  },
+  cover: {
+    type: DataTypes.TEXT,
+    allowNull: true
+  },
+  coverImage: {
+    type: DataTypes.STRING(1024),
+    allowNull: true,
+    defaultValue: ''
+  },
+  address: {
+    type: DataTypes.STRING(255),
+    allowNull: true
+  },
+  location: {
+    type: DataTypes.STRING(255),
+    allowNull: true
+  },
+  latitude: {
+    type: DataTypes.DOUBLE,
+    allowNull: true
+  },
+  longitude: {
+    type: DataTypes.DOUBLE,
+    allowNull: true
+  },
+  openingHours: {
+    type: DataTypes.TEXT,
+    allowNull: true,
+    defaultValue: 'Mon - Sun: 10:00 AM - 11:00 PM'
+  },
+  status: {
+    type: DataTypes.STRING(50),
+    allowNull: false,
+    defaultValue: 'active'
+  },
+  statusReason: {
+    type: DataTypes.TEXT,
+    allowNull: true
+  },
+  statusUpdatedAt: {
+    type: DataTypes.DATE,
+    allowNull: true
+  },
+  statusUpdatedBy: {
+    type: DataTypes.STRING(150),
+    allowNull: true
+  },
+  isVerified: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false
   },
   fcmToken: {
     type: DataTypes.STRING(512),

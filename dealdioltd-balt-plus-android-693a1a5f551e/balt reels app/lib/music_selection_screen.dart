@@ -655,12 +655,39 @@ class UnifiedWaveformPainter extends CustomPainter {
       canvas.restore();
     }
 
-    // ── 3. Draw Crisp White Outer Border of Selection Window ──
+    // ── 3. Draw Vibrant Instagram Gradient Border (Yellow -> Orange -> Pink -> Purple) ──
     final Paint borderPaint = Paint()
-      ..color = Colors.white
+      ..shader = const LinearGradient(
+        begin: Alignment.centerLeft,
+        end: Alignment.centerRight,
+        colors: [
+          Color(0xFFFFB000), // Yellow on the left
+          Color(0xFFFF5200), // Orange
+          Color(0xFFFF007A), // Pink / Magenta
+          Color(0xFF9C27B0), // Purple on the right
+        ],
+        stops: [0.0, 0.35, 0.70, 1.0],
+      ).createShader(selectionRect)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.5;
     canvas.drawRRect(selectionRRect, borderPaint);
+
+    // ── Left Trim Handle Notch Indicator with Gradient Glow ──
+    final double handleWidth = 4.0;
+    final double handleHeight = 16.0;
+    final Rect handleRect = Rect.fromCenter(
+      center: Offset(selectionLeft, size.height / 2),
+      width: handleWidth,
+      height: handleHeight,
+    );
+    final Paint handlePaint = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Color(0xFFFF007A), Color(0xFF9C27B0)],
+      ).createShader(handleRect)
+      ..style = PaintingStyle.fill;
+    canvas.drawRRect(RRect.fromRectAndRadius(handleRect, const Radius.circular(2.0)), handlePaint);
 
     // ── 4. Draw All Continuous Waveform Bars ──
     final Paint playedBarPaint = Paint()

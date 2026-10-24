@@ -1,0 +1,391 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'profile_reels_player_screen.dart';
+import '../widgets/home_feed_utils.dart';
+import '../widgets/home_feed_widgets.dart';
+class FavouritesManager {
+  static Future<void> toggleFavourite(Map<String, dynamic> item, bool isLiked) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final itemId = (item['id'] ?? item['serverId'] ?? item['feedItemId'])?.toString().trim();
+      if (itemId != null && itemId.isNotEmpty) {
+        await prefs.setBool('liked_reel_$itemId', isLiked);
+      }
+
+      final favJson = prefs.getString('favourite_items_json');
+      List<Map<String, dynamic>> currentFavs = [];
+      if (favJson != null && favJson.isNotEmpty) {
+        try {
+          final List<dynamic> decoded = jsonDecode(favJson);
+          currentFavs = decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        } catch (_) {}
+      }
+
+      final existingIndex = currentFavs.indexWhere((r) =>
+          (itemId != null && itemId.isNotEmpty && (r['id']?.toString() == itemId || r['serverId']?.toString() == itemId || r['feedItemId']?.toString() == itemId)) ||
+          isSameFeedPost(r, item));
+
+      if (isLiked) {
+        final cleanItem = cleanFeedItemForJson(item);
+        cleanItem['isLiked'] = true;
+        if (existingIndex < 0) {
+          currentFavs.insert(0, cleanItem);
+        } else {
+          currentFavs[existingIndex] = cleanItem;
+        }
+      } else {
+        if (existingIndex >= 0) {
+          currentFavs.removeAt(existingIndex);
+        }
+      }
+
+      await prefs.setString('favourite_items_json', jsonEncode(currentFavs));
+    } catch (e) {
+      debugPrint('FavouritesManager error: $e');
+    }
+  }
+
+  static Future<List<Map<String, dynamic>>> getFavourites({
+    List<Map<String, dynamic>>? inMemoryFeed,
+    List<Map<String, dynamic>>? inMemoryReels,
+  }) async {
+    final List<Map<String, dynamic>> result = [];
+    try {
+      final prefs = await SharedPreferences.getInstance();
+
+      // 1. Read existing saved favourite items
+      final favJson = prefs.getString('favourite_items_json');
+      if (favJson != null && favJson.isNotEmpty) {
+        try {
+          final List<dynamic> decoded = jsonDecode(favJson);
+          for (final item in decoded) {
+            if (item is Map) {
+              result.add(Map<String, dynamic>.from(item));
+            }
+          }
+        } catch (_) {}
+      }
+
+      // 2. Aggregate candidates from in-memory feed & reels and caches
+      final List<Map<String, dynamic>> candidates = [];
+      if (inMemoryFeed != null) candidates.addAll(inMemoryFeed);
+      if (inMemoryReels != null) candidates.addAll(inMemoryReels);
+
+      void addDecoded(String key) {
+        final s = prefs.getString(key);
+        if (s != null && s.isNotEmpty) {
+          try {
+            final List<dynamic> dec = jsonDecode(s);
+            for (final d in dec) {
+              if (d is Map) candidates.add(Map<String, dynamic>.from(d));
+            }
+          } catch (_) {}
+        }
+      }
+
+      addDecoded('cached_home_feed_json');
+      addDecoded('cached_reels_json');
+      addDecoded('saved_reels_json');
+
+      for (final candidate in candidates) {
+        final id = (candidate['id'] ?? candidate['serverId'] ?? candidate['feedItemId'])?.toString().trim();
+        final bool isLocallyLiked = id != null && id.isNotEmpty && (prefs.getBool('liked_reel_$id') == true);
+        final bool isExplicitLiked = candidate['isLiked'] == true;
+
+        if (isLocallyLiked || isExplicitLiked) {
+          final exists = result.any((r) =>
+              (id != null && id.isNotEmpty && (r['id']?.toString() == id || r['serverId']?.toString() == id || r['feedItemId']?.toString() == id)) ||
+              isSameFeedPost(r, candidate));
+          if (!exists) {
+            final clean = cleanFeedItemForJson(candidate);
+            clean['isLiked'] = true;
+            result.add(clean);
+          }
+        }
+      }
+
+      // 3. Remove any that have been explicitly unliked
+      result.removeWhere((item) {
+        final id = (item['id'] ?? item['serverId'] ?? item['feedItemId'])?.toString().trim();
+        if (id != null && id.isNotEmpty) {
+          final isLikedVal = prefs.getBool('liked_reel_$id');
+          if (isLikedVal == false) return true;
+        }
+        return false;
+      });
+
+      // 4. Save consolidated back to prefs
+      await prefs.setString('favourite_items_json', jsonEncode(result));
+    } catch (e) {
+      debugPrint('FavouritesManager getFavourites error: $e');
+    }
+    return result;
+  }
+}
+
+class FavouritesScreen extends StatefulWidget {
+  final List<Map<String, dynamic>>? homeFeedData;
+  final List<Map<String, dynamic>>? reelsData;
+
+  const FavouritesScreen({
+    super.key,
+    this.homeFeedData,
+    this.reelsData,
+  });
+
+  @override
+  State<FavouritesScreen> createState() => _FavouritesScreenState();
+}
+
+class _FavouritesScreenState extends State<FavouritesScreen> with SingleTickerProviderStateMixin {
+  late TabController _tabController;
+  List<Map<String, dynamic>> _allFavourites = [];
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabController = TabController(length: 3, vsync: this);
+    _loadFavourites();
+  }
+
+  @override
+  void dispose() {
+    _tabController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadFavourites() async {
+    setState(() => _isLoading = true);
+    final favs = await FavouritesManager.getFavourites(
+      inMemoryFeed: widget.homeFeedData,
+      inMemoryReels: widget.reelsData,
+    );
+    if (mounted) {
+      setState(() {
+        _allFavourites = favs;
+        _isLoading = false;
+      });
+    }
+  }
+
+  List<Map<String, dynamic>> get _reels =>
+      _allFavourites.where((item) => !checkIsImageMedia(item)).toList();
+
+  List<Map<String, dynamic>> get _posts =>
+      _allFavourites.where((item) => checkIsImageMedia(item)).toList();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        elevation: 0,
+        title: const Text(
+          'Favourites',
+          style: TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.bold,
+            fontSize: 20,
+          ),
+        ),
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back, color: Colors.white),
+          onPressed: () => Navigator.pop(context),
+        ),
+        bottom: TabBar(
+          controller: _tabController,
+          indicatorColor: const Color(0xFFFFB800),
+          indicatorWeight: 3,
+          labelColor: Colors.white,
+          unselectedLabelColor: Colors.white54,
+          labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+          tabs: [
+            Tab(text: 'All (${_allFavourites.length})'),
+            Tab(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.movie_creation_outlined, size: 16),
+                  const SizedBox(width: 6),
+                  Text('Reels (${_reels.length})'),
+                ],
+              ),
+            ),
+            Tab(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.grid_on_rounded, size: 16),
+                  const SizedBox(width: 6),
+                  Text('Posts (${_posts.length})'),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator(color: Color(0xFFFFB800)))
+          : TabBarView(
+              controller: _tabController,
+              children: [
+                _buildGrid(_allFavourites, 'No favourites yet', 'Reels and posts you like will appear here.'),
+                _buildGrid(_reels, 'No liked reels', 'Reels you like will appear here.'),
+                _buildGrid(_posts, 'No liked posts', 'Photo posts you like will appear here.'),
+              ],
+            ),
+    );
+  }
+
+  Widget _buildGrid(List<Map<String, dynamic>> items, String emptyTitle, String emptySubtitle) {
+    if (items.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32.0),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.white.withOpacity(0.06),
+                ),
+                child: const Icon(Icons.favorite_border, color: Colors.white38, size: 56),
+              ),
+              const SizedBox(height: 18),
+              Text(
+                emptyTitle,
+                style: const TextStyle(color: Colors.white70, fontSize: 18, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                emptySubtitle,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white38, fontSize: 13),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: _loadFavourites,
+      color: const Color(0xFFFFB800),
+      child: GridView.builder(
+        padding: const EdgeInsets.all(4.0),
+        physics: const AlwaysScrollableScrollPhysics(),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 3,
+          crossAxisSpacing: 3.0,
+          mainAxisSpacing: 3.0,
+          childAspectRatio: 1.0,
+        ),
+        itemCount: items.length,
+        itemBuilder: (context, index) {
+          final item = items[index];
+          final rawImageUrl = resolveImagePath(item);
+          final rawVideoUrl = (item['videoUrl'] ?? item['dealVideo'] ?? item['mediaUrl'] ?? item['localVideoPath'] ?? '').toString().trim();
+          final cleanImg = rawImageUrl.startsWith('file://') ? rawImageUrl.replaceFirst('file://', '') : rawImageUrl;
+          final bool isHttpImg = cleanImg.startsWith('http');
+          final bool isLocalImg = cleanImg.isNotEmpty && !isHttpImg && File(cleanImg).existsSync();
+          final bool isImage = checkIsImageMedia(item);
+
+          Widget thumbnailWidget;
+          if (isHttpImg) {
+            thumbnailWidget = CachedNetworkImage(
+              imageUrl: cleanImg,
+              fit: BoxFit.cover,
+              placeholder: (_, __) => Container(color: Colors.grey[900]),
+              errorWidget: (_, __, ___) {
+                if (rawVideoUrl.isNotEmpty) {
+                  return VideoThumbnailTile(videoUrl: rawVideoUrl, fallbackImageUrl: cleanImg);
+                }
+                return Container(color: Colors.grey[900]);
+              },
+            );
+          } else if (isLocalImg) {
+            thumbnailWidget = Image.file(
+              File(cleanImg),
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => Container(color: Colors.grey[900]),
+            );
+          } else if (rawVideoUrl.isNotEmpty) {
+            thumbnailWidget = VideoThumbnailTile(videoUrl: rawVideoUrl, fallbackImageUrl: cleanImg);
+          } else {
+            thumbnailWidget = Container(color: Colors.grey[900]);
+          }
+
+          final String rawLikes = item['likes']?.toString() ?? '1';
+
+          return GestureDetector(
+            onTap: () async {
+              await Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => ProfileReelsPlayerScreen(
+                    reels: items,
+                    initialIndex: index,
+                  ),
+                ),
+              );
+              if (mounted) {
+                _loadFavourites();
+              }
+            },
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                thumbnailWidget,
+                // Top-right media type badge
+                Positioned(
+                  top: 6,
+                  right: 6,
+                  child: Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      color: Colors.black45,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Icon(
+                      isImage ? Icons.image_outlined : Icons.play_arrow_rounded,
+                      color: Colors.white,
+                      size: 16,
+                    ),
+                  ),
+                ),
+                // Bottom-left like count badge
+                Positioned(
+                  bottom: 6,
+                  left: 6,
+                  child: Row(
+                    children: [
+                      const Icon(Icons.favorite, color: Colors.redAccent, size: 14),
+                      const SizedBox(width: 3),
+                      Text(
+                        rawLikes,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          shadows: [Shadow(color: Colors.black87, blurRadius: 4)],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}

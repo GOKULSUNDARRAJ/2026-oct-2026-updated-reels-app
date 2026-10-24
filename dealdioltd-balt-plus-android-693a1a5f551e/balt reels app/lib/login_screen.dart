@@ -6,13 +6,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'home_screen.dart';
 import 'api_config.dart';
+import 'mydd_auth_service.dart';
 
 class LoginScreen extends StatefulWidget {
   final bool initialIsSignUp;
+  final String? initialErrorMessage;
 
   const LoginScreen({
     super.key,
     this.initialIsSignUp = false,
+    this.initialErrorMessage,
   });
 
   @override
@@ -45,6 +48,68 @@ class _LoginScreenState extends State<LoginScreen> {
   void initState() {
     super.initState();
     _isSignUp = widget.initialIsSignUp;
+    if (widget.initialErrorMessage != null && widget.initialErrorMessage!.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final msg = widget.initialErrorMessage!;
+        final bool isSusp = msg.toLowerCase().contains('suspend');
+        final bool isDeact = msg.toLowerCase().contains('deactivat');
+        _showAccountStatusDialog(
+          title: isSusp ? 'Account Suspended' : (isDeact ? 'Account Deactivated' : 'Account Notice'),
+          message: msg,
+          icon: isSusp ? Icons.block_rounded : (isDeact ? Icons.power_settings_new_rounded : Icons.info_outline_rounded),
+          iconColor: isSusp ? Colors.redAccent : (isDeact ? Colors.orangeAccent : Colors.cyan),
+        );
+      });
+    }
+  }
+
+  void _showAccountStatusDialog({
+    required String title,
+    required String message,
+    required IconData icon,
+    Color iconColor = Colors.redAccent,
+  }) {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: const Color(0xFF1E232C),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: [
+            Icon(icon, color: iconColor, size: 28),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                title,
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          message,
+          style: const TextStyle(color: Colors.white70, fontSize: 14, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFF35C2C1),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Text(
+                'OK',
+                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -107,6 +172,7 @@ class _LoginScreenState extends State<LoginScreen> {
               'cover': cover,
               'photo': photo,
               'role': 'shopowner',
+              'status': (rest['status'] ?? 'active').toString().toLowerCase(),
             };
           }
         }
@@ -124,6 +190,7 @@ class _LoginScreenState extends State<LoginScreen> {
             'cover': uData['coverImage'] ?? uData['shopCoverImage'] ?? '',
             'photo': uData['userPhoto'] ?? '',
             'role': 'shopowner',
+            'status': (uData['status'] ?? 'active').toString().toLowerCase(),
           };
         }
       }
@@ -176,6 +243,22 @@ class _LoginScreenState extends State<LoginScreen> {
 
     // 1. Check if this is a registered Shop Owner in backend database
     final shopInfo = await _checkIfShopOwner(email);
+    if (shopInfo != null && (shopInfo['status'] == 'suspended' || shopInfo['status'] == 'deactivated')) {
+      final bool isSusp = shopInfo['status'] == 'suspended';
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+      });
+      _showAccountStatusDialog(
+        title: isSusp ? 'Account Suspended' : 'Account Deactivated',
+        message: isSusp
+            ? 'Your shop account has been suspended by an administrator. Please contact support.'
+            : 'Your shop account has been deactivated by an administrator. Please contact support.',
+        icon: isSusp ? Icons.block_rounded : Icons.power_settings_new_rounded,
+        iconColor: isSusp ? Colors.redAccent : Colors.orangeAccent,
+      );
+      return;
+    }
 
     // 2. First check MySQL Auth Login (For Admin-created Shop Owners & MySQL users)
     try {
@@ -190,6 +273,43 @@ class _LoginScreenState extends State<LoginScreen> {
         }),
       ).timeout(const Duration(seconds: 15));
 
+      if (mysqlLoginResponse.statusCode == 403 ||
+          mysqlLoginResponse.body.toLowerCase().contains('account_suspended') ||
+          mysqlLoginResponse.body.toLowerCase().contains('account_deactivated') ||
+          mysqlLoginResponse.body.toLowerCase().contains('suspended') ||
+          mysqlLoginResponse.body.toLowerCase().contains('deactivated')) {
+        String errMsg = 'Your shop account is suspended or deactivated. Please contact support.';
+        bool isSusp = true;
+        try {
+          final data = json.decode(mysqlLoginResponse.body);
+          isSusp = data['suspended'] == true || data['status'] == 'suspended' || data['code'] == 'SHOP_ACCOUNT_SUSPENDED' || (data['message'] != null && data['message'].toString().toLowerCase().contains('suspend'));
+          final isDeact = data['deactivated'] == true || data['status'] == 'deactivated' || data['code'] == 'SHOP_ACCOUNT_DEACTIVATED' || (data['message'] != null && data['message'].toString().toLowerCase().contains('deactivat'));
+          if (isDeact) isSusp = false;
+          final reason = data['reason'] != null && data['reason'].toString().trim().isNotEmpty ? data['reason'].toString().trim() : null;
+
+          if (isSusp) {
+            errMsg = reason != null
+                ? 'Your shop account has been suspended by the administrator.\n\nReason: $reason\n\nYou have been logged out. Please contact support for assistance.'
+                : (data['message'] ?? 'Your shop account has been suspended by the administrator. You have been logged out. Please contact support for assistance.');
+          } else {
+            errMsg = reason != null
+                ? 'Your shop account has been deactivated.\n\nReason: $reason\n\nYou have been logged out.'
+                : (data['message'] ?? 'Your shop account has been deactivated. You have been logged out.');
+          }
+        } catch (_) {}
+        if (!mounted) return;
+        setState(() {
+          _isLoading = false;
+        });
+        _showAccountStatusDialog(
+          title: isSusp ? 'Account Suspended' : 'Account Deactivated',
+          message: errMsg,
+          icon: isSusp ? Icons.block_rounded : Icons.power_settings_new_rounded,
+          iconColor: isSusp ? Colors.redAccent : Colors.orangeAccent,
+        );
+        return;
+      }
+
       if (mysqlLoginResponse.statusCode != 200) {
         // Fallback to form urlencoded
         mysqlLoginResponse = await http.post(
@@ -200,6 +320,43 @@ class _LoginScreenState extends State<LoginScreen> {
             'password': password,
           },
         ).timeout(const Duration(seconds: 15));
+
+        if (mysqlLoginResponse.statusCode == 403 ||
+            mysqlLoginResponse.body.toLowerCase().contains('account_suspended') ||
+            mysqlLoginResponse.body.toLowerCase().contains('account_deactivated') ||
+            mysqlLoginResponse.body.toLowerCase().contains('suspended') ||
+            mysqlLoginResponse.body.toLowerCase().contains('deactivated')) {
+          String errMsg = 'Your shop account is suspended or deactivated. Please contact support.';
+          bool isSusp = true;
+          try {
+            final data = json.decode(mysqlLoginResponse.body);
+            isSusp = data['suspended'] == true || data['status'] == 'suspended' || data['code'] == 'SHOP_ACCOUNT_SUSPENDED' || (data['message'] != null && data['message'].toString().toLowerCase().contains('suspend'));
+            final isDeact = data['deactivated'] == true || data['status'] == 'deactivated' || data['code'] == 'SHOP_ACCOUNT_DEACTIVATED' || (data['message'] != null && data['message'].toString().toLowerCase().contains('deactivat'));
+            if (isDeact) isSusp = false;
+            final reason = data['reason'] != null && data['reason'].toString().trim().isNotEmpty ? data['reason'].toString().trim() : null;
+
+            if (isSusp) {
+              errMsg = reason != null
+                  ? 'Your shop account has been suspended by the administrator.\n\nReason: $reason\n\nYou have been logged out. Please contact support for assistance.'
+                  : (data['message'] ?? 'Your shop account has been suspended by the administrator. You have been logged out. Please contact support for assistance.');
+            } else {
+              errMsg = reason != null
+                  ? 'Your shop account has been deactivated.\n\nReason: $reason\n\nYou have been logged out.'
+                  : (data['message'] ?? 'Your shop account has been deactivated. You have been logged out.');
+            }
+          } catch (_) {}
+          if (!mounted) return;
+          setState(() {
+            _isLoading = false;
+          });
+          _showAccountStatusDialog(
+            title: isSusp ? 'Account Suspended' : 'Account Deactivated',
+            message: errMsg,
+            icon: isSusp ? Icons.block_rounded : Icons.power_settings_new_rounded,
+            iconColor: isSusp ? Colors.redAccent : Colors.orangeAccent,
+          );
+          return;
+        }
       }
 
       if (mysqlLoginResponse.statusCode == 200) {
@@ -221,6 +378,9 @@ class _LoginScreenState extends State<LoginScreen> {
 
         if (token != null && token.isNotEmpty) {
           final prefs = await SharedPreferences.getInstance();
+          await prefs.remove('cached_reels_json');
+          await prefs.remove('cached_home_feed_json');
+          await prefs.remove('local_shared_reels');
           await prefs.setString('auth_token', token);
           await prefs.setString('userEmail', email);
           await prefs.setString('userName', finalUsername);
@@ -249,7 +409,83 @@ class _LoginScreenState extends State<LoginScreen> {
       debugPrint("MYSQL LOGIN ERROR/FALLBACK: $e");
     }
 
-    // 3. Fallback to Firebase Authentication
+    // 3. Fallback to MyDD Points Authentication (Native DD Point App checkRegisterV1)
+    try {
+      final myddResult = await MyDDAuthService.login(
+        emailOrMobile: email,
+        password: password,
+      );
+
+      if (myddResult.success) {
+        debugPrint("[LoginScreen] MyDD Points login successful for: ${myddResult.userEmail ?? email}");
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove('cached_reels_json');
+        await prefs.remove('cached_home_feed_json');
+        await prefs.remove('local_shared_reels');
+
+        final String finalEmail = (myddResult.userEmail != null && myddResult.userEmail!.isNotEmpty)
+            ? myddResult.userEmail!
+            : email;
+        final String finalUsername = (myddResult.userName != null && myddResult.userName!.isNotEmpty)
+            ? myddResult.userName!
+            : email.split('@').first;
+        final String token = (myddResult.accessToken != null && myddResult.accessToken!.isNotEmpty)
+            ? myddResult.accessToken!
+            : 'mydd_${myddResult.userId ?? DateTime.now().millisecondsSinceEpoch}';
+
+        await prefs.setString('auth_token', token);
+        await prefs.setString('userEmail', finalEmail);
+        await prefs.setString('userName', finalUsername);
+        await prefs.setString('userRole', 'user');
+        await prefs.setString('login_provider', 'myddpoints');
+        if (myddResult.userPhoto != null && myddResult.userPhoto!.isNotEmpty) {
+          await prefs.setString('userPhoto', myddResult.userPhoto!);
+        }
+        if (myddResult.userId != null) {
+          await prefs.setString('mydd_user_id', myddResult.userId!);
+        }
+        if (myddResult.userQRCode != null) {
+          await prefs.setString('mydd_qrcode', myddResult.userQRCode!);
+        }
+        await prefs.setBool('is_mydd_user', true);
+
+        // Sync user with Reels backend in background so database foreign keys work
+        try {
+          await http.post(
+            Uri.parse('${ApiConfig.baseUrl}/user/checkRegister'),
+            headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+            body: {
+              "grant_type": "password",
+              "client_id": "saalai_app",
+              "email": finalEmail,
+              "password": password,
+              "userMobile": email,
+              "deviceID": "balt_device_id_mydd",
+              "mobileType": "A",
+              "deviceToken": "balt_device_token",
+              "name": finalUsername,
+              "referalCode": "",
+            },
+          ).timeout(const Duration(seconds: 8));
+        } catch (_) {}
+
+        if (!mounted) return;
+        setState(() {
+          _isLoading = false;
+        });
+
+        Navigator.pushAndRemoveUntil(
+          context,
+          MaterialPageRoute(builder: (_) => const HomeScreen(initialNavIndex: 0)),
+          (route) => false,
+        );
+        return;
+      }
+    } catch (e) {
+      debugPrint("MYDD POINTS LOGIN ERROR/FALLBACK: $e");
+    }
+
+    // 4. Fallback to Firebase Authentication
     try {
       final userCredential = await FirebaseAuth.instance.signInWithEmailAndPassword(
         email: email,
@@ -262,6 +498,9 @@ class _LoginScreenState extends State<LoginScreen> {
 
         if (isAdmin) {
           final prefs = await SharedPreferences.getInstance();
+          await prefs.remove('cached_reels_json');
+          await prefs.remove('cached_home_feed_json');
+          await prefs.remove('local_shared_reels');
           await prefs.setString('auth_token', 'admin_firebase_token_${userCredential.user!.uid}');
           await prefs.setString('userEmail', email);
           await prefs.setString('userName', 'admin123');
@@ -292,7 +531,27 @@ class _LoginScreenState extends State<LoginScreen> {
 
         // If email belongs to a Shop Owner, log in directly as shopowner
         if (shopInfo != null) {
+          if (shopInfo['status'] == 'suspended' || shopInfo['status'] == 'deactivated') {
+            final bool isSusp = shopInfo['status'] == 'suspended';
+            await FirebaseAuth.instance.signOut();
+            if (!mounted) return;
+            setState(() {
+              _isLoading = false;
+            });
+            _showAccountStatusDialog(
+              title: isSusp ? 'Account Suspended' : 'Account Deactivated',
+              message: isSusp
+                  ? 'Your shop account has been suspended by an administrator. Please contact support.'
+                  : 'Your shop account has been deactivated by an administrator. Please contact support.',
+              icon: isSusp ? Icons.block_rounded : Icons.power_settings_new_rounded,
+              iconColor: isSusp ? Colors.redAccent : Colors.orangeAccent,
+            );
+            return;
+          }
           final prefs = await SharedPreferences.getInstance();
+          await prefs.remove('cached_reels_json');
+          await prefs.remove('cached_home_feed_json');
+          await prefs.remove('local_shared_reels');
           await prefs.setString('auth_token', 'shop_firebase_token_${userCredential.user!.uid}');
           await prefs.setString('userEmail', email);
           await prefs.setString('userName', shopInfo['username'] ?? email.split('@').first);
@@ -535,6 +794,53 @@ class _LoginScreenState extends State<LoginScreen> {
         },
       ).timeout(const Duration(seconds: 30));
 
+      // Also register / sync with MyDD Points native service in background
+      try {
+        MyDDAuthService.register(
+          email: _emailController.text.trim(),
+          password: _passwordController.text,
+          name: _nameController.text.trim(),
+          referralCode: _referralController.text.trim(),
+        );
+      } catch (_) {}
+
+      if (response.statusCode == 403 ||
+          response.body.toLowerCase().contains('account_suspended') ||
+          response.body.toLowerCase().contains('account_deactivated') ||
+          response.body.toLowerCase().contains('suspended') ||
+          response.body.toLowerCase().contains('deactivated')) {
+        String errMsg = 'Your shop account is suspended or deactivated. Please contact support.';
+        bool isSusp = true;
+        try {
+          final data = json.decode(response.body);
+          isSusp = data['suspended'] == true || data['status'] == 'suspended' || data['code'] == 'SHOP_ACCOUNT_SUSPENDED' || (data['message'] != null && data['message'].toString().toLowerCase().contains('suspend'));
+          final isDeact = data['deactivated'] == true || data['status'] == 'deactivated' || data['code'] == 'SHOP_ACCOUNT_DEACTIVATED' || (data['message'] != null && data['message'].toString().toLowerCase().contains('deactivat'));
+          if (isDeact) isSusp = false;
+          final reason = data['reason'] != null && data['reason'].toString().trim().isNotEmpty ? data['reason'].toString().trim() : null;
+
+          if (isSusp) {
+            errMsg = reason != null
+                ? 'Your shop account has been suspended by Admin.\n\nReason: $reason\n\nYou have been logged out. Please contact support for assistance.'
+                : (data['message'] ?? 'Your shop account has been suspended by Admin. You have been logged out. Please contact support for assistance.');
+          } else {
+            errMsg = reason != null
+                ? 'Your shop account has been deactivated by Admin.\n\nReason: $reason\n\nYou have been logged out. Please contact support for assistance.'
+                : (data['message'] ?? 'Your shop account has been deactivated by Admin. You have been logged out. Please contact support for assistance.');
+          }
+        } catch (_) {}
+        if (!mounted) return;
+        setState(() {
+          _isLoading = false;
+        });
+        _showAccountStatusDialog(
+          title: isSusp ? 'Account Suspended' : 'Account Deactivated',
+          message: errMsg,
+          icon: isSusp ? Icons.block_rounded : Icons.power_settings_new_rounded,
+          iconColor: isSusp ? Colors.redAccent : Colors.orangeAccent,
+        );
+        return;
+      }
+
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
         if (data['status'] == true) {
@@ -549,6 +855,9 @@ class _LoginScreenState extends State<LoginScreen> {
                 ? shopInfo['username']
                 : (_nameController.text.trim().isNotEmpty ? _nameController.text.trim() : _emailController.text.split('@').first);
 
+            await prefs.remove('cached_reels_json');
+            await prefs.remove('cached_home_feed_json');
+            await prefs.remove('local_shared_reels');
             await prefs.setString('auth_token', accessToken);
             await prefs.setString('userEmail', _emailController.text.trim());
             await prefs.setString('userName', finalName);
@@ -566,9 +875,25 @@ class _LoginScreenState extends State<LoginScreen> {
             return;
           }
         } else {
+          final String errMsg = data['message'] ?? 'Registration failed';
+          final bool isSusp = errMsg.toLowerCase().contains('suspend');
+          final bool isDeact = errMsg.toLowerCase().contains('deactivat');
+          if (isSusp || isDeact) {
+            if (!mounted) return;
+            setState(() {
+              _isLoading = false;
+            });
+            _showAccountStatusDialog(
+              title: isSusp ? 'Account Suspended' : 'Account Deactivated',
+              message: errMsg,
+              icon: isSusp ? Icons.block_rounded : Icons.power_settings_new_rounded,
+              iconColor: isSusp ? Colors.redAccent : Colors.orangeAccent,
+            );
+            return;
+          }
           if (!mounted) return;
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(data['message'] ?? 'Registration failed')),
+            SnackBar(content: Text(errMsg)),
           );
         }
       } else {

@@ -262,6 +262,25 @@ class AudioCacheManager {
     return false;
   }
 
+  String? getCachedFilePathSync(String url) {
+    if (url.isEmpty) return null;
+    if (!url.startsWith('http') && File(url).existsSync()) {
+      return url;
+    }
+    final urlsToCheck = <String>[
+      url,
+      if (url.startsWith('http://')) url.replaceFirst('http://', 'https://'),
+      if (url.startsWith('https://')) url.replaceFirst('https://', 'http://'),
+    ];
+    for (final u in urlsToCheck) {
+      final cachedPath = _memoryCache[u];
+      if (cachedPath != null && File(cachedPath).existsSync()) {
+        return cachedPath;
+      }
+    }
+    return null;
+  }
+
   Future<String?> getCachedFilePath(String url) async {
     if (url.isEmpty) return null;
 

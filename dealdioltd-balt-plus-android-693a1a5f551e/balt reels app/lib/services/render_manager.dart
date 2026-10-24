@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:flutter/material.dart';
 import 'render_cache.dart';
 import 'render_job.dart';
 import 'render_queue.dart';
+import '../edit_reel/models/edit_reel_models.dart';
 
 /// Represents a lightweight snapshot of a Video/Image clip for deterministic hashing & rendering
 class VideoClipSnapshot {
@@ -33,7 +35,7 @@ class VideoClipSnapshot {
     required this.sourceDuration,
     this.speed = 1.0,
     this.volume = 1.0,
-    this.isFitMode = false,
+    this.isFitMode = true,
     this.isVideo = true,
     this.scale = 1.0,
     this.rotation = 0.0,
@@ -290,13 +292,13 @@ class RenderManager {
     _activeProject = project;
 
     // Reset ready state if project changed
-    if (statusNotifier.value.isReady) {
-      statusNotifier.value = statusNotifier.value.copyWith(
-        isReady: false,
-        overallProgress: 0.0,
-        currentStage: 'Pending Changes',
-      );
-    }
+    statusNotifier.value = RenderStatus(
+      isReady: false,
+      overallProgress: 0.0,
+      currentStage: 'Pending Changes',
+      finalPreparedPath: null,
+      isProcessing: true,
+    );
 
     if (immediate) {
       _startBackgroundPipeline();
@@ -357,7 +359,7 @@ class RenderManager {
           filterName: clip.filterName ?? project.globalFilter,
         );
         clipHashes.add(clipHash);
-        transitionInfo.add('${clip.transitionType ?? 0}_${clip.transitionDuration ?? 0.0}');
+        transitionInfo.add('v3_${clip.transitionType ?? 0}_${clip.transitionDuration ?? 0.0}');
 
         final int clipIndex = i;
         segmentFutures.add(() async {
@@ -573,9 +575,12 @@ class RenderManager {
     final double exportDx = clipOff.dx * 2.0;
     final double exportDy = clipOff.dy * 2.0;
     final double targetSc = clipSc > 0.1 ? clipSc : 1.0;
+    final String baseScaleFilter = clip.isFitMode
+        ? 'scale=720:1280:force_original_aspect_ratio=decrease,scale=w=trunc(iw/2)*2:h=trunc(ih/2)*2'
+        : 'scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280';
 
     if (clipRot.abs() > 0.001 || (targetSc - 1.0).abs() > 0.01 || clipOff != Offset.zero) {
-      videoFilter += 'scale=720:1280:force_original_aspect_ratio=decrease,scale=w=trunc(iw/2)*2:h=trunc(ih/2)*2';
+      videoFilter += baseScaleFilter;
       if ((targetSc - 1.0).abs() > 0.01) {
         videoFilter += ',scale=w=trunc(iw*${targetSc.toStringAsFixed(3)}/2)*2:h=trunc(ih*${targetSc.toStringAsFixed(3)}/2)*2';
       }
@@ -584,6 +589,8 @@ class RenderManager {
       }
       videoFilter += ',pad=w=trunc(max(720\\,iw)/2)*2:h=trunc(max(1280\\,ih)/2)*2:x=trunc(((ow-iw)/2+(${exportDx.round()}))/2)*2:y=trunc(((oh-ih)/2+(${exportDy.round()}))/2)*2:color=black';
       videoFilter += ',crop=720:1280:trunc((iw-720)/4)*2:trunc((ih-1280)/4)*2,setsar=1,fps=30,settb=AVTB,format=yuv420p';
+    } else if (!clip.isFitMode) {
+      videoFilter += 'scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,setsar=1,fps=30,settb=AVTB,format=yuv420p';
     } else {
       videoFilter += 'scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(720-iw)/2:(1280-ih)/2:color=black,setsar=1,fps=30,settb=AVTB,format=yuv420p';
     }
@@ -713,38 +720,48 @@ class RenderManager {
     if (hasTransitions) {
       try {
         String inputArgs = '';
+        String audioConcatInputs = '[0:a]';
         for (int i = 0; i < segmentPaths.length; i++) {
           inputArgs += ' -i "${segmentPaths[i]}"';
+          if (i > 0) audioConcatInputs += '[$i:a]';
         }
 
-        String filterComplex = '';
-        String lastV = '[0:v]';
-        String lastA = '[0:a]';
+        String filterComplex = '[0:v]fps=30,settb=AVTB,format=yuv420p[v0_norm];';
+        String lastV = '[v0_norm]';
         double currentCumDur = clips[0].timelineDuration.inMilliseconds / 1000.0;
 
         for (int i = 1; i < segmentPaths.length; i++) {
           final clip = clips[i];
+          final prevClip = clips[i - 1];
           final bool isTrans = (clip.transitionType ?? 0) != 0;
-          final double transDur = isTrans ? (clip.transitionDuration ?? 0.5).clamp(0.1, 2.0) : 0.001;
-          final String transName = _getTransitionName(clip.transitionType ?? 0);
+          final double prevDurSec = prevClip.timelineDuration.inMilliseconds / 1000.0;
+          final double curDurSec = clip.timelineDuration.inMilliseconds / 1000.0;
+          final double maxAllowed = math.min(prevDurSec, curDurSec) * 0.8;
+          final double transDur = isTrans
+              ? (clip.transitionDuration ?? 0.5).clamp(0.1, math.max(0.1, maxAllowed))
+              : 0.02;
+          final String transName = isTrans ? getTransitionName(clip.transitionType ?? 0) : 'fade';
 
           double offset = currentCumDur - transDur;
           if (offset < 0) offset = 0;
 
-          final String nextV = (i == segmentPaths.length - 1) ? '[v_concat]' : '[v$i]';
-          final String nextA = (i == segmentPaths.length - 1) ? '[a_concat]' : '[a$i]';
+          final bool isSameStaticMedia = prevClip.mediaPath == clip.mediaPath && !clip.isVideo;
+          final String leadInEffect = (isTrans && isSameStaticMedia)
+              ? ',eq=brightness=\'-0.30*between(t,0,${transDur.toStringAsFixed(3)})\''
+              : '';
 
-          filterComplex += '$lastV[$i:v]xfade=transition=$transName:duration=${transDur.toStringAsFixed(3)}:offset=${offset.toStringAsFixed(3)},format=yuv420p$nextV;';
-          filterComplex += '$lastA[$i:a]acrossfade=d=${transDur.toStringAsFixed(3)}$nextA;';
+          final String padLabel = '[vpad$i]';
+          final String nextV = (i == segmentPaths.length - 1) ? '[v_concat]' : '[v$i]';
+
+          filterComplex += '[$i:v]tpad=start_mode=clone:start_duration=${transDur.toStringAsFixed(3)}$leadInEffect,fps=30,settb=AVTB,format=yuv420p$padLabel;';
+          filterComplex += '$lastV${padLabel}xfade=transition=$transName:duration=${transDur.toStringAsFixed(3)}:offset=${offset.toStringAsFixed(3)},fps=30,settb=AVTB,format=yuv420p$nextV;';
 
           lastV = nextV;
-          lastA = nextA;
-          currentCumDur = offset + (clip.timelineDuration.inMilliseconds / 1000.0);
+          currentCumDur += curDurSec;
         }
 
-        if (filterComplex.endsWith(';')) {
-          filterComplex = filterComplex.substring(0, filterComplex.length - 1);
-        }
+        final String videoOnlyFilter = '${filterComplex}anullsrc=r=44100:cl=stereo[a_concat]';
+        filterComplex += '${audioConcatInputs}concat=n=${segmentPaths.length}:v=0:a=1[a_concat]';
 
         final xfadeCmd = '$inputArgs -filter_complex "$filterComplex" -map "[v_concat]" -map "[a_concat]" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -avoid_negative_ts make_zero -movflags +faststart -preset ultrafast -crf 23 -y "$tempOutputPath"';
         final session = await FFmpegKit.execute(xfadeCmd);
@@ -753,7 +770,23 @@ class RenderManager {
         if (!job.isCancelled && ReturnCode.isSuccess(code) && File(tempOutputPath).existsSync() && File(tempOutputPath).lengthSync() > 1000) {
           if (File(outputPath).existsSync()) File(outputPath).deleteSync();
           await File(tempOutputPath).rename(outputPath);
+          debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] ✅ XFADE Concat succeeded with transitions!');
           return true;
+        }
+
+        // If primary video+audio xfade failed, try Video-Only XFADE with silent audio track
+        if (!job.isCancelled) {
+          debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] Trying Video-Only XFADE Concat fallback...');
+          final vidXfadeCmd = '$inputArgs -filter_complex "$videoOnlyFilter" -map "[v_concat]" -map "[a_concat]" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -avoid_negative_ts make_zero -movflags +faststart -preset ultrafast -crf 23 -shortest -y "$tempOutputPath"';
+          final vidSession = await FFmpegKit.execute(vidXfadeCmd);
+          job.sessionId = vidSession.getSessionId();
+          final vidCode = await vidSession.getReturnCode();
+          if (!job.isCancelled && ReturnCode.isSuccess(vidCode) && File(tempOutputPath).existsSync() && File(tempOutputPath).lengthSync() > 1000) {
+            if (File(outputPath).existsSync()) File(outputPath).deleteSync();
+            await File(tempOutputPath).rename(outputPath);
+            debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] ✅ Video-Only XFADE Concat succeeded with transitions!');
+            return true;
+          }
         }
       } catch (e) {
         debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] XFADE Concat failed, trying fallback: $e');
@@ -970,39 +1003,57 @@ class RenderManager {
     return false;
   }
 
-  String _getTransitionName(int index) {
-    switch (index) {
-      case 1:
-        return 'fade';
-      case 2:
-        return 'fadeblack';
-      case 3:
-        return 'fadewhite';
-      case 4:
-        return 'slideleft';
-      case 5:
-        return 'slideright';
-      case 6:
-        return 'slideup';
-      case 7:
-        return 'slidedown';
-      case 8:
-        return 'smoothleft';
-      case 9:
-        return 'zoomin';
-      case 10:
-        return 'zoomout';
-      case 11:
-        return 'hblur';
-      case 12:
-        return 'radial';
-      case 13:
-        return 'wipeleft';
-      case 14:
-        return 'circleopen';
-      default:
-        return 'fade';
+  static String getTransitionName(int index) {
+    if (index >= 0 && index < TransitionType.values.length) {
+      final type = TransitionType.values[index];
+      switch (type) {
+        case TransitionType.none:
+          return 'fade';
+        case TransitionType.warp:
+          return 'smoothleft';
+        case TransitionType.spin:
+          return 'radial';
+        case TransitionType.zoom:
+          return 'zoomin';
+        case TransitionType.blur:
+          return 'hblur';
+        case TransitionType.fade:
+          return 'fade';
+        case TransitionType.slide:
+          return 'slideleft';
+        case TransitionType.wipe:
+          return 'wipeleft';
+        case TransitionType.glitch:
+          return 'pixelize';
+        case TransitionType.dissolve:
+          return 'dissolve';
+        case TransitionType.crossFade:
+          return 'fade';
+        case TransitionType.fadeToBlack:
+          return 'fadeblack';
+        case TransitionType.fadeToWhite:
+          return 'fadewhite';
+        case TransitionType.slideLeft:
+          return 'slideleft';
+        case TransitionType.slideRight:
+          return 'slideright';
+        case TransitionType.slideUp:
+          return 'slideup';
+        case TransitionType.slideDown:
+          return 'slidedown';
+        case TransitionType.push:
+          return 'slideleft';
+        case TransitionType.zoomIn:
+          return 'zoomin';
+        case TransitionType.zoomOut:
+          return 'zoomin';
+        case TransitionType.flash:
+          return 'fadewhite';
+        case TransitionType.circleReveal:
+          return 'circleopen';
+      }
     }
+    return 'fade';
   }
 
   void _emitReadySegment(String path, int clipIndex) {
@@ -1065,7 +1116,10 @@ class RenderManager {
 
     return _finalRenderCompleter!.future.timeout(timeout, onTimeout: () {
       debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] getOrAwaitFinalRender timed out');
-      return status.finalPreparedPath;
+      if (isFinalReady && status.finalPreparedPath != null && File(status.finalPreparedPath!).existsSync()) {
+        return status.finalPreparedPath;
+      }
+      return null;
     });
   }
 

@@ -14,8 +14,13 @@
     "dotenv": "^17.4.2",
     "express": "^4.19.2",
     "firebase-admin": "^14.1.0",
+    "google-auth-library": "^11.3.0",
     "jsonwebtoken": "^9.0.3",
     "mysql2": "^3.9.7",
-    "sequelize": "^6.37.3"
+    "sequelize": "^6.37.3",
+    "toposort-class": "^1.0.1"
+  },
+  "devDependencies": {
+    "ssh2": "^1.17.0"
   }
 }

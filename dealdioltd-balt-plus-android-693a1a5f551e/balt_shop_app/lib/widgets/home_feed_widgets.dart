@@ -1,0 +1,1205 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:http/http.dart' as http;
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:video_player/video_player.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
+import '../api_config.dart';
+import '../notification_model.dart';
+import '../deal_claim_bottom_sheet.dart';
+import '../screens/favourites_screen.dart';
+import 'home_feed_utils.dart';
+import 'likes_and_plays_bottom_sheet.dart';
+
+class FeedPostLikeButton extends StatefulWidget {
+  final Map<String, dynamic> post;
+
+  const FeedPostLikeButton({Key? key, required this.post}) : super(key: key);
+
+  @override
+  State<FeedPostLikeButton> createState() => _FeedPostLikeButtonState();
+}
+
+class _FeedPostLikeButtonState extends State<FeedPostLikeButton> {
+  bool _isLiked = false;
+  int _likesCount = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _initFromPost();
+  }
+
+  void _initFromPost() {
+    _isLiked = widget.post['isLiked'] == true;
+    final rawLikes = widget.post['likes']?.toString() ?? '0';
+    _likesCount = int.tryParse(rawLikes) ?? 0;
+    if (_likesCount >= 6000) _likesCount = 0;
+    _loadLikedState();
+  }
+
+  @override
+  void didUpdateWidget(FeedPostLikeButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final rawLikes = widget.post['likes']?.toString() ?? '0';
+    final parsed = int.tryParse(rawLikes) ?? 0;
+    if (parsed < 6000 && parsed != _likesCount) {
+      setState(() {
+        _likesCount = parsed;
+      });
+    }
+    if (widget.post['isLiked'] != oldWidget.post['isLiked']) {
+      setState(() {
+        _isLiked = widget.post['isLiked'] == true;
+      });
+    }
+  }
+
+  void _loadLikedState() async {
+    final postId = widget.post['id'] ?? widget.post['serverId'];
+    if (postId != null) {
+      final prefs = await SharedPreferences.getInstance();
+      final localLiked = prefs.getBool('liked_reel_$postId');
+      if (localLiked != null && mounted) {
+        setState(() {
+          _isLiked = localLiked;
+        });
+      }
+    }
+  }
+
+  void _handleLikeTap() {
+    final bool likesDisabled = widget.post['likes_disabled'] == true || widget.post['likes_disabled'] == 1 || widget.post['likes_disabled'] == 'true';
+    if (likesDisabled) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Likes are turned off for this post'),
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
+    setState(() {
+      _isLiked = !_isLiked;
+      if (_isLiked) {
+        _likesCount++;
+      } else {
+        if (_likesCount > 0) _likesCount--;
+      }
+    });
+    widget.post['likes'] = _likesCount.toString();
+    widget.post['isLiked'] = _isLiked;
+    _syncLikeWithApi();
+  }
+
+  Future<void> _syncLikeWithApi() async {
+    final postId = widget.post['id'];
+    if (postId != null) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool('liked_reel_$postId', _isLiked);
+
+        widget.post['isLiked'] = _isLiked;
+        widget.post['likes'] = _likesCount.toString();
+
+        await FavouritesManager.toggleFavourite(widget.post, _isLiked);
+
+        final currentUsername = prefs.getString('userName') ?? prefs.getString('username') ?? 'balt.user';
+        final currentPhoto = prefs.getString('userPhoto') ?? prefs.getString('profilePhoto') ?? '';
+
+        // Create like notification for the reel owner
+        if (_isLiked) {
+          final reelOwner = widget.post['username']?.toString() ?? '';
+          debugPrint("LOGCAT_DEBUG: [HomeFeed_syncLikeWithApi] reelOwner='$reelOwner', currentUsername='$currentUsername'");
+          if (reelOwner.isNotEmpty && reelOwner != currentUsername) {
+            final reelThumb = widget.post['imageUrl']?.toString() ?? widget.post['thumbnailUrl']?.toString() ?? '';
+            debugPrint("LOGCAT_DEBUG: [HomeFeed_syncLikeWithApi] Creating like notification from='$currentUsername' to='$reelOwner'");
+            await NotificationStorage.createNotification(
+              type: 'like',
+              fromUsername: currentUsername,
+              fromUserPhoto: currentPhoto,
+              toUsername: reelOwner,
+              message: 'liked your reel.',
+              reelId: postId.toString(),
+              reelThumbnail: reelThumb,
+            );
+            debugPrint("LOGCAT_DEBUG: [HomeFeed_syncLikeWithApi] Like notification created successfully");
+          }
+        }
+
+        final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
+        final response = await http.post(
+          Uri.parse('${ApiConfig.baseUrl}/user/reels/$postId/like'),
+          headers: {
+            if (token != null) 'Authorization': 'Bearer $token',
+            'Content-Type': 'application/json',
+          },
+          body: jsonEncode({
+            'action': _isLiked ? 'like' : 'unlike',
+            'isLiked': _isLiked,
+            'username': currentUsername,
+            'userPhoto': currentPhoto,
+            'name': currentUsername,
+          }),
+        );
+
+        if (response.statusCode == 403) {
+          if (mounted) {
+            setState(() {
+              widget.post['likes_disabled'] = true;
+              _isLiked = false;
+              if (_likesCount > 0) _likesCount--;
+            });
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Likes are turned off for this post'),
+                behavior: SnackBarBehavior.floating,
+                duration: Duration(seconds: 2),
+              ),
+            );
+          }
+          return;
+        }
+
+        if (response.statusCode == 200) {
+          final resData = jsonDecode(response.body);
+          final serverLikes = resData['likes'] ?? resData['likesCount'];
+          if (serverLikes != null) {
+            final parsedServerLikes = int.tryParse(serverLikes.toString()) ?? _likesCount;
+            if (mounted) {
+              setState(() {
+                _likesCount = parsedServerLikes;
+                widget.post['likes'] = parsedServerLikes.toString();
+                widget.post['isLiked'] = _isLiked;
+              });
+            }
+          }
+        }
+      } catch (e) {
+        debugPrint('Feed post like sync error: $e');
+      }
+    }
+  }
+
+  String _formatNumber(int count) {
+    if (count >= 1000000) {
+      return '${(count / 1000000).toStringAsFixed(1)}M';
+    } else if (count >= 1000) {
+      return '${(count / 1000).toStringAsFixed(1)}K';
+    }
+    return count.toString();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool likesDisabled = widget.post['likes_disabled'] == true || widget.post['likes_disabled'] == 1 || widget.post['likes_disabled'] == 'true';
+    if (likesDisabled) return const SizedBox.shrink();
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        GestureDetector(
+          onTap: _handleLikeTap,
+          behavior: HitTestBehavior.opaque,
+          child: Icon(
+            _isLiked ? Icons.favorite : Icons.favorite_border,
+            color: _isLiked ? Colors.redAccent : Colors.black,
+            size: 28,
+          ),
+        ),
+        if (!likesDisabled) ...[
+          const SizedBox(width: 6),
+          GestureDetector(
+            onTap: () {
+              showLikesAndPlaysBottomSheet(context, widget.post, _likesCount);
+            },
+            behavior: HitTestBehavior.opaque,
+            child: Text(
+              _formatNumber(_likesCount),
+              style: const TextStyle(
+                color: Colors.black,
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class FeedPostSaveButton extends StatefulWidget {
+  final Map<String, dynamic> post;
+
+  const FeedPostSaveButton({Key? key, required this.post}) : super(key: key);
+
+  @override
+  State<FeedPostSaveButton> createState() => _FeedPostSaveButtonState();
+}
+
+class _FeedPostSaveButtonState extends State<FeedPostSaveButton> {
+  bool _isSaved = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSavedState();
+  }
+
+  void _loadSavedState() async {
+    final postId = widget.post['id'];
+    if (postId != null) {
+      final prefs = await SharedPreferences.getInstance();
+      final localSaved = prefs.getBool('saved_reel_$postId') == true;
+      if (mounted) {
+        setState(() {
+          _isSaved = localSaved;
+        });
+      }
+    }
+  }
+
+  void _handleSaveTap() async {
+    final postId = widget.post['id'];
+    if (postId == null) return;
+
+    setState(() {
+      _isSaved = !_isSaved;
+    });
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('saved_reel_$postId', _isSaved);
+
+      final savedJson = prefs.getString('saved_reels_json');
+      List<Map<String, dynamic>> currentSaved = [];
+      if (savedJson != null && savedJson.isNotEmpty) {
+        try {
+          final List<dynamic> decoded = jsonDecode(savedJson);
+          currentSaved = List<Map<String, dynamic>>.from(decoded);
+        } catch (_) {}
+      }
+
+      final existingIndex = currentSaved.indexWhere((r) => r['id'].toString() == postId.toString());
+      if (_isSaved) {
+        if (existingIndex < 0) {
+          currentSaved.add(widget.post);
+        }
+      } else {
+        if (existingIndex >= 0) {
+          currentSaved.removeAt(existingIndex);
+        }
+      }
+      await prefs.setString('saved_reels_json', jsonEncode(currentSaved));
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(_isSaved ? 'Post saved to profile!' : 'Post removed from saved!'),
+            duration: const Duration(seconds: 1),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      debugPrint('Save post error: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: _handleSaveTap,
+      behavior: HitTestBehavior.opaque,
+      child: Icon(
+        _isSaved ? Icons.bookmark : Icons.bookmark_border,
+        color: _isSaved ? const Color(0xFFE9610B) : Colors.black,
+        size: 26,
+      ),
+    );
+  }
+}
+
+
+class FeedPostFollowButton extends StatefulWidget {
+  static final ValueNotifier<Map<String, dynamic>?> globalFollowNotifier = ValueNotifier<Map<String, dynamic>?>(null);
+
+  final String targetUsername;
+  final String? userPhoto;
+  final bool isDarkTheme;
+
+  const FeedPostFollowButton({
+    Key? key,
+    required this.targetUsername,
+    this.userPhoto,
+    this.isDarkTheme = false,
+  }) : super(key: key);
+
+  @override
+  State<FeedPostFollowButton> createState() => _FeedPostFollowButtonState();
+}
+
+class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
+  bool _isFollowing = false;
+  bool _isMe = false;
+  int? _targetUserId;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkFollowStatus();
+    FeedPostFollowButton.globalFollowNotifier.addListener(_onGlobalFollowChanged);
+  }
+
+  @override
+  void dispose() {
+    FeedPostFollowButton.globalFollowNotifier.removeListener(_onGlobalFollowChanged);
+    super.dispose();
+  }
+
+  void _onGlobalFollowChanged() {
+    final event = FeedPostFollowButton.globalFollowNotifier.value;
+    if (event != null && mounted) {
+      final uname = event['username']?.toString();
+      final isF = event['isFollowing'] == true;
+      if (uname != null && uname.trim().toLowerCase() == widget.targetUsername.trim().toLowerCase()) {
+        setState(() {
+          _isFollowing = isF;
+        });
+      }
+    }
+  }
+
+  Future<void> _checkFollowStatus() async {
+    final prefs = await SharedPreferences.getInstance();
+    final currentUsername = prefs.getString('userName') ?? prefs.getString('username') ?? '';
+    if (currentUsername.isNotEmpty && widget.targetUsername.isNotEmpty &&
+        currentUsername.trim().toLowerCase() == widget.targetUsername.trim().toLowerCase()) {
+      if (mounted) setState(() => _isMe = true);
+      return;
+    }
+    final isFollowedLocally = prefs.getBool('following_${widget.targetUsername}') == true;
+    if (mounted) {
+      setState(() {
+        _isFollowing = isFollowedLocally;
+      });
+    }
+
+    try {
+      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
+      if (widget.targetUsername.isNotEmpty) {
+        final userResponse = await http.get(
+          Uri.parse('${ApiConfig.baseUrl}/auth/user-by-name/${Uri.encodeComponent(widget.targetUsername)}'),
+        );
+        if (userResponse.statusCode == 200) {
+          final userData = jsonDecode(userResponse.body);
+          _targetUserId = userData['id'];
+
+          if (_targetUserId != null && token != null) {
+            final statusResponse = await http.get(
+              Uri.parse('${ApiConfig.baseUrl}/auth/follow-status/$_targetUserId'),
+              headers: {'Authorization': 'Bearer $token'},
+            );
+            if (statusResponse.statusCode == 200) {
+              final statusData = jsonDecode(statusResponse.body);
+              final isF = (statusData['following'] == true) || isFollowedLocally;
+              await prefs.setBool('following_${widget.targetUsername}', isF);
+              if (mounted) {
+                setState(() {
+                  _isFollowing = isF;
+                });
+              }
+            }
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _toggleFollow() async {
+    final newStatus = !_isFollowing;
+    debugPrint("LOGCAT_DEBUG: [_toggleFollow] called, newStatus=$newStatus, targetUsername='${widget.targetUsername}'");
+    setState(() {
+      _isFollowing = newStatus;
+    });
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('following_${widget.targetUsername}', newStatus);
+
+    final countKey = 'follower_count_${widget.targetUsername}';
+    final currentCount = prefs.getInt(countKey) ?? 0;
+    if (newStatus) {
+      await prefs.setInt(countKey, currentCount + 1 > 0 ? currentCount + 1 : 1);
+    } else {
+      await prefs.setInt(countKey, currentCount > 0 ? currentCount - 1 : 0);
+    }
+
+    FeedPostFollowButton.globalFollowNotifier.value = {
+      'username': widget.targetUsername,
+      'isFollowing': newStatus,
+      'userPhoto': widget.userPhoto,
+    };
+
+    // Create follow notification BEFORE the API call (so it works even if API fails)
+    if (newStatus && widget.targetUsername.isNotEmpty) {
+      final myUsername = prefs.getString('userName') ?? prefs.getString('username') ?? 'balt.user';
+      final myPhoto = prefs.getString('userPhoto') ?? prefs.getString('profilePhoto') ?? '';
+      debugPrint("LOGCAT_DEBUG: [_toggleFollow] Creating follow notification from='$myUsername' to='${widget.targetUsername}'");
+      await NotificationStorage.createNotification(
+        type: 'follow',
+        fromUsername: myUsername,
+        fromUserPhoto: myPhoto,
+        toUsername: widget.targetUsername,
+        message: 'started following your shop.',
+      );
+      debugPrint("LOGCAT_DEBUG: [_toggleFollow] Follow notification created successfully");
+    } else {
+      debugPrint("LOGCAT_DEBUG: [_toggleFollow] Skipped notification: newStatus=$newStatus, targetUsername='${widget.targetUsername}'");
+    }
+
+    try {
+      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
+      debugPrint("LOGCAT_DEBUG: [_toggleFollow] token=${token != null ? 'exists' : 'null'}, _targetUserId=$_targetUserId");
+      if (_targetUserId == null && widget.targetUsername.isNotEmpty) {
+        final userResponse = await http.get(
+          Uri.parse('${ApiConfig.baseUrl}/auth/user-by-name/${Uri.encodeComponent(widget.targetUsername)}'),
+        );
+        if (userResponse.statusCode == 200) {
+          final userData = jsonDecode(userResponse.body);
+          _targetUserId = userData['id'];
+        }
+      }
+
+      if (_targetUserId != null && token != null) {
+        final url = newStatus
+            ? '${ApiConfig.baseUrl}/auth/follow'
+            : '${ApiConfig.baseUrl}/auth/unfollow';
+
+        await http.post(
+          Uri.parse(url),
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer $token',
+          },
+          body: jsonEncode({'followingId': _targetUserId}),
+        );
+      }
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG: [_toggleFollow] Follow toggle error: $e");
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_isMe) return const SizedBox.shrink();
+
+    final Color buttonBg = _isFollowing
+        ? (widget.isDarkTheme ? Colors.white24 : const Color(0xFFEFEFEF))
+        : const Color(0xFF262626);
+
+    final Color textColor = _isFollowing
+        ? (widget.isDarkTheme ? Colors.white : Colors.black)
+        : Colors.white;
+
+    return GestureDetector(
+      onTap: _toggleFollow,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+        decoration: BoxDecoration(
+          color: buttonBg,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          _isFollowing ? 'Following' : 'Follow',
+          style: TextStyle(
+            color: textColor,
+            fontSize: 13,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class SwipeToClaimButton extends StatefulWidget {
+  final VoidCallback onClaim;
+  const SwipeToClaimButton({Key? key, required this.onClaim}) : super(key: key);
+
+  @override
+  State<SwipeToClaimButton> createState() => _SwipeToClaimButtonState();
+}
+
+class _SwipeToClaimButtonState extends State<SwipeToClaimButton> {
+  double _dragPosition = 4.0;
+  bool _claimed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxDrag = constraints.maxWidth - 58;
+        return Container(
+          height: 56,
+          decoration: BoxDecoration(
+            color: _claimed ? Colors.green : const Color(0xFFE9610B),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Stack(
+            alignment: Alignment.centerLeft,
+            children: [
+              Center(
+                child: Text(
+                  _claimed ? 'Deal Claimed! 🎉' : 'Swipe to claim deal',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              Positioned(
+                left: _dragPosition,
+                child: GestureDetector(
+                  onHorizontalDragUpdate: (details) {
+                    if (_claimed) return;
+                    setState(() {
+                      _dragPosition = (_dragPosition + details.delta.dx).clamp(4.0, maxDrag);
+                    });
+                  },
+                  onHorizontalDragEnd: (details) {
+                    if (_claimed) return;
+                    if (_dragPosition >= maxDrag * 0.6) {
+                      setState(() {
+                        _dragPosition = maxDrag;
+                        _claimed = true;
+                      });
+                      widget.onClaim();
+                    } else {
+                      setState(() {
+                        _dragPosition = 4.0;
+                      });
+                    }
+                  },
+                  child: Container(
+                    width: 50,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(8),
+                      boxShadow: const [
+                        BoxShadow(color: Colors.black26, blurRadius: 4, offset: Offset(0, 2)),
+                      ],
+                    ),
+                    child: Icon(
+                      _claimed ? Icons.check : Icons.keyboard_double_arrow_right,
+                      color: _claimed ? Colors.green : const Color(0xFFE9610B),
+                      size: 26,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+
+class DealCardOverlay extends StatefulWidget {
+  final Map<String, dynamic> post;
+
+  const DealCardOverlay({Key? key, required this.post}) : super(key: key);
+
+  @override
+  State<DealCardOverlay> createState() => _DealCardOverlayState();
+}
+
+class _DealCardOverlayState extends State<DealCardOverlay> {
+  @override
+  Widget build(BuildContext context) {
+    final title = widget.post['dealTitle']?.toString() ??
+        widget.post['title']?.toString() ??
+        'Curry, Rice & Naan Deal';
+    final product = widget.post['buyProduct']?.toString() ??
+        widget.post['productName']?.toString() ??
+        widget.post['buy_product']?.toString() ??
+        'Chicken Tikka Masala';
+    final price = widget.post['dealPrice']?.toString() ??
+        widget.post['price']?.toString() ??
+        '£13.99';
+    final description = widget.post['dealDescription']?.toString() ??
+        widget.post['description']?.toString() ??
+        'A feast of favourites, made for sharing. $title on $product. Terms apply.';
+
+    // Dynamic Shop Details
+    final rawShop = widget.post['username']?.toString() ??
+        widget.post['userName']?.toString() ??
+        widget.post['name']?.toString() ??
+        widget.post['shopName']?.toString();
+    final shopName = (rawShop != null && rawShop.trim().isNotEmpty) ? rawShop.trim() : 'Balt Shop';
+
+    final userPhoto = widget.post['userPhoto']?.toString() ??
+        widget.post['user_photo']?.toString() ??
+        widget.post['profilePic']?.toString() ??
+        widget.post['user_image']?.toString() ??
+        '';
+
+    final rawLocation = widget.post['location']?.toString() ??
+        widget.post['city']?.toString() ??
+        '1.2 miles away';
+    final locationSub = rawLocation.contains('Sponsored')
+        ? rawLocation
+        : '$rawLocation · Sponsored deal';
+
+    String formattedPrice = price.trim();
+    if (formattedPrice.isNotEmpty &&
+        !formattedPrice.startsWith('£') &&
+        !formattedPrice.startsWith(r'$') &&
+        RegExp(r'^\d').hasMatch(formattedPrice)) {
+      formattedPrice = '£$formattedPrice';
+    }
+    if (formattedPrice.isEmpty) formattedPrice = '£13.99';
+
+    return GestureDetector(
+      onTap: () {
+        showDealClaimBottomSheet(context, widget.post);
+      },
+      child: Container(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: Colors.grey[200]!),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.1),
+              blurRadius: 12,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Top Dark Warm Gradient Card Header
+            Container(
+              height: 150,
+              padding: const EdgeInsets.all(16),
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Color(0xFF5A200B),
+                    Color(0xFF2C0F06),
+                  ],
+                ),
+              ),
+              child: Stack(
+                children: [
+                  // Sun Graphic Background Accent
+                  Positioned(
+                    right: -20,
+                    top: -10,
+                    child: Container(
+                      width: 120,
+                      height: 120,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: const Color(0xFFF1AE3E).withOpacity(0.35),
+                        border: Border.all(color: const Color(0xFFBC4C23).withOpacity(0.4), width: 12),
+                      ),
+                    ),
+                  ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      // Gold LIMITED TIME Badge
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFAD055),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: const Text(
+                          'LIMITED TIME',
+                          style: TextStyle(
+                            color: Color(0xFF301807),
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 0.4,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                          height: 1.1,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '$product · $formattedPrice',
+                        style: const TextStyle(
+                          color: Color(0xFFF0D8C8),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+
+            // Card Body with Shop Details & Action Bar
+            Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Shop Avatar + Name + Subtitle Location Row
+                  Row(
+                    children: [
+                      (userPhoto.isNotEmpty &&
+                              userPhoto.startsWith('http') &&
+                              !userPhoto.contains('photo-1568901346375'))
+                          ? Container(
+                              width: 38,
+                              height: 38,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: const Color(0xFFFAF5EF),
+                                border: Border.all(color: Colors.grey[200]!),
+                                image: DecorationImage(
+                                  image: NetworkImage(userPhoto),
+                                  fit: BoxFit.cover,
+                                ),
+                              ),
+                            )
+                          : Container(
+                              width: 38,
+                              height: 38,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: const Color(0xFFFAF5EF),
+                                border: Border.all(color: Colors.grey[200]!),
+                                image: const DecorationImage(
+                                  image: AssetImage('assets/icons/placeholder.png'),
+                                  fit: BoxFit.cover,
+                                ),
+                              ),
+                            ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              shopName,
+                              style: const TextStyle(
+                                color: Color(0xFF1F291F),
+                                fontSize: 14,
+                                fontWeight: FontWeight.bold,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            Text(
+                              locationSub,
+                              style: const TextStyle(
+                                color: Color(0xFF7A8A7A),
+                                fontSize: 12,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+
+                  // Description Text
+                  Text(
+                    description,
+                    style: const TextStyle(
+                      color: Color(0xFF3A4A3A),
+                      fontSize: 13,
+                      height: 1.4,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 10),
+
+                  // Bottom Claim Action Ticket Box
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF7ED),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFFED7AA)),
+                    ),
+                    child: const Row(
+                      children: [
+                        Icon(
+                          Icons.storefront_rounded,
+                          color: Color(0xFFEA580C),
+                          size: 18,
+                        ),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Swipe only in front of the shop to claim (1-time swipe only)',
+                            style: TextStyle(
+                              color: Color(0xFF9A3412),
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class ProfileThumbnailPlaceholder extends StatelessWidget {
+  final double iconSize;
+  const ProfileThumbnailPlaceholder({Key? key, this.iconSize = 34}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: const Color(0xFF1E1E22),
+      child: Center(
+        child: Icon(
+          Icons.image_outlined,
+          color: const Color(0xFF5A5A64),
+          size: iconSize,
+        ),
+      ),
+    );
+  }
+}
+
+
+class VideoThumbnailTile extends StatefulWidget {
+  final String videoUrl;
+  final String? fallbackImageUrl;
+
+  const VideoThumbnailTile({
+    Key? key,
+    required this.videoUrl,
+    this.fallbackImageUrl,
+  }) : super(key: key);
+
+  @override
+  State<VideoThumbnailTile> createState() => _VideoThumbnailTileState();
+}
+
+class _VideoThumbnailTileState extends State<VideoThumbnailTile> {
+  static int _activeDecoders = 0;
+  VideoPlayerController? _controller;
+  bool _isInitialized = false;
+  File? _cachedImageFile;
+  File? _cachedVideoFile;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkLocalCacheAndInit();
+  }
+
+  Future<void> _checkLocalCacheAndInit() async {
+    final vUrl = widget.videoUrl.trim();
+    final fallback = (widget.fallbackImageUrl ?? '').trim();
+
+    debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Starting init for url: $vUrl (fallback: $fallback)");
+
+    // 1. Check local persistent thumbnail cache in SharedPreferences / Disk
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final localThumbPath = prefs.getString('local_thumb_${vUrl.hashCode}');
+      if (localThumbPath != null && localThumbPath.isNotEmpty) {
+        final file = File(localThumbPath);
+        if (file.existsSync()) {
+          debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Found local persistent image thumbnail: $localThumbPath");
+          if (mounted) {
+            setState(() {
+              _cachedImageFile = file;
+            });
+          }
+          return;
+        }
+      }
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] SharedPreferences check error: $e");
+    }
+
+    // 2. Check if fallback image is cached locally via ReelsCacheManager
+    if (fallback.isNotEmpty && fallback.startsWith('http') && !fallback.contains('photo-1568901346375') && !fallback.contains('8e84d22af5a169fc')) {
+      try {
+        final cacheFile = await ReelsCacheManager.instance.getSingleFile(fallback);
+        if (cacheFile.existsSync() && mounted) {
+          debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Loaded fallback image from cache: ${cacheFile.path}");
+          setState(() {
+            _cachedImageFile = cacheFile;
+          });
+          return;
+        }
+      } catch (e) {
+        debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Fallback cache error: $e");
+      }
+    }
+
+    if (vUrl.isEmpty) {
+      debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Video URL is empty, skipping video init");
+      return;
+    }
+
+    // 3. Limit active hardware decoders to 2 max to prevent Android MediaCodec resource exhaustion!
+    if (_activeDecoders >= 2) {
+      debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Decoder limit reached ($_activeDecoders/2). Queuing $vUrl...");
+    }
+    while (_activeDecoders >= 2) {
+      await Future.delayed(const Duration(milliseconds: 150));
+      if (!mounted) return;
+    }
+
+    _activeDecoders++;
+    debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Active decoders count: $_activeDecoders/2. Initializing video: $vUrl");
+
+    try {
+      if (vUrl.startsWith('http')) {
+        final fileInfo = await ReelsCacheManager.instance.getFileFromCache(vUrl);
+        if (fileInfo != null && fileInfo.file.existsSync()) {
+          debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Video is pre-cached on disk: ${fileInfo.file.path}");
+          _cachedVideoFile = fileInfo.file;
+        } else {
+          debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Streaming frame over network: $vUrl");
+          _controller = VideoPlayerController.networkUrl(Uri.parse(vUrl));
+          ReelsCacheManager.instance.getSingleFile(vUrl).catchError((_) => null);
+        }
+      } else {
+        final f = File(vUrl);
+        if (f.existsSync()) {
+          debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Local video file found: ${f.path}");
+          _cachedVideoFile = f;
+        }
+      }
+
+      // If local video file is available on disk, extract JPEG thumbnail using FFmpeg (0 ExoPlayer decoders!)
+      final diskVideoFile = _cachedVideoFile ?? (!vUrl.startsWith('http') ? File(vUrl) : null);
+      if (diskVideoFile != null && diskVideoFile.existsSync()) {
+        try {
+          final tempDir = await getTemporaryDirectory();
+          final extractedThumbPath = '${tempDir.path}/ffmpeg_thumb_${vUrl.hashCode}.jpg';
+          final extractedFile = File(extractedThumbPath);
+          if (!extractedFile.existsSync()) {
+            final ffmpegCmd = "-y -ss 00:00:00.500 -i \"${diskVideoFile.path}\" -vframes 1 -q:v 2 \"$extractedThumbPath\"";
+            await FFmpegKit.execute(ffmpegCmd);
+          }
+          if (extractedFile.existsSync()) {
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setString('local_thumb_${vUrl.hashCode}', extractedThumbPath);
+            debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Extracted FFmpeg JPEG thumbnail: $extractedThumbPath");
+            if (mounted) {
+              setState(() {
+                _cachedImageFile = extractedFile;
+              });
+            }
+            return;
+          }
+        } catch (ffmpegErr) {
+          debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] FFmpeg extraction error: $ffmpegErr");
+        }
+      }
+
+      if (_controller != null) {
+        await _controller!.initialize().timeout(const Duration(seconds: 4));
+        await _controller!.seekTo(const Duration(milliseconds: 500));
+        await _controller!.pause();
+        if (mounted) {
+          debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Video frame successfully initialized & paused for $vUrl");
+          setState(() {
+            _isInitialized = true;
+          });
+        }
+      }
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] ERROR initializing video thumbnail for $vUrl: $e");
+      if (mounted) {
+        setState(() {
+          _isInitialized = false;
+        });
+      }
+    } finally {
+      _activeDecoders = (_activeDecoders - 1).clamp(0, 999);
+      debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Released decoder slot. Active decoders remaining: $_activeDecoders");
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_cachedImageFile != null && _cachedImageFile!.existsSync()) {
+      return Image.file(_cachedImageFile!, fit: BoxFit.cover);
+    }
+
+    if (_isInitialized && _controller != null && _controller!.value.isInitialized) {
+      return SizedBox.expand(
+        child: FittedBox(
+          fit: BoxFit.cover,
+          clipBehavior: Clip.hardEdge,
+          child: SizedBox(
+            width: _controller!.value.size.width,
+            height: _controller!.value.size.height,
+            child: VideoPlayer(_controller!),
+          ),
+        ),
+      );
+    }
+
+    final fallback = (widget.fallbackImageUrl ?? '').trim();
+    final bool hasValidFallback = fallback.isNotEmpty &&
+        fallback.startsWith('http') &&
+        !fallback.contains('photo-1568901346375') &&
+        !fallback.contains('8e84d22af5a169fc');
+
+    if (hasValidFallback) {
+      return CachedNetworkImage(
+        imageUrl: fallback,
+        fit: BoxFit.cover,
+        placeholder: (context, url) => const ProfileThumbnailPlaceholder(),
+        errorWidget: (context, url, error) => const ProfileThumbnailPlaceholder(),
+      );
+    }
+
+    return const ProfileThumbnailPlaceholder();
+  }
+}
+
+
+class CurvedHandDrawnArrowWidget extends StatefulWidget {
+  const CurvedHandDrawnArrowWidget({Key? key}) : super(key: key);
+
+  @override
+  State<CurvedHandDrawnArrowWidget> createState() => _CurvedHandDrawnArrowWidgetState();
+}
+
+class _CurvedHandDrawnArrowWidgetState extends State<CurvedHandDrawnArrowWidget>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+  late Animation<double> _bounceAnimation;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      duration: const Duration(milliseconds: 750),
+      vsync: this,
+    )..repeat(reverse: true);
+    _bounceAnimation = Tween<double>(begin: -3, end: 3).animate(
+      CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _bounceAnimation,
+      builder: (context, child) {
+        return Transform.translate(
+          offset: Offset(0, _bounceAnimation.value),
+          child: CustomPaint(
+            size: const Size(45, 35),
+            painter: CurvedArrowPainter(),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class CurvedArrowPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = const Color(0xFFFFB800) // Golden Yellow stroke
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.2
+      ..strokeCap = StrokeCap.round;
+
+    final shadowPaint = Paint()
+      ..color = Colors.black54
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4.2
+      ..strokeCap = StrokeCap.round
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2);
+
+    final path = Path();
+    // Arc curving from top-right down towards bottom-left
+    path.moveTo(size.width * 0.85, 2);
+    path.quadraticBezierTo(
+      size.width * 0.55, 0,
+      size.width * 0.22, size.height * 0.78,
+    );
+
+    canvas.drawPath(path, shadowPaint);
+    canvas.drawPath(path, paint);
+
+    // Arrowhead at (size.width * 0.22, size.height * 0.78)
+    final headPath = Path();
+    headPath.moveTo(size.width * 0.04, size.height * 0.52);
+    headPath.lineTo(size.width * 0.22, size.height * 0.82);
+    headPath.lineTo(size.width * 0.44, size.height * 0.62);
+
+    canvas.drawPath(headPath, shadowPaint);
+    canvas.drawPath(headPath, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+

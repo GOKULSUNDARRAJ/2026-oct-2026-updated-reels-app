@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'package:permission_handler/permission_handler.dart';
 import 'api_config.dart';
+import 'services/account_status_manager.dart';
 
 class NotificationService {
   static final NotificationService _instance = NotificationService._internal();
@@ -119,6 +120,12 @@ class NotificationService {
         final rawBody = (message.notification?.body ?? message.data['body'] ?? message.data['messageText'] ?? message.data['message'] ?? '').toString();
         debugPrint('LOGCAT_DEBUG: [FCM] Message received title="$rawTitle", body="$rawBody", data=${message.data}');
 
+        if (message.data.containsKey('status') ||
+            message.data['type'] == 'SHOP_STATUS_CHANGED' ||
+            message.data['type'] == 'ACCOUNT_STATUS_CHANGED') {
+          AccountStatusManager.instance.handleStatusChangeEvent(message.data);
+        }
+
         try {
           final prefs = await SharedPreferences.getInstance();
           final currentUsername = (prefs.getString('userName') ?? prefs.getString('username') ?? '').trim().toLowerCase();
@@ -176,6 +183,11 @@ class NotificationService {
       // Background FCM message tap listener (when app in background)
       FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
         debugPrint('LOGCAT_DEBUG: [FCM] Notification opened app with data: ${message.data}');
+        if (message.data.containsKey('status') ||
+            message.data['type'] == 'SHOP_STATUS_CHANGED' ||
+            message.data['type'] == 'ACCOUNT_STATUS_CHANGED') {
+          AccountStatusManager.instance.handleStatusChangeEvent(message.data);
+        }
         final Map<String, dynamic> data = Map<String, dynamic>.from(message.data);
         if (data.isEmpty || data['type'] == null) {
           data['type'] = 'like';
@@ -187,6 +199,11 @@ class NotificationService {
       FirebaseMessaging.instance.getInitialMessage().then((RemoteMessage? message) {
         if (message != null) {
           debugPrint('LOGCAT_DEBUG: [FCM] Initial notification opened app with data: ${message.data}');
+          if (message.data.containsKey('status') ||
+              message.data['type'] == 'SHOP_STATUS_CHANGED' ||
+              message.data['type'] == 'ACCOUNT_STATUS_CHANGED') {
+            AccountStatusManager.instance.handleStatusChangeEvent(message.data);
+          }
           final Map<String, dynamic> data = Map<String, dynamic>.from(message.data);
           if (data.isEmpty || data['type'] == null) {
             data['type'] = 'like';
@@ -281,8 +298,8 @@ class NotificationService {
       cleanBody = '$senderName liked your reel.';
     } else if (lowerBody == 'commented on your reel.' || lowerBody == 'commented on your reel') {
       cleanBody = '$senderName commented on your reel.';
-    } else if (lowerBody == 'started following you.' || lowerBody == 'started following you') {
-      cleanBody = '$senderName started following you.';
+    } else if (lowerBody == 'started following your shop.' || lowerBody == 'started following your shop' || lowerBody == 'started following you.' || lowerBody == 'started following you') {
+      cleanBody = '$senderName started following your shop.';
     } else if (lowerBody.startsWith('commented:')) {
       final commentContent = cleanBody.substring(10).trim();
       cleanBody = '$senderName commented: $commentContent';

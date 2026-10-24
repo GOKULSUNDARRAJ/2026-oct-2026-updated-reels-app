@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -49,6 +50,9 @@ class UploadTaskInfo {
   final double? musicVolume;
   final bool alsoShareToFeed;
   final String? selectedLocation;
+  final bool commentsDisabled;
+  final bool likesDisabled;
+  final bool sharesDisabled;
 
   double progress; // 0.0 to 1.0
   UploadStatus status;
@@ -82,6 +86,9 @@ class UploadTaskInfo {
     this.musicVolume,
     this.alsoShareToFeed = true,
     this.selectedLocation,
+    this.commentsDisabled = false,
+    this.likesDisabled = false,
+    this.sharesDisabled = false,
     this.progress = 0.0,
     this.status = UploadStatus.preparing,
     this.statusMessage = 'Keep Balt open to finish posting...',
@@ -486,19 +493,12 @@ class ReelUploadManager {
       final bool needsRenderEngine = !isPureImagePost && (hasMultipleClips || hasTextOverlays || hasStickers || hasTransformOrFilter || hasGlobalFilter);
 
       if (needsRenderEngine) {
-        if (hasTransformOrFilter || hasGlobalFilter) {
-          debugPrint("LOGCAT_DEBUG_UPLOAD: [Prepare] Has transform/filter. Rendering directly with FFmpeg...");
-          if (hasMultipleClips) {
-            actualPathToUpload = await _concatVideoClipsFallback(task);
-          } else {
-            actualPathToUpload = await _renderSingleClipTransformFallback(task);
-          }
-        } else if (RenderManager.instance.isFinalReady && RenderManager.instance.preparedFinalPath != null) {
+        if (RenderManager.instance.isFinalReady && RenderManager.instance.preparedFinalPath != null) {
           actualPathToUpload = RenderManager.instance.preparedFinalPath!;
         } else {
           try {
-            debugPrint("LOGCAT_DEBUG_UPLOAD: [Prepare] Awaiting video render with text/overlays from RenderManager...");
-            final master = await RenderManager.instance.getOrAwaitFinalRender(timeout: const Duration(seconds: 3));
+            debugPrint("LOGCAT_DEBUG_UPLOAD: [Prepare] Awaiting video render with text/overlays/transitions from RenderManager...");
+            final master = await RenderManager.instance.getOrAwaitFinalRender(timeout: const Duration(seconds: 45));
             if (master != null && File(master).existsSync() && File(master).lengthSync() > 1000) {
               actualPathToUpload = master;
             }
@@ -522,7 +522,7 @@ class ReelUploadManager {
           actualPathToUpload = RenderManager.instance.preparedFinalPath!;
         } else if (RenderManager.instance.statusNotifier.value.isProcessing) {
           try {
-            final master = await RenderManager.instance.getOrAwaitFinalRender(timeout: const Duration(seconds: 3));
+            final master = await RenderManager.instance.getOrAwaitFinalRender(timeout: const Duration(seconds: 45));
             if (master != null && File(master).existsSync() && File(master).lengthSync() > 1000) {
               actualPathToUpload = master;
             }
@@ -589,31 +589,40 @@ class ReelUploadManager {
             _updateTask(task);
 
             final bytes = await file.readAsBytes();
-            final uploadUri = Uri.parse('${ApiConfig.baseUrl}/user/upload-media');
-            final response = await http.post(
-              uploadUri,
-              headers: {
-                'Content-Type': mediaContentType,
-                'x-file-name': uniqueFileName,
-              },
-              body: bytes,
-            ).timeout(const Duration(seconds: 180));
+            for (final uriStr in [
+              '${ApiConfig.baseUrl}/user/upload-media',
+              '${ApiConfig.baseUrl}/upload-media',
+            ]) {
+              try {
+                final uploadUri = Uri.parse(uriStr);
+                final response = await http.post(
+                  uploadUri,
+                  headers: {
+                    'Content-Type': mediaContentType,
+                    'x-file-name': uniqueFileName,
+                  },
+                  body: bytes,
+                ).timeout(const Duration(seconds: 180));
 
-            if (response.statusCode == 200) {
-              final data = jsonDecode(response.body);
-              final String url = data['url'] ?? '';
-              if (url.isNotEmpty) {
-                debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Media uploaded directly to server: $url");
-                task = task.copyWith(
-                  status: UploadStatus.uploading,
-                  progress: 0.85,
-                );
-                _updateTask(task);
-                return url;
+                if (response.statusCode == 200) {
+                  final data = jsonDecode(response.body);
+                  final String url = data['url'] ?? '';
+                  if (url.isNotEmpty) {
+                    debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Media uploaded directly to server: $url");
+                    task = task.copyWith(
+                      status: UploadStatus.uploading,
+                      progress: 0.85,
+                    );
+                    _updateTask(task);
+                    return url;
+                  }
+                }
+              } catch (serverErr) {
+                debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Server upload to $uriStr failed: $serverErr");
               }
             }
-          } catch (serverErr) {
-            debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Server direct upload failed: $serverErr");
+          } catch (e) {
+            debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Video read/upload error: $e");
           }
 
           // Fallback to Firebase Storage if server direct upload is unreachable
@@ -675,26 +684,35 @@ class ReelUploadManager {
             // 1. Direct Server Upload
             try {
               final thumbBytes = await thumbFile.readAsBytes();
-              final uploadUri = Uri.parse('${ApiConfig.baseUrl}/user/upload-media');
-              final response = await http.post(
-                uploadUri,
-                headers: {
-                  'Content-Type': 'image/jpeg',
-                  'x-file-name': thumbFileName,
-                },
-                body: thumbBytes,
-              ).timeout(const Duration(seconds: 60));
+              for (final uriStr in [
+                '${ApiConfig.baseUrl}/user/upload-media',
+                '${ApiConfig.baseUrl}/upload-media',
+              ]) {
+                try {
+                  final uploadUri = Uri.parse(uriStr);
+                  final response = await http.post(
+                    uploadUri,
+                    headers: {
+                      'Content-Type': 'image/jpeg',
+                      'x-file-name': thumbFileName,
+                    },
+                    body: thumbBytes,
+                  ).timeout(const Duration(seconds: 60));
 
-              if (response.statusCode == 200) {
-                final data = jsonDecode(response.body);
-                final String tUrl = data['url'] ?? '';
-                if (tUrl.isNotEmpty) {
-                  debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Thumbnail uploaded to server: $tUrl");
-                  return tUrl;
+                  if (response.statusCode == 200) {
+                    final data = jsonDecode(response.body);
+                    final String tUrl = data['url'] ?? '';
+                    if (tUrl.isNotEmpty) {
+                      debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Thumbnail uploaded to server: $tUrl");
+                      return tUrl;
+                    }
+                  }
+                } catch (thumbErr) {
+                  debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Thumbnail upload to $uriStr failed: $thumbErr");
                 }
               }
-            } catch (thumbErr) {
-              debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Thumbnail server upload failed: $thumbErr");
+            } catch (e) {
+              debugPrint("LOGCAT_DEBUG_UPLOAD: [Storage] Thumb read/upload error: $e");
             }
 
             // Fallback to Firebase Storage
@@ -788,6 +806,9 @@ class ReelUploadManager {
         'shares': '0',
         'views': '0',
         'isLiked': false,
+        'comments_disabled': task.commentsDisabled,
+        'likes_disabled': task.likesDisabled,
+        'shares_disabled': task.sharesDisabled,
         'userPhoto': currentUserPhoto,
         'coverImage': prefs.getString('shopCoverImage') ?? '',
         'shopCoverImage': prefs.getString('shopCoverImage') ?? '',
@@ -1225,7 +1246,10 @@ class ReelUploadManager {
       final double exportDx = ox * 2.0;
       final double exportDy = oy * 2.0;
 
-      String vFilter = 'scale=720:1280:force_original_aspect_ratio=decrease,scale=w=trunc(iw/2)*2:h=trunc(ih/2)*2';
+      final bool clipFitMode = c?['isFitMode'] != false;
+      String vFilter = clipFitMode
+          ? 'scale=720:1280:force_original_aspect_ratio=decrease,scale=w=trunc(iw/2)*2:h=trunc(ih/2)*2'
+          : 'scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,scale=w=trunc(iw/2)*2:h=trunc(ih/2)*2';
       if ((targetSc - 1.0).abs() > 0.01) {
         vFilter += ',scale=w=trunc(iw*${targetSc.toStringAsFixed(3)}/2)*2:h=trunc(ih*${targetSc.toStringAsFixed(3)}/2)*2';
       }
@@ -1332,7 +1356,10 @@ class ReelUploadManager {
           final double exportDx = ox * 2.0;
           final double exportDy = oy * 2.0;
 
-          String vFilter = 'scale=720:1280:force_original_aspect_ratio=decrease,scale=w=trunc(iw/2)*2:h=trunc(ih/2)*2';
+          final bool clipFitMode = c['isFitMode'] != false;
+          String vFilter = clipFitMode
+              ? 'scale=720:1280:force_original_aspect_ratio=decrease,scale=w=trunc(iw/2)*2:h=trunc(ih/2)*2'
+              : 'scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,scale=w=trunc(iw/2)*2:h=trunc(ih/2)*2';
           if ((targetSc - 1.0).abs() > 0.01) {
             vFilter += ',scale=w=trunc(iw*${targetSc.toStringAsFixed(3)}/2)*2:h=trunc(ih*${targetSc.toStringAsFixed(3)}/2)*2';
           }
@@ -1387,6 +1414,170 @@ class ReelUploadManager {
       }
 
       if (normalizedSegments.length > 1) {
+        bool hasTransitions = false;
+        if (task.videoClips != null) {
+          for (int i = 1; i < task.videoClips!.length; i++) {
+            final c = task.videoClips![i];
+            if (((c['transitionType'] as num?)?.toInt() ?? 0) != 0) {
+              hasTransitions = true;
+              break;
+            }
+          }
+        }
+
+        if (hasTransitions) {
+          try {
+            final inputArgs = StringBuffer();
+            for (int i = 0; i < normalizedSegments.length; i++) {
+              inputArgs.write('-i "${normalizedSegments[i]}" ');
+            }
+            String filterComplex = '';
+            String lastV = '[0:v]';
+            double currentCumDur = 0.0;
+
+            final c0 = task.videoClips![0] as Map;
+            final tStart0 = ((c0['trimStartMs'] as num?)?.toDouble() ?? 0.0) / 1000.0;
+            final tEnd0 = ((c0['trimEndMs'] as num?)?.toDouble() ?? 0.0) / 1000.0;
+            final speed0 = (c0['speed'] as num?)?.toDouble() ?? 1.0;
+            final rawDur0 = ((c0['sourceDurationMs'] as num?)?.toDouble() ?? 5000.0) / 1000.0;
+            double dur0 = (tEnd0 > tStart0) ? (tEnd0 - tStart0) : rawDur0;
+            if (dur0 <= 0.1) dur0 = 5.0;
+            currentCumDur = dur0 / (speed0 > 0 ? speed0 : 1.0);
+
+            for (int i = 1; i < normalizedSegments.length; i++) {
+              final c = i < task.videoClips!.length ? (task.videoClips![i] as Map?) : null;
+              final prevC = task.videoClips![i - 1] as Map;
+              final int tTypeIndex = (c?['transitionType'] as num?)?.toInt() ?? 0;
+              final bool isTrans = tTypeIndex != 0;
+
+              final tStartPrev = ((prevC['trimStartMs'] as num?)?.toDouble() ?? 0.0) / 1000.0;
+              final tEndPrev = ((prevC['trimEndMs'] as num?)?.toDouble() ?? 0.0) / 1000.0;
+              final spdPrev = (prevC['speed'] as num?)?.toDouble() ?? 1.0;
+              final rawDurPrev = ((prevC['sourceDurationMs'] as num?)?.toDouble() ?? 5000.0) / 1000.0;
+              double durPrev = (tEndPrev > tStartPrev) ? (tEndPrev - tStartPrev) : rawDurPrev;
+              if (durPrev <= 0.1) durPrev = 5.0;
+              final prevDurSec = durPrev / (spdPrev > 0 ? spdPrev : 1.0);
+
+              final tStartCur = ((c?['trimStartMs'] as num?)?.toDouble() ?? 0.0) / 1000.0;
+              final tEndCur = ((c?['trimEndMs'] as num?)?.toDouble() ?? 0.0) / 1000.0;
+              final spdCur = (c?['speed'] as num?)?.toDouble() ?? 1.0;
+              final rawDurCur = ((c?['sourceDurationMs'] as num?)?.toDouble() ?? 5000.0) / 1000.0;
+              double durCur = (tEndCur > tStartCur) ? (tEndCur - tStartCur) : rawDurCur;
+              if (durCur <= 0.1) durCur = 5.0;
+              final curDurSec = durCur / (spdCur > 0 ? spdCur : 1.0);
+
+              final double maxAllowed = math.min(prevDurSec, curDurSec) * 0.8;
+              final double tDurSec = (c?['transitionDuration'] as num?)?.toDouble() ?? 0.5;
+              final double transDur = isTrans ? tDurSec.clamp(0.1, math.max(0.1, maxAllowed)) : 0.001;
+              final String transName = isTrans ? RenderManager.getTransitionName(tTypeIndex) : 'fade';
+
+              double offset = currentCumDur - transDur;
+              if (offset < 0) offset = 0;
+
+              final String nextV = (i == normalizedSegments.length - 1) ? '[v_concat]' : '[v$i]';
+              final String padLabel = '[pad$i]';
+              final String curPath = c?['mediaPath']?.toString() ?? c?['path']?.toString() ?? '';
+              final String prevPath = prevC['mediaPath']?.toString() ?? prevC['path']?.toString() ?? '';
+              final bool isSameStatic = isTrans && curPath.isNotEmpty && curPath == prevPath && c?['isVideo'] == false;
+              final String staticFlash = isSameStatic
+                  ? ",eq=brightness='-0.30*between(t,0,${transDur.toStringAsFixed(3)})'"
+                  : '';
+
+              filterComplex += '[$i:v]tpad=start_mode=clone:start_duration=${transDur.toStringAsFixed(3)}$staticFlash,fps=30,settb=AVTB,format=yuv420p$padLabel;';
+              filterComplex += '$lastV${padLabel}xfade=transition=$transName:duration=${transDur.toStringAsFixed(3)}:offset=${offset.toStringAsFixed(3)},fps=30,settb=AVTB,format=yuv420p$nextV;';
+
+              lastV = nextV;
+              currentCumDur = currentCumDur + curDurSec;
+            }
+
+            final audioInputs = List.generate(normalizedSegments.length, (idx) => '[$idx:a]').join('');
+            filterComplex += '${audioInputs}concat=n=${normalizedSegments.length}:v=0:a=1[a_concat]';
+
+            final xfadeCmd = '-y $inputArgs -filter_complex "$filterComplex" -map "[v_concat]" -map "[a_concat]" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -avoid_negative_ts make_zero -movflags +faststart -preset ultrafast -crf 23 "$outputFile"';
+            debugPrint("LOGCAT_DEBUG_UPLOAD: [MultiClipConcat] Merging with xfade: $xfadeCmd");
+            final session = await FFmpegKit.execute(xfadeCmd);
+            final returnCode = await session.getReturnCode();
+            if (returnCode != null && returnCode.isValueSuccess() && File(outputFile).existsSync() && File(outputFile).lengthSync() > 1000) {
+              debugPrint("LOGCAT_DEBUG_UPLOAD: [MultiClipConcat] Successfully concatenated with transitions into $outputFile (${File(outputFile).lengthSync()} bytes)");
+              return outputFile;
+            }
+
+            // Video-Only XFADE retry with silent stereo audio if primary audio+video xfade failed
+            debugPrint("LOGCAT_DEBUG_UPLOAD: [MultiClipConcat] Primary xfade failed ($returnCode). Trying Video-Only XFADE fallback...");
+            String vidFilter = '';
+            String lastVid = '[0:v]';
+            double cumDur = 0.0;
+            if (task.videoClips != null && task.videoClips!.isNotEmpty) {
+              final firstC = task.videoClips![0];
+              final tStart = (firstC['trimStartMs'] as num?)?.toDouble() ?? 0.0;
+              final tEnd = (firstC['trimEndMs'] as num?)?.toDouble() ?? 0.0;
+              final rawDur = (firstC['sourceDurationMs'] as num?)?.toDouble() ?? 5000.0;
+              final spd = (firstC['speed'] as num?)?.toDouble() ?? 1.0;
+              double dur = (tEnd > tStart) ? (tEnd - tStart) : rawDur;
+              if (dur <= 0.1) dur = 5000.0;
+              cumDur = (dur / 1000.0) / (spd > 0 ? spd : 1.0);
+            }
+
+            for (int i = 1; i < normalizedSegments.length; i++) {
+              final c = (task.videoClips != null && i < task.videoClips!.length) ? task.videoClips![i] : null;
+              final prevC = (task.videoClips != null && (i - 1) < task.videoClips!.length) ? task.videoClips![i - 1] : null;
+              final int tTypeIndex = (c?['transitionType'] as num?)?.toInt() ?? 0;
+              final bool isTrans = tTypeIndex > 0;
+
+              final tStartPrev = (prevC?['trimStartMs'] as num?)?.toDouble() ?? 0.0;
+              final tEndPrev = (prevC?['trimEndMs'] as num?)?.toDouble() ?? 0.0;
+              final rawDurPrev = (prevC?['sourceDurationMs'] as num?)?.toDouble() ?? 5000.0;
+              final spdPrev = (prevC?['speed'] as num?)?.toDouble() ?? 1.0;
+              double durPrev = (tEndPrev > tStartPrev) ? (tEndPrev - tStartPrev) : rawDurPrev;
+              if (durPrev <= 0.1) durPrev = 5000.0;
+              final prevDurSec = (durPrev / 1000.0) / (spdPrev > 0 ? spdPrev : 1.0);
+
+              final tStartCur = (c?['trimStartMs'] as num?)?.toDouble() ?? 0.0;
+              final tEndCur = (c?['trimEndMs'] as num?)?.toDouble() ?? 0.0;
+              final rawDurCur = (c?['sourceDurationMs'] as num?)?.toDouble() ?? 5000.0;
+              final spdCur = (c?['speed'] as num?)?.toDouble() ?? 1.0;
+              double durCur = (tEndCur > tStartCur) ? (tEndCur - tStartCur) : rawDurCur;
+              if (durCur <= 0.1) durCur = 5000.0;
+              final curDurSec = (durCur / 1000.0) / (spdCur > 0 ? spdCur : 1.0);
+
+              final double maxAllowed = math.min(prevDurSec, curDurSec) * 0.8;
+              final double tDurSec = (c?['transitionDuration'] as num?)?.toDouble() ?? 0.5;
+              final double transDur = isTrans ? tDurSec.clamp(0.1, math.max(0.1, maxAllowed)) : 0.001;
+              final String transName = isTrans ? RenderManager.getTransitionName(tTypeIndex) : 'fade';
+
+              double offset = cumDur - transDur;
+              if (offset < 0) offset = 0;
+
+              final String nextVid = (i == normalizedSegments.length - 1) ? '[v_concat]' : '[v$i]';
+              final String padLabel = '[pad$i]';
+              final String curPath = c?['mediaPath']?.toString() ?? c?['path']?.toString() ?? '';
+              final String prevPath = prevC?['mediaPath']?.toString() ?? prevC?['path']?.toString() ?? '';
+              final bool isSameStatic = isTrans && curPath.isNotEmpty && curPath == prevPath && c?['isVideo'] == false;
+              final String staticFlash = isSameStatic
+                  ? ",eq=brightness='-0.30*between(t,0,${transDur.toStringAsFixed(3)})'"
+                  : '';
+
+              vidFilter += '[$i:v]tpad=start_mode=clone:start_duration=${transDur.toStringAsFixed(3)}$staticFlash,fps=30,settb=AVTB,format=yuv420p$padLabel;';
+              vidFilter += '$lastVid${padLabel}xfade=transition=$transName:duration=${transDur.toStringAsFixed(3)}:offset=${offset.toStringAsFixed(3)},fps=30,settb=AVTB,format=yuv420p$nextVid;';
+              lastVid = nextVid;
+              cumDur = cumDur + curDurSec;
+            }
+
+            vidFilter += 'anullsrc=r=44100:cl=stereo[a_concat]';
+
+            final vidXfadeCmd = '-y $inputArgs -filter_complex "$vidFilter" -map "[v_concat]" -map "[a_concat]" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -avoid_negative_ts make_zero -movflags +faststart -preset ultrafast -crf 23 -shortest "$outputFile"';
+            debugPrint("LOGCAT_DEBUG_UPLOAD: [MultiClipConcat] Executing Video-Only XFADE Concat: $vidXfadeCmd");
+            final vidSession = await FFmpegKit.execute(vidXfadeCmd);
+            final vidCode = await vidSession.getReturnCode();
+            if (vidCode != null && vidCode.isValueSuccess() && File(outputFile).existsSync() && File(outputFile).lengthSync() > 1000) {
+              debugPrint("LOGCAT_DEBUG_UPLOAD: [MultiClipConcat] Successfully concatenated with Video-Only xfade into $outputFile (${File(outputFile).lengthSync()} bytes)");
+              return outputFile;
+            }
+          } catch (xfadeErr) {
+            debugPrint("LOGCAT_DEBUG_UPLOAD: [MultiClipConcat] xfade concat fallback error: $xfadeErr");
+          }
+        }
+
         final concatListFile = File('${tempDir.path}/concat_list_${task.feedItemId}_${DateTime.now().millisecondsSinceEpoch}.txt');
         final lines = normalizedSegments.map((s) => "file '$s'").join('\n');
         await concatListFile.writeAsString(lines);

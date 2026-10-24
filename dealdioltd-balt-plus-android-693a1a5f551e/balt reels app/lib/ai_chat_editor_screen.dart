@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ui' as ui;
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
@@ -829,6 +830,20 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
         return Icons.border_vertical_rounded;
       case TransitionType.circleReveal:
         return Icons.motion_photos_on_rounded;
+      case TransitionType.warp:
+        return Icons.arrow_forward_rounded;
+      case TransitionType.zoom:
+        return Icons.all_out_rounded;
+      case TransitionType.fade:
+        return Icons.opacity_rounded;
+      case TransitionType.slide:
+        return Icons.swap_horiz_rounded;
+      case TransitionType.glitch:
+        return Icons.electric_bolt_rounded;
+      case TransitionType.dissolve:
+        return Icons.auto_awesome_rounded;
+      default:
+        return Icons.movie_filter_rounded;
     }
   }
 
@@ -2577,6 +2592,28 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
               child: _buildTransitionTargetWidget(targetClip),
             ),
           ),
+        );
+      case TransitionType.warp:
+        final double warpProgress = progress.clamp(0.0, 1.0);
+        final double stretchVal = math.sin(warpProgress * math.pi);
+        return Opacity(
+          opacity: warpProgress.clamp(0.0, 1.0),
+          child: Transform(
+            transform: Matrix4.identity()
+              ..scale(warpProgress.clamp(0.02, 1.0), 1.0 + 0.12 * stretchVal),
+            alignment: Alignment.center,
+            child: _buildTransitionTargetWidget(targetClip),
+          ),
+        );
+      case TransitionType.zoom:
+      case TransitionType.fade:
+      case TransitionType.slide:
+      case TransitionType.glitch:
+      case TransitionType.dissolve:
+      default:
+        return Opacity(
+          opacity: progress.clamp(0.0, 1.0),
+          child: _buildTransitionTargetWidget(targetClip),
         );
     }
   }

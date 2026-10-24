@@ -44,9 +44,9 @@ class NotificationItem {
   };
 
   factory NotificationItem.fromJson(Map<String, dynamic> json) {
-    final rawMsg = json['message'] ?? '';
-    String? rId = json['reelId'];
-    if (rId == null || rId.toString().isEmpty) {
+    final rawMsg = json['message']?.toString() ?? '';
+    String? rId = json['reelId']?.toString();
+    if (rId == null || rId.isEmpty) {
       final match = RegExp(r'\[reelId:([^\]]+)\]').firstMatch(rawMsg);
       if (match != null) {
         rId = match.group(1);
@@ -55,273 +55,156 @@ class NotificationItem {
     final cleanMsg = rawMsg.replaceAll(RegExp(r'\s*\[reelId:[^\]]+\]'), '');
 
     return NotificationItem(
-      id: json['id'] ?? '',
-      type: json['type'] ?? '',
-      fromUsername: json['fromUsername'] ?? '',
-      fromUserPhoto: json['fromUserPhoto'] ?? '',
-      toUsername: json['toUsername'] ?? '',
+      id: json['id']?.toString() ?? '',
+      type: json['type']?.toString() ?? '',
+      fromUsername: json['fromUsername']?.toString() ?? '',
+      fromUserPhoto: json['fromUserPhoto']?.toString() ?? '',
+      toUsername: json['toUsername']?.toString() ?? '',
       message: cleanMsg,
       reelId: rId,
-      reelThumbnail: json['reelThumbnail'],
-      timestamp: DateTime.tryParse(json['timestamp'] ?? '') ?? DateTime.now(),
-      isRead: json['isRead'] == true,
+      reelThumbnail: json['reelThumbnail']?.toString(),
+      timestamp: DateTime.tryParse(json['timestamp']?.toString() ?? '') ?? DateTime.now(),
+      isRead: json['isRead'] == true || json['isRead'] == 1 || json['isRead'] == '1',
     );
   }
 }
 
 class NotificationStorage {
   static const String _storageKey = 'app_notifications';
-  static final Set<String> _shownNotificationIds = {};
 
+  /// Get notifications for a user from the dedicated notifications endpoint with local cache fallback
   static Future<List<NotificationItem>> getNotifications(String username) async {
     debugPrint("LOGCAT_DEBUG: [NotificationStorage] getNotifications called for username='$username'");
     if (username.trim().isEmpty) return [];
 
     final prefs = await SharedPreferences.getInstance();
     final lowerUsername = username.trim().toLowerCase();
+    final key = '${_storageKey}_$lowerUsername';
 
-    // 0. Fetch remote notifications from /user/chat/conversations for cross-device sync
+    // 1. Fetch remote notifications from dedicated /user/notifications API
     try {
-      final currentUsername = (prefs.getString('userName') ?? prefs.getString('username') ?? '').trim().toLowerCase();
+      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
       final response = await http.get(
-        Uri.parse('${ApiConfig.baseUrl}/user/chat/conversations?username=${Uri.encodeComponent(username)}'),
+        Uri.parse('${ApiConfig.baseUrl}/user/notifications?username=${Uri.encodeComponent(username.trim())}'),
+        headers: {
+          if (token != null) 'Authorization': 'Bearer $token',
+        },
       ).timeout(const Duration(seconds: 4));
 
       if (response.statusCode == 200) {
-        final List<dynamic> conversations = jsonDecode(response.body);
-        for (final c in conversations) {
-          try {
-            final partner = c['username']?.toString() ?? '';
-            final msg = c['lastMessage']?.toString() ?? '';
-            final isUnread = c['unread'] == true;
-            final timeStr = c['createdAt']?.toString() ?? DateTime.now().toIso8601String();
-            final dt = DateTime.tryParse(timeStr) ?? DateTime.now();
+        final List<dynamic> serverItems = jsonDecode(response.body);
+        final List<NotificationItem> items = serverItems.map((e) => NotificationItem.fromJson(e)).toList();
+        items.sort((a, b) => b.timestamp.compareTo(a.timestamp));
 
-            // Extract embedded reelId tag from message or conversation object
-            String? extractedReelId = c['reelId']?.toString() ?? c['postId']?.toString() ?? c['reel_id']?.toString();
-            if (extractedReelId == null || extractedReelId.isEmpty) {
-              final match = RegExp(r'\[reelId:([^\]]+)\]').firstMatch(msg);
-              if (match != null) {
-                extractedReelId = match.group(1);
-              }
-            }
-
-            // Clean visible display message
-            final cleanMsg = msg.replaceAll(RegExp(r'\s*\[reelId:[^\]]+\]'), '');
-
-            final lowerMsg = msg.toLowerCase();
-
-            // Only process notification-type messages (likes, comments, replies, follows)
-            final isNotificationType =
-                lowerMsg.contains('liked') ||
-                lowerMsg.contains('commented') ||
-                lowerMsg.contains('replied') ||
-                lowerMsg.contains('reply') ||
-                lowerMsg.contains('following') ||
-                msg.contains('❤️') || msg.contains('💬') || msg.contains('↩️') || msg.contains('👤');
-
-            if (!isNotificationType || partner.isEmpty) continue;
-
-            // Determine the notification type from the message text
-            final notifType = (lowerMsg.contains('liked') || msg.contains('❤️'))
-                ? 'like'
-                : (lowerMsg.contains('commented') || lowerMsg.contains('replied') || lowerMsg.contains('reply') || msg.contains('💬') || msg.contains('↩️'))
-                    ? 'comment'
-                    : (lowerMsg.contains('following') || msg.contains('👤'))
-                        ? 'follow'
-                        : 'comment';
-
-            final notifId = '${notifType}_${partner}_${username}_${dt.millisecondsSinceEpoch}';
-
-            final notifItem = NotificationItem(
-              id: notifId,
-              type: notifType,
-              fromUsername: partner,
-              fromUserPhoto: c['userPhoto']?.toString() ?? '',
-              toUsername: username,
-              message: cleanMsg,
-              reelId: extractedReelId,
-              timestamp: dt,
-              isRead: !isUnread,
-            );
-
-            await addNotification(username, notifItem);
-
-            // Trigger push banner for UNREAD notifications on recipient's device that haven't shown banner yet
-            if (isUnread &&
-                !_shownNotificationIds.contains(notifId) &&
-                currentUsername.isNotEmpty &&
-                username.trim().toLowerCase() == currentUsername &&
-                partner.trim().toLowerCase() != currentUsername) {
-              _shownNotificationIds.add(notifId);
-              try {
-                debugPrint("LOGCAT_DEBUG: [NotificationStorage] Triggering Push banner on '$username': '$notifType' from '$partner'");
-                await NotificationService().showNotification(
-                  title: partner,
-                  body: cleanMsg,
-                  payload: jsonEncode({
-                    'type': notifType,
-                    'fromUsername': partner,
-                    'toUsername': username,
-                    'reelId': extractedReelId,
-                  }),
-                );
-              } catch (e) {
-                debugPrint("LOGCAT_DEBUG: [NotificationStorage] Error showing push banner: $e");
-              }
-            }
-          } catch (e) {
-            debugPrint("LOGCAT_DEBUG: [NotificationStorage] Error parsing conversation: $e");
-          }
-        }
+        // Cache server items locally
+        await prefs.setString(key, jsonEncode(items.map((e) => e.toJson()).toList()));
+        debugPrint("LOGCAT_DEBUG: [NotificationStorage] Loaded ${items.length} notifications from API for '$username'");
+        return items;
       }
     } catch (e) {
       debugPrint("LOGCAT_DEBUG: [NotificationStorage] Remote notification sync info: $e");
     }
-    
-    // 1. Try exact key first
-    final key = '${_storageKey}_$username';
-    final jsonStr = prefs.getString(key);
-    
+
+    // 2. Fallback to local SharedPreferences cache
+    final jsonStr = prefs.getString(key) ?? prefs.getString('${_storageKey}_$username');
     if (jsonStr != null && jsonStr.isNotEmpty) {
       try {
         final List<dynamic> list = jsonDecode(jsonStr);
         final items = list.map((e) => NotificationItem.fromJson(e)).toList();
         items.sort((a, b) => b.timestamp.compareTo(a.timestamp));
-        debugPrint("LOGCAT_DEBUG: [NotificationStorage] Loaded ${items.length} notifications for '$username' from key='$key'");
+        debugPrint("LOGCAT_DEBUG: [NotificationStorage] Loaded ${items.length} notifications from cache for '$username'");
         return items;
       } catch (e) {
-        debugPrint("LOGCAT_DEBUG: [NotificationStorage] ERROR parsing notifications for '$username': $e");
+        debugPrint("LOGCAT_DEBUG: [NotificationStorage] Error parsing cached notifications: $e");
       }
     }
 
-    // 2. Try lowercased key
-    final lowerKey = '${_storageKey}_$lowerUsername';
-    if (lowerKey != key) {
-      final lowerJsonStr = prefs.getString(lowerKey);
-      if (lowerJsonStr != null && lowerJsonStr.isNotEmpty) {
-        try {
-          final List<dynamic> list = jsonDecode(lowerJsonStr);
-          final items = list.map((e) => NotificationItem.fromJson(e)).toList();
-          items.sort((a, b) => b.timestamp.compareTo(a.timestamp));
-          debugPrint("LOGCAT_DEBUG: [NotificationStorage] Loaded ${items.length} notifications for '$username' from lowerKey='$lowerKey'");
-          return items;
-        } catch (_) {}
-      }
-    }
-
-    // 3. Fallback search strictly matching toUsername == lowerUsername
-    final keys = prefs.getKeys().where((k) => k.startsWith(_storageKey));
-    final Map<String, NotificationItem> resultMap = {};
-
-    for (final k in keys) {
-      final str = prefs.getString(k);
-      if (str != null && str.isNotEmpty) {
-        try {
-          final List<dynamic> list = jsonDecode(str);
-          for (final e in list) {
-            final item = NotificationItem.fromJson(e);
-            if (item.toUsername.trim().toLowerCase() == lowerUsername) {
-              resultMap[item.id] = item;
-            }
-          }
-        } catch (_) {}
-      }
-    }
-
-    final items = resultMap.values.toList();
-    items.sort((a, b) => b.timestamp.compareTo(a.timestamp));
-    debugPrint("LOGCAT_DEBUG: [NotificationStorage] Strict search found ${items.length} notifications for '$username'");
-    return items;
+    return [];
   }
 
   static Future<bool> addNotification(String username, NotificationItem item) async {
     debugPrint("LOGCAT_DEBUG: [NotificationStorage] addNotification for targetUser='$username', type='${item.type}', from='${item.fromUsername}', msg='${item.message}'");
     final prefs = await SharedPreferences.getInstance();
-    
-    // Store strictly under the recipient user's keys
-    final keysToUpdate = [
-      '${_storageKey}_$username',
-      '${_storageKey}_${username.trim().toLowerCase()}',
-    ];
+    final lowerUsername = username.trim().toLowerCase();
+    final key = '${_storageKey}_$lowerUsername';
+
+    List<NotificationItem> existing = [];
+    final jsonStr = prefs.getString(key);
+    if (jsonStr != null && jsonStr.isNotEmpty) {
+      try {
+        final List<dynamic> list = jsonDecode(jsonStr);
+        existing = list.map((e) => NotificationItem.fromJson(e)).toList();
+      } catch (_) {}
+    }
 
     bool isNew = false;
-    for (final key in keysToUpdate) {
-      List<NotificationItem> existing = [];
-      final jsonStr = prefs.getString(key);
-      if (jsonStr != null && jsonStr.isNotEmpty) {
-        try {
-          final List<dynamic> list = jsonDecode(jsonStr);
-          existing = list.map((e) => NotificationItem.fromJson(e)).toList();
-        } catch (_) {}
-      }
-
-      if (!existing.any((n) => n.id == item.id)) {
-        isNew = true;
-        existing.insert(0, item);
-        final trimmed = existing.take(100).toList();
-        await prefs.setString(key, jsonEncode(trimmed.map((e) => e.toJson()).toList()));
-      }
+    final existingIdx = existing.indexWhere((n) => n.id == item.id || (n.type == item.type && n.fromUsername == item.fromUsername && n.reelId == item.reelId));
+    if (existingIdx != -1) {
+      existing[existingIdx] = item;
+    } else {
+      isNew = true;
+      existing.insert(0, item);
     }
-    debugPrint("LOGCAT_DEBUG: [NotificationStorage] Saved notification strictly for recipient '$username', isNew=$isNew");
+
+    final trimmed = existing.take(100).toList();
+    await prefs.setString(key, jsonEncode(trimmed.map((e) => e.toJson()).toList()));
     return isNew;
   }
 
   static Future<int> getUnreadCount(String username) async {
+    if (username.trim().isEmpty) return 0;
+    try {
+      final response = await http.get(
+        Uri.parse('${ApiConfig.baseUrl}/user/notifications/unread-count?username=${Uri.encodeComponent(username.trim())}'),
+      ).timeout(const Duration(seconds: 3));
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        final count = int.tryParse(data['count'].toString()) ?? 0;
+        debugPrint("LOGCAT_DEBUG: [NotificationStorage] Unread count from API for '$username' = $count");
+        return count;
+      }
+    } catch (_) {}
+
     final items = await getNotifications(username);
     final count = items.where((n) => !n.isRead).length;
-    debugPrint("LOGCAT_DEBUG: [NotificationStorage] Unread count for '$username' = $count");
+    debugPrint("LOGCAT_DEBUG: [NotificationStorage] Unread count from local cache for '$username' = $count");
     return count;
   }
 
   static Future<void> markAllAsRead(String username) async {
     debugPrint("LOGCAT_DEBUG: [NotificationStorage] markAllAsRead for '$username'");
     final prefs = await SharedPreferences.getInstance();
-    final keysToUpdate = [
-      '${_storageKey}_$username',
-      '${_storageKey}_${username.trim().toLowerCase()}',
-    ];
+    final lowerUsername = username.trim().toLowerCase();
+    final key = '${_storageKey}_$lowerUsername';
 
-    for (final key in keysToUpdate) {
-      final jsonStr = prefs.getString(key);
-      if (jsonStr != null && jsonStr.isNotEmpty) {
-        try {
-          final List<dynamic> list = jsonDecode(jsonStr);
-          final items = list.map((e) => NotificationItem.fromJson(e)).toList();
-          for (final item in items) {
-            item.isRead = true;
-          }
-          await prefs.setString(key, jsonEncode(items.map((e) => e.toJson()).toList()));
-        } catch (_) {}
-      }
+    // 1. Mark in local cache
+    final jsonStr = prefs.getString(key);
+    if (jsonStr != null && jsonStr.isNotEmpty) {
+      try {
+        final List<dynamic> list = jsonDecode(jsonStr);
+        final items = list.map((e) => NotificationItem.fromJson(e)).toList();
+        for (final item in items) {
+          item.isRead = true;
+        }
+        await prefs.setString(key, jsonEncode(items.map((e) => e.toJson()).toList()));
+      } catch (_) {}
+    }
+
+    // 2. Call backend to mark read
+    try {
+      await http.post(
+        Uri.parse('${ApiConfig.baseUrl}/user/notifications/read'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'username': username.trim()}),
+      ).timeout(const Duration(seconds: 3));
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG: [NotificationStorage] Error calling backend markAllAsRead: $e");
     }
   }
 
-  static Future<void> markAsRead(String username, String notificationId) async {
-    final prefs = await SharedPreferences.getInstance();
-    final keysToUpdate = [
-      '${_storageKey}_$username',
-      '${_storageKey}_${username.trim().toLowerCase()}',
-    ];
-
-    for (final key in keysToUpdate) {
-      final jsonStr = prefs.getString(key);
-      if (jsonStr != null && jsonStr.isNotEmpty) {
-        try {
-          final List<dynamic> list = jsonDecode(jsonStr);
-          final items = list.map((e) => NotificationItem.fromJson(e)).toList();
-          for (final item in items) {
-            if (item.id == notificationId) {
-              item.isRead = true;
-            }
-          }
-          await prefs.setString(key, jsonEncode(items.map((e) => e.toJson()).toList()));
-        } catch (_) {}
-      }
-    }
-  }
-
-  /// Create and store a notification for a target user & trigger Android System Push Notification Banner
+  /// Create and store a notification in the dedicated notifications system.
+  /// NEVER creates or sends a direct chat message, NEVER modifies chat history!
   static Future<void> createNotification({
     required String type,
     required String fromUsername,
@@ -334,6 +217,7 @@ class NotificationStorage {
     debugPrint("LOGCAT_DEBUG: [NotificationStorage] createNotification type='$type', from='$fromUsername', toUsername='$toUsername', msg='$message', reelId='$reelId'");
     
     if (toUsername.trim().isEmpty) return;
+    if (fromUsername.trim().toLowerCase() == toUsername.trim().toLowerCase()) return; // Don't notify self
 
     final id = '${type}_${fromUsername}_${toUsername}_${DateTime.now().millisecondsSinceEpoch}';
     final item = NotificationItem(
@@ -348,17 +232,16 @@ class NotificationStorage {
       timestamp: DateTime.now(),
     );
 
-    // 1. Save strictly for the recipient user (toUsername / Shop)
+    // 1. Save strictly for the recipient user in local cache for immediate feedback
     await addNotification(toUsername, item);
 
     final prefs = await SharedPreferences.getInstance();
     final currentUsername = prefs.getString('userName') ?? prefs.getString('username') ?? '';
 
-    // 2. Trigger local Android Heads-Up System Notification Banner ONLY if the current logged-in user IS the recipient
+    // 2. Trigger local Android Heads-Up System Notification Banner ONLY if the logged-in user on this device IS the recipient
     if (currentUsername.isNotEmpty && toUsername.trim().toLowerCase() == currentUsername.trim().toLowerCase()) {
       try {
         final title = fromUsername.isNotEmpty ? fromUsername : 'Balt App';
-        debugPrint("LOGCAT_DEBUG: [NotificationStorage] Triggering Local Android Push Banner for recipient '$toUsername'");
         await NotificationService().showNotification(
           title: title,
           body: message,
@@ -372,41 +255,32 @@ class NotificationStorage {
       } catch (e) {
         debugPrint("LOGCAT_DEBUG: [NotificationStorage] ERROR showing system notification: $e");
       }
-    } else {
-      debugPrint("LOGCAT_DEBUG: [NotificationStorage] Suppressed local push banner: sender='$currentUsername', recipient='$toUsername'");
     }
 
-    // 3. Send notification to backend via chat/send so recipient device can poll it
+    // 3. Send notification to dedicated backend /user/notifications/create endpoint (NOT /user/chat/send!)
     try {
       final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
-      
-      // Build the notification message with embedded reelId for navigation
-      String chatMessage = message;
-      if (reelId != null && reelId.isNotEmpty && !chatMessage.contains('[reelId:')) {
-        chatMessage = '$chatMessage [reelId:$reelId]';
-      }
 
       await http.post(
-        Uri.parse('${ApiConfig.baseUrl}/user/chat/send'),
+        Uri.parse('${ApiConfig.baseUrl}/user/notifications/create'),
         headers: {
           if (token != null) 'Authorization': 'Bearer $token',
           'Content-Type': 'application/json',
         },
         body: jsonEncode({
-          'sender': fromUsername,
-          'receiver': toUsername,
-          'recipient': toUsername,
-          'messageText': chatMessage,
-          'message': chatMessage,
           'type': type,
+          'fromUsername': fromUsername,
+          'fromUserPhoto': fromUserPhoto,
+          'toUsername': toUsername,
+          'message': message,
+          'reelId': reelId,
+          'reelThumbnail': reelThumbnail,
         }),
       ).timeout(const Duration(seconds: 4));
 
-      debugPrint("LOGCAT_DEBUG: [NotificationStorage] Remote notification sent via chat/send for recipient '$toUsername'");
+      debugPrint("LOGCAT_DEBUG: [NotificationStorage] Remote notification created successfully on server for '$toUsername'");
     } catch (e) {
-      debugPrint("LOGCAT_DEBUG: [NotificationStorage] Remote push API response: $e");
+      debugPrint("LOGCAT_DEBUG: [NotificationStorage] Remote notification API error: $e");
     }
-
-    debugPrint("LOGCAT_DEBUG: [NotificationStorage] createNotification COMPLETE for target user '$toUsername'");
   }
 }

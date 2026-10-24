@@ -1,13 +1,22 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'waveform_cache_manager.dart';
+import 'crop_perf_logger.dart';
 
 /// Reusable Instagram/TikTok style Audio Waveform Selector.
-/// Features a seekbar-style selection window:
-/// - As audio plays, the colorful gradient (Yellow -> Orange -> Pink) fills from left to right.
-/// - Played portion: gradient background with bright white bars.
-/// - Unplayed portion: white background with gray bars.
-/// - Outside selection box: dim gray bars.
+/// Features a seekbar-style selection window matching reference UI:
+/// - Immediate first-frame rendering with deterministic placeholder amplitudes (never blank).
+/// - Asynchronous real waveform loading and in-memory caching.
+/// - Vibrant Instagram gradient border (Yellow -> Orange -> Pink -> Purple).
+/// - Left trim handle notch indicator.
+/// - Active played portion: vibrant gradient background with bright white bars.
+/// - Unplayed portion: clean white background with gray bars.
+/// - Outside selection window: dim gray bars on black background.
+/// - Full [CropPerf] lifecycle instrumentation.
 class WaveformSelector extends StatefulWidget {
+  /// Optional audio URL to load/extract real waveform asynchronously.
+  final String? audioUrl;
+
   /// Optional list of normalized amplitude values between 0.0 and 1.0.
   final List<double>? waveformData;
 
@@ -47,6 +56,7 @@ class WaveformSelector extends StatefulWidget {
 
   const WaveformSelector({
     super.key,
+    this.audioUrl,
     this.waveformData,
     required this.selectedStart,
     this.playbackProgress = 0.0,
@@ -69,42 +79,135 @@ class _WaveformSelectorState extends State<WaveformSelector> {
   late List<double> _waveformAmplitudes;
   double _scrollOffset = 0.0;
   bool _isDragging = false;
+  CropPerfSession? _session;
+  String? _loadedUrl;
 
   @override
   void initState() {
     super.initState();
+    _session = CropPerf.current;
+    _session?.log('waveform_selector_initState', details: {
+      'url': CropPerf.sanitizeUrl(widget.audioUrl ?? ''),
+      'hasInitialCustomData': widget.waveformData != null && widget.waveformData!.isNotEmpty,
+    });
+
     _initWaveformData();
+    _loadAsyncWaveform();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _session?.onFirstFrame();
+      final bool hasBars = _waveformAmplitudes.isNotEmpty;
+      _session?.log('placeholder_waveform_rendered', details: {
+        'barsCount': _waveformAmplitudes.length,
+        'hasBars': hasBars,
+      });
+      if (!hasBars) {
+        _session?.log('placeholder_missing_on_first_frame', isWarning: true);
+      }
+    });
   }
 
   @override
   void didUpdateWidget(covariant WaveformSelector oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.waveformData != oldWidget.waveformData) {
+    if (widget.waveformData != oldWidget.waveformData || widget.audioUrl != oldWidget.audioUrl) {
+      _session?.log('waveform_selector_widget_updated', details: {
+        'oldUrl': CropPerf.sanitizeUrl(oldWidget.audioUrl ?? ''),
+        'newUrl': CropPerf.sanitizeUrl(widget.audioUrl ?? ''),
+      });
       _initWaveformData();
+      _loadAsyncWaveform();
     }
   }
 
   void _initWaveformData() {
+    final sw = Stopwatch()..start();
+    _loadedUrl = widget.audioUrl;
+
     if (widget.waveformData != null && widget.waveformData!.isNotEmpty) {
       _waveformAmplitudes = widget.waveformData!;
+      _session?.log('waveform_using_provided_data', details: {
+        'count': _waveformAmplitudes.length,
+        'durationMs': sw.elapsedMilliseconds,
+      });
     } else {
-      final List<double> generated = [];
-      const int count = 120;
-      for (int i = 0; i < count; i++) {
-        final double t = i / count;
-        final double wave1 = math.sin(t * math.pi * 8);
-        final double wave2 = math.sin(t * math.pi * 18 + 0.5) * 0.5;
-        final double wave3 = math.cos(t * math.pi * 32) * 0.25;
-        final double noise = ((((i * 13 + 7) % 19) / 19.0) - 0.5) * 0.35;
-        final double raw = (wave1.abs() * 0.45 + wave2.abs() * 0.3 + wave3.abs() * 0.15 + noise.abs());
-        generated.add(raw.clamp(0.15, 1.0));
+      // 0ms synchronous check in memory cache
+      final cached = widget.audioUrl != null ? WaveformCacheManager.getCached(widget.audioUrl!) : null;
+      if (cached != null && cached.isNotEmpty) {
+        _waveformAmplitudes = cached;
+        _session?.log('waveform_initialized_from_memory_cache', details: {
+          'count': cached.length,
+          'durationMs': sw.elapsedMilliseconds,
+        });
+        _session?.onWaveformReady('cache');
+      } else {
+        // Instant deterministic placeholder amplitude bars rendered immediately on frame 1
+        _waveformAmplitudes = WaveformCacheManager.generateDeterministicAmplitudes(
+          widget.audioUrl ?? 'audio_waveform_track',
+          count: 140,
+        );
+        _session?.log('waveform_initialized_from_deterministic_placeholder', details: {
+          'count': _waveformAmplitudes.length,
+          'durationMs': sw.elapsedMilliseconds,
+        });
       }
-      _waveformAmplitudes = generated;
+    }
+  }
+
+  void _loadAsyncWaveform() async {
+    final url = widget.audioUrl;
+    if (url == null || url.isEmpty || (widget.waveformData != null && widget.waveformData!.isNotEmpty)) {
+      return;
+    }
+
+    final asyncSw = Stopwatch()..start();
+    _session?.log('async_waveform_load_initiated', details: {
+      'url': CropPerf.sanitizeUrl(url),
+    });
+
+    try {
+      final realBars = await WaveformCacheManager.getOrExtractWaveformData(url);
+      
+      // Guard against disposed widget
+      if (!mounted) {
+        _session?.log('async_waveform_discarded_widget_disposed', details: {
+          'url': CropPerf.sanitizeUrl(url),
+        }, isWarning: true);
+        return;
+      }
+
+      // Guard against stale requests if the user picked a different song
+      if (url != _loadedUrl) {
+        _session?.log('async_waveform_discarded_stale_url', details: {
+          'staleUrl': CropPerf.sanitizeUrl(url),
+          'currentUrl': CropPerf.sanitizeUrl(_loadedUrl ?? ''),
+        }, isWarning: true);
+        return;
+      }
+
+      if (realBars.isNotEmpty) {
+        setState(() {
+          _waveformAmplitudes = realBars;
+        });
+        _session?.onWaveformReady('isolate_extraction');
+        _session?.log('async_waveform_updated_in_place', details: {
+          'barsCount': realBars.length,
+          'totalAsyncDurationMs': asyncSw.elapsedMilliseconds,
+        });
+      }
+    } catch (e, stack) {
+      _session?.log('async_waveform_error', details: {
+        'error': e.toString(),
+        'stack': stack.toString().split('\n').take(2).join(' '),
+      }, isWarning: true);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    _session?.onBuild('WaveformSelector');
+
     return LayoutBuilder(
       builder: (context, constraints) {
         final double screenWidth = constraints.maxWidth;
@@ -129,6 +232,7 @@ class _WaveformSelectorState extends State<WaveformSelector> {
             behavior: HitTestBehavior.opaque,
             onHorizontalDragStart: (_) {
               _isDragging = true;
+              _session?.log('trim_drag_start', details: {'startFraction': widget.selectedStart});
             },
             onHorizontalDragUpdate: (details) {
               if (maxScrollOffset <= 0) return;
@@ -141,6 +245,7 @@ class _WaveformSelectorState extends State<WaveformSelector> {
             onHorizontalDragEnd: (_) {
               _isDragging = false;
               final double progress = maxScrollOffset > 0 ? (_scrollOffset / maxScrollOffset).clamp(0.0, 1.0) : 0.0;
+              _session?.log('trim_drag_end', details: {'finalFraction': progress});
               widget.onSelectionEnd?.call(progress);
             },
             child: CustomPaint(
@@ -149,6 +254,7 @@ class _WaveformSelectorState extends State<WaveformSelector> {
                 amplitudes: _waveformAmplitudes,
                 barWidth: widget.barWidth,
                 barSpacing: widget.barSpacing,
+                borderRadius: widget.borderRadius,
                 trackWidth: trackWidth,
                 scrollOffset: _scrollOffset,
                 selectionLeft: selectionLeft,
@@ -163,12 +269,19 @@ class _WaveformSelectorState extends State<WaveformSelector> {
       },
     );
   }
+
+  @override
+  void dispose() {
+    _session?.log('waveform_selector_dispose');
+    super.dispose();
+  }
 }
 
 class _SeekbarWaveformPainter extends CustomPainter {
   final List<double> amplitudes;
   final double barWidth;
   final double barSpacing;
+  final double borderRadius;
   final double trackWidth;
   final double scrollOffset;
   final double selectionLeft;
@@ -181,6 +294,7 @@ class _SeekbarWaveformPainter extends CustomPainter {
     required this.amplitudes,
     required this.barWidth,
     required this.barSpacing,
+    required this.borderRadius,
     required this.trackWidth,
     required this.scrollOffset,
     required this.selectionLeft,
@@ -200,41 +314,35 @@ class _SeekbarWaveformPainter extends CustomPainter {
       selectionWidth,
       selectionHeight,
     );
-    final RRect selectionRRect = RRect.fromRectAndRadius(selectionRect, const Radius.circular(10.0));
+    final RRect selectionRRect = RRect.fromRectAndRadius(selectionRect, Radius.circular(borderRadius));
 
-    // ── 1. Draw Selection Window White Background ──
+    // ── 1. Draw Selection Window Surface (White background with played Instagram gradient) ──
+    canvas.save();
+    canvas.clipRRect(selectionRRect);
+
+    // Unplayed portion background: crisp pure white
     final Paint whiteBackgroundPaint = Paint()
       ..color = Colors.white
       ..style = PaintingStyle.fill;
-    canvas.drawRRect(selectionRRect, whiteBackgroundPaint);
+    canvas.drawRect(selectionRect, whiteBackgroundPaint);
 
-    // ── 2. Draw Played Portion Gradient (Left to Current Playhead Progress) ──
+    // Played portion: Instagram gradient (Yellow -> Orange -> Pink -> Magenta)
     final double playedWidth = selectionWidth * playbackProgress.clamp(0.0, 1.0);
     final double playheadX = selectionLeft + playedWidth;
 
     if (playedWidth > 0) {
-      canvas.save();
-      canvas.clipRRect(selectionRRect);
-
-      final Rect gradientRect = Rect.fromLTWH(
-        selectionLeft,
-        (size.height - selectionHeight) / 2,
-        selectionWidth,
-        selectionHeight,
-      );
-
       final Paint gradientPaint = Paint()
         ..shader = const LinearGradient(
           begin: Alignment.centerLeft,
           end: Alignment.centerRight,
           colors: [
-            Color(0xFFFFB000), // #FFB000 Yellow
-            Color(0xFFFF7200), // #FF7200 Orange
-            Color(0xFFFF006A), // #FF006A Pink
-            Color(0xFFE5008F), // #E5008F Magenta
+            Color(0xFFFFB000), // Yellow
+            Color(0xFFFF5200), // Orange
+            Color(0xFFFF007A), // Pink
+            Color(0xFFE5008F), // Magenta
           ],
           stops: [0.0, 0.35, 0.70, 1.0],
-        ).createShader(gradientRect)
+        ).createShader(selectionRect)
         ..style = PaintingStyle.fill;
 
       canvas.drawRect(
@@ -246,16 +354,42 @@ class _SeekbarWaveformPainter extends CustomPainter {
         ),
         gradientPaint,
       );
-
-      canvas.restore();
     }
+    canvas.restore();
 
-    // ── 3. Draw Crisp White Outer Border of Selection Window ──
+    // ── 2. Draw Vibrant Instagram Gradient Border (Yellow -> Orange -> Pink -> Purple) ──
     final Paint borderPaint = Paint()
-      ..color = Colors.white
+      ..shader = const LinearGradient(
+        begin: Alignment.centerLeft,
+        end: Alignment.centerRight,
+        colors: [
+          Color(0xFFFFB000), // Yellow on the left
+          Color(0xFFFF5200), // Orange
+          Color(0xFFFF007A), // Pink / Magenta
+          Color(0xFF9C27B0), // Purple on the right
+        ],
+        stops: [0.0, 0.35, 0.70, 1.0],
+      ).createShader(selectionRect)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.5;
     canvas.drawRRect(selectionRRect, borderPaint);
+
+    // ── 3. Draw Left Trim Handle Notch Indicator with Gradient Glow ──
+    final double handleWidth = 4.0;
+    final double handleHeight = 16.0;
+    final Rect handleRect = Rect.fromCenter(
+      center: Offset(selectionLeft, size.height / 2),
+      width: handleWidth,
+      height: handleHeight,
+    );
+    final Paint handlePaint = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Color(0xFFFF007A), Color(0xFF9C27B0)],
+      ).createShader(handleRect)
+      ..style = PaintingStyle.fill;
+    canvas.drawRRect(RRect.fromRectAndRadius(handleRect, const Radius.circular(2.0)), handlePaint);
 
     // ── 4. Draw All Continuous Waveform Bars ──
     final Paint playedBarPaint = Paint()
@@ -264,12 +398,12 @@ class _SeekbarWaveformPainter extends CustomPainter {
       ..isAntiAlias = true;
 
     final Paint unplayedBarPaint = Paint()
-      ..color = const Color(0xFFC7C7CC) // Medium gray inside unplayed white portion
+      ..color = const Color(0xFFB0B0B0) // Light/Medium gray inside unplayed white portion
       ..style = PaintingStyle.fill
       ..isAntiAlias = true;
 
     final Paint outsideDimPaint = Paint()
-      ..color = const Color(0x66777777) // Dim gray outside selection box
+      ..color = const Color(0x66888888) // Dim gray outside selection window
       ..style = PaintingStyle.fill
       ..isAntiAlias = true;
 
@@ -314,6 +448,7 @@ class _SeekbarWaveformPainter extends CustomPainter {
         oldDelegate.selectionHeight != selectionHeight ||
         oldDelegate.amplitudes != amplitudes ||
         oldDelegate.barWidth != barWidth ||
-        oldDelegate.barSpacing != barSpacing;
+        oldDelegate.barSpacing != barSpacing ||
+        oldDelegate.borderRadius != borderRadius;
   }
 }

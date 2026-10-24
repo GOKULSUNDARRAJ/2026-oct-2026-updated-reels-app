@@ -1,0 +1,693 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:http/http.dart' as http;
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:share_plus/share_plus.dart';
+import '../api_config.dart';
+import '../brand_profile_screen.dart';
+import 'home_feed_utils.dart';
+
+void showLikesAndPlaysBottomSheet(BuildContext context, Map<String, dynamic> reelData, int likesCount) {
+
+  showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (context) {
+      return LikesAndPlaysBottomSheet(
+        reelData: reelData,
+        likesCount: likesCount,
+      );
+    },
+  );
+}
+
+class LikesAndPlaysBottomSheet extends StatefulWidget {
+  final Map<String, dynamic> reelData;
+  final int likesCount;
+
+  const LikesAndPlaysBottomSheet({
+    Key? key,
+    required this.reelData,
+    required this.likesCount,
+  }) : super(key: key);
+
+  @override
+  State<LikesAndPlaysBottomSheet> createState() => _LikesAndPlaysBottomSheetState();
+}
+
+class _LikesAndPlaysBottomSheetState extends State<LikesAndPlaysBottomSheet> {
+  final TextEditingController _searchController = TextEditingController();
+  List<Map<String, dynamic>> _allLikers = [];
+  List<Map<String, dynamic>> _filteredLikers = [];
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchLikers();
+    _searchController.addListener(_onSearchChanged);
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _onSearchChanged() {
+    final query = _searchController.text.toLowerCase().trim();
+    setState(() {
+      if (query.isEmpty) {
+        _filteredLikers = List.from(_allLikers);
+      } else {
+        _filteredLikers = _allLikers.where((u) {
+          final username = (u['username'] ?? '').toString().toLowerCase();
+          final name = (u['name'] ?? '').toString().toLowerCase();
+          return username.contains(query) || name.contains(query);
+        }).toList();
+      }
+    });
+  }
+
+  Future<void> _fetchLikers() async {
+    final reelId = widget.reelData['id'];
+    if (reelId != null) {
+      try {
+        final url = '${ApiConfig.baseUrl}/user/reels/$reelId/likers';
+        final response = await http.get(Uri.parse(url));
+        if (response.statusCode == 200) {
+          final List<dynamic> rawList = jsonDecode(response.body);
+          final List<Map<String, dynamic>> list = rawList.map((item) => {
+            'username': item['username'] ?? 'balt.user',
+            'name': item['name'] ?? item['username'] ?? 'Balt User',
+            'userPhoto': item['userPhoto'] ?? '',
+          }).toList();
+
+          if (mounted) {
+            setState(() {
+              _allLikers = list;
+              _filteredLikers = list;
+              _isLoading = false;
+            });
+            return;
+          }
+        }
+      } catch (e) {
+        debugPrint('Fetch likers error: $e');
+      }
+    }
+
+    if (mounted) {
+      setState(() {
+        _allLikers = [];
+        _filteredLikers = [];
+        _isLoading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: MediaQuery.of(context).size.height * 0.70,
+      decoration: const BoxDecoration(
+        color: Color(0xFF16181B), // Dark bottom sheet background matching screenshot
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      child: Column(
+        children: [
+          // 1. Top Drag Handle Bar
+          const SizedBox(height: 10),
+          Container(
+            width: 38,
+            height: 4,
+            decoration: BoxDecoration(
+              color: Colors.white24,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // 2. Title Header: "Likes and plays"
+          const Text(
+            'Likes and plays',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // 3. Stats Row (Heart count & Eye plays count)
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.favorite_border, color: Colors.white, size: 18),
+              const SizedBox(width: 6),
+              Text(
+                '${widget.likesCount}',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(width: 24),
+              const Icon(Icons.remove_red_eye_outlined, color: Colors.white, size: 18),
+              const SizedBox(width: 6),
+              Text(
+                widget.reelData['views']?.toString() ?? '1',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+
+          // 4. Search Bar Input
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16.0),
+            child: Container(
+              height: 44,
+              decoration: BoxDecoration(
+                color: const Color(0xFF2C2F36), // Dark input background from screenshot
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: TextField(
+                controller: _searchController,
+                style: const TextStyle(color: Colors.white, fontSize: 15),
+                decoration: const InputDecoration(
+                  hintText: 'Search',
+                  hintStyle: TextStyle(color: Colors.white38, fontSize: 15),
+                  prefixIcon: Icon(Icons.search, color: Colors.white38, size: 20),
+                  border: InputBorder.none,
+                  contentPadding: EdgeInsets.symmetric(vertical: 12),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // 5. Likers User List (Without Follow Button!)
+          Expanded(
+            child: _isLoading
+                ? const Center(child: CircularProgressIndicator(color: Colors.white38))
+                : (_filteredLikers.isEmpty
+                    ? Center(
+                        child: Text(
+                          _allLikers.isEmpty ? 'No likes yet' : 'No matching users',
+                          style: const TextStyle(color: Colors.white38, fontSize: 14),
+                        ),
+                      )
+                    : ListView.builder(
+                        itemCount: _filteredLikers.length,
+                        itemBuilder: (context, index) {
+                          final user = _filteredLikers[index];
+                          final username = user['username'] ?? 'balt.user';
+                          final name = user['name'] ?? username;
+                          final userPhoto = (user['userPhoto'] ?? '').toString();
+
+                          return ListTile(
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 4.0),
+                            leading: CircleAvatar(
+                              radius: 24,
+                              backgroundColor: Colors.grey[800],
+                              backgroundImage: userPhoto.isNotEmpty && userPhoto.startsWith('http')
+                                  ? NetworkImage(userPhoto)
+                                  : null,
+                              child: userPhoto.isEmpty || !userPhoto.startsWith('http')
+                                  ? const Icon(Icons.person, color: Colors.white70)
+                                  : null,
+                            ),
+                            title: Text(
+                              username,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 15,
+                              ),
+                            ),
+                            subtitle: Text(
+                              name,
+                              style: const TextStyle(
+                                color: Colors.white54,
+                                fontSize: 13,
+                              ),
+                            ),
+                            onTap: () {
+                              Navigator.pop(context);
+                              // Open user shop/profile detail
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) => BrandProfileScreen(
+                                    brandName: username,
+                                    brandLogo: userPhoto,
+                                    bio: '',
+                                    category: '',
+                                    phone: '',
+                                    website: '',
+                                    email: '',
+                                  ),
+                                ),
+                              );
+                            },
+                          );
+                        },
+                      )),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+void showShareBottomSheet(BuildContext context, Map<String, dynamic> reelData) {
+  final bool sharesDisabled = reelData['shares_disabled'] == true || reelData['shares_disabled'] == 1 || reelData['shares_disabled'] == 'true';
+  if (sharesDisabled) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Sharing is turned off for this post'),
+        behavior: SnackBarBehavior.floating,
+        duration: Duration(seconds: 2),
+      ),
+    );
+    return;
+  }
+
+  final reelId = reelData['id']?.toString() ?? '1';
+  final username = reelData['username']?.toString() ?? 'balt.user';
+  final deepLinkUrl = '${ApiConfig.baseUrl}/reel/$reelId';
+  final shareMessage = 'Watch Reel by @$username on Balt App! 🎬✨\n$deepLinkUrl';
+
+  showModalBottomSheet(
+    context: context,
+    backgroundColor: Colors.transparent,
+    builder: (context) {
+      return Container(
+        padding: const EdgeInsets.all(20.0),
+        decoration: const BoxDecoration(
+          color: Color(0xFF16181B), // Dark bottom sheet background
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Top Drag Handle
+            Container(
+              width: 38,
+              height: 4,
+              decoration: BoxDecoration(
+                color: Colors.white24,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Share to',
+              style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 24),
+
+            // Share Options Row
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: [
+                // 1. Send via Direct Chat (In-App)
+                GestureDetector(
+                  onTap: () async {
+                    Navigator.pop(context);
+                    final prefs = await SharedPreferences.getInstance();
+                    final currentUsername = prefs.getString('userName') ?? prefs.getString('username') ?? 'balt.user';
+
+                    // Pick a chat partner or open recent chat picker
+                    if (!context.mounted) return;
+                    showModalBottomSheet(
+                      context: context,
+                      backgroundColor: const Color(0xFF22252B),
+                      shape: const RoundedRectangleBorder(
+                        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+                      ),
+                      builder: (ctx) {
+                        final Set<String> selectedUsers = {};
+                        bool isSending = false;
+
+                        return StatefulBuilder(
+                          builder: (ctx, setModalState) {
+                            return Container(
+                              padding: const EdgeInsets.all(16),
+                              height: 440,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      const Text(
+                                        'Send Reel via Message',
+                                        style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                                      ),
+                                      if (selectedUsers.isNotEmpty)
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFE9610B).withOpacity(0.2),
+                                            borderRadius: BorderRadius.circular(12),
+                                          ),
+                                          child: Text(
+                                            '${selectedUsers.length} selected',
+                                            style: const TextStyle(color: Color(0xFFE9610B), fontSize: 13, fontWeight: FontWeight.bold),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Expanded(
+                                    child: FutureBuilder<http.Response>(
+                                      future: http.get(Uri.parse('${ApiConfig.baseUrl}/auth/restaurants')),
+                                      builder: (c, snapshot) {
+                                        if (!snapshot.hasData) {
+                                          return const Center(child: CircularProgressIndicator(color: Color(0xFFE9610B)));
+                                        }
+                                        List<dynamic> usersList = [];
+                                        try {
+                                          usersList = jsonDecode(snapshot.data!.body);
+                                        } catch (_) {}
+
+                                        if (usersList.isEmpty) {
+                                          return const Center(child: Text('No users found', style: TextStyle(color: Colors.white70)));
+                                        }
+
+                                        return ListView.builder(
+                                          itemCount: usersList.length,
+                                          itemBuilder: (c, i) {
+                                            final item = usersList[i];
+                                            final targetUser = (item['username'] ?? item['name'] ?? '').toString();
+                                            if (targetUser.isEmpty || targetUser == currentUsername) return const SizedBox.shrink();
+
+                                            final isSelected = selectedUsers.contains(targetUser);
+
+                                            return ListTile(
+                                              contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                                              leading: CircleAvatar(
+                                                backgroundColor: isSelected ? const Color(0xFFE9610B) : Colors.grey[700],
+                                                child: Text(
+                                                  targetUser[0].toUpperCase(),
+                                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                                                ),
+                                              ),
+                                              title: Text(
+                                                targetUser,
+                                                style: TextStyle(
+                                                  color: isSelected ? Colors.white : Colors.white70,
+                                                  fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                                                ),
+                                              ),
+                                              trailing: GestureDetector(
+                                                onTap: () {
+                                                  setModalState(() {
+                                                    if (isSelected) {
+                                                      selectedUsers.remove(targetUser);
+                                                    } else {
+                                                      selectedUsers.add(targetUser);
+                                                    }
+                                                  });
+                                                },
+                                                child: AnimatedContainer(
+                                                  duration: const Duration(milliseconds: 200),
+                                                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+                                                  decoration: BoxDecoration(
+                                                    color: isSelected ? const Color(0xFFE9610B) : Colors.transparent,
+                                                    borderRadius: BorderRadius.circular(20),
+                                                    border: Border.all(
+                                                      color: const Color(0xFFE9610B),
+                                                      width: 1.5,
+                                                    ),
+                                                  ),
+                                                  child: Row(
+                                                    mainAxisSize: MainAxisSize.min,
+                                                    children: [
+                                                      if (isSelected) ...[
+                                                        const Icon(Icons.check, color: Colors.white, size: 16),
+                                                        const SizedBox(width: 4),
+                                                      ],
+                                                      Text(
+                                                        isSelected ? 'Selected' : 'Select',
+                                                        style: const TextStyle(
+                                                          color: Colors.white,
+                                                          fontWeight: FontWeight.bold,
+                                                          fontSize: 13,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                              onTap: () {
+                                                setModalState(() {
+                                                  if (isSelected) {
+                                                    selectedUsers.remove(targetUser);
+                                                  } else {
+                                                    selectedUsers.add(targetUser);
+                                                  }
+                                                });
+                                              },
+                                            );
+                                          },
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  // Send / Done Button at the bottom
+                                  SizedBox(
+                                    width: double.infinity,
+                                    height: 50,
+                                    child: ElevatedButton(
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: selectedUsers.isNotEmpty
+                                            ? const Color(0xFFE9610B)
+                                            : Colors.grey[800],
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(12),
+                                        ),
+                                      ),
+                                      onPressed: (selectedUsers.isEmpty || isSending)
+                                          ? null
+                                          : () async {
+                                              setModalState(() => isSending = true);
+                                              final rawVideo = reelData['videoUrl'] ??
+                                                  reelData['video_url'] ??
+                                                  reelData['mediaUrl'] ??
+                                                  reelData['media_url'] ??
+                                                  reelData['dealVideo'] ??
+                                                  reelData['video'] ??
+                                                  '';
+                                              final videoUrl = rawVideo.toString().isNotEmpty
+                                                  ? rawVideo.toString()
+                                                  : 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4';
+                                              final imageUrl = reelData['imageUrl'] ?? reelData['productImage'] ?? reelData['thumbnail'] ?? '';
+                                              String caption = reelData['caption'] ?? 'Watch awesome reel!';
+                                              if (caption.contains('||DEAL_DATA:')) {
+                                                caption = caption.split('||DEAL_DATA:')[0].trim();
+                                              }
+                                              final originalAuthor = reelData['username'] ?? reelData['userName'] ?? username;
+                                              final authorPhoto = reelData['userPhoto'] ?? reelData['user_photo'] ?? '';
+                                              final thumbUrl = (imageUrl.toString().isNotEmpty && imageUrl.toString().startsWith('http')) ? imageUrl : videoUrl;
+
+                                              final List<String> sentUsers = List.from(selectedUsers);
+                                              try {
+                                                for (final targetUser in sentUsers) {
+                                                  await http.post(
+                                                    Uri.parse('${ApiConfig.baseUrl}/user/chat/send'),
+                                                    headers: {'Content-Type': 'application/json'},
+                                                    body: jsonEncode({
+                                                      'sender': currentUsername,
+                                                      'receiver': targetUser,
+                                                      'messageText': '🎬 Reel by @$originalAuthor: $caption\n$deepLinkUrl',
+                                                      'imageUrl': thumbUrl,
+                                                      'image_url': thumbUrl,
+                                                      'videoUrl': videoUrl,
+                                                      'video_url': videoUrl,
+                                                      'authorUsername': originalAuthor,
+                                                      'author_username': originalAuthor,
+                                                      'authorPhoto': authorPhoto,
+                                                      'author_photo': authorPhoto,
+                                                      if (reelData['dealTitle'] != null) 'dealTitle': reelData['dealTitle'],
+                                                      if (reelData['dealTitle'] != null) 'deal_title': reelData['dealTitle'],
+                                                      if (reelData['dealDescription'] != null) 'dealDescription': reelData['dealDescription'],
+                                                      if (reelData['dealDescription'] != null) 'deal_description': reelData['dealDescription'],
+                                                      if (reelData['dealPrice'] != null) 'dealPrice': reelData['dealPrice'],
+                                                      if (reelData['dealPrice'] != null) 'deal_price': reelData['dealPrice'],
+                                                    }),
+                                                  );
+                                                }
+                                                int currentShares = int.tryParse(reelData['shares']?.toString() ?? '0') ?? 0;
+                                                currentShares += sentUsers.isNotEmpty ? sentUsers.length : 1;
+                                                reelData['shares'] = currentShares.toString();
+
+                                                Navigator.pop(ctx);
+                                                if (context.mounted) {
+                                                  ScaffoldMessenger.of(context).showSnackBar(
+                                                    SnackBar(
+                                                      content: Text(
+                                                        sentUsers.length == 1
+                                                            ? 'Reel sent to @${sentUsers.first}! 🚀'
+                                                            : 'Reel sent to ${sentUsers.length} users! 🚀',
+                                                      ),
+                                                    ),
+                                                  );
+                                                }
+                                              } catch (e) {
+                                                debugPrint("Send reel chat error: $e");
+                                                setModalState(() => isSending = false);
+                                              }
+                                            },
+                                      child: isSending
+                                          ? const SizedBox(
+                                              width: 24,
+                                              height: 24,
+                                              child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                                            )
+                                          : Text(
+                                              selectedUsers.isEmpty
+                                                  ? 'Select users to send'
+                                                  : 'Send to (${selectedUsers.length}) Users',
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 16,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        );
+                      },
+                    );
+                  },
+                  child: Column(
+                    children: [
+                      Container(
+                        width: 56,
+                        height: 56,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Color(0xFFE9610B), // Balt Orange
+                        ),
+                        child: const Icon(Icons.send_rounded, color: Colors.white, size: 26),
+                      ),
+                      const SizedBox(height: 8),
+                      const Text('Direct Chat', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                    ],
+                  ),
+                ),
+
+                // 2. WhatsApp Share
+                GestureDetector(
+                  onTap: () async {
+                    Navigator.pop(context);
+                    final encodedText = Uri.encodeComponent(shareMessage);
+                    final whatsappAppUrl = Uri.parse("whatsapp://send?text=$encodedText");
+                    final whatsappWebUrl = Uri.parse("https://api.whatsapp.com/send?text=$encodedText");
+
+                    try {
+                      if (await canLaunchUrl(whatsappAppUrl)) {
+                        await launchUrl(whatsappAppUrl, mode: LaunchMode.externalApplication);
+                      } else {
+                        await launchUrl(whatsappWebUrl, mode: LaunchMode.externalApplication);
+                      }
+                    } catch (e) {
+                      debugPrint('WhatsApp launch error: $e');
+                    }
+                  },
+                  child: Column(
+                    children: [
+                      Container(
+                        width: 56,
+                        height: 56,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Color(0xFF25D366), // WhatsApp Green
+                        ),
+                        child: const Icon(Icons.chat_bubble, color: Colors.white, size: 28),
+                      ),
+                      const SizedBox(height: 8),
+                      const Text('WhatsApp', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                    ],
+                  ),
+                ),
+
+                // 3. Native Share Apps...
+                GestureDetector(
+                  onTap: () {
+                    Navigator.pop(context);
+                    Share.share(shareMessage);
+                  },
+                  child: Column(
+                    children: [
+                      Container(
+                        width: 56,
+                        height: 56,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Color(0xFF4F98FF), // Accent Blue
+                        ),
+                        child: const Icon(Icons.share, color: Colors.white, size: 28),
+                      ),
+                      const SizedBox(height: 8),
+                      const Text('More Apps', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                    ],
+                  ),
+                ),
+
+                // 4. Copy Link
+                GestureDetector(
+                  onTap: () {
+                    Navigator.pop(context);
+                    Clipboard.setData(ClipboardData(text: deepLinkUrl));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Deep link copied to clipboard!'),
+                        duration: Duration(seconds: 2),
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                  },
+                  child: Column(
+                    children: [
+                      Container(
+                        width: 56,
+                        height: 56,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Color(0xFF3A3D44),
+                        ),
+                        child: const Icon(Icons.link, color: Colors.white, size: 28),
+                      ),
+                      const SizedBox(height: 8),
+                      const Text('Copy Link', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
+          ],
+        ),
+      );
+    },
+  );
+}

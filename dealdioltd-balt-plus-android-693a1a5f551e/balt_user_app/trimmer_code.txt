@@ -1,0 +1,465 @@
+﻿  Widget _buildAudioTrimmerScreen() {
+    const double waveformHeight = 72.0;
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: SafeArea(
+        child: Stack(
+          children: [
+            // â”€â”€ Full-screen video background â”€â”€
+            Positioned.fill(
+              child: widget.isVideo
+                  ? (_isInitialized
+                      ? FittedBox(
+                          fit: BoxFit.cover,
+                          child: SizedBox(
+                            width: _videoController!.value.size.width,
+                            height: _videoController!.value.size.height,
+                            child: VideoPlayer(_videoController!),
+                          ),
+                        )
+                      : Container(color: Colors.black))
+                  : (widget.mediaPath != null
+                      ? Image.file(File(widget.mediaPath!), fit: BoxFit.cover)
+                      : Image.network(widget.mockUrl ?? '', fit: BoxFit.cover)),
+            ),
+
+            // â”€â”€ Dark scrim at top and bottom â”€â”€
+            Positioned(
+              top: 0, left: 0, right: 0,
+              height: 140,
+              child: Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.black87,
+                      Colors.black.withOpacity(0.0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              bottom: 0, left: 0, right: 0,
+              height: 240,
+              child: Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.bottomCenter,
+                    end: Alignment.topCenter,
+                    colors: [
+                      Colors.black87,
+                      Colors.black.withOpacity(0.0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
+            // â”€â”€ Top: Close & Song info â”€â”€
+            Positioned(
+              top: 16, left: 16, right: 16,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  // Left Close Button
+                  Positioned(
+                    left: 0,
+                    top: 10,
+                    child: GestureDetector(
+                      onTap: () {
+                        _catalogPlayer?.pause().catchError((_) {});
+                        _trimScrollController.removeListener(_trimScrollListener);
+                        setState(() {
+                          _isAudioTrimmerOpen = false;
+                          _isMusicOpen = true;
+                        });
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: const BoxDecoration(
+                          color: Colors.black26,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(Icons.arrow_back_rounded, color: Colors.white, size: 20),
+                      ),
+                    ),
+                  ),
+
+                  // Album Art + Name column
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        decoration: BoxDecoration(
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withOpacity(0.5),
+                              blurRadius: 10,
+                              offset: const Offset(0, 4),
+                            )
+                          ],
+                        ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: _selectedAudioImageUrl != null && _selectedAudioImageUrl!.isNotEmpty
+                              ? Image.network(
+                                  _selectedAudioImageUrl!,
+                                  width: 54,
+                                  height: 54,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) => Container(
+                                    width: 54,
+                                    height: 54,
+                                    color: Colors.white12,
+                                    child: const Icon(Icons.music_note, color: Colors.white54, size: 28),
+                                  ),
+                                )
+                              : Container(
+                                  width: 54,
+                                  height: 54,
+                                  color: Colors.white12,
+                                  child: const Icon(Icons.music_note, color: Colors.white54, size: 28),
+                                ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        _selectedAudioName ?? '',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w900,
+                          fontSize: 16,
+                          letterSpacing: 0.1,
+                          shadows: [
+                            Shadow(color: Colors.black54, blurRadius: 4, offset: Offset(0, 1.5)),
+                          ],
+                        ),
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 4),
+                      if (_selectedAudioArtist != null)
+                        Text(
+                          _selectedAudioArtist!,
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontWeight: FontWeight.w500,
+                            fontSize: 12,
+                            shadows: [
+                              Shadow(color: Colors.black54, blurRadius: 4, offset: Offset(0, 1)),
+                            ],
+                          ),
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                    ],
+                  ),
+
+                  // Top Right Done button
+                  Positioned(
+                    right: 0,
+                    top: 10,
+                    child: GestureDetector(
+                      onTap: () {
+                        _catalogPlayer?.pause().catchError((_) {});
+                        _trimScrollController.removeListener(_trimScrollListener);
+                        
+                        final double songDurationSeconds = _audioDuration == Duration.zero
+                            ? 30.0
+                            : _audioDuration.inMilliseconds / 1000.0;
+                        final double cropStartSec = _audioTrimStart * songDurationSeconds;
+                        final double cropDurationSec = _videoController?.value.duration.inSeconds.toDouble() ?? 15.0;
+
+                        final clipId = 'audio_${DateTime.now().millisecondsSinceEpoch}';
+                        final newClip = AudioClip(
+                          id: clipId,
+                          audioName: _selectedAudioName ?? 'Trimmed Audio',
+                          artistName: _selectedAudioArtist ?? 'Unknown Artist',
+                          imageUrl: _selectedAudioImageUrl,
+                          audioUrl: _selectedAudioUrl!,
+                          startTime: _playheadTime,
+                          sourceDuration: _audioDuration == Duration.zero ? const Duration(seconds: 30) : _audioDuration,
+                          trimStart: Duration(milliseconds: (cropStartSec * 1000).round()),
+                          duration: Duration(milliseconds: (cropDurationSec * 1000).round()),
+                          audioPlayer: AudioPlayer(),
+                        );
+
+                        newClip.audioPlayer.setAudioContext(AudioContext(
+                          android: const AudioContextAndroid(
+                            contentType: AndroidContentType.music,
+                            usageType: AndroidUsageType.media,
+                            audioFocus: AndroidAudioFocus.none,
+                          ),
+                          iOS: AudioContextIOS(
+                            category: AVAudioSessionCategory.ambient,
+                            options: const {},
+                          ),
+                        )).catchError((_) {});
+
+                        setState(() {
+                          newClip.isDownloading = true;
+                          _audioClips.add(newClip);
+                          _selectedAudioClipId = clipId;
+                          _isAudioTrimmerOpen = false;
+                          _isMusicOpen = false;
+                          if (!_isTimelineMode) _slideController.reverse();
+                        });
+
+                        _getOrCreateCachedAudio(_selectedAudioUrl!).then((localPath) {
+                          setState(() {
+                            newClip.localPath = localPath;
+                            newClip.isDownloading = false;
+                          });
+                          _syncAudioTracks();
+                        }).catchError((e) {
+                          setState(() {
+                            newClip.isDownloading = false;
+                          });
+                          _syncAudioTracks();
+                        });
+                      },
+                      child: const Text(
+                        'Done',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 17,
+                          shadows: [
+                            Shadow(color: Colors.black54, blurRadius: 4, offset: Offset(0, 1)),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            // â”€â”€ Bottom: Hint + Waveform Scrubber â”€â”€
+            Positioned(
+              bottom: 40, left: 0, right: 0,
+              child: Column(
+                children: [
+                  const Text(
+                    'Choose the part you want for your reel.',
+                    style: TextStyle(
+                      color: Colors.white70,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+
+                  // Play/Pause Control Button / Loading spinner
+                  GestureDetector(
+                    onTap: () {
+                      if (_isAudioDownloading) return;
+                      if (_isMiniPlayerPlaying) {
+                        _catalogPlayer?.pause().catchError((_) {});
+                      } else {
+                        final startMs = (_audioTrimStart * _audioDuration.inMilliseconds).round();
+                        _playCatalogAudio(_selectedAudioUrl!, seekTo: Duration(milliseconds: startMs));
+                      }
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Colors.black45,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white24, width: 1.5),
+                      ),
+                      child: _isAudioDownloading
+                          ? const SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: CircularProgressIndicator(
+                                color: Colors.white,
+                                strokeWidth: 2.0,
+                              ),
+                            )
+                          : Icon(
+                              _isMiniPlayerPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                              color: Colors.white,
+                              size: 24,
+                            ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+
+                  // Dot indicators
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(width: 6, height: 6, decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.white38)),
+                      const SizedBox(width: 4),
+                      Container(width: 8, height: 8, decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.redAccent)),
+                      const SizedBox(width: 4),
+                      Container(width: 6, height: 6, decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.white38)),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+
+                  // Waveform scrubber (Fixed center selection box + scrollable lines)
+                  SizedBox(
+                    width: double.infinity,
+                    height: waveformHeight + 12,
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final double screenWidth = constraints.maxWidth;
+                        final double cropWindowWidth = screenWidth * 0.35;
+
+                        final double songDurationSeconds = _audioDuration == Duration.zero
+                            ? 30.0
+                            : _audioDuration.inMilliseconds / 1000.0;
+                        final double videoDurationSeconds = _videoController?.value.duration.inSeconds.toDouble() ?? 15.0;
+
+                        final double durationRatio = videoDurationSeconds > 0
+                            ? (songDurationSeconds / videoDurationSeconds)
+                            : 2.0;
+                        final double trackWidth = (cropWindowWidth * durationRatio).clamp(screenWidth * 2.0, screenWidth * 8.0);
+                        final double horizontalPadding = (screenWidth - cropWindowWidth) / 2;
+
+                        const double barWidth = 3.0;
+                        const double barSpacing = 5.0;
+                        const double step = barWidth + barSpacing;
+                        final int barCount = (trackWidth / step).floor();
+                        final double actualStep = trackWidth / (barCount - 1);
+
+                        final double maxScroll = trackWidth - cropWindowWidth;
+                        final double scrollOffset = _trimScrollController.hasClients
+                            ? _trimScrollController.offset
+                            : _audioTrimStart * maxScroll;
+
+                        return Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            Positioned.fill(
+                              child: SingleChildScrollView(
+                                controller: _trimScrollController,
+                                scrollDirection: Axis.horizontal,
+                                physics: const ClampingScrollPhysics(),
+                                child: Padding(
+                                  padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+                                  child: Container(
+                                    width: trackWidth,
+                                    height: waveformHeight,
+                                    alignment: Alignment.center,
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      crossAxisAlignment: CrossAxisAlignment.center,
+                                      children: List.generate(barCount, (i) {
+                                        final double barPos = i * actualStep;
+                                        final bool inHighlight = barPos >= scrollOffset - 1.0 && barPos <= scrollOffset + cropWindowWidth + 1.0;
+                                        final double h = 12.0 + 16.0 * ((((i * 7 + 13) % 17) / 17.0));
+                                        return Container(
+                                          width: barWidth,
+                                          height: h,
+                                          decoration: BoxDecoration(
+                                            borderRadius: BorderRadius.circular(1.5),
+                                            color: inHighlight
+                                                ? Colors.white
+                                                : Colors.white.withOpacity(0.38),
+                                          ),
+                                        );
+                                      }),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+
+                            IgnorePointer(
+                              child: SizedBox(
+                                width: cropWindowWidth,
+                                height: waveformHeight + 8,
+                                child: Stack(
+                                  children: [
+                                    Container(
+                                      decoration: BoxDecoration(
+                                        color: Colors.white.withOpacity(0.06),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                    ),
+                                    Container(
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(color: Colors.white, width: 2.5),
+                                      ),
+                                    ),
+
+                                    // Playhead progress line within crop window
+                                    Builder(
+                                      builder: (context) {
+                                        if (_audioDuration == Duration.zero || !_isMiniPlayerPlaying) {
+                                          return const SizedBox.shrink();
+                                        }
+                                        final startMs = (_audioTrimStart * _audioDuration.inMilliseconds).round();
+                                        final videoDurationMs = _videoController?.value.duration.inMilliseconds ?? 15000;
+                                        final currentMs = _audioCurrentPosition.inMilliseconds;
+                                        if (currentMs < startMs || currentMs > startMs + videoDurationMs) {
+                                          return const SizedBox.shrink();
+                                        }
+                                        final double ratio = (currentMs - startMs) / videoDurationMs;
+                                        return Positioned(
+                                          left: ratio * (cropWindowWidth - 24) + 12,
+                                          top: 4,
+                                          bottom: 4,
+                                          child: Container(
+                                            width: 2.5,
+                                            decoration: BoxDecoration(
+                                              color: Colors.white,
+                                              borderRadius: BorderRadius.circular(1),
+                                              boxShadow: [
+                                                BoxShadow(
+                                                  color: Colors.black.withOpacity(0.5),
+                                                  blurRadius: 2,
+                                                )
+                                              ],
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                    ),
+
+                                    Positioned(
+                                      left: 0, top: 0, bottom: 0,
+                                      child: Container(
+                                        width: 12,
+                                        decoration: const BoxDecoration(
+                                          color: Color(0xFFFFB900),
+                                          borderRadius: BorderRadius.only(
+                                            topLeft: Radius.circular(8),
+                                            bottomLeft: Radius.circular(8),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    Positioned(
+                                      right: 0, top: 0, bottom: 0,
+                                      child: Container(
+                                        width: 12,
+                                        decoration: const BoxDecoration(
+                                          color: Color(0xFFFF2D55),
+                                          borderRadius: BorderRadius.only(
+                                            topRight: Radius.circular(8),
+                                            bottomRight: Radius.circular(8),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),

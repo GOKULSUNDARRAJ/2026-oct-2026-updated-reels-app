@@ -2,8 +2,10 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart' hide Config;
 import 'package:http/http.dart' as http;
+import 'package:cached_network_image/cached_network_image.dart';
 import 'notification_model.dart';
 import 'brand_profile_screen.dart';
+import 'direct_chat_screen.dart';
 import 'api_config.dart';
 import 'home_screen.dart';
 
@@ -66,8 +68,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
     final notifDay = DateTime(dateTime.year, dateTime.month, dateTime.day);
     final diff = today.difference(notifDay).inDays;
 
-    if (diff == 0) return 'Today';
-    if (diff == 1) return 'Yesterday';
+    if (diff <= 0) return 'Today';
     if (diff <= 7) return 'This Week';
     if (diff <= 30) return 'This Month';
     return 'Earlier';
@@ -83,6 +84,11 @@ class _NotificationScreenState extends State<NotificationScreen> {
         return Icons.comment;
       case 'reply':
         return Icons.reply;
+      case 'chat_request':
+      case 'chat_request_accepted':
+      case 'chat_request_declined':
+      case 'chat':
+        return Icons.chat_bubble_rounded;
       default:
         return Icons.notifications;
     }
@@ -98,6 +104,12 @@ class _NotificationScreenState extends State<NotificationScreen> {
         return const Color(0xFFFFB800);
       case 'reply':
         return const Color(0xFF69F0AE);
+      case 'chat_request':
+        return const Color(0xFFE9610B);
+      case 'chat_request_accepted':
+        return const Color(0xFF4CAF50);
+      case 'chat_request_declined':
+        return Colors.redAccent;
       default:
         return Colors.grey;
     }
@@ -105,8 +117,44 @@ class _NotificationScreenState extends State<NotificationScreen> {
 
   void _onNotificationTap(NotificationItem item) {
     if (item.type == 'follow') {
-      // Do not navigate anywhere when tapping follow notifications
-      return;
+      // Tapping a follow notification opens the user's profile or shop
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => BrandProfileScreen(
+            brandName: item.fromUsername,
+            brandLogo: item.fromUserPhoto,
+            bio: '',
+            category: '',
+            phone: '',
+            website: '',
+            email: '',
+          ),
+        ),
+      );
+    } else if (item.type == 'chat_request' ||
+               item.type == 'chat_request_accepted' ||
+               item.type == 'chat_request_declined' ||
+               item.type == 'chat') {
+      String? initStatus;
+      if (item.type == 'chat_request') {
+        initStatus = 'pending';
+      } else if (item.type == 'chat_request_accepted') {
+        initStatus = 'accepted';
+      } else if (item.type == 'chat_request_declined') {
+        initStatus = 'declined';
+      }
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => DirectChatScreen(
+            targetUsername: item.fromUsername,
+            targetUserPhoto: item.fromUserPhoto,
+            targetRole: 'shopowner',
+            initialRequestStatus: initStatus,
+          ),
+        ),
+      );
     } else {
       // For like, comment, reply, or any reel notification, open the target reel
       _openReelForNotification(item);
@@ -274,27 +322,37 @@ class _NotificationScreenState extends State<NotificationScreen> {
       body: _isLoading
           ? const Center(child: CircularProgressIndicator(color: Color(0xFFE9610B)))
           : _notifications.isEmpty
-              ? Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
+              ? RefreshIndicator(
+                  onRefresh: _loadNotifications,
+                  color: const Color(0xFFE9610B),
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
                     children: [
-                      Icon(Icons.notifications_none_outlined, size: 80, color: Colors.grey[300]),
-                      const SizedBox(height: 16),
-                      Text(
-                        'No notifications yet',
-                        style: GoogleFonts.inter(
-                          color: Colors.grey[500],
-                          fontSize: 18,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'When someone follows you, likes or comments\non your reels, you\'ll see it here.',
-                        textAlign: TextAlign.center,
-                        style: GoogleFonts.inter(
-                          color: Colors.grey[400],
-                          fontSize: 14,
+                      SizedBox(height: MediaQuery.of(context).size.height * 0.25),
+                      Center(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(Icons.notifications_none_outlined, size: 80, color: Colors.grey[300]),
+                            const SizedBox(height: 16),
+                            Text(
+                              'No notifications yet',
+                              style: GoogleFonts.inter(
+                                color: Colors.grey[500],
+                                fontSize: 18,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              'When someone follows you, likes or comments\non your reels, you\'ll see it here.',
+                              textAlign: TextAlign.center,
+                              style: GoogleFonts.inter(
+                                color: Colors.grey[400],
+                                fontSize: 14,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -318,7 +376,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
     }
 
     // Order sections
-    const sectionOrder = ['Today', 'Yesterday', 'This Week', 'This Month', 'Earlier'];
+    const sectionOrder = ['Today', 'This Week', 'This Month', 'Earlier'];
     final orderedSections = sectionOrder.where((s) => grouped.containsKey(s)).toList();
 
     return ListView.builder(
@@ -363,22 +421,55 @@ class _NotificationScreenState extends State<NotificationScreen> {
             Stack(
               clipBehavior: Clip.none,
               children: [
-                CircleAvatar(
-                  radius: 24,
-                  backgroundColor: Colors.grey[200],
-                  backgroundImage: item.fromUserPhoto.isNotEmpty && item.fromUserPhoto.startsWith('http')
-                      ? NetworkImage(item.fromUserPhoto)
-                      : null,
-                  child: item.fromUserPhoto.isEmpty || !item.fromUserPhoto.startsWith('http')
-                      ? Text(
-                          item.fromUsername.isNotEmpty ? item.fromUsername[0].toUpperCase() : '?',
-                          style: const TextStyle(
-                            color: Color(0xFFE9610B),
-                            fontSize: 20,
-                            fontWeight: FontWeight.bold,
+                ClipOval(
+                  child: Container(
+                    width: 48,
+                    height: 48,
+                    color: const Color(0xFFF1F5F9),
+                    child: (item.fromUserPhoto.isNotEmpty &&
+                            item.fromUserPhoto.startsWith('http') &&
+                            !item.fromUserPhoto.contains('photo-1568901346375'))
+                        ? CachedNetworkImage(
+                            imageUrl: item.fromUserPhoto,
+                            fit: BoxFit.cover,
+                            width: 48,
+                            height: 48,
+                            placeholder: (context, url) => const Center(
+                              child: SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.0,
+                                  color: Color(0xFFE9610B),
+                                ),
+                              ),
+                            ),
+                            errorWidget: (context, url, error) => Center(
+                              child: Text(
+                                item.fromUsername.trim().isNotEmpty
+                                    ? item.fromUsername.trim()[0].toUpperCase()
+                                    : '?',
+                                style: const TextStyle(
+                                  color: Color(0xFFE9610B),
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          )
+                        : Center(
+                            child: Text(
+                              item.fromUsername.trim().isNotEmpty
+                                  ? item.fromUsername.trim()[0].toUpperCase()
+                                  : '?',
+                              style: const TextStyle(
+                                color: Color(0xFFE9610B),
+                                fontSize: 20,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
                           ),
-                        )
-                      : null,
+                  ),
                 ),
                 Positioned(
                   bottom: -2,
@@ -446,12 +537,24 @@ class _NotificationScreenState extends State<NotificationScreen> {
                 padding: const EdgeInsets.only(left: 8),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(6),
-                  child: Image.network(
-                    item.reelThumbnail!,
+                  child: CachedNetworkImage(
+                    imageUrl: item.reelThumbnail!,
                     width: 44,
                     height: 44,
                     fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                    placeholder: (context, url) => Container(
+                      width: 44,
+                      height: 44,
+                      color: Colors.grey[200],
+                      child: const Center(
+                        child: SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 1.5, color: Color(0xFFE9610B)),
+                        ),
+                      ),
+                    ),
+                    errorWidget: (_, __, ___) => const SizedBox.shrink(),
                   ),
                 ),
               ),

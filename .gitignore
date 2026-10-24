@@ -25,3 +25,14 @@
 *.7z
 scratch_check_*
 
+
+*.apk
+*.aab
+reels app/
+*.bak
+
+local_ffmpeg_logs.txt
+logcat_dump.txt
+req.json
+
+screen_*.png

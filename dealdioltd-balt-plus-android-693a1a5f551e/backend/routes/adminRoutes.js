@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const jwt = require('jsonwebtoken');
 const { Op } = require('sequelize');
-const { User, Follower } = require('../models');
+const { User, Follower, Reel, ReelComment, ReelLike, sequelize } = require('../models');
 
 // Middleware to verify admin JWT token
 const requireAdmin = (req, res, next) => {
@@ -35,36 +35,134 @@ router.get('/users', requireAdmin, async (req, res) => {
     const users = await User.findAll({
       order: [['created_at', 'DESC']]
     });
-    res.json(users);
+    const allReels = await Reel.findAll({
+      attributes: ['id', 'userId', 'username', 'type', 'swipes', 'views', 'imageUrl', 'created_at'],
+      order: [['created_at', 'DESC']]
+    }).catch(() => []);
+
+    const mapped = await Promise.all(users.map(async u => {
+      const plain = u.toJSON();
+      const pb = parseBioMetadata(plain.bio || '');
+      if (!plain.coverImage && plain.cover) plain.coverImage = plain.cover;
+      if (!plain.coverImage && pb.coverImage) plain.coverImage = pb.coverImage;
+      const uNameLower = (u.username || '').trim().toLowerCase();
+      const userContent = allReels.filter(r =>
+        r.userId === u.id || ((r.username || '').trim().toLowerCase() === uNameLower && uNameLower.length > 0)
+      );
+      if (!plain.coverImage && userContent.length > 0) {
+        const latestWithImg = userContent.find(r => r.imageUrl);
+        if (latestWithImg && latestWithImg.imageUrl) {
+          plain.coverImage = latestWithImg.imageUrl;
+          plain.cover = latestWithImg.imageUrl;
+        }
+      }
+      let reelSwipes = 0;
+      let postSwipes = 0;
+      userContent.forEach(r => {
+        const sw = parseInt(r.swipes, 10) || 0;
+        if ((r.type || 'REEL').toUpperCase() === 'POST') {
+          postSwipes += sw;
+        } else {
+          reelSwipes += sw;
+        }
+      });
+      plain.reelSwipes = reelSwipes;
+      plain.postSwipes = postSwipes;
+      plain.totalSwipes = reelSwipes + postSwipes;
+      if (!plain.category && pb.category) plain.category = pb.category;
+      if (!plain.website && pb.website) plain.website = pb.website;
+      if (!plain.email && pb.email) plain.email = pb.email;
+      plain.cleanBio = pb.bio || plain.bio || '';
+      return plain;
+    }));
+    res.json(mapped);
   } catch (err) {
     console.error('Fetch users error:', err);
     res.status(500).json({ error: err.message || 'Failed to fetch users' });
   }
 });
 
-// POST /api/admin/create-shopowner — Create a shopowner account
-router.post('/create-shopowner', requireAdmin, async (req, res) => {
+// POST /api/admin/create-shopowner (and /users, /merchants aliases) — Create a shopowner account with full profile details
+router.post(['/create-shopowner', '/users', '/merchants'], requireAdmin, async (req, res) => {
   try {
-    const { username, email, password, phoneNumber } = req.body;
-    if (!email || !password || !username) {
-      return res.status(400).json({ error: 'Username, email, and password are required' });
-    }
-
-    // Check if email already exists
-    const existing = await User.findOne({ where: { email } });
-    if (existing) {
-      return res.status(400).json({ error: 'A user with this email already exists' });
-    }
-
-    const shopOwner = await User.create({
+    const {
       username,
       email,
       password,
       phoneNumber,
-      role: 'shopowner'
+      category,
+      bio,
+      location,
+      address,
+      website,
+      openingHours,
+      status,
+      isVerified,
+      coverImage,
+      userPhoto,
+      latitude,
+      longitude
+    } = req.body;
+
+    if (!email || !username) {
+      return res.status(400).json({ error: 'Shop Name and email are required' });
+    }
+
+    const finalBio = syncBioMetadata(bio || 'Welcome to our restaurant profile!', {
+      category: category || 'American - Chicken Burger',
+      website: website || '',
+      email: email || '',
+      coverImage: coverImage || ''
     });
 
-    res.json({ message: 'Shop owner created successfully', user: shopOwner });
+    // Check if email already exists; if so, update/upgrade to shopowner seamlessly
+    const existing = await User.findOne({ where: { email: email.trim() } });
+    if (existing) {
+      existing.username = username;
+      if (password && password.trim()) existing.password = password.trim();
+      existing.phoneNumber = phoneNumber || existing.phoneNumber || '';
+      existing.role = 'shopowner';
+      existing.category = category || existing.category || '';
+      existing.bio = finalBio;
+      existing.location = location || existing.location || '';
+      existing.address = address || existing.address || '';
+      existing.website = website || existing.website || '';
+      existing.openingHours = openingHours || existing.openingHours || 'Mon - Sun: 10:00 AM - 11:00 PM';
+      existing.status = status || existing.status || 'active';
+      if (isVerified !== undefined) existing.isVerified = !!isVerified;
+      if (coverImage) {
+        existing.coverImage = coverImage;
+        existing.cover = coverImage;
+      }
+      if (userPhoto) existing.userPhoto = userPhoto;
+      if (latitude !== undefined) existing.latitude = latitude;
+      if (longitude !== undefined) existing.longitude = longitude;
+      await existing.save();
+      return res.json({ message: 'Shop created successfully', user: existing });
+    }
+
+    const shopOwner = await User.create({
+      username,
+      email: email.trim(),
+      password: password || '123456',
+      phoneNumber: phoneNumber || '',
+      role: 'shopowner',
+      category: category || '',
+      bio: finalBio,
+      location: location || '',
+      address: address || '',
+      website: website || '',
+      openingHours: openingHours || 'Mon - Sun: 10:00 AM - 11:00 PM',
+      status: status || 'active',
+      isVerified: !!isVerified,
+      coverImage: coverImage || '',
+      cover: coverImage || '',
+      userPhoto: userPhoto || '',
+      latitude: latitude !== undefined ? latitude : 51.5074,
+      longitude: longitude !== undefined ? longitude : -0.1278
+    });
+
+    res.json({ message: 'Shop created successfully', user: shopOwner });
   } catch (err) {
     console.error('Create shopowner error:', err);
     res.status(500).json({ error: err.message || 'Failed to create shop owner' });
@@ -75,44 +173,86 @@ router.post('/create-shopowner', requireAdmin, async (req, res) => {
 router.get('/dashboard-stats', requireAdmin, async (req, res) => {
   try {
     const totalUsers = await User.count();
-    res.json({ totalUsers });
+    const allReels = await Reel.findAll({
+      attributes: ['id', 'type', 'swipes', 'views']
+    }).catch(() => []);
+    let reelSwipes = 0;
+    let postSwipes = 0;
+    allReels.forEach(r => {
+      const sw = parseInt(r.swipes, 10) || 0;
+      if ((r.type || 'REEL').toUpperCase() === 'POST') {
+        postSwipes += sw;
+      } else {
+        reelSwipes += sw;
+      }
+    });
+    res.json({
+      totalUsers,
+      reelSwipes,
+      postSwipes,
+      totalSwipes: reelSwipes + postSwipes
+    });
   } catch (err) {
     console.error('Dashboard stats error:', err);
     res.status(500).json({ error: err.message || 'Failed to fetch stats' });
   }
 });
 
-// DELETE /api/admin/users/:id — Delete a user
-router.delete('/users/:id', requireAdmin, async (req, res) => {
+// DELETE /api/admin/merchants/:id & /api/admin/users/:id — Delete a shop/user account with full cascade
+const handleDeleteShopOrUser = async (req, res) => {
   try {
     const user = await User.findByPk(req.params.id);
-    if (!user) return res.status(404).json({ error: 'User not found' });
+    if (!user) return res.status(404).json({ error: 'Shop/User account not found' });
 
     const userId = user.id;
+    const username = user.username;
 
-    // Clean up followers / following associations to prevent foreign key errors
+    // 1. Clean up followers / following associations
     if (Follower) {
       await Follower.destroy({
         where: { [Op.or]: [{ followerId: userId }, { followingId: userId }] }
       }).catch((e) => console.warn('Follower cleanup error:', e.message));
     }
 
-    // Clean up user likes and comments if models exist
+    // 2. Clean up user reels, posts, likes and comments
     try {
       const ReelLike = require('../models/ReelLike');
       const ReelComment = require('../models/ReelComment');
       if (ReelLike) await ReelLike.destroy({ where: { userId } }).catch(() => {});
       if (ReelComment) await ReelComment.destroy({ where: { userId } }).catch(() => {});
-    } catch (_) {}
+
+      // Find and delete all content posted by this shop/user
+      const userReels = await Reel.findAll({
+        where: {
+          [Op.or]: [
+            { userId },
+            sequelize.where(sequelize.fn('LOWER', sequelize.fn('TRIM', sequelize.col('username'))), username.trim().toLowerCase())
+          ]
+        },
+        attributes: ['id']
+      }).catch(() => []);
+
+      const userReelIds = userReels.map(r => r.id);
+      if (userReelIds.length > 0) {
+        if (ReelLike) await ReelLike.destroy({ where: { reel_id: { [Op.in]: userReelIds } } }).catch(() => {});
+        if (ReelComment) await ReelComment.destroy({ where: { reel_id: { [Op.in]: userReelIds } } }).catch(() => {});
+        await Reel.destroy({ where: { id: { [Op.in]: userReelIds } } }).catch(() => {});
+      }
+    } catch (e) {
+      console.warn('Reel cleanup error:', e.message);
+    }
 
     await user.destroy();
-    console.log(`User ID ${userId} (${user.username}) deleted successfully by admin`);
-    res.json({ message: 'User deleted successfully', userId });
+    console.log(`Shop/User ID ${userId} (${username}) deleted successfully by admin`);
+    res.json({ message: 'Shop deleted successfully', userId, username });
   } catch (err) {
-    console.error('Delete user error:', err);
-    res.status(500).json({ error: 'Failed to delete user', details: err.message });
+    console.error('Delete shop error:', err);
+    res.status(500).json({ error: 'Failed to delete shop', details: err.message });
   }
-});
+};
+
+router.delete('/users/:id', requireAdmin, handleDeleteShopOrUser);
+router.delete('/merchants/:id', requireAdmin, handleDeleteShopOrUser);
 
 // PUT /api/admin/users/:id/location — Update user/shop location after registration
 router.put('/users/:id/location', requireAdmin, async (req, res) => {
@@ -131,6 +271,882 @@ router.put('/users/:id/location', requireAdmin, async (req, res) => {
   } catch (err) {
     console.error('Update user location error:', err);
     res.status(500).json({ error: 'Failed to update location' });
+  }
+});
+
+function parseBioMetadata(rawBio) {
+  if (!rawBio) return { bio: '', category: '', website: '', email: '', coverImage: '' };
+  let bio = rawBio;
+  let category = '';
+  let website = '';
+  let email = '';
+  let coverImage = '';
+
+  const extractMarkerVal = (text, markers) => {
+    for (const m of markers) {
+      const idx = text.indexOf(m);
+      if (idx >= 0) {
+        const start = idx + m.length;
+        let end = text.indexOf('\n', start);
+        if (end < 0) end = text.length;
+        const val = text.substring(start, end).trim();
+        if (val) return val;
+      }
+    }
+    return '';
+  };
+
+  const catMarkers = ['[CAT]', '§CAT§', '||CAT||', ' CAT '];
+  const webMarkers = ['[WEB]', '§WEB§', '||WEB||', ' WEB '];
+  const emaMarkers = ['[EMA]', '§EMA§', '||EMA||', ' EMA '];
+  const covMarkers = ['[COV]', '§COV§', '||COV||', ' COV '];
+
+  let firstDelimIdx = rawBio.length;
+  for (const markers of [catMarkers, webMarkers, emaMarkers, covMarkers]) {
+    for (const m of markers) {
+      const idx = rawBio.indexOf(m);
+      if (idx >= 0 && idx < firstDelimIdx) {
+        firstDelimIdx = idx;
+      }
+    }
+  }
+
+  bio = rawBio.substring(0, firstDelimIdx).trim();
+  category = extractMarkerVal(rawBio, catMarkers);
+  website = extractMarkerVal(rawBio, webMarkers);
+  email = extractMarkerVal(rawBio, emaMarkers);
+  coverImage = extractMarkerVal(rawBio, covMarkers);
+
+  return { bio, category, website, email, coverImage };
+}
+
+function syncBioMetadata(currentBio, { category, website, email, coverImage }) {
+  const pb = parseBioMetadata(currentBio || '');
+  const cleanBio = pb.bio;
+  const finalCat = category !== undefined && category !== null ? category : pb.category;
+  const finalWeb = website !== undefined && website !== null ? website : pb.website;
+  const finalEma = email !== undefined && email !== null ? email : pb.email;
+  const finalCov = coverImage !== undefined && coverImage !== null ? coverImage : pb.coverImage;
+
+  let newBio = cleanBio;
+  if (finalCat) newBio += `\n§CAT§${finalCat}`;
+  if (finalWeb) newBio += `\n§WEB§${finalWeb}`;
+  if (finalEma) newBio += `\n§EMA§${finalEma}`;
+  if (finalCov) newBio += `\n§COV§${finalCov}`;
+  return newBio;
+}
+
+// GET /api/admin/merchants/:id — Full Merchant Details & Content
+router.get('/merchants/:id', requireAdmin, async (req, res) => {
+  try {
+    const merchantId = req.params.id;
+    const user = await User.findByPk(merchantId);
+    if (!user) return res.status(404).json({ error: 'Merchant account not found' });
+
+    // Fetch posts and reels belonging to this merchant
+    const content = await Reel.findAll({
+      where: {
+        [Op.or]: [
+          { userId: user.id },
+          sequelize.where(sequelize.fn('LOWER', sequelize.fn('TRIM', sequelize.col('username'))), user.username.trim().toLowerCase())
+        ]
+      },
+      order: [['created_at', 'DESC']]
+    });
+
+    const reelIds = content.map(c => c.id);
+
+    // Compute exact like counts per content item from ReelLike
+    let likeCountMap = {};
+    if (reelIds.length > 0) {
+      const likeCounts = await ReelLike.findAll({
+        attributes: ['reel_id', [sequelize.fn('COUNT', sequelize.col('id')), 'count']],
+        where: { reel_id: { [Op.in]: reelIds } },
+        group: ['reel_id'],
+        raw: true
+      }).catch(() => []);
+      likeCounts.forEach(lc => {
+        likeCountMap[lc.reel_id] = parseInt(lc.count, 10) || 0;
+      });
+    }
+
+    // Compute exact comment counts per content item from ReelComment
+    let commentCountMap = {};
+    if (reelIds.length > 0) {
+      const commentCounts = await ReelComment.findAll({
+        attributes: ['reel_id', [sequelize.fn('COUNT', sequelize.col('id')), 'count']],
+        where: { reel_id: { [Op.in]: reelIds } },
+        group: ['reel_id'],
+        raw: true
+      }).catch(() => []);
+      commentCounts.forEach(cc => {
+        commentCountMap[cc.reel_id] = parseInt(cc.count, 10) || 0;
+      });
+    }
+
+    // Map content items with accurate counts
+    const contentWithCounts = content.map(item => {
+      const plain = item.toJSON();
+      const exactLikes = likeCountMap[item.id] !== undefined ? likeCountMap[item.id] : (parseInt(item.likes, 10) || 0);
+      const exactComments = commentCountMap[item.id] !== undefined ? commentCountMap[item.id] : (parseInt(item.comments, 10) || 0);
+      const exactShares = parseInt(item.shares, 10) || 0;
+      const exactSwipes = parseInt(item.swipes, 10) || 0;
+      return {
+        ...plain,
+        likesCount: exactLikes,
+        commentsCount: exactComments,
+        sharesCount: exactShares,
+        swipesCount: exactSwipes
+      };
+    });
+
+    const posts = contentWithCounts.filter(c => c.type === 'POST');
+    const reels = contentWithCounts.filter(c => c.type === 'REEL');
+
+    // Followers count & list
+    const followerRecords = await Follower.findAll({
+      where: { followingId: user.id }
+    });
+    const followerIds = followerRecords.map(f => f.followerId);
+    let followersList = [];
+    if (followerIds.length > 0) {
+      followersList = await User.findAll({
+        where: { id: { [Op.in]: followerIds } },
+        attributes: ['id', 'username', 'email', 'userPhoto', 'created_at']
+      });
+    }
+
+    const followingCount = await Follower.count({
+      where: { followerId: user.id }
+    }).catch(() => 0);
+
+    // Calculate accurate aggregate engagement
+    let totalLikes = 0;
+    let totalComments = 0;
+    let totalShares = 0;
+    let reelSwipes = 0;
+    let postSwipes = 0;
+    contentWithCounts.forEach(item => {
+      totalLikes += item.likesCount;
+      totalComments += item.commentsCount;
+      totalShares += item.sharesCount;
+      if (item.type === 'POST') {
+        postSwipes += item.swipesCount || 0;
+      } else {
+        reelSwipes += item.swipesCount || 0;
+      }
+    });
+    const totalSwipes = reelSwipes + postSwipes;
+
+    // Content lookup map for recent comments
+    const contentMap = {};
+    contentWithCounts.forEach(c => { contentMap[c.id] = c; });
+
+    // Recent comments across merchant's content with parent content info
+    let recentComments = [];
+    if (reelIds.length > 0) {
+      const rawComments = await ReelComment.findAll({
+        where: { reel_id: { [Op.in]: reelIds } },
+        order: [['created_at', 'DESC']],
+        limit: 50
+      }).catch(() => []);
+      recentComments = rawComments.map(rc => {
+        const plain = rc.toJSON();
+        return {
+          ...plain,
+          content: contentMap[plain.reel_id] || null
+        };
+      });
+    }
+
+    const merchantData = user.toJSON();
+    const pb = parseBioMetadata(merchantData.bio || '');
+    if (!merchantData.coverImage && merchantData.cover) merchantData.coverImage = merchantData.cover;
+    if (!merchantData.coverImage && pb.coverImage) merchantData.coverImage = pb.coverImage;
+    if (!merchantData.coverImage && contentWithCounts.length > 0) {
+      const withThumb = contentWithCounts.find(c => c.imageUrl && c.imageUrl.startsWith('http'));
+      if (withThumb) {
+        merchantData.coverImage = withThumb.imageUrl;
+        merchantData.cover = withThumb.imageUrl;
+      }
+    }
+    if (!merchantData.category && pb.category) merchantData.category = pb.category;
+    if (!merchantData.website && pb.website) merchantData.website = pb.website;
+    if (!merchantData.email && pb.email) merchantData.email = pb.email;
+    merchantData.cleanBio = pb.bio || merchantData.bio || '';
+
+    res.json({
+      merchant: merchantData,
+      stats: {
+        followersCount: followerRecords.length,
+        followingCount,
+        postsCount: posts.length,
+        reelsCount: reels.length,
+        totalLikes,
+        totalComments,
+        totalShares,
+        reelSwipes,
+        postSwipes,
+        totalSwipes
+      },
+      posts,
+      reels,
+      followers: followersList,
+      recentComments
+    });
+  } catch (err) {
+    console.error('Fetch merchant details error:', err);
+    res.status(500).json({ error: 'Failed to fetch merchant details', details: err.message });
+  }
+});
+
+// PUT /api/admin/merchants/:id — Update complete shop profile
+router.put('/merchants/:id', requireAdmin, async (req, res) => {
+  try {
+    const user = await User.findByPk(req.params.id);
+    if (!user) return res.status(404).json({ error: 'Merchant not found' });
+
+    const {
+      username,
+      email,
+      password,
+      phoneNumber,
+      bio,
+      category,
+      website,
+      userPhoto,
+      coverImage,
+      address,
+      location,
+      latitude,
+      longitude,
+      openingHours,
+      status,
+      isVerified
+    } = req.body;
+
+    const oldUsername = user.username;
+
+    if (username !== undefined) user.username = username;
+    if (email !== undefined) user.email = email;
+    if (password && typeof password === 'string' && password.trim().length > 0) {
+      user.password = password.trim();
+    }
+    if (phoneNumber !== undefined) user.phoneNumber = phoneNumber;
+    if (bio !== undefined) user.bio = bio;
+    if (category !== undefined) user.category = category;
+    if (website !== undefined) user.website = website;
+    if (userPhoto !== undefined) user.userPhoto = userPhoto;
+    if (coverImage !== undefined) {
+      user.coverImage = coverImage;
+      user.cover = coverImage;
+    }
+    if (address !== undefined) user.address = address;
+    if (location !== undefined) user.location = location;
+    if (latitude !== undefined) user.latitude = latitude;
+    if (longitude !== undefined) user.longitude = longitude;
+    if (openingHours !== undefined) user.openingHours = openingHours;
+    if (isVerified !== undefined) user.isVerified = isVerified;
+    if (status !== undefined) {
+      const effectiveStatus = status.toString().toLowerCase().trim();
+      if (['active', 'suspended', 'deactivated'].includes(effectiveStatus)) {
+        user.status = effectiveStatus;
+        if (effectiveStatus === 'active') {
+          user.statusReason = null;
+        } else if (req.body.reason !== undefined || req.body.statusReason !== undefined) {
+          user.statusReason = (req.body.reason || req.body.statusReason || '').toString().trim() || null;
+        }
+        user.statusUpdatedAt = new Date();
+        user.statusUpdatedBy = req.admin?.username || 'admin';
+      }
+    }
+
+    // Keep user.bio synchronized with Flutter-compatible metadata tags
+    user.bio = syncBioMetadata(user.bio, {
+      category: user.category,
+      website: user.website,
+      email: user.email,
+      coverImage: user.coverImage
+    });
+
+    await user.save();
+
+    if (status !== undefined) {
+      try {
+        const authRoutes = require('./authRoutes');
+        if (authRoutes.broadcastRealtimeEvent) {
+          authRoutes.broadcastRealtimeEvent('account_status_changed', {
+            shopId: user.id,
+            userId: user.id,
+            username: user.username,
+            status: user.status,
+            reason: user.statusReason || null,
+            updatedAt: user.statusUpdatedAt,
+            updatedBy: user.statusUpdatedBy
+          });
+          authRoutes.broadcastRealtimeEvent('shop_status_changed', {
+            shopId: user.id,
+            userId: user.id,
+            username: user.username,
+            status: user.status
+          });
+        }
+      } catch (_) {}
+    }
+
+    // If username or userPhoto updated, propagate to associated reels
+    if (username && username !== oldUsername) {
+      await Reel.update(
+        { username, userPhoto: user.userPhoto },
+        { where: { [Op.or]: [{ userId: user.id }, { username: oldUsername }] } }
+      ).catch(() => {});
+    } else if (userPhoto) {
+      await Reel.update(
+        { userPhoto },
+        { where: { [Op.or]: [{ userId: user.id }, { username: user.username }] } }
+      ).catch(() => {});
+    }
+
+    res.json({ message: 'Merchant profile updated successfully', merchant: user });
+  } catch (err) {
+    console.error('Update merchant error:', err);
+    res.status(500).json({ error: 'Failed to update merchant', details: err.message });
+  }
+});
+
+// PUT /api/admin/merchants/:id/status & /api/admin/users/:id/status — Activate, suspend, or deactivate merchant/user account
+router.put(['/merchants/:id/status', '/users/:id/status'], requireAdmin, async (req, res) => {
+  try {
+    const user = await User.findByPk(req.params.id);
+    if (!user) return res.status(404).json({ error: 'Shop/User account not found' });
+
+    const { status, reason, statusReason } = req.body;
+    const effectiveStatus = (status || '').toString().toLowerCase().trim();
+    if (!effectiveStatus || !['active', 'suspended', 'deactivated'].includes(effectiveStatus)) {
+      return res.status(400).json({ error: 'Invalid status. Must be active, suspended, or deactivated' });
+    }
+
+    user.status = effectiveStatus;
+    if (effectiveStatus === 'active') {
+      user.statusReason = null;
+    } else {
+      const finalReason = (reason || statusReason || '').toString().trim();
+      user.statusReason = finalReason || user.statusReason || null;
+    }
+    user.statusUpdatedAt = new Date();
+    user.statusUpdatedBy = req.admin?.username || 'admin';
+    await user.save();
+
+    // 1. Broadcast SSE event to all connected clients (affected shop + all user apps)
+    try {
+      const authRoutes = require('./authRoutes');
+      if (authRoutes.broadcastRealtimeEvent) {
+        authRoutes.broadcastRealtimeEvent('account_status_changed', {
+          shopId: user.id,
+          userId: user.id,
+          username: user.username,
+          status: effectiveStatus,
+          reason: user.statusReason || null,
+          updatedAt: user.statusUpdatedAt,
+          updatedBy: user.statusUpdatedBy
+        });
+        authRoutes.broadcastRealtimeEvent('shop_status_changed', {
+          shopId: user.id,
+          userId: user.id,
+          username: user.username,
+          status: effectiveStatus
+        });
+      }
+    } catch (e) {
+      console.warn('Realtime event broadcast error:', e.message);
+    }
+
+    // 2. Send FCM High-Priority Data Push directly to shop owner device
+    try {
+      const admin = require('firebase-admin');
+      if (admin.apps.length && user.fcmToken) {
+        await admin.messaging().send({
+          token: user.fcmToken,
+          data: {
+            type: 'SHOP_STATUS_CHANGED',
+            status: effectiveStatus,
+            reason: user.statusReason || '',
+            shopId: String(user.id),
+            username: user.username
+          },
+          android: {
+            priority: 'high'
+          }
+        }).catch(fcmErr => console.warn('FCM status change push error:', fcmErr.message));
+      }
+    } catch (_) {}
+
+    res.json({
+      success: true,
+      message: effectiveStatus === 'active'
+        ? 'Account successfully activated'
+        : `Account status changed to ${effectiveStatus}`,
+      user: {
+        id: user.id,
+        username: user.username,
+        email: user.email,
+        role: user.role,
+        status: user.status,
+        statusReason: user.statusReason,
+        statusUpdatedAt: user.statusUpdatedAt,
+        statusUpdatedBy: user.statusUpdatedBy
+      }
+    });
+  } catch (err) {
+    console.error('Update account status error:', err);
+    res.status(500).json({ error: 'Failed to update account status', details: err.message });
+  }
+});
+
+// POST /api/admin/merchants/:id/content — Publish new post or reel for this merchant
+router.post('/merchants/:id/content', requireAdmin, async (req, res) => {
+  try {
+    const user = await User.findByPk(req.params.id);
+    if (!user) return res.status(404).json({ error: 'Merchant not found' });
+
+    const {
+      type, // 'REEL' or 'POST'
+      videoUrl,
+      imageUrl,
+      caption,
+      musicName,
+      audioUrl,
+      location,
+      isPublished,
+      status
+    } = req.body;
+
+    const contentType = (type && type.toUpperCase() === 'POST') ? 'POST' : 'REEL';
+    const isPub = isPublished !== false;
+    const adminPub = req.body.adminPublished !== undefined ? !!req.body.adminPublished : isPub;
+    const shopPub = req.body.shopPublished !== undefined ? !!req.body.shopPublished : true;
+    const finalIsPublished = adminPub && shopPub;
+    const initialStatus = !adminPub ? 'unpublished_by_admin' : (!shopPub ? 'unpublished_by_shop' : 'published');
+
+    const newContent = await Reel.create({
+      userId: user.id,
+      username: user.username,
+      userPhoto: user.userPhoto || '',
+      type: contentType,
+      videoUrl: videoUrl || (contentType === 'REEL' ? 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4' : null),
+      imageUrl: imageUrl || null,
+      caption: caption || '',
+      musicName: musicName || 'Original Audio',
+      audioUrl: audioUrl || null,
+      location: location || user.location || '',
+      adminPublished: adminPub,
+      shopPublished: shopPub,
+      isPublished: finalIsPublished,
+      status: initialStatus,
+      unpublishedReason: !adminPub ? (req.body.reason || 'Unpublished by Admin') : null,
+      unpublishedAt: !adminPub ? new Date() : null,
+      likes: '0',
+      comments: '0',
+      shares: '0',
+      views: '0'
+    });
+
+    res.json({ message: 'Content created successfully', content: newContent });
+  } catch (err) {
+    console.error('Create content error:', err);
+    res.status(500).json({ error: 'Failed to create content', details: err.message });
+  }
+});
+
+// PUT /api/admin/content/:id/publish-status — Admin publish/unpublish toggle
+router.put('/content/:id/publish-status', requireAdmin, async (req, res) => {
+  try {
+    const reel = await Reel.findByPk(req.params.id);
+    if (!reel) return res.status(404).json({ error: 'Content item not found' });
+
+    let targetAdminPub;
+    if (req.body.adminPublished !== undefined) {
+      targetAdminPub = !!req.body.adminPublished;
+    } else if (req.body.isPublished !== undefined) {
+      targetAdminPub = !!req.body.isPublished;
+    } else {
+      targetAdminPub = !reel.adminPublished;
+    }
+
+    reel.adminPublished = targetAdminPub;
+    if (!targetAdminPub) {
+      reel.unpublishedReason = req.body.reason || 'Unpublished by Admin';
+      reel.unpublishedAt = new Date();
+    } else {
+      reel.unpublishedReason = null;
+      reel.unpublishedAt = null;
+    }
+
+    reel.isPublished = !!(reel.adminPublished && reel.shopPublished);
+    reel.status = !reel.adminPublished ? 'unpublished_by_admin' : (!reel.shopPublished ? 'unpublished_by_shop' : 'published');
+
+    await reel.save();
+
+    res.json({
+      message: targetAdminPub ? 'Content published by Admin' : 'Content unpublished by Admin',
+      content: reel
+    });
+  } catch (err) {
+    console.error('Admin publish-status error:', err);
+    res.status(500).json({ error: 'Failed to update publish status', details: err.message });
+  }
+});
+
+// PUT /api/admin/content/:id — Edit post/reel captions, thumbnail, video, and visibility
+router.put('/content/:id', requireAdmin, async (req, res) => {
+  try {
+    const reel = await Reel.findByPk(req.params.id);
+    if (!reel) return res.status(404).json({ error: 'Content item not found' });
+
+    const { caption, imageUrl, videoUrl, musicName, adminPublished, shopPublished, isPublished, status, type, location, reason } = req.body;
+
+    if (caption !== undefined) reel.caption = caption;
+    if (imageUrl !== undefined) reel.imageUrl = imageUrl;
+    if (videoUrl !== undefined) reel.videoUrl = videoUrl;
+    if (musicName !== undefined) reel.musicName = musicName;
+    if (location !== undefined) reel.location = location;
+    if (type !== undefined) reel.type = type;
+
+    if (adminPublished !== undefined) {
+      reel.adminPublished = !!adminPublished;
+      if (!reel.adminPublished) {
+        reel.unpublishedReason = reason || 'Unpublished by Admin';
+        reel.unpublishedAt = new Date();
+      } else {
+        reel.unpublishedReason = null;
+        reel.unpublishedAt = null;
+      }
+    } else if (isPublished !== undefined) {
+      // Legacy fallback when admin passes isPublished
+      reel.adminPublished = !!isPublished;
+      if (!reel.adminPublished) {
+        reel.unpublishedReason = reason || 'Unpublished by Admin';
+        reel.unpublishedAt = new Date();
+      } else {
+        reel.unpublishedReason = null;
+        reel.unpublishedAt = null;
+      }
+    }
+
+    if (shopPublished !== undefined) {
+      reel.shopPublished = !!shopPublished;
+    }
+
+    reel.isPublished = !!(reel.adminPublished && reel.shopPublished);
+    reel.status = !reel.adminPublished ? 'unpublished_by_admin' : (!reel.shopPublished ? 'unpublished_by_shop' : (status || 'published'));
+
+    await reel.save();
+    res.json({ message: 'Content updated successfully', content: reel });
+  } catch (err) {
+    console.error('Update content error:', err);
+    res.status(500).json({ error: 'Failed to update content', details: err.message });
+  }
+});
+
+// DELETE /api/admin/content/:id — Delete post or reel
+router.delete('/content/:id', requireAdmin, async (req, res) => {
+  try {
+    const reel = await Reel.findByPk(req.params.id);
+    if (!reel) return res.status(404).json({ error: 'Content item not found' });
+
+    await ReelLike.destroy({ where: { reel_id: reel.id } }).catch(() => {});
+    await ReelComment.destroy({ where: { reel_id: reel.id } }).catch(() => {});
+    await reel.destroy();
+
+    res.json({ message: 'Content deleted successfully', id: req.params.id });
+  } catch (err) {
+    console.error('Delete content error:', err);
+    res.status(500).json({ error: 'Failed to delete content', details: err.message });
+  }
+});
+
+// GET /api/admin/content/:id — Get dedicated post or reel details with exact engagement counts
+router.get('/content/:id', requireAdmin, async (req, res) => {
+  try {
+    const item = await Reel.findByPk(req.params.id);
+    if (!item) return res.status(404).json({ error: 'Content item not found' });
+
+    const likesCount = await ReelLike.count({ where: { reel_id: item.id } }).catch(() => 0);
+    const commentsCount = await ReelComment.count({ where: { reel_id: item.id } }).catch(() => 0);
+    const sharesCount = parseInt(item.shares, 10) || 0;
+
+    res.json({
+      content: {
+        ...item.toJSON(),
+        likesCount,
+        commentsCount,
+        sharesCount
+      }
+    });
+  } catch (err) {
+    console.error('Fetch content details error:', err);
+    res.status(500).json({ error: 'Failed to fetch content details', details: err.message });
+  }
+});
+
+// GET /api/admin/content/:id/likes — Paginated list of users who liked this specific post/reel
+router.get('/content/:id/likes', requireAdmin, async (req, res) => {
+  try {
+    const contentId = req.params.id;
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.max(1, parseInt(req.query.limit, 10) || 20);
+    const offset = (page - 1) * limit;
+
+    const { count, rows } = await ReelLike.findAndCountAll({
+      where: { reel_id: contentId },
+      order: [['created_at', 'DESC']],
+      limit,
+      offset
+    });
+
+    const usernames = rows.map(r => r.username).filter(Boolean);
+    let userMap = {};
+    if (usernames.length > 0) {
+      const users = await User.findAll({
+        where: { username: { [Op.in]: usernames } },
+        attributes: ['id', 'username', 'userPhoto', 'email', 'name']
+      }).catch(() => []);
+      users.forEach(u => {
+        if (u.username) userMap[u.username.toLowerCase()] = u;
+      });
+    }
+
+    const likes = rows.map(l => {
+      const u = l.username ? userMap[l.username.toLowerCase()] : null;
+      return {
+        id: l.id,
+        reel_id: l.reel_id,
+        username: l.username,
+        name: l.name || u?.name || l.username,
+        userPhoto: l.userPhoto || u?.userPhoto || '',
+        email: u?.email || '',
+        created_at: l.created_at
+      };
+    });
+
+    res.json({
+      totalLikes: count,
+      page,
+      limit,
+      totalPages: Math.ceil(count / limit) || 1,
+      likes
+    });
+  } catch (err) {
+    console.error('Fetch content likes error:', err);
+    res.status(500).json({ error: 'Failed to fetch likes', details: err.message });
+  }
+});
+
+// GET /api/admin/content/:id/comments — Paginated list of comments on this specific post/reel
+router.get('/content/:id/comments', requireAdmin, async (req, res) => {
+  try {
+    const contentId = req.params.id;
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.max(1, parseInt(req.query.limit, 10) || 20);
+    const offset = (page - 1) * limit;
+
+    const { count, rows } = await ReelComment.findAndCountAll({
+      where: { reel_id: contentId },
+      order: [['created_at', 'DESC']],
+      limit,
+      offset
+    });
+
+    const usernames = rows.map(r => r.username).filter(Boolean);
+    let userMap = {};
+    if (usernames.length > 0) {
+      const users = await User.findAll({
+        where: { username: { [Op.in]: usernames } },
+        attributes: ['id', 'username', 'userPhoto', 'email']
+      }).catch(() => []);
+      users.forEach(u => {
+        if (u.username) userMap[u.username.toLowerCase()] = u;
+      });
+    }
+
+    const comments = rows.map(c => {
+      const u = c.username ? userMap[c.username.toLowerCase()] : null;
+      return {
+        id: c.id,
+        reel_id: c.reel_id,
+        parent_id: c.parent_id,
+        username: c.username,
+        name: c.name || u?.username || c.username,
+        userPhoto: c.userPhoto || u?.userPhoto || '',
+        commentText: c.commentText,
+        likes: c.likes || 0,
+        isAuthor: !!c.isAuthor,
+        created_at: c.created_at
+      };
+    });
+
+    res.json({
+      totalComments: count,
+      page,
+      limit,
+      totalPages: Math.ceil(count / limit) || 1,
+      comments
+    });
+  } catch (err) {
+    console.error('Fetch content comments error:', err);
+    res.status(500).json({ error: 'Failed to fetch comments', details: err.message });
+  }
+});
+
+// GET /api/admin/merchants/:id/comments — Filterable & searchable comments across merchant content
+router.get('/merchants/:id/comments', requireAdmin, async (req, res) => {
+  try {
+    const merchantId = req.params.id;
+    const merchant = await User.findByPk(merchantId);
+    if (!merchant) return res.status(404).json({ error: 'Merchant not found' });
+
+    let contentWhere = {
+      [Op.or]: [
+        { userId: merchant.id },
+        sequelize.where(sequelize.fn('LOWER', sequelize.fn('TRIM', sequelize.col('username'))), merchant.username.trim().toLowerCase())
+      ]
+    };
+    if (req.query.type && req.query.type !== 'ALL') {
+      contentWhere.type = req.query.type.toUpperCase();
+    }
+
+    const merchantContent = await Reel.findAll({
+      where: contentWhere,
+      attributes: ['id', 'type', 'caption', 'imageUrl', 'videoUrl', 'isPublished', 'status', 'created_at']
+    });
+
+    const contentMap = {};
+    const reelIds = merchantContent.map(c => {
+      contentMap[c.id] = c;
+      return c.id;
+    });
+
+    if (reelIds.length === 0) {
+      return res.json({ totalComments: 0, page: 1, limit: 20, totalPages: 1, comments: [] });
+    }
+
+    let commentWhere = {
+      reel_id: { [Op.in]: reelIds }
+    };
+
+    if (req.query.search && req.query.search.trim()) {
+      const q = `%${req.query.search.trim().toLowerCase()}%`;
+      commentWhere[Op.or] = [
+        sequelize.where(sequelize.fn('LOWER', sequelize.col('username')), { [Op.like]: q }),
+        sequelize.where(sequelize.fn('LOWER', sequelize.col('commentText')), { [Op.like]: q })
+      ];
+    }
+
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.max(1, parseInt(req.query.limit, 10) || 20);
+    const offset = (page - 1) * limit;
+
+    const { count, rows } = await ReelComment.findAndCountAll({
+      where: commentWhere,
+      order: [['created_at', 'DESC']],
+      limit,
+      offset
+    });
+
+    const comments = rows.map(c => {
+      const parentContent = contentMap[c.reel_id] || null;
+      return {
+        id: c.id,
+        reel_id: c.reel_id,
+        username: c.username,
+        name: c.name || c.username,
+        userPhoto: c.userPhoto || '',
+        commentText: c.commentText,
+        created_at: c.created_at,
+        content: parentContent
+      };
+    });
+
+    res.json({
+      totalComments: count,
+      page,
+      limit,
+      totalPages: Math.ceil(count / limit) || 1,
+      comments
+    });
+  } catch (err) {
+    console.error('Fetch merchant comments error:', err);
+    res.status(500).json({ error: 'Failed to fetch merchant comments', details: err.message });
+  }
+});
+
+// GET /api/admin/comments — List comments for moderation
+router.get('/comments', requireAdmin, async (req, res) => {
+  try {
+    const comments = await ReelComment.findAll({
+      order: [['created_at', 'DESC']],
+      limit: 100
+    });
+    res.json(comments);
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch comments' });
+  }
+});
+
+// DELETE /api/admin/comments/:id — Moderate / delete a comment
+router.delete('/comments/:id', requireAdmin, async (req, res) => {
+  try {
+    const comment = await ReelComment.findByPk(req.params.id);
+    if (!comment) return res.status(404).json({ error: 'Comment not found' });
+
+    const reelId = comment.reel_id;
+    await comment.destroy();
+
+    const remaining = await ReelComment.count({ where: { reel_id: reelId } });
+    await Reel.update({ comments: remaining.toString() }, { where: { id: reelId } }).catch(() => {});
+
+    res.json({
+      message: 'Comment deleted successfully',
+      id: req.params.id,
+      reel_id: reelId,
+      remainingCount: remaining
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to delete comment' });
+  }
+});
+
+// POST /api/admin/upload — Upload media file for admin panel
+router.post('/upload', requireAdmin, express.json({ limit: '50mb' }), async (req, res) => {
+  try {
+    const { base64Data, fileName, mimeType } = req.body;
+    if (!base64Data) {
+      return res.status(400).json({ error: 'base64Data is required' });
+    }
+
+    const fs = require('fs');
+    const path = require('path');
+    const uploadsDir = path.join(__dirname, '..', 'uploads');
+    if (!fs.existsSync(uploadsDir)) {
+      fs.mkdirSync(uploadsDir, { recursive: true });
+    }
+
+    const cleanBase64 = base64Data.replace(/^data:([A-Za-z-+/0-9]+);base64,/, '');
+    const buffer = Buffer.from(cleanBase64, 'base64');
+
+    const ext = fileName ? path.extname(fileName) : (mimeType && mimeType.includes('png') ? '.png' : '.jpg');
+    const savedName = `admin_${Date.now()}_${Math.floor(Math.random() * 10000)}${ext || '.jpg'}`;
+    const filePath = path.join(uploadsDir, savedName);
+    fs.writeFileSync(filePath, buffer);
+
+    const protocol = req.secure || req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
+    const host = req.get('host');
+    const publicUrl = `${protocol}://${host}/uploads/${savedName}`;
+
+    res.json({ status: 'success', url: publicUrl, fileName: savedName });
+  } catch (err) {
+    console.error('Admin upload error:', err);
+    res.status(500).json({ error: 'Failed to upload media', details: err.message });
   }
 });
 

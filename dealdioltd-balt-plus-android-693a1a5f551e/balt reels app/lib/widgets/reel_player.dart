@@ -1,0 +1,2633 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:video_player/video_player.dart';
+import 'package:audioplayers/audioplayers.dart';
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:http/http.dart' as http;
+import '../api_config.dart';
+import '../home_screen.dart';
+import '../brand_profile_screen.dart';
+import '../deal_claim_bottom_sheet.dart';
+import 'home_feed_utils.dart';
+import 'home_feed_widgets.dart';
+import 'likes_and_plays_bottom_sheet.dart';
+import 'reel_comments_bottom_sheet.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+import 'package:visibility_detector/visibility_detector.dart';
+import 'reel_text_overlay.dart';
+import '../audio_cache_manager.dart';
+import '../screens/favourites_screen.dart';
+import 'post_options_bottom_sheet.dart';
+import 'rotating_location_time_subtitle.dart';
+import '../notification_model.dart';
+class ReelAudioManager {
+  static String? _activeReelId;
+  static AudioPlayer? _activeBgPlayer;
+  static List<AudioPlayer>? _activeMultiAudioPlayers;
+
+  static String? get activeReelId => _activeReelId;
+
+  static void setActiveReel(String reelId, {AudioPlayer? bgPlayer, List<AudioPlayer>? multiPlayers}) {
+    if (_activeReelId != null && _activeReelId != reelId) {
+      try {
+        _activeBgPlayer?.pause();
+      } catch (_) {}
+      if (_activeMultiAudioPlayers != null) {
+        for (final p in _activeMultiAudioPlayers!) {
+          try {
+            p.pause();
+          } catch (_) {}
+        }
+      }
+    }
+    _activeReelId = reelId;
+    _activeBgPlayer = bgPlayer;
+    _activeMultiAudioPlayers = multiPlayers;
+  }
+
+  static void stopAll() {
+    try {
+      _activeBgPlayer?.pause();
+    } catch (_) {}
+    if (_activeMultiAudioPlayers != null) {
+      for (final p in _activeMultiAudioPlayers!) {
+        try {
+          p.pause();
+        } catch (_) {}
+      }
+    }
+    _activeReelId = null;
+    _activeBgPlayer = null;
+    _activeMultiAudioPlayers = null;
+  }
+
+  static bool isReelActive(String reelId) {
+    return _activeReelId != null && _activeReelId == reelId;
+  }
+}
+
+/// Single Source of Truth Video/Audio Manager for Home Feed
+class FeedVideoManager {
+  static String? _activeVideoKey;
+  static VideoPlayerController? _activeController;
+  static AudioPlayer? _activeAudioPlayer;
+  static List<AudioPlayer>? _activeMultiAudioPlayers;
+
+  static void setActive(String key, VideoPlayerController? controller, {AudioPlayer? audioPlayer, List<AudioPlayer>? multiAudioPlayers}) {
+    if (_activeVideoKey != null && _activeVideoKey != key) {
+      try {
+        _activeController?.pause();
+        _activeAudioPlayer?.pause();
+        if (_activeMultiAudioPlayers != null) {
+          for (final p in _activeMultiAudioPlayers!) {
+            try { p.pause(); } catch (_) {}
+          }
+        }
+      } catch (_) {}
+    }
+    _activeVideoKey = key;
+    _activeController = controller;
+    _activeAudioPlayer = audioPlayer;
+    _activeMultiAudioPlayers = multiAudioPlayers;
+  }
+
+  static void stopAll() {
+    try {
+      _activeController?.pause();
+      _activeAudioPlayer?.pause();
+      if (_activeMultiAudioPlayers != null) {
+        for (final p in _activeMultiAudioPlayers!) {
+          try { p.pause(); } catch (_) {}
+        }
+      }
+    } catch (_) {}
+    _activeVideoKey = null;
+    _activeController = null;
+    _activeAudioPlayer = null;
+    _activeMultiAudioPlayers = null;
+  }
+
+  static bool isActive(String key) {
+    return _activeVideoKey != null && _activeVideoKey == key;
+  }
+}
+
+class ReelPlayer extends StatefulWidget {
+  final Map<String, dynamic> reelData;
+  final bool isFocused;
+  final VoidCallback? onDelete;
+
+  const ReelPlayer({
+    super.key,
+    required this.reelData,
+    required this.isFocused,
+    this.onDelete,
+  });
+
+  @override
+  State<ReelPlayer> createState() => _ReelPlayerState();
+}
+
+class _ReelPlayerState extends State<ReelPlayer> {
+  VideoPlayerController? _controller;
+  AudioPlayer? _bgAudioPlayer;
+  final List<AudioPlayer> _multiAudioPlayers = [];
+  List<Map<String, dynamic>> _multiAudioClipsData = [];
+  final Set<int> _homeAudioPlayingClips = <int>{};
+  final Set<int> _homeAudioLoadingClips = <int>{};
+  Timer? _imageLoopTimer;
+  Timer? _imageClipTimer;
+  final ValueNotifier<double> _timelineProgressNotifier = ValueNotifier<double>(0.0);
+  DateTime? _imageClipStartTime;
+  Timer? _imageProgressTicker;
+  bool _isInitialized = false;
+  bool _isSaved = false;
+  bool _isLiked = false;
+  bool _canDelete = false;
+  int _likesCount = 0;
+  bool _showHeartAnimation = false;
+  bool _showPlayOverlay = false;
+  bool _userPaused = false;
+  List<Map<String, dynamic>> _videoClipsData = [];
+  int _currentClipIndex = 0;
+  bool _hideDealOverlayFor5Sec = false;
+  Timer? _dealHideTimer;
+  bool _isPlayingWithExternalAudio = false;
+  StreamSubscription<Duration>? _audioPosSub;
+  DateTime? _bufferingStartTime;
+
+  void _syncPlaybackState() {
+    final reelId = widget.reelData['id']?.toString() ?? widget.key?.toString() ?? 'reel';
+
+    if (widget.isFocused && !_userPaused && mounted) {
+      // 1. Set this reel as the single global active reel
+      ReelAudioManager.setActiveReel(
+        reelId,
+        bgPlayer: _bgAudioPlayer,
+        multiPlayers: _multiAudioPlayers.isNotEmpty ? _multiAudioPlayers : null,
+      );
+
+      // 2. Play video if initialized
+      if (_isInitialized && _controller != null && !_controller!.value.isPlaying) {
+        _controller!.play();
+      }
+
+      // 3. Play audio ONLY if this is the active reel and external audio is active
+      if (ReelAudioManager.isReelActive(reelId)) {
+        if (_isPlayingWithExternalAudio) {
+          if (_multiAudioPlayers.isNotEmpty) {
+            final int posMs = _controller?.value.position.inMilliseconds ?? 0;
+            _syncAudioTracksForHome(posMs);
+          } else if (_bgAudioPlayer != null && _bgAudioPlayer!.state != PlayerState.playing) {
+            try {
+              debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelPendingAudio] Audio PLAY");
+              _bgAudioPlayer!.resume();
+            } catch (_) {}
+          }
+        }
+      }
+    } else {
+      // Not focused or user paused
+      if (_isInitialized && _controller != null && _controller!.value.isPlaying) {
+        _controller!.pause();
+      }
+      try {
+        _bgAudioPlayer?.pause();
+      } catch (_) {}
+      for (final p in _multiAudioPlayers) {
+        try {
+          p.pause();
+        } catch (_) {}
+      }
+      if (ReelAudioManager.isReelActive(reelId)) {
+        ReelAudioManager.stopAll();
+      }
+    }
+  }
+
+  void _trigger5SecDealHide() {
+    setState(() {
+      _hideDealOverlayFor5Sec = true;
+    });
+    _dealHideTimer?.cancel();
+    _dealHideTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted) {
+        setState(() {
+          _hideDealOverlayFor5Sec = false;
+        });
+      }
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _isLiked = widget.reelData['isLiked'] == true;
+    final rawLikes = widget.reelData['likes']?.toString() ?? '0';
+    _likesCount = int.tryParse(rawLikes) ?? 0;
+    if (_likesCount >= 6000) _likesCount = 0;
+    _loadLikedState();
+    _loadSavedState();
+    HomeScreen.globalPostSettingsNotifier.addListener(_handleGlobalSettingsChange);
+
+    final rawClips = widget.reelData['videoClips'] as List<dynamic>?;
+    if (rawClips != null && rawClips.isNotEmpty) {
+      _videoClipsData = List<Map<String, dynamic>>.from(rawClips);
+    }
+    final bool isImage = checkIsImageMedia(widget.reelData);
+    if (!isImage) {
+      _initializeVideo();
+    }
+    _initializeAudio();
+  }
+
+  void _handleGlobalSettingsChange() {
+    final event = HomeScreen.globalPostSettingsNotifier.value;
+    if (event != null && mounted) {
+      final targetId = event['id']?.toString().trim();
+      final myId = (widget.reelData['id'] ?? widget.reelData['serverId'] ?? widget.reelData['feedItemId'])?.toString().trim();
+      if (targetId != null && (targetId == myId || isSameFeedPost(widget.reelData, {'id': targetId}))) {
+        final setting = event['setting']?.toString();
+        final value = event['value'] == true;
+        setState(() {
+          if (setting == 'comments') widget.reelData['comments_disabled'] = value;
+          if (setting == 'likes') widget.reelData['likes_disabled'] = value;
+          if (setting == 'shares') widget.reelData['shares_disabled'] = value;
+        });
+      }
+    }
+  }
+
+  void _loadSavedState() async {
+    final prefs = await SharedPreferences.getInstance();
+    final userRole = (prefs.getString('userRole') ?? 'user').trim().toLowerCase();
+    final currentUsername = (prefs.getString('userName') ?? prefs.getString('username') ?? '').trim().toLowerCase();
+    final currentShopName = (prefs.getString('shopName') ?? prefs.getString('brandName') ?? '').trim().toLowerCase();
+    final currentUserId = (prefs.getString('userId') ?? prefs.getString('user_id') ?? '').trim();
+    final reelOwner = (widget.reelData['username'] ?? widget.reelData['userName'] ?? '').toString().trim().toLowerCase();
+    final reelUserId = (widget.reelData['userId'] ?? widget.reelData['user_id'] ?? '').toString().trim();
+    final isOwner = (reelOwner.isNotEmpty && (reelOwner == currentUsername || (currentShopName.isNotEmpty && reelOwner == currentShopName))) ||
+                    (currentUserId.isNotEmpty && reelUserId.isNotEmpty && currentUserId == reelUserId);
+    final canDelete = isOwner || userRole == 'admin' || ((userRole == 'shopowner' || userRole == 'shop' || userRole == 'vendor') &&
+        (reelOwner.isEmpty || reelOwner == currentUsername || (currentShopName.isNotEmpty && reelOwner == currentShopName) || (currentUserId.isNotEmpty && reelUserId.isNotEmpty && currentUserId == reelUserId)));
+
+    final reelId = (widget.reelData['id'] ?? widget.reelData['serverId'] ?? widget.reelData['feedItemId'])?.toString().trim();
+    bool isSaved = false;
+    if (reelId != null && reelId.isNotEmpty) {
+      isSaved = prefs.getBool('saved_post_$reelId') ?? false;
+      if (!isSaved) {
+        final savedList = prefs.getStringList('saved_posts_ids') ?? [];
+        if (savedList.contains(reelId)) {
+          isSaved = true;
+        }
+      }
+      if (!isSaved) {
+        final savedJson = prefs.getString('saved_reels_json');
+        if (savedJson != null && savedJson.isNotEmpty) {
+          try {
+            final List<dynamic> decoded = jsonDecode(savedJson);
+            if (decoded.any((r) => r is Map && (r['id']?.toString() == reelId || r['serverId']?.toString() == reelId || isSameFeedPost(Map<String, dynamic>.from(r), widget.reelData)))) {
+              isSaved = true;
+            }
+          } catch (_) {}
+        }
+      }
+    }
+    if (mounted) {
+      setState(() {
+        _isSaved = isSaved;
+        _canDelete = canDelete;
+      });
+    }
+  }
+
+  void _handleSaveTap() {
+    _toggleSave();
+  }
+
+  void _toggleSave() async {
+    final reelId = (widget.reelData['id'] ?? widget.reelData['serverId'] ?? widget.reelData['feedItemId'])?.toString().trim();
+    if (reelId == null || reelId.isEmpty) return;
+
+    final bool nextState = !_isSaved;
+    setState(() {
+      _isSaved = nextState;
+    });
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('saved_post_$reelId', nextState);
+
+    final savedList = prefs.getStringList('saved_posts_ids') ?? [];
+    if (nextState) {
+      if (!savedList.contains(reelId)) {
+        savedList.add(reelId);
+      }
+    } else {
+      savedList.remove(reelId);
+    }
+    await prefs.setStringList('saved_posts_ids', savedList);
+
+    // Sync into saved_reels_json so Saved tab & SavedReelsScreen immediately reflect the saved reel
+    try {
+      List<Map<String, dynamic>> currentSaved = [];
+      final savedJson = prefs.getString('saved_reels_json');
+      if (savedJson != null && savedJson.isNotEmpty) {
+        try {
+          final List<dynamic> decoded = jsonDecode(savedJson);
+          currentSaved = decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        } catch (_) {}
+      }
+
+      final existingIndex = currentSaved.indexWhere((r) =>
+          r['id']?.toString() == reelId ||
+          r['serverId']?.toString() == reelId ||
+          isSameFeedPost(r, widget.reelData));
+
+      if (nextState) {
+        if (existingIndex < 0) {
+          currentSaved.insert(0, cleanFeedItemForJson(widget.reelData));
+        }
+      } else {
+        if (existingIndex >= 0) {
+          currentSaved.removeAt(existingIndex);
+        }
+      }
+      await prefs.setString('saved_reels_json', jsonEncode(currentSaved));
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(nextState ? 'Reel saved to bookmarks!' : 'Reel removed from bookmarks!'),
+            duration: const Duration(seconds: 1),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      debugPrint('Error saving reel to saved_reels_json: $e');
+    }
+  }
+
+  void _loadLikedState() async {
+    final reelId = widget.reelData['id'];
+    if (reelId != null) {
+      final prefs = await SharedPreferences.getInstance();
+      final isLiked = prefs.getBool('liked_reel_$reelId') ?? false;
+      if (mounted) {
+        setState(() {
+          _isLiked = isLiked;
+        });
+      }
+    }
+  }
+
+  void _handleDoubleTapLike() {
+    if (!_isLiked) {
+      _toggleLike();
+    }
+    setState(() {
+      _showHeartAnimation = true;
+    });
+    Future.delayed(const Duration(milliseconds: 900), () {
+      if (mounted) {
+        setState(() {
+          _showHeartAnimation = false;
+        });
+      }
+    });
+  }
+
+  void _handleHeartTap() {
+    final bool likesDisabled = widget.reelData['likes_disabled'] == true || widget.reelData['likes_disabled'] == 1 || widget.reelData['likes_disabled'] == 'true';
+    if (likesDisabled) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Likes are turned off for this post'),
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
+    _toggleLike();
+  }
+
+  void _toggleLike() {
+    setState(() {
+      _isLiked = !_isLiked;
+      if (_isLiked) {
+        _likesCount++;
+      } else {
+        if (_likesCount > 0) _likesCount--;
+      }
+    });
+    _syncLikeWithApi();
+  }
+
+  Future<void> _syncLikeWithApi() async {
+    final reelId = widget.reelData['id'];
+    if (reelId != null) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool('liked_reel_$reelId', _isLiked);
+
+        widget.reelData['isLiked'] = _isLiked;
+        widget.reelData['likes'] = _likesCount.toString();
+
+        await FavouritesManager.toggleFavourite(widget.reelData, _isLiked);
+        
+        if (_isLiked) {
+          final reelOwner = (widget.reelData['username'] ?? widget.reelData['userName'] ?? '').toString().trim();
+          final currentUsername = (prefs.getString('userName') ?? prefs.getString('username') ?? 'balt.user').trim();
+          final currentPhoto = prefs.getString('userPhoto') ?? prefs.getString('profilePhoto') ?? '';
+          if (reelOwner.isNotEmpty && reelOwner.toLowerCase() != currentUsername.toLowerCase()) {
+            final reelThumb = widget.reelData['imageUrl']?.toString() ?? widget.reelData['thumbnailUrl']?.toString() ?? '';
+            NotificationStorage.createNotification(
+              type: 'like',
+              fromUsername: currentUsername,
+              fromUserPhoto: currentPhoto,
+              toUsername: reelOwner,
+              message: 'liked your reel.',
+              reelId: reelId.toString(),
+              reelThumbnail: reelThumb,
+            );
+          }
+        }
+
+        final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
+        final response = await http.post(
+          Uri.parse('${ApiConfig.baseUrl}/user/reels/$reelId/like'),
+          headers: {
+            if (token != null) 'Authorization': 'Bearer $token',
+            'Content-Type': 'application/json',
+          },
+          body: jsonEncode({'action': _isLiked ? 'like' : 'unlike'}),
+        );
+
+        if (response.statusCode == 403) {
+          if (mounted) {
+            setState(() {
+              widget.reelData['likes_disabled'] = true;
+              _isLiked = false;
+              if (_likesCount > 0) _likesCount--;
+            });
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Likes are turned off for this post'),
+                behavior: SnackBarBehavior.floating,
+                duration: Duration(seconds: 2),
+              ),
+            );
+          }
+          return;
+        }
+      } catch (e) {
+        debugPrint('Like sync error: $e');
+      }
+    }
+  }
+
+  String _formatNumber(int count) {
+    if (count >= 1000000) {
+      return '${(count / 1000000).toStringAsFixed(1)}M';
+    } else if (count >= 1000) {
+      return '${(count / 1000).toStringAsFixed(1)}K';
+    }
+    return count.toString();
+  }
+
+  int _resolveMusicTrimStartMs() {
+    num? parseVal(dynamic v) {
+      if (v is num) return v;
+      if (v != null) return num.tryParse(v.toString());
+      return null;
+    }
+
+    final rawClips = widget.reelData['audioClips'];
+    if (rawClips is List && rawClips.isNotEmpty) {
+      final first = rawClips.first;
+      if (first is Map) {
+        final val = parseVal(first['trimStartMs'])
+            ?? parseVal(first['audioStartPosition'])
+            ?? parseVal(first['audioStartMs'])
+            ?? parseVal(first['startPositionMs'])
+            ?? parseVal(first['trimStart']);
+        if (val != null && val > 0) {
+          return val > 1000 ? val.round() : (val * 1000).round();
+        }
+      }
+    }
+    final val = parseVal(widget.reelData['trimStartMs'])
+        ?? parseVal(widget.reelData['audioStartPosition'])
+        ?? parseVal(widget.reelData['audioStartMs'])
+        ?? parseVal(widget.reelData['startPositionMs'])
+        ?? parseVal(widget.reelData['trimStart']);
+    if (val != null && val > 0) {
+      return val > 1000 ? val.round() : (val * 1000).round();
+    }
+    return 0;
+  }
+
+  int _resolveMusicTrimEndMs() {
+    num? parseVal(dynamic v) {
+      if (v is num) return v;
+      if (v != null) return num.tryParse(v.toString());
+      return null;
+    }
+
+    final rawClips = widget.reelData['audioClips'];
+    if (rawClips is List && rawClips.isNotEmpty) {
+      final first = rawClips.first;
+      if (first is Map) {
+        final val = parseVal(first['trimEndMs']) ?? parseVal(first['audioEndMs']) ?? parseVal(first['trimEnd']);
+        if (val != null && val > 0) {
+          return val > 1000 ? val.round() : (val * 1000).round();
+        }
+      }
+    }
+    final val = parseVal(widget.reelData['trimEndMs']) ?? parseVal(widget.reelData['audioEndMs']) ?? parseVal(widget.reelData['trimEnd']);
+    if (val != null && val > 0) {
+      return val > 1000 ? val.round() : (val * 1000).round();
+    }
+    return 0;
+  }
+
+  void _initializeAudio() async {
+    final bool isImage = checkIsImageMedia(widget.reelData);
+    final bool isVideo = !isImage;
+    final bool hasSelected = checkHasSelectedMusic(widget.reelData);
+    final bool isFinalComposited = checkIsFinalComposited(widget.reelData);
+    final double videoVol = resolveVideoVolume(widget.reelData);
+    final double musicVol = resolveMusicVolume(widget.reelData);
+    final int imageDurationMs = resolveImageDurationMs(widget.reelData);
+    final int musicStartMs = _resolveMusicTrimStartMs();
+    final int musicDurationMs = resolveMusicTrimDurationMs(widget.reelData);
+    final int musicStopAtMs = musicStartMs + musicDurationMs;
+    final bool isPost = widget.reelData['type'] == 'POST';
+    final screenTag = isPost ? "HOME" : "REELS";
+
+    debugPrint('[MusicTrim] SCREEN = $screenTag');
+    debugPrint('[MusicTrim] MODE = ${isFinalComposited ? "FINAL" : (hasSelected ? "PENDING" : "ORIGINAL_ONLY")}');
+    debugPrint('[MusicTrim] postId = ${widget.reelData['id']}');
+    debugPrint('[MusicTrim] isVideo = $isVideo');
+    debugPrint('[MusicTrim] hasSelected = $hasSelected');
+    debugPrint('[MusicTrim] isFinalComposited = $isFinalComposited');
+    debugPrint('[MusicTrim] isFocused = ${widget.isFocused}');
+    debugPrint('[MusicTrim] userPaused = $_userPaused');
+    debugPrint('[MusicTrim] videoVolume = $videoVol');
+    debugPrint('[MusicTrim] musicVolume = $musicVol');
+    debugPrint('[MusicTrim] musicStartMs = $musicStartMs');
+    debugPrint('[MusicTrim] musicDurationMs = $musicDurationMs');
+    debugPrint('[MusicTrim] localVideoPath = ${widget.reelData['localVideoPath']}');
+    debugPrint('[MusicTrim] videoUrl = ${widget.reelData['videoUrl']}');
+
+    if (isImage && hasSelected && !isFinalComposited) {
+      final imagePath = resolveImagePath(widget.reelData);
+      final bool imageExists = imagePath.isNotEmpty && (File(imagePath).existsSync() || imagePath.startsWith('http'));
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] SCREEN = REELS");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] isImage = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] hasSelectedMusic = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] isFinalComposited = false");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] imagePath = $imagePath");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] imageExists = $imageExists");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] trimStartMs = $musicStartMs");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] musicVolume = $musicVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImagePending] displayingPendingImage = true");
+
+      _isPlayingWithExternalAudio = true;
+      _setupExternalAudioPlayerForImage(musicStartMs, imageDurationMs, musicVol);
+    } else if (isVideo && hasSelected && !isFinalComposited) {
+      final String sourcePath = resolveSourceVideo(widget.reelData);
+      final bool sourceExists = sourcePath.isNotEmpty && (File(sourcePath).existsSync() || sourcePath.startsWith('http'));
+
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicTrace] REELS_PENDING");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: postId = ${widget.reelData['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: hasSelectedMusic = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: sourcePath = $sourcePath");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: sourceExists = $sourceExists");
+
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicTrace]");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: STAGE = REELS_PENDING");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: postId = ${widget.reelData['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: isVideo = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: hasSelectedMusic = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoPath = $sourcePath");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoExists = $sourceExists");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoUrl = ${widget.reelData['videoUrl']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: audioUrl = ${widget.reelData['audioUrl'] ?? widget.reelData['audioPath']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: audioPath = ${widget.reelData['audioPath'] ?? widget.reelData['audioUrl']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: audioExists = ${(widget.reelData['audioPath'] != null && File(widget.reelData['audioPath'].toString()).existsSync()) || (widget.reelData['audioUrl'] != null && widget.reelData['audioUrl'].toString().isNotEmpty)}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: trimStartMs = $musicStartMs");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: trimDurationMs = $musicDurationMs");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoVolume = $videoVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: musicVolume = $musicVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: isFinalComposited = false");
+
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicSource] REELS_PENDING");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: postId = ${widget.reelData['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: sourcePath = $sourcePath");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: sourceExists = $sourceExists");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicState] REELS");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicState] postId = ${widget.reelData['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicState]");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: --------------------------------");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: postId = ${widget.reelData['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: isVideo = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: hasSelectedMusic = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: isFinalComposited = false");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: sourcePath = $sourcePath");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: sourceExists = $sourceExists");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoUrl = ${widget.reelData['videoUrl']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: audioUrl = ${widget.reelData['audioUrl'] ?? widget.reelData['audioPath']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: trimStartMs = $musicStartMs");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: trimDurationMs = $musicDurationMs");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoVolume = $videoVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: musicVolume = $musicVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: --------------------------------");
+
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] REELS");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] videoVolume = $videoVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] musicVolume = $musicVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] trimStartMs = $musicStartMs");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] trimDurationMs = $musicDurationMs");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] musicStopAtMs = $musicStopAtMs");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] SCREEN = REELS");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] isVideo = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] hasSelectedMusic = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] isFinalComposited = false");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] sourcePath = $sourcePath");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] sourceExists = $sourceExists");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicPending] displayingSourceVideo = $sourceExists");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoAudioSync] REELS_PENDING");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoAudioSync] videoVolume = $videoVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoAudioSync] musicVolume = $musicVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoAudioSync] originalVideoAudio = ${videoVol > 0 ? 'ENABLED' : 'DISABLED'}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoAudioSync] hasVideoAudioTrack = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] REELS_PENDING");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] videoVolume = $videoVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VolumeSync] musicVolume = $musicVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] SCREEN = REELS");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] MODE = PENDING");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] videoVolume = $videoVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] externalMusic = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] trimStartMs = $musicStartMs");
+
+      _isPlayingWithExternalAudio = true;
+      _setupExternalAudioPlayer();
+    } else if (!hasSelected) {
+      if (isVideo) {
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] SCREEN = REELS");
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] MODE = ORIGINAL_ONLY");
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] videoVolume = $videoVol");
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] externalMusic = false");
+      }
+      _isPlayingWithExternalAudio = false;
+      _bgAudioPlayer?.stop();
+      _bgAudioPlayer?.dispose();
+      _bgAudioPlayer = null;
+      _imageLoopTimer?.cancel();
+      _imageLoopTimer = null;
+    } else if (isFinalComposited) {
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicTrace] REELS_FINAL");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: postId = ${widget.reelData['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: hasSelectedMusic = $hasSelected");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoUrl = ${widget.reelData['videoUrl']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: isFinalComposited = true");
+
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicTrace]");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: STAGE = REELS_FINAL");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: postId = ${widget.reelData['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: isVideo = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: hasSelectedMusic = $hasSelected");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoPath = ${widget.reelData['localVideoPath'] ?? widget.reelData['mediaPath']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoExists = ${widget.reelData['localVideoPath'] != null && File(widget.reelData['localVideoPath'].toString()).existsSync()}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoUrl = ${widget.reelData['videoUrl']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: audioUrl = ${widget.reelData['audioUrl'] ?? widget.reelData['audioPath']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: audioPath = ${widget.reelData['audioPath'] ?? widget.reelData['audioUrl']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: audioExists = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: trimStartMs = $musicStartMs");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: trimDurationMs = $musicDurationMs");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoVolume = $videoVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: musicVolume = $musicVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: isFinalComposited = true");
+
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] REELS");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] postId = ${widget.reelData['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] videoUrl = ${widget.reelData['videoUrl']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] isFinalComposited = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicState] REELS_FINAL");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicState] postId = ${widget.reelData['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicState]");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: --------------------------------");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: postId = ${widget.reelData['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: isVideo = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: hasSelectedMusic = $hasSelected");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: isFinalComposited = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: sourcePath = ${widget.reelData['mediaPath']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: sourceExists = ${widget.reelData['mediaPath'] != null && File(widget.reelData['mediaPath'].toString()).existsSync()}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoUrl = ${widget.reelData['videoUrl']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: audioUrl = ${widget.reelData['audioUrl'] ?? widget.reelData['audioPath']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: trimStartMs = $musicStartMs");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: trimDurationMs = $musicDurationMs");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: videoVolume = $videoVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: musicVolume = $musicVol");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: --------------------------------");
+
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] MODE = FINAL");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] externalAudioPlayer = disposed");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] embeddedMixedAudio = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusic] videoVolume = $videoVol");
+
+      _isPlayingWithExternalAudio = false;
+      _bgAudioPlayer?.stop();
+      _bgAudioPlayer?.dispose();
+      _bgAudioPlayer = null;
+      _imageLoopTimer?.cancel();
+      _imageLoopTimer = null;
+    }
+  }
+
+  Future<void> _setupExternalAudioPlayerForImage(int musicStartMs, int imageDurationMs, double musicVol) async {
+    try {
+      final player = AudioPlayer();
+      await player.setAudioContext(AudioContext(
+        android: const AudioContextAndroid(
+          contentType: AndroidContentType.music,
+          usageType: AndroidUsageType.media,
+          audioFocus: AndroidAudioFocus.none,
+        ),
+        iOS: AudioContextIOS(
+          category: AVAudioSessionCategory.ambient,
+          options: const {},
+        ),
+      ));
+
+      String? soundSource;
+      final rawClips = widget.reelData['audioClips'];
+      if (rawClips is List && rawClips.isNotEmpty) {
+        final first = rawClips.first;
+        if (first is Map) {
+          soundSource = first['localPath']?.toString() ?? first['audioPath']?.toString() ?? first['audioUrl']?.toString();
+        }
+      }
+      soundSource ??= widget.reelData['audioPath']?.toString() ?? widget.reelData['audioUrl']?.toString();
+
+      if (soundSource != null && soundSource.trim().isNotEmpty) {
+        final src = soundSource.trim();
+        Source source;
+        if (src.startsWith('http')) {
+          final cached = AudioCacheManager.instance.getCachedFilePathSync(src) ??
+              await AudioCacheManager.instance.getCachedFilePath(src);
+          if (cached != null && File(cached).existsSync() && File(cached).lengthSync() > 1000) {
+            source = DeviceFileSource(cached);
+          } else {
+            source = UrlSource(src);
+            AudioCacheManager.instance.preCacheTrack(src).catchError((_) {});
+          }
+        } else if (File(src).existsSync()) {
+          source = DeviceFileSource(src);
+        } else {
+          source = UrlSource(src);
+        }
+
+        await player.setSource(source);
+        await player.setVolume(musicVol);
+        await player.setReleaseMode(ReleaseMode.stop);
+        await player.seek(Duration(milliseconds: musicStartMs));
+
+        if (mounted) {
+          _bgAudioPlayer = player;
+          _isPlayingWithExternalAudio = true;
+          _startImageLoopTimer(imageDurationMs, musicStartMs);
+          final reelId = widget.reelData['id']?.toString() ?? widget.key?.toString() ?? 'reel';
+          if (widget.isFocused && !_userPaused) {
+            ReelAudioManager.setActiveReel(reelId, bgPlayer: player);
+            await player.resume();
+            _syncPlaybackState();
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] Audio init error: $e");
+    }
+  }
+
+  void _startImageLoopTimer(int durationMs, int musicStartMs) {
+    _imageLoopTimer?.cancel();
+    _imageLoopTimer = Timer.periodic(Duration(milliseconds: durationMs), (timer) {
+      if (!mounted || _userPaused || !widget.isFocused || _bgAudioPlayer == null) return;
+      _bgAudioPlayer!.seek(Duration(milliseconds: musicStartMs)).then((_) {
+        if (mounted && !_userPaused && widget.isFocused && _bgAudioPlayer != null) {
+          _bgAudioPlayer!.resume().catchError((_) {});
+        }
+      }).catchError((_) {});
+    });
+  }
+
+  bool _isHomeAudioReady = false;
+
+  void _syncAudioTracksForHome(int posMs) {
+    if (!_isHomeAudioReady || _multiAudioPlayers.isEmpty || _multiAudioClipsData.isEmpty) return;
+    final totalReelMs = resolveReelDurationMs(widget.reelData);
+    final bool isPost = widget.reelData['type'] == 'POST';
+    final screenTag = isPost ? "HOME" : "REELS";
+
+    for (int i = 0; i < _multiAudioPlayers.length && i < _multiAudioClipsData.length; i++) {
+      final p = _multiAudioPlayers[i];
+      final ac = _multiAudioClipsData[i];
+
+      final int startTimeMs = (ac['startTimeMs'] as num?)?.toInt() ?? 0;
+      final int durationMs = (ac['durationMs'] as num?)?.toInt() ?? totalReelMs;
+      final int trimStartMs = (ac['trimStartMs'] as num?)?.toInt() ?? 0;
+      final int endTimeMs = startTimeMs + durationMs;
+
+      final bool inRange = posMs >= startTimeMs && posMs < endTimeMs;
+
+      if (inRange && widget.isFocused && !_userPaused) {
+        if (_homeAudioLoadingClips.contains(i)) continue;
+
+        if (!_homeAudioPlayingClips.contains(i)) {
+          _homeAudioLoadingClips.add(i);
+          _homeAudioPlayingClips.add(i);
+
+          final int elapsedInClip = posMs - startTimeMs;
+          final int targetSourceMs = trimStartMs + elapsedInClip;
+
+          debugPrint('[MusicTrim] SCREEN = $screenTag | Starting audio clip #$i at timeline ${posMs}ms (source seek: ${targetSourceMs}ms)');
+          p.seek(Duration(milliseconds: targetSourceMs)).then((_) {
+            _homeAudioLoadingClips.remove(i);
+            if (widget.isFocused && !_userPaused && mounted && _homeAudioPlayingClips.contains(i)) {
+              p.resume().catchError((_) {});
+            }
+          }).catchError((_) {
+            _homeAudioLoadingClips.remove(i);
+            _homeAudioPlayingClips.remove(i);
+          });
+        }
+      } else {
+        if (_homeAudioPlayingClips.contains(i) || _homeAudioLoadingClips.contains(i)) {
+          _homeAudioPlayingClips.remove(i);
+          _homeAudioLoadingClips.remove(i);
+          p.pause().catchError((_) {});
+        }
+      }
+    }
+  }
+
+  Future<void> _setupExternalAudioPlayer() async {
+    _isHomeAudioReady = false;
+    final int musicStartMs = _resolveMusicTrimStartMs();
+    final int musicDurationMs = resolveMusicTrimDurationMs(widget.reelData);
+    final int musicStopAtMs = musicStartMs + musicDurationMs;
+    final double musicVol = resolveMusicVolume(widget.reelData);
+    final bool isPost = widget.reelData['type'] == 'POST';
+    final screenTag = isPost ? "HOME" : "REELS";
+
+    debugPrint('[MusicTrim] SCREEN = $screenTag');
+    debugPrint('[MusicTrim] MODE = PENDING');
+    debugPrint('[MusicTrim] videoPosition = 0');
+    debugPrint('[MusicTrim] musicPosition = $musicStartMs');
+    debugPrint('[MusicTrim] musicVolume = $musicVol');
+    debugPrint('[MusicTrim] ${isPost ? "homePendingStartMs" : "reelsPendingStartMs"} = $musicStartMs');
+
+    final rawClips = widget.reelData['audioClips'];
+    if (rawClips is List && rawClips.isNotEmpty) {
+      _multiAudioClipsData = List<Map<String, dynamic>>.from(rawClips);
+      for (final p in _multiAudioPlayers) {
+        p.stop().catchError((_) {});
+        p.dispose().catchError((_) {});
+      }
+      _multiAudioPlayers.clear();
+      _homeAudioPlayingClips.clear();
+      _homeAudioLoadingClips.clear();
+
+      debugPrint('[MusicTrim] SCREEN = $screenTag | Found ${_multiAudioClipsData.length} multi-audio clips');
+
+      for (int i = 0; i < _multiAudioClipsData.length; i++) {
+        final ac = _multiAudioClipsData[i];
+        final player = AudioPlayer();
+        player.setAudioContext(AudioContext(
+          android: const AudioContextAndroid(
+            contentType: AndroidContentType.music,
+            usageType: AndroidUsageType.media,
+            audioFocus: AndroidAudioFocus.none,
+          ),
+          iOS: AudioContextIOS(
+            category: AVAudioSessionCategory.ambient,
+            options: const {},
+          ),
+        )).catchError((_) {});
+        _multiAudioPlayers.add(player);
+
+        final String? soundSource = ac['localPath']?.toString() ?? ac['audioPath']?.toString() ?? ac['audioUrl']?.toString();
+        if (soundSource != null && soundSource.trim().isNotEmpty) {
+          final src = soundSource.trim();
+          Source source;
+          if (src.startsWith('http')) {
+            final cached = await AudioCacheManager.instance.getCachedFilePath(src);
+            if (cached != null && File(cached).existsSync() && File(cached).lengthSync() > 1000) {
+              source = DeviceFileSource(cached);
+            } else {
+              source = UrlSource(src);
+              AudioCacheManager.instance.preCacheTrack(src).catchError((_) {});
+            }
+          } else if (File(src).existsSync()) {
+            source = DeviceFileSource(src);
+          } else {
+            source = UrlSource(src);
+          }
+
+          await player.setSource(source);
+          final double vol = (ac['volume'] as num?)?.toDouble() ?? musicVol;
+          await player.setVolume(vol);
+          await player.setReleaseMode(ReleaseMode.stop);
+          final int trimStart = (ac['trimStartMs'] as num?)?.toInt() ?? 0;
+          final int startTime = (ac['startTimeMs'] as num?)?.toInt() ?? 0;
+          final int durMs = (ac['durationMs'] as num?)?.toInt() ?? 0;
+          debugPrint('[MusicTrim] SCREEN = $screenTag | Clip #$i: "${ac['audioName'] ?? 'Audio'}" | Timeline: ${startTime}ms - ${startTime + durMs}ms (${durMs}ms) | SourceTrim: ${trimStart}ms');
+          if (trimStart > 0) {
+            await player.seek(Duration(milliseconds: trimStart));
+          }
+          if (startTime == 0 && widget.isFocused && !_userPaused) {
+            _homeAudioPlayingClips.add(i);
+            await player.resume();
+          }
+        }
+      }
+
+      if (mounted) {
+        _isHomeAudioReady = true;
+        _isPlayingWithExternalAudio = true;
+        final reelId = widget.reelData['id']?.toString() ?? widget.key?.toString() ?? 'reel';
+        if (widget.isFocused && !_userPaused) {
+          ReelAudioManager.setActiveReel(reelId, multiPlayers: _multiAudioPlayers);
+          if (_isInitialized && _controller != null && !_controller!.value.isPlaying) {
+            _controller!.play();
+          }
+          _syncPlaybackState();
+        }
+      }
+      return;
+    }
+
+    try {
+      final player = AudioPlayer();
+      player.setAudioContext(AudioContext(
+        android: const AudioContextAndroid(
+          contentType: AndroidContentType.music,
+          usageType: AndroidUsageType.media,
+          audioFocus: AndroidAudioFocus.none,
+        ),
+        iOS: AudioContextIOS(
+          category: AVAudioSessionCategory.ambient,
+          options: const {},
+        ),
+      )).catchError((_) {});
+
+      String? soundSource;
+      if (rawClips is List && rawClips.isNotEmpty) {
+        final first = rawClips.first;
+        if (first is Map) {
+          soundSource = first['localPath']?.toString() ?? first['audioPath']?.toString() ?? first['audioUrl']?.toString();
+        }
+      }
+      soundSource ??= widget.reelData['audioPath']?.toString() ?? widget.reelData['audioUrl']?.toString();
+
+      if (soundSource != null && soundSource.trim().isNotEmpty) {
+        final src = soundSource.trim();
+        Source source;
+        if (src.startsWith('http')) {
+          final cached = AudioCacheManager.instance.getCachedFilePathSync(src) ??
+              await AudioCacheManager.instance.getCachedFilePath(src);
+          if (cached != null && File(cached).existsSync() && File(cached).lengthSync() > 1000) {
+            source = DeviceFileSource(cached);
+          } else {
+            source = UrlSource(src);
+            AudioCacheManager.instance.preCacheTrack(src).catchError((_) {});
+          }
+        } else if (File(src).existsSync()) {
+          source = DeviceFileSource(src);
+        } else {
+          source = UrlSource(src);
+        }
+
+        await player.setSource(source);
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] Audio source loaded");
+        await player.setVolume(musicVol);
+        await player.setReleaseMode(ReleaseMode.stop);
+
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] Seeking audio to ${musicStartMs}ms");
+        await player.seek(Duration(milliseconds: musicStartMs));
+
+        final currentPos = await player.getCurrentPosition();
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] Audio position after seek = ${currentPos?.inMilliseconds ?? musicStartMs}ms");
+
+        if (mounted) {
+          _bgAudioPlayer = player;
+          _isPlayingWithExternalAudio = true;
+          final reelId = widget.reelData['id']?.toString() ?? widget.key?.toString() ?? 'reel';
+          if (widget.isFocused && !_userPaused) {
+            ReelAudioManager.setActiveReel(reelId, bgPlayer: player);
+            debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] Starting video");
+            if (_isInitialized && _controller != null && !_controller!.value.isPlaying) {
+              _controller!.play();
+            }
+            debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] Starting external music");
+            await player.resume();
+            _syncPlaybackState();
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] Audio init error: $e");
+    }
+  }
+
+  int _calculateReelTimelinePositionMs() {
+    if (_videoClipsData.length <= 1) {
+      return _controller?.value.position.inMilliseconds ?? 0;
+    }
+    int cumulativeMs = 0;
+    for (int i = 0; i < _currentClipIndex && i < _videoClipsData.length; i++) {
+      final c = _videoClipsData[i];
+      final int trimStart = (c['trimStartMs'] as num?)?.toInt() ?? 0;
+      final int trimEnd = (c['trimEndMs'] as num?)?.toInt() ?? ((c['sourceDurationMs'] as num?)?.toInt() ?? 5000);
+      final double speed = (c['speed'] as num?)?.toDouble() ?? 1.0;
+      final int rawDur = (trimEnd > trimStart) ? (trimEnd - trimStart) : 5000;
+      final int durMs = ((rawDur > 0 ? rawDur : 5000) / (speed > 0 ? speed : 1.0)).round();
+      cumulativeMs += durMs;
+    }
+    final clip = _videoClipsData.isNotEmpty && _currentClipIndex < _videoClipsData.length
+        ? _videoClipsData[_currentClipIndex]
+        : null;
+    final int videoTrimStartMs = (clip?['trimStartMs'] as num?)?.toInt() ?? 0;
+    final int clipPos = (_controller?.value.position.inMilliseconds ?? 0) - videoTrimStartMs;
+    return cumulativeMs + (clipPos > 0 ? clipPos : 0);
+  }
+
+  Future<void> _initializeVideo() async {
+    final localVid = widget.reelData['localVideoPath']?.toString() ?? '';
+    final bool hasLocalFile = localVid.isNotEmpty &&
+        !localVid.startsWith('http') &&
+        File(localVid).existsSync() &&
+        File(localVid).lengthSync() > 1000;
+
+    String rawPath = '';
+    if (hasLocalFile && _videoClipsData.length <= 1) {
+      rawPath = localVid;
+    } else if (_videoClipsData.length > 1 && !checkIsFinalComposited(widget.reelData)) {
+      await _loadClipAtIndex(_currentClipIndex);
+      return;
+    } else {
+      rawPath = resolveSourceVideo(widget.reelData);
+      if (rawPath.isEmpty) {
+        rawPath = (widget.reelData['videoUrl'] ??
+            widget.reelData['video_url'] ??
+            widget.reelData['mediaUrl'] ??
+            widget.reelData['video'] ??
+            '').toString();
+      }
+    }
+
+    if (rawPath.isNotEmpty) {
+      await _loadVideoFromUrlOrPath(rawPath, null);
+    } else if (_videoClipsData.isNotEmpty) {
+      await _loadClipAtIndex(_currentClipIndex);
+    } else {
+      if (mounted) {
+        setState(() {
+          _isInitialized = true;
+        });
+      }
+    }
+  }
+
+  Future<void> _loadClipAtIndex(int index) async {
+    if (index < 0 || index >= _videoClipsData.length) return;
+    _currentClipIndex = index;
+    final clip = _videoClipsData[index];
+    final path = (clip['mediaPath'] ??
+        clip['path'] ??
+        clip['localPath'] ??
+        clip['imagePath'] ??
+        clip['localImagePath'] ??
+        clip['mockUrl'] ??
+        clip['videoUrl'] ??
+        clip['video_url'] ??
+        clip['mediaUrl'] ??
+        widget.reelData['videoUrl'] ??
+        widget.reelData['video_url'] ??
+        widget.reelData['mediaUrl'] ??
+        '').toString();
+
+    final bool isFinal = checkIsFinalComposited(widget.reelData);
+    final String cleanPath = path.startsWith('file://') ? path.replaceFirst('file://', '') : path;
+    final bool isClipImage = !isFinal && (
+        (clip['isVideo'] == false) ||
+        cleanPath.toLowerCase().endsWith('.jpg') ||
+        cleanPath.toLowerCase().endsWith('.jpeg') ||
+        cleanPath.toLowerCase().endsWith('.png') ||
+        cleanPath.toLowerCase().endsWith('.webp')
+    );
+
+    if (isClipImage) {
+      _imageClipTimer?.cancel();
+      _controller?.removeListener(_videoListener);
+      _controller?.pause();
+      _controller?.dispose();
+      _controller = null;
+
+      final int trimStart = (clip['trimStartMs'] as num?)?.toInt() ?? 0;
+      final int trimEnd = (clip['trimEndMs'] as num?)?.toInt() ?? ((clip['sourceDurationMs'] as num?)?.toInt() ?? 5000);
+      final double speed = (clip['speed'] as num?)?.toDouble() ?? 1.0;
+      final int rawDur = (trimEnd > trimStart) ? (trimEnd - trimStart) : 5000;
+      final int durMs = ((rawDur > 0 ? rawDur : 5000) / (speed > 0 ? speed : 1.0)).round();
+
+      if (mounted) {
+        setState(() {
+          _isInitialized = true;
+        });
+      }
+
+      if (_isPlayingWithExternalAudio && _bgAudioPlayer != null && widget.isFocused && !_userPaused) {
+        _bgAudioPlayer!.resume();
+        _syncPlaybackState();
+      }
+
+      _imageClipStartTime = DateTime.now();
+      _imageProgressTicker?.cancel();
+      _imageProgressTicker = Timer.periodic(const Duration(milliseconds: 30), (_) {
+        if (!mounted || _currentClipIndex >= _videoClipsData.length) return;
+        _updateTimelineProgress();
+      });
+
+      _imageClipTimer = Timer(Duration(milliseconds: durMs), () {
+        _imageProgressTicker?.cancel();
+        _imageProgressTicker = null;
+        if (mounted && _videoClipsData.length > 1 && !checkIsFinalComposited(widget.reelData)) {
+          _currentClipIndex = (_currentClipIndex + 1) % _videoClipsData.length;
+          if (_currentClipIndex == 0 && _isPlayingWithExternalAudio && _bgAudioPlayer != null) {
+            final int musicStartMs = _resolveMusicTrimStartMs();
+            _bgAudioPlayer!.seek(Duration(milliseconds: musicStartMs)).then((_) {
+              if (widget.isFocused && !_userPaused && mounted && _bgAudioPlayer != null) {
+                _bgAudioPlayer!.resume();
+              }
+            });
+          }
+          _loadClipAtIndex(_currentClipIndex);
+        }
+      });
+      return;
+    }
+
+    _imageClipTimer?.cancel();
+    _imageClipTimer = null;
+    _imageProgressTicker?.cancel();
+    _imageProgressTicker = null;
+    _imageClipStartTime = null;
+    await _loadVideoFromUrlOrPath(path, clip);
+  }
+
+  Future<void> _loadVideoFromUrlOrPath(String path, Map<String, dynamic>? clipData) async {
+    if (path.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _isInitialized = true;
+        });
+      }
+      return;
+    }
+
+    final bool isFinal = checkIsFinalComposited(widget.reelData);
+    final localVid = widget.reelData['localVideoPath']?.toString() ?? '';
+    final bool hasLocalFile = localVid.isNotEmpty &&
+        !localVid.startsWith('http') &&
+        File(localVid).existsSync() &&
+        File(localVid).lengthSync() > 1000;
+
+    if (hasLocalFile && _videoClipsData.length <= 1) {
+      path = localVid;
+    }
+
+    final oldController = _controller;
+    oldController?.removeListener(_videoListener);
+
+    String cleanPath = path.trim();
+    if (cleanPath.startsWith('file://')) {
+      cleanPath = cleanPath.replaceFirst('file://', '');
+    }
+
+    VideoPlayerController? newCtrl;
+    bool success = false;
+
+    // 1. Try pre-cached disk file if it exists and is sufficiently large (> 50KB)
+    if (cleanPath.startsWith('http')) {
+      try {
+        final cachedInfo = await ReelsCacheManager.instance.getFileFromCache(cleanPath);
+        if (cachedInfo != null && cachedInfo.file.existsSync() && cachedInfo.file.lengthSync() > 50000) {
+          final testCtrl = VideoPlayerController.file(cachedInfo.file);
+          await testCtrl.initialize().timeout(const Duration(seconds: 4));
+          newCtrl = testCtrl;
+          success = true;
+          debugPrint("[ReelVideo] Initialized from cache: ${cachedInfo.file.path}");
+        }
+      } catch (cacheErr) {
+        debugPrint("[ReelVideo] Cache file corrupted or failed, purging from cache: $cacheErr");
+        ReelsCacheManager.instance.removeFile(cleanPath).catchError((_) {});
+      }
+    }
+
+    // 2. Try local file if not http
+    if (!success && !cleanPath.startsWith('http')) {
+      final localFile = File(cleanPath);
+      if (localFile.existsSync() && localFile.lengthSync() > 1000) {
+        try {
+          final testCtrl = VideoPlayerController.file(localFile);
+          await testCtrl.initialize().timeout(const Duration(seconds: 5));
+          newCtrl = testCtrl;
+          success = true;
+          debugPrint("[ReelVideo] Initialized from local file: $cleanPath");
+        } catch (localErr) {
+          debugPrint("[ReelVideo] Local file initialization failed: $localErr");
+          final fallbackUrl = (widget.reelData['videoUrl'] ?? widget.reelData['video_url'] ?? '').toString();
+          if (fallbackUrl.startsWith('http')) {
+            cleanPath = fallbackUrl;
+          }
+        }
+      }
+    }
+
+    // 3. Fall back directly to network URL streaming
+    if (!success && cleanPath.startsWith('http')) {
+      try {
+        final testCtrl = VideoPlayerController.networkUrl(Uri.parse(cleanPath));
+        await testCtrl.initialize().timeout(const Duration(seconds: 8));
+        newCtrl = testCtrl;
+        success = true;
+        debugPrint("[ReelVideo] Initialized via network streaming: $cleanPath");
+        ReelsCacheManager.instance.getSingleFile(cleanPath).then((_) {}).catchError((_) {});
+      } catch (netErr) {
+        debugPrint("[ReelVideo] Network streaming failed: $netErr");
+      }
+    }
+
+    // 4. One retry for network streaming if first attempt timed out
+    if (!success && cleanPath.startsWith('http') && mounted) {
+      try {
+        await Future.delayed(const Duration(milliseconds: 800));
+        if (mounted) {
+          final testCtrl = VideoPlayerController.networkUrl(Uri.parse(cleanPath));
+          await testCtrl.initialize().timeout(const Duration(seconds: 10));
+          newCtrl = testCtrl;
+          success = true;
+          debugPrint("[ReelVideo] Network streaming succeeded on retry: $cleanPath");
+        }
+      } catch (retryErr) {
+        debugPrint("[ReelVideo] Retry failed: $retryErr");
+      }
+    }
+
+    if (!success || newCtrl == null) {
+      debugPrint('[ReelVideo] Video failed to initialize after all fallbacks: $cleanPath');
+      if (mounted) {
+        setState(() {
+          _isInitialized = true;
+        });
+      }
+      oldController?.dispose();
+      return;
+    }
+
+    try {
+      _controller = newCtrl;
+      final bool shouldLoopController = isFinal || hasLocalFile || _videoClipsData.length <= 1;
+      _controller!.setLooping(shouldLoopController);
+      _controller!.addListener(_videoListener);
+
+      final speed = (clipData?['speed'] as num?)?.toDouble() ?? 1.0;
+      if (speed != 1.0 && speed > 0) {
+        await _controller!.setPlaybackSpeed(speed);
+      }
+
+      final double effectiveControllerVol = isFinal ? 1.0 : resolveVideoVolume(widget.reelData);
+      await _controller!.setVolume(effectiveControllerVol);
+
+      final int videoTrimStartMs = (clipData?['trimStartMs'] as num?)?.toInt() ?? 0;
+      if (!isFinal && videoTrimStartMs > 0) {
+        await _controller!.seekTo(Duration(milliseconds: videoTrimStartMs));
+      } else {
+        await _controller!.seekTo(Duration.zero);
+      }
+
+      if (mounted) {
+        setState(() {
+          _isInitialized = true;
+        });
+      }
+
+      if (widget.isFocused && mounted && !_userPaused) {
+        await _controller!.play();
+      }
+
+      if (_isPlayingWithExternalAudio && widget.isFocused && !_userPaused) {
+        if (_multiAudioPlayers.isNotEmpty) {
+          final int posMs = _controller?.value.position.inMilliseconds ?? 0;
+          _syncAudioTracksForHome(posMs);
+        } else if (_bgAudioPlayer != null) {
+          _bgAudioPlayer!.resume().catchError((_) {});
+        }
+      }
+      _syncPlaybackState();
+
+      if (isFinal) {
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] finalUrl = $path");
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] isFinalComposited = true");
+      }
+
+      oldController?.dispose();
+    } catch (e) {
+      debugPrint('ReelVideo setup error: $e');
+      if (mounted) {
+        setState(() {
+          _isInitialized = true;
+        });
+      }
+    }
+  }
+
+  void _updateTimelineProgress() {
+    if (!mounted) return;
+    final bool isFinal = checkIsFinalComposited(widget.reelData);
+    if (isFinal || _videoClipsData.length <= 1) {
+      if (_controller != null && _controller!.value.isInitialized) {
+        final dur = _controller!.value.duration.inMilliseconds;
+        final pos = _controller!.value.position.inMilliseconds;
+        if (dur > 0) {
+          _timelineProgressNotifier.value = (pos / dur).clamp(0.0, 1.0);
+        }
+      }
+    } else {
+      int getClipDur(Map<String, dynamic>? c) {
+        if (c == null) return 5000;
+        final start = (c['trimStartMs'] as num?)?.toInt() ?? 0;
+        final end = (c['trimEndMs'] as num?)?.toInt() ?? 0;
+        final speed = (c['speed'] as num?)?.toDouble() ?? 1.0;
+        final rawDur = (c['sourceDurationMs'] as num?)?.toInt() ?? 5000;
+        final effectiveDur = (end > start) ? (end - start) : rawDur;
+        return ((effectiveDur > 0 ? effectiveDur : 1000) / (speed > 0 ? speed : 1.0)).round();
+      }
+
+      int totalTimelineMs = 0;
+      for (final c in _videoClipsData) {
+        totalTimelineMs += getClipDur(c);
+      }
+
+      int accumulatedPastMs = 0;
+      for (int i = 0; i < _currentClipIndex && i < _videoClipsData.length; i++) {
+        accumulatedPastMs += getClipDur(_videoClipsData[i]);
+      }
+
+      int clipElapsed = 0;
+      final currentClip = (_currentClipIndex < _videoClipsData.length) ? _videoClipsData[_currentClipIndex] : null;
+      final currentClipDur = getClipDur(currentClip);
+
+      if (_controller != null && _controller!.value.isInitialized) {
+        final int clipStartTrim = (currentClip?['trimStartMs'] as num?)?.toInt() ?? 0;
+        clipElapsed = (_controller!.value.position.inMilliseconds - clipStartTrim).clamp(0, currentClipDur);
+      } else if (_imageClipStartTime != null) {
+        clipElapsed = DateTime.now().difference(_imageClipStartTime!).inMilliseconds.clamp(0, currentClipDur);
+      }
+
+      final int totalCurrentPositionMs = accumulatedPastMs + clipElapsed;
+      if (totalTimelineMs > 0) {
+        _timelineProgressNotifier.value = (totalCurrentPositionMs / totalTimelineMs).clamp(0.0, 1.0);
+      }
+    }
+  }
+
+  void _videoListener() {
+    if (_controller != null && _controller!.value.isInitialized && mounted) {
+      _updateTimelineProgress();
+      final reelId = widget.reelData['id']?.toString() ?? widget.key?.toString() ?? 'reel';
+      final int posMs = _controller!.value.position.inMilliseconds;
+      final int durMs = _controller!.value.duration.inMilliseconds;
+      // Buffering stall watchdog: if stuck buffering for > 4s, kick-start playback
+      if (_controller!.value.isBuffering) {
+        _bufferingStartTime ??= DateTime.now();
+        if (DateTime.now().difference(_bufferingStartTime!).inSeconds >= 4) {
+          debugPrint("[ReelVideo] Buffering stall detected (>4s), re-triggering play...");
+          _bufferingStartTime = null;
+          if (widget.isFocused && !_userPaused && mounted) {
+            _controller!.play().catchError((_) {});
+          }
+        }
+      } else {
+        _bufferingStartTime = null;
+      }
+
+      // Sync background audio player with video position ONLY if this reel is active & focused
+      if (widget.isFocused && !_userPaused && ReelAudioManager.isReelActive(reelId)) {
+        if (_isPlayingWithExternalAudio) {
+          if (_multiAudioPlayers.isNotEmpty) {
+            _syncAudioTracksForHome(_calculateReelTimelinePositionMs());
+          } else if (_bgAudioPlayer != null) {
+            if (_controller!.value.isPlaying && _bgAudioPlayer!.state != PlayerState.playing) {
+              _bgAudioPlayer!.resume();
+            } else if (!_controller!.value.isPlaying && _bgAudioPlayer!.state == PlayerState.playing) {
+              _bgAudioPlayer!.pause();
+            }
+          }
+        }
+      } else {
+        // Not active - ensure audio is paused
+        if (_bgAudioPlayer != null && _bgAudioPlayer!.state == PlayerState.playing) {
+          _bgAudioPlayer!.pause();
+        }
+        for (final p in _multiAudioPlayers) {
+          if (p.state == PlayerState.playing) {
+            p.pause().catchError((_) {});
+          }
+        }
+      }
+
+      final bool isFinal = checkIsFinalComposited(widget.reelData);
+
+      final clipData = _videoClipsData.isNotEmpty ? _videoClipsData[_currentClipIndex] : null;
+      final int videoTrimStartMs = (clipData?['trimStartMs'] as num?)?.toInt() ?? 0;
+      final int videoTrimEndMs = (clipData?['trimEndMs'] as num?)?.toInt() ?? 0;
+
+      final isAtEnd = (!isFinal && videoTrimEndMs > 0 && posMs >= videoTrimEndMs) ||
+          (durMs > 0 && (posMs >= durMs - 120 || (!_controller!.value.isPlaying && posMs >= durMs - 400)));
+
+      if (isAtEnd) {
+        if (_videoClipsData.length > 1 && !isFinal) {
+          _currentClipIndex = (_currentClipIndex + 1) % _videoClipsData.length;
+          if (_currentClipIndex == 0 && _isPlayingWithExternalAudio) {
+            if (_multiAudioPlayers.isNotEmpty) {
+              for (int i = 0; i < _multiAudioPlayers.length && i < _multiAudioClipsData.length; i++) {
+                final p = _multiAudioPlayers[i];
+                final ac = _multiAudioClipsData[i];
+                final int startTimeMs = (ac['startTimeMs'] as num?)?.toInt() ?? 0;
+                final int trimStartMs = (ac['trimStartMs'] as num?)?.toInt() ?? 0;
+                if (startTimeMs == 0 && widget.isFocused && !_userPaused && mounted) {
+                  p.seek(Duration(milliseconds: trimStartMs)).then((_) {
+                    if (widget.isFocused && !_userPaused && mounted) {
+                      p.resume();
+                    }
+                  });
+                } else {
+                  p.pause();
+                  p.seek(Duration(milliseconds: trimStartMs));
+                }
+              }
+            } else if (_bgAudioPlayer != null) {
+              final int musicStartMs = _resolveMusicTrimStartMs();
+              _bgAudioPlayer!.seek(Duration(milliseconds: musicStartMs)).then((_) {
+                if (widget.isFocused && !_userPaused && mounted && _bgAudioPlayer != null) {
+                  _bgAudioPlayer!.resume();
+                }
+              });
+            }
+          }
+          _loadClipAtIndex(_currentClipIndex);
+        } else {
+          // Loop video back to start
+          _controller!.seekTo(Duration(milliseconds: isFinal ? 0 : videoTrimStartMs)).then((_) {
+            if (widget.isFocused && !_userPaused && mounted && _controller != null) {
+              _controller!.play();
+            }
+          });
+
+          // Restart external audio from music trimStartMs on video loop!
+          if (_isPlayingWithExternalAudio) {
+            _homeAudioLoadingClips.clear();
+            _homeAudioPlayingClips.clear();
+            if (_multiAudioPlayers.isNotEmpty) {
+              for (int i = 0; i < _multiAudioPlayers.length && i < _multiAudioClipsData.length; i++) {
+                final p = _multiAudioPlayers[i];
+                final ac = _multiAudioClipsData[i];
+                final int startTimeMs = (ac['startTimeMs'] as num?)?.toInt() ?? 0;
+                final int trimStartMs = (ac['trimStartMs'] as num?)?.toInt() ?? 0;
+                if (startTimeMs == 0 && widget.isFocused && !_userPaused && mounted) {
+                  _homeAudioPlayingClips.add(i);
+                  p.seek(Duration(milliseconds: trimStartMs)).then((_) {
+                    if (widget.isFocused && !_userPaused && mounted && _homeAudioPlayingClips.contains(i)) {
+                      p.resume();
+                    }
+                  });
+                } else {
+                  p.pause();
+                  p.seek(Duration(milliseconds: trimStartMs));
+                }
+              }
+            } else if (_bgAudioPlayer != null) {
+              final int musicStartMs = _resolveMusicTrimStartMs();
+              _bgAudioPlayer!.seek(Duration(milliseconds: musicStartMs)).then((_) {
+                if (widget.isFocused && !_userPaused && mounted && _bgAudioPlayer != null) {
+                  _bgAudioPlayer!.resume();
+                }
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  Future<void> _syncLatestCountsFromServer() async {
+    final reelId = widget.reelData['id'];
+    if (reelId == null) return;
+    try {
+      http.post(Uri.parse('${ApiConfig.baseUrl}/user/reels/$reelId/view')).catchError((_) {});
+    } catch (e) {
+      debugPrint('Sync error: $e');
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant ReelPlayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final rawLikes = widget.reelData['likes']?.toString() ?? '0';
+    final parsedLikes = int.tryParse(rawLikes) ?? 0;
+    if (parsedLikes < 6000 && parsedLikes != _likesCount) {
+      _likesCount = parsedLikes;
+    }
+    if (widget.reelData['isLiked'] != oldWidget.reelData['isLiked']) {
+      _isLiked = widget.reelData['isLiked'] == true;
+    }
+    final wasPending = !checkIsFinalComposited(oldWidget.reelData);
+    final isNowFinal = checkIsFinalComposited(widget.reelData);
+    final oldUrl = oldWidget.reelData['videoUrl']?.toString() ?? '';
+    final newUrl = widget.reelData['videoUrl']?.toString() ?? '';
+
+    if (wasPending && isNowFinal && (newUrl != oldUrl || _isPlayingWithExternalAudio || _bgAudioPlayer != null || _multiAudioPlayers.isNotEmpty)) {
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] pendingPostId = ${oldWidget.reelData['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] completedPostId = ${widget.reelData['id']}");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] finalVideoUrl = $newUrl");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] isFinalComposited = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] ReelPlayer update");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] isFinal = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelsFinalAudio] finalUrl = $newUrl");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] SCREEN = REELS");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] finalUrl = $newUrl");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] isFinalComposited = true");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] stopping pending AudioPlayer");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] disposing pending VideoPlayer");
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] initializing final VideoPlayer");
+
+      _audioPosSub?.cancel();
+      _audioPosSub = null;
+      _isPlayingWithExternalAudio = false;
+      _bgAudioPlayer?.stop();
+      _bgAudioPlayer?.dispose();
+      _bgAudioPlayer = null;
+      for (final p in _multiAudioPlayers) {
+        p.stop().catchError((_) {});
+        p.dispose().catchError((_) {});
+      }
+      _multiAudioPlayers.clear();
+      _imageLoopTimer?.cancel();
+      _imageLoopTimer = null;
+
+      _controller?.removeListener(_videoListener);
+      _controller?.dispose();
+      _controller = null;
+      _isInitialized = false;
+
+      _initializeVideo();
+      _initializeAudio();
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [VideoMusicFinal] final video initialized");
+      return;
+    }
+
+    if (widget.isFocused != oldWidget.isFocused) {
+      _userPaused = false;
+      if (widget.isFocused) {
+        _syncLatestCountsFromServer();
+        if (_isInitialized && _controller != null && !_controller!.value.isPlaying) {
+          _controller!.play().catchError((_) {});
+        }
+      }
+    }
+    _syncPlaybackState();
+  }
+
+  @override
+  void dispose() {
+    HomeScreen.globalPostSettingsNotifier.removeListener(_handleGlobalSettingsChange);
+    _audioPosSub?.cancel();
+    _audioPosSub = null;
+    _dealHideTimer?.cancel();
+    _imageLoopTimer?.cancel();
+    _imageLoopTimer = null;
+    _imageClipTimer?.cancel();
+    _imageClipTimer = null;
+    _imageProgressTicker?.cancel();
+    _imageProgressTicker = null;
+    _timelineProgressNotifier.dispose();
+    _controller?.removeListener(_videoListener);
+    _controller?.dispose();
+    _controller = null;
+    _bgAudioPlayer?.stop();
+    _bgAudioPlayer?.dispose();
+    _bgAudioPlayer = null;
+    for (final p in _multiAudioPlayers) {
+      p.stop().catchError((_) {});
+      p.dispose().catchError((_) {});
+    }
+    _multiAudioPlayers.clear();
+
+    final reelId = widget.reelData['id']?.toString() ?? widget.key?.toString() ?? 'reel';
+    if (ReelAudioManager.isReelActive(reelId)) {
+      ReelAudioManager.stopAll();
+    }
+    super.dispose();
+  }
+
+  void _togglePlay() {
+    final isPost = widget.reelData['type'] == 'POST';
+    if (isPost) {
+      if (_bgAudioPlayer != null) {
+        setState(() {
+          _userPaused = !_userPaused;
+          _showPlayOverlay = _userPaused;
+          if (_userPaused) {
+            _bgAudioPlayer?.pause();
+          } else {
+            _bgAudioPlayer?.resume();
+          }
+        });
+      }
+      return;
+    }
+    if (_controller == null || !_isInitialized) return;
+    if (_controller!.value.isPlaying) {
+      _controller!.pause();
+      _bgAudioPlayer?.pause();
+      setState(() {
+        _showPlayOverlay = true;
+        _userPaused = true;
+      });
+    } else {
+      setState(() {
+        _showPlayOverlay = false;
+        _userPaused = false;
+      });
+      _controller!.play();
+      _bgAudioPlayer?.resume();
+    }
+  }
+
+  ColorFilter? _getFilterByName(String? name) {
+    if (name == null || name == 'Normal' || name == 'No effect') return null;
+    final n = name.toLowerCase();
+    if (n.contains('aqua') || n.contains('glitter')) {
+      return const ColorFilter.mode(Color(0x4400BFFF), BlendMode.color);
+    } else if (n.contains('tiny') || n.contains('army')) {
+      return const ColorFilter.mode(Color(0x330000FF), BlendMode.color);
+    } else if (n.contains('fisheye')) {
+      return const ColorFilter.mode(Color(0x3300E5FF), BlendMode.color);
+    } else if (n.contains('bloom')) {
+      return const ColorFilter.mode(Color(0x44FF1493), BlendMode.color);
+    } else if (n.contains('black') || n.contains('mono') || n.contains('bw')) {
+      return const ColorFilter.matrix(<double>[
+        0.33, 0.59, 0.11, 0.0, 0.0,
+        0.33, 0.59, 0.11, 0.0, 0.0,
+        0.33, 0.59, 0.11, 0.0, 0.0,
+        0.0,  0.0,  0.0,  1.0, 0.0,
+      ]);
+    } else if (n.contains('dazzling') || n.contains('sepia') || n.contains('warm') || n.contains('classic')) {
+      return const ColorFilter.matrix(<double>[
+        0.393, 0.769, 0.189, 0.0, 0.0,
+        0.349, 0.686, 0.168, 0.0, 0.0,
+        0.272, 0.534, 0.131, 0.0, 0.0,
+        0.0,   0.0,   0.0,   1.0, 0.0,
+      ]);
+    } else if (n.contains('summer') || n.contains('sun')) {
+      return const ColorFilter.mode(Color(0x33FFA500), BlendMode.color);
+    } else if (n.contains('twilight')) {
+      return const ColorFilter.mode(Color(0x444B0082), BlendMode.color);
+    } else if (n.contains('idyllic')) {
+      return const ColorFilter.mode(Color(0x33FFB6C1), BlendMode.color);
+    } else if (n.contains('flame') || n.contains('fire')) {
+      return const ColorFilter.mode(Color(0x33FF4500), BlendMode.color);
+    } else if (n.contains('vintage')) {
+      return const ColorFilter.matrix(<double>[
+        0.9, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.8, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.5, 0.0, 0.0,
+        0.0, 0.0, 0.0, 1.0, 0.0,
+      ]);
+    } else if (n.contains('neon')) {
+      return const ColorFilter.mode(Color(0x3300FFFF), BlendMode.color);
+    } else if (n.contains('cyberpunk')) {
+return const ColorFilter.mode(Color(0x339400D3), BlendMode.color);
+    } else if (n.contains('golden')) {
+      return const ColorFilter.mode(Color(0x33FF8C00), BlendMode.color);
+    }
+    return const ColorFilter.matrix(<double>[
+      0.393, 0.769, 0.189, 0.0, 0.0,
+      0.349, 0.686, 0.168, 0.0, 0.0,
+      0.272, 0.534, 0.131, 0.0, 0.0,
+      0.0,   0.0,   0.0,   1.0, 0.0,
+    ]);
+  }
+
+  bool _hasBurnedInText(Map<String, dynamic> data) {
+    if (data['hasBurnedInText'] == true) return true;
+    if (data['isFinalComposited'] == true && (data['textClips'] == null || (data['textClips'] as List).isEmpty)) return true;
+    final String localVid = data['localVideoPath']?.toString() ?? data['localPath']?.toString() ?? '';
+    if (localVid.isNotEmpty) {
+      if (localVid.contains('final_composited_') ||
+          localVid.contains('overlay_burned_')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isFinal = checkIsFinalComposited(widget.reelData);
+    final bool isImage = checkIsImageMedia(widget.reelData);
+    final isPost = isImage;
+    String captionText = widget.reelData['caption']?.toString() ?? '';
+    final reelUsername = widget.reelData['username'] ?? widget.reelData['userName'] ?? widget.reelData['name'] ?? 'balt.user';
+    final reelUserPhoto = widget.reelData['userPhoto'] ?? widget.reelData['user_photo'] ?? widget.reelData['profilePic'] ?? '';
+    final reelLocation = (widget.reelData['location'] ?? widget.reelData['city'] ?? '1.2 miles away').toString();
+
+    Map<String, dynamic> dealData = {
+      'dealTitle': widget.reelData['dealTitle'],
+      'dealDescription': widget.reelData['dealDescription'],
+      'dealPrice': widget.reelData['dealPrice'],
+      'dealExpiry': widget.reelData['dealExpiry'] ?? widget.reelData['expiryDate'],
+      'buyProduct': widget.reelData['buyProduct'],
+      'getProduct': widget.reelData['getProduct'],
+      'username': reelUsername,
+      'userPhoto': reelUserPhoto,
+      'location': reelLocation,
+    };
+    if (captionText.contains('||DEAL_DATA:')) {
+      try {
+        final parts = captionText.split('||DEAL_DATA:');
+        captionText = parts[0].trim();
+        final dealJsonStr = parts[1].split('||')[0];
+        final extracted = jsonDecode(dealJsonStr);
+        if (extracted is Map) {
+          dealData['dealTitle'] = extracted['title'];
+          dealData['dealDescription'] = extracted['description'];
+          dealData['dealPrice'] = extracted['price'];
+          if (extracted['buyProduct'] != null) dealData['buyProduct'] = extracted['buyProduct'];
+          if (extracted['getProduct'] != null) dealData['getProduct'] = extracted['getProduct'];
+          if (extracted['dealExpiry'] != null) dealData['dealExpiry'] = extracted['dealExpiry'];
+        }
+      } catch (_) {}
+    }
+    final imageUrl = widget.reelData['imageUrl'] ?? widget.reelData['productImage'] ?? widget.reelData['dealImage'];
+    final clipData = _videoClipsData.isNotEmpty ? _videoClipsData[_currentClipIndex] : null;
+    final isFitMode = clipData?['isFitMode'] == true;
+    final activeFilterName = clipData?['filterName'] ?? widget.reelData['filterName'];
+    final filter = _getFilterByName(activeFilterName);
+    final textClips = widget.reelData['textClips'] as List<dynamic>?;
+    final stickers = widget.reelData['stickers'] as List<dynamic>?;
+
+    if (isFinal) {
+      final finalUrl = (widget.reelData['videoUrl'] ?? widget.reelData['imageUrl'] ?? '').toString();
+      debugPrint('[TextLifecycle] SCREEN = ${isPost ? "HOME" : "REELS"}');
+      debugPrint('[TextLifecycle] MODE = FINAL');
+      debugPrint('[TextLifecycle] finalUrl = $finalUrl');
+      debugPrint('[MusicTrim] MODE = FINAL');
+      debugPrint('[MusicTrim] embeddedMusic = true');
+      debugPrint('[MusicTrim] externalAudioPlayer = false');
+    }
+
+    Widget mediaContent;
+
+    if (isImage) {
+      final resolvedImgPath = resolveImagePath(widget.reelData);
+      final cleanImgPath = resolvedImgPath.startsWith('file://') ? resolvedImgPath.replaceFirst('file://', '') : resolvedImgPath;
+      final bool hasLocalImg = cleanImgPath.isNotEmpty && File(cleanImgPath).existsSync();
+      final bool hasHttpImg = cleanImgPath.startsWith('http');
+
+      mediaContent = InteractiveViewer(
+        minScale: 1.0,
+        maxScale: 3.0,
+        child: Center(
+          child: hasLocalImg
+              ? Image.file(
+                  File(cleanImgPath),
+                  fit: BoxFit.contain,
+                  width: double.infinity,
+                  height: double.infinity,
+                  errorBuilder: (_, __, ___) => Container(color: Colors.black),
+                )
+              : (hasHttpImg
+                  ? CachedNetworkImage(
+                      imageUrl: cleanImgPath,
+                      fit: BoxFit.contain,
+                      width: double.infinity,
+                      height: double.infinity,
+                      memCacheWidth: 1080,
+                      placeholder: (context, url) => Container(
+                        color: Colors.black,
+                        child: const Center(
+                          child: SizedBox(
+                            width: 28,
+                            height: 28,
+                            child: CircularProgressIndicator(
+                              valueColor: AlwaysStoppedAnimation<Color>(Colors.white38),
+                              strokeWidth: 2,
+                            ),
+                          ),
+                        ),
+                      ),
+                      errorWidget: (context, error, stackTrace) => Container(
+                        color: Colors.black,
+                        child: const Center(
+                          child: Icon(Icons.broken_image_outlined, color: Colors.white38, size: 48),
+                        ),
+                      ),
+                    )
+                  : Container(color: Colors.black)),
+        ),
+      );
+    } else if (_isInitialized && _controller != null && _controller!.value.isInitialized) {
+      mediaContent = Stack(
+        alignment: Alignment.center,
+        children: [
+          SizedBox.expand(
+            child: FittedBox(
+              fit: BoxFit.contain,
+              child: SizedBox(
+                width: _controller!.value.size.width > 0 ? _controller!.value.size.width : 1080,
+                height: _controller!.value.size.height > 0 ? _controller!.value.size.height : 1920,
+                child: VideoPlayer(_controller!),
+              ),
+            ),
+          ),
+          ValueListenableBuilder<VideoPlayerValue>(
+            valueListenable: _controller!,
+            builder: (context, value, child) {
+              if (value.isBuffering && widget.isFocused && !_userPaused) {
+                return const Center(
+                  child: SizedBox(
+                    width: 32,
+                    height: 32,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.5,
+                      valueColor: AlwaysStoppedAnimation<Color>(Colors.white70),
+                    ),
+                  ),
+                );
+              }
+              return const SizedBox.shrink();
+            },
+          ),
+        ],
+      );
+    } else if (_videoClipsData.isNotEmpty && _currentClipIndex < _videoClipsData.length) {
+      final currentClip = _videoClipsData[_currentClipIndex];
+      final currentPath = (currentClip['mediaPath'] ??
+          currentClip['path'] ??
+          currentClip['localPath'] ??
+          currentClip['imagePath'] ??
+          currentClip['localImagePath'] ??
+          currentClip['mockUrl'] ??
+          '').toString();
+      final cleanClipPath = currentPath.startsWith('file://') ? currentPath.replaceFirst('file://', '') : currentPath;
+      final bool isClipImage = (currentClip['isVideo'] == false) ||
+          cleanClipPath.toLowerCase().endsWith('.jpg') ||
+          cleanClipPath.toLowerCase().endsWith('.jpeg') ||
+          cleanClipPath.toLowerCase().endsWith('.png') ||
+          cleanClipPath.toLowerCase().endsWith('.webp');
+
+      if (isClipImage && cleanClipPath.isNotEmpty) {
+        mediaContent = Center(
+          child: File(cleanClipPath).existsSync()
+              ? Image.file(
+                  File(cleanClipPath),
+                  fit: BoxFit.contain,
+                  width: double.infinity,
+                  height: double.infinity,
+                  errorBuilder: (_, __, ___) => Container(color: Colors.black),
+                )
+              : (cleanClipPath.startsWith('http')
+                  ? CachedNetworkImage(
+                      imageUrl: cleanClipPath,
+                      fit: BoxFit.contain,
+                      width: double.infinity,
+                      height: double.infinity,
+                    )
+                  : Container(color: Colors.black)),
+        );
+      } else {
+        mediaContent = Stack(
+          alignment: Alignment.center,
+          children: [
+            if (imageUrl != null && imageUrl.toString().startsWith('http'))
+              Positioned.fill(
+                child: CachedNetworkImage(
+                  imageUrl: imageUrl.toString(),
+                  fit: BoxFit.contain,
+                  memCacheWidth: 1080,
+                  placeholder: (context, url) => Container(color: Colors.black),
+                  errorWidget: (context, url, error) => Container(color: Colors.black),
+                ),
+              ),
+            if (!_isInitialized)
+              const Center(
+                child: SizedBox(
+                  width: 28,
+                  height: 28,
+                  child: CircularProgressIndicator(
+                    valueColor: AlwaysStoppedAnimation<Color>(Colors.white38),
+                    strokeWidth: 2,
+                  ),
+                ),
+              ),
+          ],
+        );
+      }
+    } else {
+      final String fallbackImg = resolveImagePath(widget.reelData);
+      final String cleanFallback = fallbackImg.startsWith('file://') ? fallbackImg.replaceFirst('file://', '') : fallbackImg;
+      final bool hasLocal = cleanFallback.isNotEmpty && File(cleanFallback).existsSync();
+      final bool hasHttp = cleanFallback.isNotEmpty && cleanFallback.startsWith('http');
+
+      mediaContent = Stack(
+        alignment: Alignment.center,
+        children: [
+          if (hasLocal)
+            Positioned.fill(
+              child: Image.file(File(cleanFallback), fit: BoxFit.contain),
+            )
+          else if (hasHttp)
+            Positioned.fill(
+              child: CachedNetworkImage(
+                imageUrl: cleanFallback,
+                fit: BoxFit.contain,
+                memCacheWidth: 1080,
+                placeholder: (context, url) => Container(color: Colors.black),
+                errorWidget: (context, url, error) => Container(color: Colors.black),
+              ),
+            )
+          else
+            Container(color: Colors.black),
+          if (!_isInitialized)
+            const Center(
+              child: SizedBox(
+                width: 28,
+                height: 28,
+                child: CircularProgressIndicator(
+                  valueColor: AlwaysStoppedAnimation<Color>(Colors.white38),
+                  strokeWidth: 2,
+                ),
+              ),
+            )
+          else if (!isImage && (_controller == null || !_controller!.value.isInitialized))
+            Center(
+              child: GestureDetector(
+                onTap: () {
+                  setState(() {
+                    _isInitialized = false;
+                  });
+                  _initializeVideo();
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.65),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: Colors.white24),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: const [
+                      Icon(Icons.refresh, color: Colors.white70, size: 18),
+                      SizedBox(width: 8),
+                      Text('Tap to retry', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      );
+    }
+
+    if (filter != null) {
+      mediaContent = ColorFiltered(
+        colorFilter: filter,
+        child: mediaContent,
+      );
+    }
+
+    final activeClipData = _videoClipsData.isNotEmpty && _currentClipIndex < _videoClipsData.length
+        ? _videoClipsData[_currentClipIndex]
+        : (_videoClipsData.isNotEmpty ? _videoClipsData.first : null);
+    final double clipScale = (activeClipData?['scale'] as num?)?.toDouble() ?? 1.0;
+    final double clipRotation = (activeClipData?['rotation'] as num?)?.toDouble() ?? 0.0;
+    final double clipOffsetX = (activeClipData?['offsetX'] as num?)?.toDouble() ?? 0.0;
+    final double clipOffsetY = (activeClipData?['offsetY'] as num?)?.toDouble() ?? 0.0;
+
+    if (!isFinal && (clipScale != 1.0 || clipRotation != 0.0 || clipOffsetX != 0.0 || clipOffsetY != 0.0)) {
+      mediaContent = Transform(
+        alignment: Alignment.center,
+        transform: Matrix4.identity()
+          ..translate(clipOffsetX, clipOffsetY)
+          ..scale(clipScale)
+          ..rotateZ(clipRotation),
+        child: mediaContent,
+      );
+    }
+
+    return VisibilityDetector(
+      key: Key(widget.reelData['videoUrl']?.toString() ?? widget.reelData['id']?.toString() ?? UniqueKey().toString()),
+      onVisibilityChanged: (visibilityInfo) {
+        if (visibilityInfo.visibleFraction * 100 < 50) {
+          if (_isInitialized && _controller != null && _controller!.value.isPlaying) {
+            _controller!.pause();
+            _bgAudioPlayer?.pause();
+          } else if (isPost && _bgAudioPlayer != null) {
+            _bgAudioPlayer?.pause();
+          }
+        } else {
+          _syncLatestCountsFromServer();
+          if (_isInitialized && widget.isFocused && _controller != null && !_controller!.value.isPlaying && !_userPaused) {
+            _controller!.play();
+            _bgAudioPlayer?.resume();
+          } else if (isPost && widget.isFocused && _bgAudioPlayer != null && !_userPaused) {
+            _bgAudioPlayer?.resume();
+          }
+        }
+      },
+      child: GestureDetector(
+        onTap: (isPost && _bgAudioPlayer == null) ? null : _togglePlay,
+        onDoubleTap: _handleDoubleTapLike,
+        onLongPressStart: (_) {
+          if (_controller != null && _controller!.value.isPlaying) {
+            _controller!.pause();
+            _bgAudioPlayer?.pause();
+            if (mounted) setState(() {});
+          } else if (isPost && _bgAudioPlayer != null) {
+            _bgAudioPlayer?.pause();
+            if (mounted) setState(() {});
+          }
+        },
+        onLongPressEnd: (_) {
+          if (_controller != null && !_controller!.value.isPlaying) {
+            _controller!.play();
+            _bgAudioPlayer?.resume();
+            if (mounted) setState(() {});
+          } else if (isPost && _bgAudioPlayer != null && !_userPaused) {
+            _bgAudioPlayer?.resume();
+            if (mounted) setState(() {});
+          }
+        },
+        onLongPressUp: () {
+          if (_controller != null && !_controller!.value.isPlaying) {
+            _controller!.play();
+            _bgAudioPlayer?.resume();
+            if (mounted) setState(() {});
+          } else if (isPost && _bgAudioPlayer != null && !_userPaused) {
+            _bgAudioPlayer?.resume();
+            if (mounted) setState(() {});
+          }
+        },
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            // Background Media
+            mediaContent,
+
+            // Bursting Heart Animation Overlay on Double Tap
+            if (_showHeartAnimation)
+              Center(
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween(begin: 0.5, end: 1.25),
+                  duration: const Duration(milliseconds: 300),
+                  curve: Curves.elasticOut,
+                  builder: (context, scale, child) {
+                    return Transform.scale(
+                      scale: scale,
+                      child: Icon(
+                        Icons.favorite,
+                        color: Colors.redAccent.withOpacity(0.95),
+                        size: 110,
+                        shadows: const [
+                          Shadow(color: Colors.black45, blurRadius: 12),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+
+            // Seek Progress Bar at the bottom of the video viewport
+            if (!isPost)
+              Positioned(
+                bottom: 0,
+                left: 0,
+                right: 0,
+                child: ValueListenableBuilder<double>(
+                  valueListenable: _timelineProgressNotifier,
+                  builder: (context, double progress, child) {
+                    return Container(
+                      height: 2, // Thin progress bar
+                      width: double.infinity,
+                      alignment: Alignment.centerLeft,
+                      color: Colors.white.withOpacity(0.15),
+                      child: FractionallySizedBox(
+                        widthFactor: progress.clamp(0.0, 1.0),
+                        child: Container(
+                          color: Colors.white, // White seek progress bar
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+
+            // Text Overlay Clips
+            if (!_hasBurnedInText(widget.reelData) && textClips != null && textClips.isNotEmpty)
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final double parentW = constraints.maxWidth;
+                  final double parentH = constraints.maxHeight;
+                  return ValueListenableBuilder<double>(
+                    valueListenable: _timelineProgressNotifier,
+                    builder: (context, progress, child) {
+                      final int currentPosMs = _calculateReelTimelinePositionMs();
+                      final activeClips = getActiveTextClipsFromList(
+                        textClips,
+                        Duration(milliseconds: currentPosMs),
+                        screen: isPost ? 'HOME' : 'REELS',
+                        mode: 'PENDING',
+                      );
+                      return Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          for (final tc in activeClips)
+                            ReelTextOverlayWidget(
+                              clipData: tc,
+                              parentWidth: parentW,
+                              parentHeight: parentH,
+                            ),
+                        ],
+                      );
+                    },
+                  );
+                },
+              ),
+
+            // Sticker Overlays
+            if (!_hasBurnedInText(widget.reelData) && stickers != null && stickers.isNotEmpty)
+              for (int i = 0; i < stickers.length; i++)
+                Positioned(
+                  left: 100.0 + (i * 40),
+                  top: 220.0 + (i * 40),
+                  child: Text(
+                    stickers[i].toString(),
+                    style: const TextStyle(fontSize: 44),
+                  ),
+                ),
+
+            // Play Overlay Icon when paused
+            if (!isPost && _isInitialized && _controller != null && !_controller!.value.isPlaying)
+              Center(
+                child: Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.5),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.play_arrow,
+                    size: 45,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+
+            // Right-Side Interaction Column Overlay
+            Positioned(
+              right: 16,
+              bottom: (dealData != null && dealData['dealTitle'] != null && dealData['dealTitle'].toString().isNotEmpty) ? 90 : 30,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Like Button
+                  Builder(
+                    builder: (context) {
+                      final bool likesDisabled = widget.reelData['likes_disabled'] == true || widget.reelData['likes_disabled'] == 1 || widget.reelData['likes_disabled'] == 'true';
+                      if (likesDisabled) return const SizedBox.shrink();
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 20),
+                        child: Column(
+                          children: [
+                            GestureDetector(
+                              onTap: _handleHeartTap,
+                              child: Icon(
+                                _isLiked ? Icons.favorite : Icons.favorite_border,
+                                color: _isLiked ? Colors.redAccent : Colors.white,
+                                size: 32,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            GestureDetector(
+                              onTap: () {
+                                showLikesAndPlaysBottomSheet(context, widget.reelData, _likesCount);
+                              },
+                              child: Text(
+                                _formatNumber(_likesCount),
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                  shadows: [Shadow(color: Colors.black54, blurRadius: 4)],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+
+                  // Comment Button
+                  Builder(
+                    builder: (context) {
+                      final bool commentsDisabled = widget.reelData['comments_disabled'] == true || widget.reelData['comments_disabled'] == 1 || widget.reelData['comments_disabled'] == 'true';
+                      if (commentsDisabled) return const SizedBox.shrink();
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 20),
+                        child: GestureDetector(
+                          onTap: () async {
+                            await showCommentsBottomSheet(context, widget.reelData);
+                            if (mounted) setState(() {});
+                          },
+                          child: Column(
+                            children: [
+                              SvgPicture.asset('assets/icons/chat.svg', width: 28, height: 28, colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn)),
+                              const SizedBox(height: 4),
+                              Text(
+                                _formatNumber(int.tryParse(widget.reelData['comments']?.toString() ?? '0') ?? 0),
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                  shadows: [Shadow(color: Colors.black54, blurRadius: 4)],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+
+                  // View Count Display (Next to / under Comment icon)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 20),
+                    child: Column(
+                      children: [
+                        SvgPicture.asset('assets/icons/seen.svg', width: 28, height: 28, colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn)),
+                        const SizedBox(height: 4),
+                        Text(
+                          _formatNumber(int.tryParse(widget.reelData['views']?.toString() ?? '1') ?? 1),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            shadows: [Shadow(color: Colors.black54, blurRadius: 4)],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // Direct Message (Send) Button & Send Count
+                  Builder(
+                    builder: (context) {
+                      final bool sharesDisabled = widget.reelData['shares_disabled'] == true || widget.reelData['shares_disabled'] == 1 || widget.reelData['shares_disabled'] == 'true';
+                      if (sharesDisabled) return const SizedBox.shrink();
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 20),
+                        child: GestureDetector(
+                          onTap: () async {
+                            showShareBottomSheet(context, widget.reelData);
+                            if (mounted) setState(() {});
+                          },
+                          child: Column(
+                            children: [
+                              SvgPicture.asset('assets/icons/send.svg', width: 28, height: 28, colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn)),
+                              const SizedBox(height: 4),
+                              Text(
+                                _formatNumber(int.tryParse(widget.reelData['shares']?.toString() ?? '0') ?? 0),
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                  shadows: [Shadow(color: Colors.black54, blurRadius: 4)],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 20),
+
+                  // Bookmark (Save) Button
+                  GestureDetector(
+                    onTap: _handleSaveTap,
+                    child: Column(
+                      children: [
+                        Icon(
+                          _isSaved ? Icons.bookmark : Icons.bookmark_border,
+                          color: _isSaved ? const Color(0xFFFFB800) : Colors.white,
+                          size: 30,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          _formatNumber(_isSaved ? 1 : 0),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            shadows: [Shadow(color: Colors.black54, blurRadius: 4)],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  // More Options (Vert Dots) - shown when authorized (creator, admin, shopowner)
+                  if (_canDelete) ...[
+                    const SizedBox(height: 20),
+                    GestureDetector(
+                      onTap: () => showGlobalPostOptionsSheet(
+                        context,
+                        widget.reelData,
+                        widget.onDelete,
+                        () {
+                          if (mounted) setState(() {});
+                        },
+                      ),
+                      child: const Icon(Icons.more_vert, color: Colors.white, size: 28),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+
+            // Bottom Info & Deal Overlay (Avatar, Username, Follow button, Caption, Deal Card)
+            Positioned(
+              left: 16,
+              bottom: 20,
+              right: 70,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Builder(
+                    builder: (_) {
+                      final bool adminPub = widget.reelData['adminPublished'] != false && widget.reelData['adminPublished'] != 0 && widget.reelData['adminPublished'] != '0';
+                      final bool shopPub = widget.reelData['shopPublished'] != false && widget.reelData['shopPublished'] != 0 && widget.reelData['shopPublished'] != '0';
+                      final bool isUnpub = !adminPub || !shopPub;
+                      if (!_canDelete || !isUnpub) return const SizedBox.shrink();
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: !adminPub ? const Color(0xFFD32F2F) : const Color(0xFFE65100),
+                          borderRadius: BorderRadius.circular(6),
+                          boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 4, offset: Offset(0, 1))],
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(!adminPub ? Icons.block : Icons.visibility_off, size: 12, color: Colors.white),
+                            const SizedBox(width: 4),
+                            Text(
+                              !adminPub ? 'Unpublished by Admin' : 'Unpublished by Shop',
+                              style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      // Creator Round Profile Avatar + Username & Location Column (Tapping opens BrandProfileScreen)
+                      Flexible(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () {
+                            final u = widget.reelData['username'] ?? 'balt.user';
+                            final p = widget.reelData['userPhoto'] ?? '';
+                            final targetId = widget.reelData['userId'] is int ? widget.reelData['userId'] as int : int.tryParse(widget.reelData['userId']?.toString() ?? widget.reelData['user_id']?.toString() ?? '');
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (context) => BrandProfileScreen(
+                                  brandName: u,
+                                  brandLogo: p,
+                                  bio: 'Fresh deals & unique offers from $u.',
+                                  category: 'American- Fried Chicken',
+                                  phone: '',
+                                  website: 'www.${u.toLowerCase().replaceAll(' ', '')}.com',
+                                  email: '',
+                                  targetUserId: targetId,
+                                ),
+                              ),
+                            );
+                          },
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 38,
+                                height: 38,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: Colors.white, width: 1.5),
+                                  image: DecorationImage(
+                                    image: ((widget.reelData['userPhoto'] ?? '').toString().isNotEmpty &&
+                                            (widget.reelData['userPhoto'] ?? '').toString().startsWith('http') &&
+                                            !(widget.reelData['userPhoto'] ?? '').toString().contains('photo-1568901346375'))
+                                        ? CachedNetworkImageProvider(widget.reelData['userPhoto'].toString()) as ImageProvider
+                                        : const AssetImage('assets/icons/placeholder.png'),
+                                    fit: BoxFit.cover,
+                                    onError: (exception, stackTrace) {},
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+
+                              // Username & Location Column
+                              Flexible(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      widget.reelData['username'] ?? 'balt.user',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.bold,
+                                        shadows: [Shadow(color: Colors.black87, blurRadius: 4)],
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    const SizedBox(height: 2),
+                                    RotatingLocationTimeSubtitle(
+                                      location: (widget.reelData['location'] ?? '').toString(),
+                                      createdAt: widget.reelData['createdAt'] ?? widget.reelData['created_at'] ?? widget.reelData['id'],
+                                      isDarkTheme: true,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+
+                      // Claim Button + Curved Arrow in the Yellow Box location next to Chennai, Tamilnadu
+                      if (dealData['dealTitle'] != null &&
+                          dealData['dealTitle'].toString().isNotEmpty) ...[
+                        const SizedBox(width: 30),
+                        Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            // Curved Hand-Drawn Arrow (Hides for 5 seconds when Claim button is clicked)
+                            if (!_hideDealOverlayFor5Sec) ...[
+                              const CurvedHandDrawnArrowWidget(),
+                              const SizedBox(height: 2),
+                            ],
+                            GestureDetector(
+                              onTap: () {
+                                _trigger5SecDealHide(); // Hides ONLY the arrow for 5 seconds
+                                showDealClaimBottomSheet(context, dealData);
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                decoration: BoxDecoration(
+                                  gradient: const LinearGradient(
+                                    colors: [Color(0xFFF05123), Color(0xFFFF6B00)],
+                                  ),
+                                  borderRadius: BorderRadius.circular(18),
+                                  boxShadow: const [
+                                    BoxShadow(color: Colors.black38, blurRadius: 4, offset: Offset(0, 2)),
+                                  ],
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: const [
+                                    Icon(Icons.local_offer_rounded, color: Colors.white, size: 14),
+                                    SizedBox(width: 4),
+                                    Text(
+                                      'Claim',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                      const SizedBox(width: 8),
+
+                      // Follow Button
+                      FeedPostFollowButton(
+                        targetUsername: widget.reelData['username'] ?? 'balt.user',
+                        isDarkTheme: true,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+
+                  // Caption Text
+                  Text(
+                    captionText,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 14,
+                      shadows: [Shadow(color: Colors.black87, blurRadius: 4)],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildProfileAvatar() {
+    final String firstLetter = widget.reelData['username']?[0]?.toUpperCase() ?? 'U';
+    return Container(
+      width: 48,
+      height: 48,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(color: Colors.white, width: 1.5),
+      ),
+      child: CircleAvatar(
+        backgroundColor: Colors.white24,
+        child: Text(
+          firstLetter,
+          style: const TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.bold,
+            fontSize: 16,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildControlButton(IconData icon, String count, {Color color = Colors.white, VoidCallback? onTap}) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Column(
+        children: [
+          Icon(
+            icon,
+            size: 32,
+            color: color,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            count,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
