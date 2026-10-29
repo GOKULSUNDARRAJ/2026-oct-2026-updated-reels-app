@@ -1,4 +1,4 @@
-# Ignore build files and dependencies for all nested flutter apps
+# Ignore build caches, dependencies, >100MB APKs, and secrets
 **/build/
 **/.dart_tool/
 **/.idea/
@@ -6,33 +6,15 @@
 **/.pub/
 **/*.log
 **/.env
+**/serviceAccountKey.json
 **/android/.gradle/
+**/android/.kotlin/
+**/android/app/.cxx/
 **/android/app/build/
 **/android/local.properties
 **/ios/.symlinks/
 **/ios/Pods/
-**/ios/Flutter/Flutter.podspec
-**/ios/Flutter/Generated.xcconfig
-**/ios/Flutter/flutter_export_environment.sh
-**/.flutter-plugins
-**/.flutter-plugins-dependencies
+**/ephemeral/
 **/node_modules/
-**/balt reels app/balt reels app/
-*.mp4
-*.mp3
-*.zip
-*.rar
-*.7z
-scratch_check_*
-
-
 *.apk
 *.aab
-reels app/
-*.bak
-
-local_ffmpeg_logs.txt
-logcat_dump.txt
-req.json
-
-screen_*.png
