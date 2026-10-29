@@ -41,6 +41,10 @@ const filesToUpload = [
     remote: '/var/www/reels.cabera.com/admin-panel/src/App.tsx'
   },
   {
+    local: path.join(localRoot, 'admin-panel', 'src', 'AppComponents.tsx'),
+    remote: '/var/www/reels.cabera.com/admin-panel/src/AppComponents.tsx'
+  },
+  {
     local: path.join(localRoot, 'admin-panel', 'src', 'MerchantDetails.tsx'),
     remote: '/var/www/reels.cabera.com/admin-panel/src/MerchantDetails.tsx'
   },

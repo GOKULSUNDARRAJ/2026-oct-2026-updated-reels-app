@@ -7,6 +7,7 @@ import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'edit_reel_screen.dart';
 import 'edit_post_screen.dart';
+import 'publish_post_screen.dart';
 import 'instagram_camera_screen.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:path_provider/path_provider.dart';
@@ -32,7 +33,7 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
   final List<int> _selectedIndices = [];
   List<AssetEntity> _assets = [];
   bool _hasPermission = false;
-  bool _isShopOwner = false;
+  bool _isShopOwner = true;
   
   AssetPathEntity? _recentPath;
   int _currentPage = 0;
@@ -64,13 +65,9 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
   }
 
   Future<void> _checkRole() async {
-    final prefs = await SharedPreferences.getInstance();
-    final role = prefs.getString('userRole');
-    if (role == 'shopowner') {
-      setState(() {
-        _isShopOwner = true;
-      });
-    }
+    setState(() {
+      _isShopOwner = true;
+    });
   }
 
   Future<void> _requestAssets() async {
@@ -225,14 +222,14 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
 
   Future<void> _pickFromStorage() async {
     try {
-      if (_activeMode == 'REEL') {
-        final XFile? media = await _picker.pickMedia();
-        if (media != null && mounted) {
-          final isVideo = media.path.toLowerCase().endsWith('.mp4') ||
-              media.path.toLowerCase().endsWith('.mov') ||
-              media.path.toLowerCase().endsWith('.mkv') ||
-              media.path.toLowerCase().endsWith('.avi') ||
-              media.path.toLowerCase().endsWith('.webm');
+      final XFile? media = await _picker.pickMedia();
+      if (media != null && mounted) {
+        final isVideo = media.path.toLowerCase().endsWith('.mp4') ||
+            media.path.toLowerCase().endsWith('.mov') ||
+            media.path.toLowerCase().endsWith('.mkv') ||
+            media.path.toLowerCase().endsWith('.avi') ||
+            media.path.toLowerCase().endsWith('.webm');
+        if (_activeMode == 'REEL') {
           Navigator.push(
             context,
             MaterialPageRoute(
@@ -242,15 +239,12 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
               ),
             ),
           );
-        }
-      } else {
-        final XFile? image = await _picker.pickImage(source: ImageSource.gallery);
-        if (image != null && mounted) {
+        } else {
           Navigator.push(
             context,
             MaterialPageRoute(
               builder: (context) => EditPostScreen(
-                mediaPath: image.path,
+                mediaPath: media.path,
               ),
             ),
           );
@@ -374,17 +368,45 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
                             return GestureDetector(
                               onTap: () {
                                 Navigator.pop(context); // Close bottom sheet
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (context) => EditReelScreen(
-                                      isVideo: draft['isVideo'] ?? true,
-                                      mediaPath: draft['mediaPath'],
-                                      mockUrl: draft['mockUrl'],
-                                      initialDraft: draft,
+                                final bool isPostDraft = draft['isPostMode'] == true;
+                                if (isPostDraft) {
+                                  final List<String> draftImages = (draft['imagePaths'] is List)
+                                      ? (draft['imagePaths'] as List).map((e) => e.toString()).toList()
+                                      : (draft['mediaPath'] != null ? <String>[draft['mediaPath'].toString()] : <String>[]);
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (context) => PublishPostScreen(
+                                        initialImages: draftImages,
+                                        mediaPath: draft['mediaPath']?.toString(),
+                                        initialCaption: draft['caption']?.toString(),
+                                        initialLocation: draft['selectedLocation']?.toString(),
+                                        initialIsDealEnabled: draft['isDealEnabled'] == true,
+                                        initialDeal: draft['selectedDeal'] is Map<String, dynamic>
+                                            ? draft['selectedDeal'] as Map<String, dynamic>
+                                            : (draft['selectedDeal'] is Map
+                                                ? Map<String, dynamic>.from(draft['selectedDeal'] as Map)
+                                                : null),
+                                        musicName: draft['musicName']?.toString(),
+                                        musicUrl: draft['musicUrl']?.toString(),
+                                        filterName: draft['filterName']?.toString(),
+                                        draftId: draft['id']?.toString(),
+                                      ),
                                     ),
-                                  ),
-                                );
+                                  );
+                                } else {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (context) => EditReelScreen(
+                                        isVideo: draft['isVideo'] ?? true,
+                                        mediaPath: draft['mediaPath'],
+                                        mockUrl: draft['mockUrl'],
+                                        initialDraft: draft,
+                                      ),
+                                    ),
+                                  );
+                                }
                               },
                               child: ClipRRect(
                                 borderRadius: BorderRadius.circular(6),
@@ -809,39 +831,56 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
       final File? file = await asset.file;
       final Uint8List? thumb = await asset.thumbnailData;
       if (file != null && mounted) {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (context) => _activeMode == 'POST'
-                ? EditPostScreen(
-                    mediaPath: file.path,
-                    thumbnailBytes: thumb,
-                  )
-                : EditReelScreen(
-                    isVideo: asset.type == AssetType.video,
-                    mediaPath: file.path,
-                    thumbnailBytes: thumb,
-                  ),
-          ),
-        );
+        if (_activeMode == 'REEL') {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => EditReelScreen(
+                isVideo: asset.type == AssetType.video,
+                mediaPath: file.path,
+                thumbnailBytes: thumb,
+              ),
+            ),
+          );
+        } else {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => EditPostScreen(
+                mediaPath: file.path,
+                thumbnailBytes: thumb,
+              ),
+            ),
+          );
+        }
       }
     } else {
       final String path = item['url'] ?? item['path'] ?? '';
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (context) => _activeMode == 'POST'
-              ? EditPostScreen(
-                  mediaPath: path.startsWith('/') ? path : null,
-                  mockUrl: path.startsWith('http') ? path : null,
-                )
-              : EditReelScreen(
-                  isVideo: true,
-                  mediaPath: path.startsWith('/') ? path : null,
-                  mockUrl: path.startsWith('http') ? path : null,
-                ),
-        ),
-      );
+      if (_activeMode == 'REEL') {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => EditReelScreen(
+              isVideo: item['type'] == 'video' ||
+                  path.toLowerCase().endsWith('.mp4') ||
+                  path.toLowerCase().endsWith('.mov') ||
+                  path.toLowerCase().endsWith('.webm'),
+              mediaPath: path.startsWith('/') ? path : null,
+              mockUrl: path.startsWith('http') ? path : null,
+            ),
+          ),
+        );
+      } else {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => EditPostScreen(
+              mediaPath: path.startsWith('/') ? path : null,
+              mockUrl: path.startsWith('http') ? path : null,
+            ),
+          ),
+        );
+      }
     }
   }
 
@@ -858,21 +897,28 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
       final File? file = await asset.file;
       final Uint8List? thumb = await asset.thumbnailData;
       if (file != null && mounted) {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (context) => _activeMode == 'POST'
-                ? EditPostScreen(
-                    mediaPath: file.path,
-                    thumbnailBytes: thumb,
-                  )
-                : EditReelScreen(
-                    isVideo: asset.type == AssetType.video,
-                    mediaPath: file.path,
-                    thumbnailBytes: thumb,
-                  ),
-          ),
-        );
+        if (_activeMode == 'REEL') {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => EditReelScreen(
+                isVideo: asset.type == AssetType.video,
+                mediaPath: file.path,
+                thumbnailBytes: thumb,
+              ),
+            ),
+          );
+        } else {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => EditPostScreen(
+                mediaPath: file.path,
+                thumbnailBytes: thumb,
+              ),
+            ),
+          );
+        }
       }
     }
   }
@@ -887,6 +933,7 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
     if (_assets.isNotEmpty) {
       // Add real assets
       for (var asset in _assets) {
+        if (_activeMode == 'POST' && asset.type != AssetType.image) continue;
         displayItems.add({
           'type': asset.type == AssetType.video ? 'video' : 'image',
           'asset': asset,
@@ -1174,6 +1221,39 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
                 ),
               ],
             ),
+
+            // 5. Bottom Segmented Selector Pill (POST / REEL)
+            if (!widget.isStandaloneAdmin)
+              Positioned(
+                bottom: 24,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: Container(
+                    height: 48,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF1C1C1E).withOpacity(0.95),
+                      borderRadius: BorderRadius.circular(30),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.4),
+                          blurRadius: 10,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _buildModeButton('POST'),
+                        const SizedBox(width: 4),
+                        _buildModeButton('REEL'),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
       ),

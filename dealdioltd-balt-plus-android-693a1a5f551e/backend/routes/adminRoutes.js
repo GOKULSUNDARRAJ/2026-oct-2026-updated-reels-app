@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const https = require('https');
 const jwt = require('jsonwebtoken');
 const { Op } = require('sequelize');
 const { User, Follower, Reel, ReelComment, ReelLike, sequelize } = require('../models');
@@ -82,10 +83,133 @@ router.get('/users', requireAdmin, async (req, res) => {
   }
 });
 
+// Helper to query MyDD Point endpoints with form-url-encoded POST
+function postMyDDEndpoint(urlStr, params, timeoutMs = 5000) {
+  return new Promise((resolve) => {
+    try {
+      const data = new URLSearchParams(params).toString();
+      const url = new URL(urlStr);
+      const req = https.request({
+        hostname: url.hostname,
+        path: url.pathname,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Content-Length': Buffer.byteLength(data),
+          'Accept': 'application/json'
+        },
+        timeout: timeoutMs
+      }, (res) => {
+        let body = '';
+        res.on('data', chunk => body += chunk);
+        res.on('end', () => {
+          try {
+            resolve(JSON.parse(body));
+          } catch (_) {
+            resolve(null);
+          }
+        });
+      });
+      req.on('error', () => resolve(null));
+      req.on('timeout', () => { req.destroy(); resolve(null); });
+      req.write(data);
+      req.end();
+    } catch (_) {
+      resolve(null);
+    }
+  });
+}
+
+// GET /api/admin/mydd-branches — Fetch all available MyDD Point merchant branches & shop IDs
+router.get(['/mydd-branches', '/mydd-shops'], requireAdmin, async (req, res) => {
+  try {
+    const coords = [
+      { latitude: '51.5074', long: '-0.1278', offset: '0', count: '50' },
+      { latitude: '13.0827', long: '80.2707', offset: '0', count: '50' }
+    ];
+    const baseUrls = [
+      'https://dealdio.com/ddapp_v3_test/',
+      'https://dealdio.com/ddapp_v3/',
+      'https://www.dealdio.com/ddapp_v3/'
+    ];
+    const branchesMap = new Map();
+
+    for (const c of coords) {
+      for (const baseUrl of baseUrls) {
+        const result = await postMyDDEndpoint(`${baseUrl}getAllMerchantsList`, c);
+        if (result && result.response && Array.isArray(result.response.agentList) && result.response.agentList.length > 0) {
+          result.response.agentList.forEach(a => {
+            if (a && a.agentId) {
+              const idStr = String(a.agentId).trim();
+              if (!branchesMap.has(idStr)) {
+                branchesMap.set(idStr, {
+                  shopId: idStr,
+                  shopName: a.agentCompanyName || a.agentName || `Store #${idStr}`,
+                  category: a.categoryName || a.agentCategory || 'Restaurant & Food',
+                  address: a.agentAddress || '',
+                  location: a.agentAddress ? a.agentAddress.split(',').slice(-2).join(', ').trim() : 'London',
+                  phone: a.agentMobile || '',
+                  email: a.agentEmail || '',
+                  website: a.agentURL || '',
+                  userPhoto: a.agentImage || '',
+                  latitude: parseFloat(a.agentLatitude) || (c.latitude === '13.0827' ? 13.0827 : 51.5074),
+                  longitude: parseFloat(a.agentLongitude) || (c.long === '80.2707' ? 80.2707 : -0.1278),
+                  ddPointsEnabled: a.ddPointsEnabled === 1 || a.ddPointsEnabled === '1'
+                });
+              }
+            }
+          });
+          break; // successfully fetched for this coordinate
+        }
+      }
+    }
+
+    // Also fallback / supplement with searchMerchants
+    if (branchesMap.size < 10) {
+      for (const c of coords) {
+        for (const baseUrl of baseUrls) {
+          const result = await postMyDDEndpoint(`${baseUrl}searchMerchants`, { latitude: c.latitude, long: c.long });
+          if (result && result.response && Array.isArray(result.response.agentList)) {
+            result.response.agentList.forEach(a => {
+              if (a && a.agentId) {
+                const idStr = String(a.agentId).trim();
+                if (!branchesMap.has(idStr)) {
+                  branchesMap.set(idStr, {
+                    shopId: idStr,
+                    shopName: a.agentCompanyName || a.agentName || `Store #${idStr}`,
+                    category: 'Restaurant & Food',
+                    address: a.agentAddress || '',
+                    location: a.agentAddress ? a.agentAddress.split(',').slice(-2).join(', ').trim() : 'London',
+                    phone: a.agentMobile || '',
+                    email: a.agentEmail || '',
+                    website: a.agentURL || '',
+                    userPhoto: a.agentImage || '',
+                    latitude: parseFloat(a.agentLatitude) || 51.5074,
+                    longitude: parseFloat(a.agentLongitude) || -0.1278
+                  });
+                }
+              }
+            });
+            break;
+          }
+        }
+      }
+    }
+
+    const branches = Array.from(branchesMap.values()).sort((a, b) => a.shopName.localeCompare(b.shopName));
+    res.json({ success: true, count: branches.length, branches });
+  } catch (err) {
+    console.error('Fetch MyDD branches error:', err);
+    res.status(500).json({ error: err.message || 'Failed to fetch MyDD branches' });
+  }
+});
+
 // POST /api/admin/create-shopowner (and /users, /merchants aliases) — Create a shopowner account with full profile details
 router.post(['/create-shopowner', '/users', '/merchants'], requireAdmin, async (req, res) => {
   try {
     const {
+      shopId,
+      isRewardEnabled,
       username,
       email,
       password,
@@ -108,33 +232,41 @@ router.post(['/create-shopowner', '/users', '/merchants'], requireAdmin, async (
       return res.status(400).json({ error: 'Shop Name and email are required' });
     }
 
-    const finalBio = syncBioMetadata(bio || 'Welcome to our restaurant profile!', {
-      category: category || 'American - Chicken Burger',
-      website: website || '',
-      email: email || '',
-      coverImage: coverImage || ''
+    const cleanUsername = username.trim();
+    const cleanEmail = email.trim();
+    const cleanWebsite = (website || '').trim();
+    const cleanCategory = (category || 'Restaurant & Food').trim();
+    const cleanCover = (coverImage || '').trim();
+
+    const finalBio = syncBioMetadata(bio || '', {
+      category: cleanCategory,
+      website: cleanWebsite,
+      email: cleanEmail,
+      coverImage: cleanCover
     });
 
     // Check if email already exists; if so, update/upgrade to shopowner seamlessly
-    const existing = await User.findOne({ where: { email: email.trim() } });
+    const existing = await User.findOne({ where: { email: cleanEmail } });
     if (existing) {
-      existing.username = username;
+      existing.username = cleanUsername;
       if (password && password.trim()) existing.password = password.trim();
-      existing.phoneNumber = phoneNumber || existing.phoneNumber || '';
+      existing.phoneNumber = phoneNumber ? phoneNumber.trim() : (existing.phoneNumber || '');
       existing.role = 'shopowner';
-      existing.category = category || existing.category || '';
+      if (shopId !== undefined) existing.shopId = shopId ? String(shopId).trim() : null;
+      if (isRewardEnabled !== undefined) existing.isRewardEnabled = !!isRewardEnabled;
+      existing.category = cleanCategory;
       existing.bio = finalBio;
       existing.location = location || existing.location || '';
       existing.address = address || existing.address || '';
-      existing.website = website || existing.website || '';
+      existing.website = cleanWebsite;
       existing.openingHours = openingHours || existing.openingHours || 'Mon - Sun: 10:00 AM - 11:00 PM';
       existing.status = status || existing.status || 'active';
       if (isVerified !== undefined) existing.isVerified = !!isVerified;
-      if (coverImage) {
-        existing.coverImage = coverImage;
-        existing.cover = coverImage;
+      if (coverImage !== undefined) {
+        existing.coverImage = cleanCover;
+        existing.cover = cleanCover;
       }
-      if (userPhoto) existing.userPhoto = userPhoto;
+      if (userPhoto !== undefined) existing.userPhoto = (userPhoto || '').trim();
       if (latitude !== undefined) existing.latitude = latitude;
       if (longitude !== undefined) existing.longitude = longitude;
       await existing.save();
@@ -142,22 +274,24 @@ router.post(['/create-shopowner', '/users', '/merchants'], requireAdmin, async (
     }
 
     const shopOwner = await User.create({
-      username,
-      email: email.trim(),
+      shopId: shopId ? String(shopId).trim() : null,
+      isRewardEnabled: isRewardEnabled !== undefined ? !!isRewardEnabled : true,
+      username: cleanUsername,
+      email: cleanEmail,
       password: password || '123456',
-      phoneNumber: phoneNumber || '',
+      phoneNumber: phoneNumber ? phoneNumber.trim() : '',
       role: 'shopowner',
-      category: category || '',
+      category: cleanCategory,
       bio: finalBio,
       location: location || '',
       address: address || '',
-      website: website || '',
+      website: cleanWebsite,
       openingHours: openingHours || 'Mon - Sun: 10:00 AM - 11:00 PM',
       status: status || 'active',
       isVerified: !!isVerified,
-      coverImage: coverImage || '',
-      cover: coverImage || '',
-      userPhoto: userPhoto || '',
+      coverImage: cleanCover,
+      cover: cleanCover,
+      userPhoto: (userPhoto || '').trim(),
       latitude: latitude !== undefined ? latitude : 51.5074,
       longitude: longitude !== undefined ? longitude : -0.1278
     });
@@ -323,10 +457,10 @@ function parseBioMetadata(rawBio) {
 function syncBioMetadata(currentBio, { category, website, email, coverImage }) {
   const pb = parseBioMetadata(currentBio || '');
   const cleanBio = pb.bio;
-  const finalCat = category !== undefined && category !== null ? category : pb.category;
-  const finalWeb = website !== undefined && website !== null ? website : pb.website;
-  const finalEma = email !== undefined && email !== null ? email : pb.email;
-  const finalCov = coverImage !== undefined && coverImage !== null ? coverImage : pb.coverImage;
+  const finalCat = category !== undefined ? (category ? String(category).trim() : '') : pb.category;
+  const finalWeb = website !== undefined ? (website ? String(website).trim() : '') : pb.website;
+  const finalEma = email !== undefined ? (email ? String(email).trim() : '') : pb.email;
+  const finalCov = coverImage !== undefined ? (coverImage ? String(coverImage).trim() : '') : pb.coverImage;
 
   let newBio = cleanBio;
   if (finalCat) newBio += `\n§CAT§${finalCat}`;
@@ -384,19 +518,57 @@ router.get('/merchants/:id', requireAdmin, async (req, res) => {
       });
     }
 
+    // Fetch per-reel swiped users from reel_swipes
+    let swipesByReelMap = {};
+    if (reelIds.length > 0) {
+      try {
+        const [swipeRows] = await sequelize.query(`
+          SELECT rs.id, rs.reel_id AS reelId, rs.user_key AS userKey, rs.username,
+                 rs.user_photo AS userPhoto, rs.swipe_count AS swipeCount,
+                 rs.deal_swipe_count AS dealSwipeCount, rs.updated_at AS updatedAt,
+                 u.id AS userId, u.email AS userEmail, u.phoneNumber AS userPhone,
+                 u.userPhoto AS dbUserPhoto, u.username AS dbUsername
+          FROM reel_swipes rs
+          LEFT JOIN reels_users u ON LOWER(TRIM(u.username)) = rs.user_key OR LOWER(TRIM(u.email)) = rs.user_key
+          WHERE rs.reel_id IN (:reelIds)
+          ORDER BY rs.updated_at DESC
+        `, { replacements: { reelIds } });
+        (swipeRows || []).forEach(row => {
+          const rid = row.reelId;
+          if (!swipesByReelMap[rid]) swipesByReelMap[rid] = [];
+          swipesByReelMap[rid].push({
+            id: row.id,
+            userId: row.userId || null,
+            userKey: row.userKey || '',
+            username: row.dbUsername || row.username || row.userKey || 'User',
+            email: row.userEmail || (row.userKey && row.userKey.includes('@') ? row.userKey : ''),
+            phoneNumber: row.userPhone || '',
+            userPhoto: row.dbUserPhoto || row.userPhoto || '',
+            swipeCount: parseInt(row.swipeCount, 10) || 1,
+            dealSwipeCount: parseInt(row.dealSwipeCount, 10) || 0,
+            updatedAt: row.updatedAt
+          });
+        });
+      } catch (_) {}
+    }
+
     // Map content items with accurate counts
     const contentWithCounts = content.map(item => {
       const plain = item.toJSON();
       const exactLikes = likeCountMap[item.id] !== undefined ? likeCountMap[item.id] : (parseInt(item.likes, 10) || 0);
       const exactComments = commentCountMap[item.id] !== undefined ? commentCountMap[item.id] : (parseInt(item.comments, 10) || 0);
       const exactShares = parseInt(item.shares, 10) || 0;
-      const exactSwipes = parseInt(item.swipes, 10) || 0;
+      const swipedUsersList = swipesByReelMap[item.id] || [];
+      const sumUserSwipes = swipedUsersList.reduce((acc, u) => acc + (parseInt(u.swipeCount, 10) || 0), 0);
+      const exactSwipes = Math.max(parseInt(item.swipes, 10) || 0, sumUserSwipes);
       return {
         ...plain,
         likesCount: exactLikes,
         commentsCount: exactComments,
         sharesCount: exactShares,
-        swipesCount: exactSwipes
+        swipesCount: exactSwipes,
+        uniqueSwipedUsersCount: swipedUsersList.length,
+        swipedUsers: swipedUsersList
       };
     });
 
@@ -507,6 +679,8 @@ router.put('/merchants/:id', requireAdmin, async (req, res) => {
     if (!user) return res.status(404).json({ error: 'Merchant not found' });
 
     const {
+      shopId,
+      isRewardEnabled,
       username,
       email,
       password,
@@ -525,21 +699,23 @@ router.put('/merchants/:id', requireAdmin, async (req, res) => {
       isVerified
     } = req.body;
 
-    const oldUsername = user.username;
+    const oldUsername = (user.username || '').trim();
 
-    if (username !== undefined) user.username = username;
-    if (email !== undefined) user.email = email;
+    if (shopId !== undefined) user.shopId = shopId ? String(shopId).trim() : null;
+    if (isRewardEnabled !== undefined) user.isRewardEnabled = !!isRewardEnabled;
+    if (username !== undefined) user.username = (username || '').trim();
+    if (email !== undefined) user.email = (email || '').trim();
     if (password && typeof password === 'string' && password.trim().length > 0) {
       user.password = password.trim();
     }
-    if (phoneNumber !== undefined) user.phoneNumber = phoneNumber;
+    if (phoneNumber !== undefined) user.phoneNumber = (phoneNumber || '').trim();
     if (bio !== undefined) user.bio = bio;
-    if (category !== undefined) user.category = category;
-    if (website !== undefined) user.website = website;
-    if (userPhoto !== undefined) user.userPhoto = userPhoto;
+    if (category !== undefined) user.category = (category || '').trim();
+    if (website !== undefined) user.website = (website || '').trim();
+    if (userPhoto !== undefined) user.userPhoto = (userPhoto || '').trim();
     if (coverImage !== undefined) {
-      user.coverImage = coverImage;
-      user.cover = coverImage;
+      user.coverImage = (coverImage || '').trim();
+      user.cover = (coverImage || '').trim();
     }
     if (address !== undefined) user.address = address;
     if (location !== undefined) user.location = location;
@@ -595,15 +771,20 @@ router.put('/merchants/:id', requireAdmin, async (req, res) => {
     }
 
     // If username or userPhoto updated, propagate to associated reels
-    if (username && username !== oldUsername) {
+    if ((user.username && user.username !== oldUsername) || userPhoto !== undefined) {
+      const updateData = {};
+      if (user.username) updateData.username = user.username;
+      if (user.userPhoto) updateData.userPhoto = user.userPhoto;
       await Reel.update(
-        { username, userPhoto: user.userPhoto },
-        { where: { [Op.or]: [{ userId: user.id }, { username: oldUsername }] } }
-      ).catch(() => {});
-    } else if (userPhoto) {
-      await Reel.update(
-        { userPhoto },
-        { where: { [Op.or]: [{ userId: user.id }, { username: user.username }] } }
+        updateData,
+        {
+          where: {
+            [Op.or]: [
+              { userId: user.id },
+              ...(oldUsername ? [{ username: oldUsername }] : [])
+            ]
+          }
+        }
       ).catch(() => {});
     }
 
@@ -611,6 +792,25 @@ router.put('/merchants/:id', requireAdmin, async (req, res) => {
   } catch (err) {
     console.error('Update merchant error:', err);
     res.status(500).json({ error: 'Failed to update merchant', details: err.message });
+  }
+});
+
+// PUT /api/admin/merchants/:id/toggle-rewards — Toggle Loyalty Rewards enabled/disabled
+router.put('/merchants/:id/toggle-rewards', requireAdmin, async (req, res) => {
+  try {
+    const user = await User.findByPk(req.params.id);
+    if (!user) return res.status(404).json({ error: 'Shop/Merchant not found' });
+    user.isRewardEnabled = user.isRewardEnabled === false ? true : false;
+    await user.save();
+    res.json({
+      success: true,
+      id: user.id,
+      isRewardEnabled: user.isRewardEnabled,
+      message: `Rewards ${user.isRewardEnabled ? 'enabled' : 'disabled'} for ${user.username}`
+    });
+  } catch (err) {
+    console.error('Toggle rewards error:', err);
+    res.status(500).json({ error: 'Failed to toggle rewards' });
   }
 });
 
@@ -995,6 +1195,54 @@ router.get('/content/:id/comments', requireAdmin, async (req, res) => {
   } catch (err) {
     console.error('Fetch content comments error:', err);
     res.status(500).json({ error: 'Failed to fetch comments', details: err.message });
+  }
+});
+
+// GET /api/admin/content/:id/swipes — Detailed list of users who swiped this specific post/reel
+router.get('/content/:id/swipes', requireAdmin, async (req, res) => {
+  try {
+    const contentId = parseInt(req.params.id, 10) || 0;
+    const reel = await Reel.findByPk(contentId);
+    if (!reel) return res.status(404).json({ error: 'Content item not found' });
+
+    const [rows] = await sequelize.query(`
+      SELECT rs.id, rs.reel_id AS reelId, rs.user_key AS userKey, rs.username,
+             rs.user_photo AS userPhoto, rs.swipe_count AS swipeCount,
+             rs.deal_swipe_count AS dealSwipeCount, rs.updated_at AS updatedAt,
+             u.id AS userId, u.email AS userEmail, u.phoneNumber AS userPhone,
+             u.userPhoto AS dbUserPhoto, u.username AS dbUsername
+      FROM reel_swipes rs
+      LEFT JOIN reels_users u ON LOWER(TRIM(u.username)) = rs.user_key OR LOWER(TRIM(u.email)) = rs.user_key
+      WHERE rs.reel_id = :reelId
+      ORDER BY rs.updated_at DESC
+    `, { replacements: { reelId: contentId } });
+
+    const swipedUsers = (rows || []).map((row, idx) => ({
+      id: row.id || idx + 1,
+      userId: row.userId || null,
+      userKey: row.userKey || '',
+      username: row.dbUsername || row.username || row.userKey || 'User',
+      email: row.userEmail || (row.userKey && row.userKey.includes('@') ? row.userKey : ''),
+      phoneNumber: row.userPhone || '',
+      userPhoto: row.dbUserPhoto || row.userPhoto || '',
+      swipeCount: parseInt(row.swipeCount, 10) || 1,
+      dealSwipeCount: parseInt(row.dealSwipeCount, 10) || 0,
+      updatedAt: row.updatedAt
+    }));
+
+    const sumSwipes = swipedUsers.reduce((acc, u) => acc + (parseInt(u.swipeCount, 10) || 0), 0);
+    const totalDealSwipes = swipedUsers.reduce((acc, u) => acc + (parseInt(u.dealSwipeCount, 10) || 0), 0);
+    const totalSwipes = Math.max(parseInt(reel.swipes, 10) || 0, sumSwipes);
+
+    res.json({
+      totalSwipes,
+      uniqueUsersCount: swipedUsers.length,
+      totalDealSwipes,
+      swipedUsers
+    });
+  } catch (err) {
+    console.error('Fetch content swipes error:', err);
+    res.status(500).json({ error: 'Failed to fetch swiped users', details: err.message });
   }
 });
 

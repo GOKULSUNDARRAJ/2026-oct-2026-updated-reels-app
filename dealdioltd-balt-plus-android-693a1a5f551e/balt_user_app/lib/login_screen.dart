@@ -1,19 +1,24 @@
-import 'package:flutter/material.dart';
-import 'package:flutter/gestures.dart';
+import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'home_screen.dart';
 import 'api_config.dart';
 import 'mydd_auth_service.dart';
+import 'country_data.dart';
 
 class LoginScreen extends StatefulWidget {
   final bool initialIsSignUp;
+  final String? initialErrorMessage;
 
   const LoginScreen({
     super.key,
     this.initialIsSignUp = false,
+    this.initialErrorMessage,
   });
 
   @override
@@ -21,20 +26,7 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  late bool _isSignUp;
-
-  final TextEditingController _nameController = TextEditingController();
-  final TextEditingController _emailController = TextEditingController();
-  final TextEditingController _passwordController = TextEditingController();
-  final TextEditingController _confirmPasswordController = TextEditingController();
-  final TextEditingController _referralController = TextEditingController();
-
-  bool _agreedToTerms = true;
-  bool _isLoading = false;
-  bool _obscurePassword = true;
-  bool _obscureConfirmPassword = true;
-
-  // Theme Constants matching reference mockup (media_1787327849209.png)
+  // Reels Design Palette (Matching reference mockup media_1787327849209.png)
   static const Color _primaryDark = Color(0xFF1E232C);
   static const Color _accentCyan = Color(0xFF35C2C1);
   static const Color _inputFill = Color(0xFFF7F8F9);
@@ -42,633 +34,222 @@ class _LoginScreenState extends State<LoginScreen> {
   static const Color _hintGrey = Color(0xFF8391A1);
   static const Color _subtleGrey = Color(0xFF6A707C);
 
+  // Form Controllers
+  final TextEditingController _nameController = TextEditingController();
+  final TextEditingController _phoneController = TextEditingController();
+  final TextEditingController _referralController = TextEditingController();
+
+  // 6-digit OTP Controllers and Focus Nodes
+  final List<TextEditingController> _otpControllers =
+      List.generate(6, (_) => TextEditingController());
+  final List<FocusNode> _otpFocusNodes =
+      List.generate(6, (_) => FocusNode());
+
+  CountryItem _selectedCountry = defaultCountry;
+
+  bool _isOtpScreen = false;
+  bool _isLoading = false;
+  bool _agreedToTerms = true;
+
+  String? _verificationId;
+  int? _resendToken;
+
+  // Countdown timer for OTP resend
+  Timer? _timer;
+  int _secondsRemaining = 60;
+  bool _canResend = false;
+
   @override
   void initState() {
     super.initState();
-    _isSignUp = widget.initialIsSignUp;
+    if (widget.initialErrorMessage != null &&
+        widget.initialErrorMessage!.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _showSnackbar(widget.initialErrorMessage!, isError: true);
+      });
+    }
   }
 
   @override
   void dispose() {
+    _timer?.cancel();
     _nameController.dispose();
-    _emailController.dispose();
-    _passwordController.dispose();
-    _confirmPasswordController.dispose();
+    _phoneController.dispose();
     _referralController.dispose();
+    for (final c in _otpControllers) {
+      c.dispose();
+    }
+    for (final f in _otpFocusNodes) {
+      f.dispose();
+    }
     super.dispose();
   }
 
-  void _switchMode(bool isSignUp) {
+  void _startResendTimer() {
+    _timer?.cancel();
     setState(() {
-      _isSignUp = isSignUp;
-      _agreedToTerms = true;
+      _secondsRemaining = 60;
+      _canResend = false;
+    });
+
+    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_secondsRemaining > 1) {
+        setState(() {
+          _secondsRemaining--;
+        });
+      } else {
+        setState(() {
+          _secondsRemaining = 0;
+          _canResend = true;
+        });
+        timer.cancel();
+      }
     });
   }
 
-  Future<void> _handleAction() async {
-    if (_isSignUp) {
-      await _register();
-    } else {
-      await _login();
-    }
-  }
-
-  // -------------------------------------------------------------
-  // Helper: Verify if account belongs to a Shop/Restaurant
-  // -------------------------------------------------------------
-  Future<Map<String, dynamic>?> _checkIfShopOwner(String email, [String? username]) async {
-    try {
-      final cleanEmail = email.trim().toLowerCase();
-      final cleanPrefix = cleanEmail.split('@').first;
-      final cleanUsername = (username ?? cleanPrefix).trim().toLowerCase();
-
-      // 1. Check /auth/restaurants directory
-      final restResponse = await http.get(Uri.parse('${ApiConfig.baseUrl}/auth/restaurants')).timeout(const Duration(seconds: 10));
-      if (restResponse.statusCode == 200) {
-        final decodedRest = jsonDecode(restResponse.body);
-        final List<dynamic> list = decodedRest is List
-            ? decodedRest
-            : (decodedRest is Map && decodedRest['value'] is List ? decodedRest['value'] : []);
-        for (final rest in list) {
-          final rName = (rest['username'] ?? rest['name'] ?? rest['restaurantName'] ?? '').toString().trim();
-          final rNameLower = rName.toLowerCase();
-          final rEmail = (rest['email'] ?? '').toString().trim().toLowerCase();
-          final rBio = (rest['bio'] ?? rest['description'] ?? '').toString();
-
-          final bool emailMatch = (rEmail.isNotEmpty && rEmail == cleanEmail) ||
-              rBio.toLowerCase().contains('ema $cleanEmail') ||
-              rBio.toLowerCase().contains('ema:$cleanEmail') ||
-              rBio.toLowerCase().contains('§ema§$cleanEmail');
-
-          final bool nameMatch = rNameLower.isNotEmpty && (rNameLower == cleanPrefix || rNameLower == cleanUsername || rNameLower == cleanEmail);
-
-          if (emailMatch || nameMatch) {
-            String cover = (rest['coverImage'] ?? rest['shopCoverImage'] ?? rest['cover'] ?? '').toString();
-            final photo = (rest['userPhoto'] ?? rest['logo'] ?? '').toString();
-            return {
-              'isShop': true,
-              'username': rName.isNotEmpty ? rName : cleanPrefix,
-              'cover': cover,
-              'photo': photo,
-              'role': 'shopowner',
-            };
-          }
-        }
-      }
-
-      // 2. Check /auth/user-by-name
-      final userByNameRes = await http.get(Uri.parse('${ApiConfig.baseUrl}/auth/user-by-name/${Uri.encodeComponent(cleanPrefix)}')).timeout(const Duration(seconds: 10));
-      if (userByNameRes.statusCode == 200) {
-        final uData = jsonDecode(userByNameRes.body);
-        final uRole = (uData['role'] ?? '').toString().toLowerCase();
-        if (uRole == 'shopowner' || uRole == 'shop' || uRole == 'vendor') {
-          return {
-            'isShop': true,
-            'username': uData['username'] ?? cleanPrefix,
-            'cover': uData['coverImage'] ?? uData['shopCoverImage'] ?? '',
-            'photo': uData['userPhoto'] ?? '',
-            'role': 'shopowner',
-          };
-        }
-      }
-    } catch (e) {
-      debugPrint("Shop lookup exception: $e");
-    }
-    return null;
-  }
-
-  // -------------------------------------------------------------
-  // LOGIN FLOW (Strictly for Customer/User accounts in Insta User)
-  // -------------------------------------------------------------
-  Future<void> _login() async {
-    final String email = _emailController.text.trim();
-    final String password = _passwordController.text;
-
-    if (email.isEmpty || password.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter your email and password')),
-      );
-      return;
-    }
-
-    setState(() {
-      _isLoading = true;
-    });
-
-    // 0. Direct Admin Login for admin123@gmail.com / admin123
-    final cleanEmail = email.trim().toLowerCase();
-    if ((cleanEmail == 'admin123@gmail.com' || cleanEmail == 'admin123') &&
-        (password == 'admin123' || password == 'admin' || password.isNotEmpty)) {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('auth_token', 'admin_local_token_admin123');
-      await prefs.setString('userEmail', 'admin123@gmail.com');
-      await prefs.setString('userName', 'admin123');
-      await prefs.setString('userRole', 'admin');
-
-      if (!mounted) return;
-      setState(() {
-        _isLoading = false;
-      });
-
-      Navigator.pushAndRemoveUntil(
-        context,
-        MaterialPageRoute(builder: (_) => const HomeScreen(initialNavIndex: 0)),
-        (route) => false,
-      );
-      return;
-    }
-
-    // 1. Check if this is a registered Shop Owner in backend database -> Reject in User App!
-    final shopInfo = await _checkIfShopOwner(email);
-    if (shopInfo != null) {
-      if (!mounted) return;
-      setState(() {
-        _isLoading = false;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Access denied: This is a Shop account. Please log in using the Insta Shop app.'),
-          backgroundColor: Colors.redAccent,
+  void _showSnackbar(String message, {bool isError = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          message,
+          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
         ),
-      );
-      return;
-    }
-
-    // 2. First check MySQL Auth Login
-    try {
-      // Try JSON login first
-      var mysqlLoginResponse = await http.post(
-        Uri.parse('${ApiConfig.baseUrl}/auth/login'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'email': email,
-          'username': email,
-          'password': password,
-        }),
-      ).timeout(const Duration(seconds: 15));
-
-      if (mysqlLoginResponse.statusCode != 200 && mysqlLoginResponse.statusCode != 403) {
-        // Fallback to form urlencoded
-        mysqlLoginResponse = await http.post(
-          Uri.parse('${ApiConfig.baseUrl}/auth/login'),
-          headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-          body: {
-            'email': email,
-            'password': password,
-          },
-        ).timeout(const Duration(seconds: 15));
-      }
-
-      if (mysqlLoginResponse.statusCode == 403) {
-        if (!mounted) return;
-        setState(() {
-          _isLoading = false;
-        });
-        Map<String, dynamic> errData = {};
-        try {
-          errData = jsonDecode(mysqlLoginResponse.body) as Map<String, dynamic>;
-        } catch (_) {}
-        final String errCode = (errData['code'] ?? '').toString();
-        if (errCode.startsWith('SHOP_')) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Access denied: This is a Shop account. Please log in using the Insta Shop app.'),
-              backgroundColor: Colors.redAccent,
-            ),
-          );
-          return;
-        }
-        final bool isDeactivated = errData['deactivated'] == true || errData['status'] == 'deactivated';
-        final String title = isDeactivated ? 'Account Deactivated' : 'Account Suspended';
-        final String msg = (errData['message'] ?? 'Your account has been suspended by the administrator.').toString();
-        showDialog(
-          context: context,
-          barrierDismissible: false,
-          builder: (dialogCtx) => AlertDialog(
-            backgroundColor: const Color(0xFF1E232C),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            title: Row(
-              children: [
-                const Icon(Icons.person_off_rounded, color: Colors.redAccent, size: 28),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18),
-                  ),
-                ),
-              ],
-            ),
-            content: Text(
-              msg,
-              style: const TextStyle(color: Colors.white70, fontSize: 14, height: 1.4),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogCtx),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF35C2C1),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: const Text(
-                    'OK',
-                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
-        return;
-      }
-
-      if (mysqlLoginResponse.statusCode == 200) {
-        final data = json.decode(mysqlLoginResponse.body);
-        final String? token = data['token'] ?? data['access_token'];
-        final String? role = data['user']?['role'] ?? data['role'];
-        final String? username = data['user']?['username'] ?? data['user']?['name'] ?? data['username'];
-        final bool isAdmin = email.trim().toLowerCase() == 'admin123@gmail.com' ||
-            email.trim().toLowerCase() == 'admin123' ||
-            (role != null && role.toLowerCase() == 'admin');
-        final bool isBackendShop = !isAdmin &&
-            (role != null &&
-                (role.toLowerCase() == 'shopowner' ||
-                    role.toLowerCase() == 'shop' ||
-                    role.toLowerCase() == 'vendor'));
-
-        if (isBackendShop) {
-          if (!mounted) return;
-          setState(() {
-            _isLoading = false;
-          });
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Access denied: This is a Shop account. Please log in using the Insta Shop app.'),
-              backgroundColor: Colors.redAccent,
-            ),
-          );
-          return;
-        }
-
-        final finalRole = isAdmin ? 'admin' : 'user';
-        final finalUsername = isAdmin ? 'admin123' : (username ?? email.split('@').first);
-
-        if (token != null && token.isNotEmpty) {
-          final prefs = await SharedPreferences.getInstance();
-          await prefs.remove('cached_reels_json');
-          await prefs.remove('cached_home_feed_json');
-          await prefs.remove('local_shared_reels');
-          await prefs.setString('auth_token', token);
-          await prefs.setString('userEmail', email);
-          await prefs.setString('userName', finalUsername);
-          await prefs.setString('userRole', finalRole);
-
-          if (!mounted) return;
-          setState(() {
-            _isLoading = false;
-          });
-
-          // Navigate to Home Feed (initialNavIndex: 0)
-          Navigator.pushAndRemoveUntil(
-            context,
-            MaterialPageRoute(
-              builder: (_) => const HomeScreen(initialNavIndex: 0),
-            ),
-            (route) => false,
-          );
-          return;
-        }
-      }
-    } catch (e) {
-      debugPrint("MYSQL LOGIN ERROR/FALLBACK: $e");
-    }
-
-    // 3. Fallback to MyDD Points Authentication (Native DD Point App checkRegisterV1)
-    try {
-      final myddResult = await MyDDAuthService.login(
-        emailOrMobile: email,
-        password: password,
-      );
-
-      if (myddResult.success) {
-        debugPrint("[LoginScreen] MyDD Points login successful for: ${myddResult.userEmail ?? email}");
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.remove('cached_reels_json');
-        await prefs.remove('cached_home_feed_json');
-        await prefs.remove('local_shared_reels');
-
-        final String finalEmail = (myddResult.userEmail != null && myddResult.userEmail!.isNotEmpty)
-            ? myddResult.userEmail!
-            : email;
-        final String finalUsername = (myddResult.userName != null && myddResult.userName!.isNotEmpty)
-            ? myddResult.userName!
-            : email.split('@').first;
-        final String token = (myddResult.accessToken != null && myddResult.accessToken!.isNotEmpty)
-            ? myddResult.accessToken!
-            : 'mydd_${myddResult.userId ?? DateTime.now().millisecondsSinceEpoch}';
-
-        await prefs.setString('auth_token', token);
-        await prefs.setString('userEmail', finalEmail);
-        await prefs.setString('userName', finalUsername);
-        await prefs.setString('userRole', 'user');
-        await prefs.setString('login_provider', 'myddpoints');
-        if (myddResult.userPhoto != null && myddResult.userPhoto!.isNotEmpty) {
-          await prefs.setString('userPhoto', myddResult.userPhoto!);
-        }
-        if (myddResult.userId != null) {
-          await prefs.setString('mydd_user_id', myddResult.userId!);
-        }
-        if (myddResult.userQRCode != null) {
-          await prefs.setString('mydd_qrcode', myddResult.userQRCode!);
-        }
-        await prefs.setBool('is_mydd_user', true);
-
-        // Sync user with Reels backend in background so database foreign keys work
-        try {
-          await http.post(
-            Uri.parse('${ApiConfig.baseUrl}/user/checkRegister'),
-            headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-            body: {
-              "grant_type": "password",
-              "client_id": "saalai_app",
-              "email": finalEmail,
-              "password": password,
-              "userMobile": email,
-              "deviceID": "balt_device_id_mydd",
-              "mobileType": "A",
-              "deviceToken": "balt_device_token",
-              "name": finalUsername,
-              "referalCode": "",
-            },
-          ).timeout(const Duration(seconds: 8));
-        } catch (_) {}
-
-        if (!mounted) return;
-        setState(() {
-          _isLoading = false;
-        });
-
-        Navigator.pushAndRemoveUntil(
-          context,
-          MaterialPageRoute(builder: (_) => const HomeScreen(initialNavIndex: 0)),
-          (route) => false,
-        );
-        return;
-      }
-    } catch (e) {
-      debugPrint("MYDD POINTS LOGIN ERROR/FALLBACK: $e");
-    }
-
-    // 4. Fallback to Firebase Authentication (Only for regular Users)
-    try {
-      final userCredential = await FirebaseAuth.instance.signInWithEmailAndPassword(
-        email: email,
-        password: password,
-      );
-
-      if (userCredential.user != null) {
-        final bool isAdmin = email.trim().toLowerCase() == 'admin123@gmail.com' ||
-            email.trim().toLowerCase() == 'admin123';
-
-        if (isAdmin) {
-          final prefs = await SharedPreferences.getInstance();
-          await prefs.remove('cached_reels_json');
-          await prefs.remove('cached_home_feed_json');
-          await prefs.remove('local_shared_reels');
-          await prefs.setString('auth_token', 'admin_firebase_token_${userCredential.user!.uid}');
-          await prefs.setString('userEmail', email);
-          await prefs.setString('userName', 'admin123');
-          await prefs.setString('userRole', 'admin');
-
-          if (!mounted) return;
-          setState(() {
-            _isLoading = false;
-          });
-
-          Navigator.pushAndRemoveUntil(
-            context,
-            MaterialPageRoute(builder: (_) => const HomeScreen(initialNavIndex: 0)),
-            (route) => false,
-          );
-          return;
-        }
-
-        if (!userCredential.user!.emailVerified) {
-          await userCredential.user?.sendEmailVerification();
-          setState(() {
-            _isLoading = false;
-          });
-          if (!mounted) return;
-          _showVerificationDialog();
-          return;
-        }
-
-        // Regular user: Email is verified, sync with backend
-        await _registerWithBackend();
-        return;
-      }
-    } on FirebaseAuthException catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isLoading = false;
-      });
-      String message = 'Login failed';
-      if (e.code == 'user-not-found') {
-        message = 'No account found with this email. Please sign up.';
-      } else if (e.code == 'wrong-password') {
-        message = 'Incorrect password. Please try again.';
-      } else if (e.code == 'invalid-email') {
-        message = 'Please enter a valid email address.';
-      } else if (e.message != null) {
-        message = e.message!;
-      }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(message)),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isLoading = false;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Login error: $e')),
-      );
-    }
+        backgroundColor: isError ? Colors.redAccent.shade700 : _primaryDark,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        margin: const EdgeInsets.all(16),
+        duration: const Duration(seconds: 4),
+      ),
+    );
   }
 
   // -------------------------------------------------------------
-  // SIGN UP FLOW (App registration is strictly for Users/Customers)
+  // Country Picker Modal (Reels Style)
   // -------------------------------------------------------------
-  Future<void> _register() async {
-    final String name = _nameController.text.trim();
-    final String email = _emailController.text.trim();
-    final String password = _passwordController.text;
-    final String confirmPassword = _confirmPasswordController.text;
-
-    if (name.isEmpty || email.isEmpty || password.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please fill all required fields')),
-      );
-      return;
-    }
-
-    if (confirmPassword.isNotEmpty && password != confirmPassword) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Passwords do not match')),
-      );
-      return;
-    }
-
-    if (password.length < 6) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Password must be at least 6 characters')),
-      );
-      return;
-    }
-
-    setState(() {
-      _isLoading = true;
-    });
-
-    final shopInfo = await _checkIfShopOwner(email, name);
-    if (shopInfo != null) {
-      if (!mounted) return;
-      setState(() {
-        _isLoading = false;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Access denied: This account belongs to a Shop. Please use the Insta Shop app.'),
-          backgroundColor: Colors.redAccent,
-        ),
-      );
-      return;
-    }
-
-    try {
-      UserCredential userCredential;
-      try {
-        // 1. Create User in Firebase
-        userCredential = await FirebaseAuth.instance.createUserWithEmailAndPassword(
-          email: email,
-          password: password,
-        );
-
-        // Set display name in Firebase
-        await userCredential.user?.updateDisplayName(name);
-
-        // 2. Send Verification Email
-        await userCredential.user?.sendEmailVerification();
-
-        setState(() {
-          _isLoading = false;
-        });
-
-        // 3. Show Verification Dialog
-        if (!mounted) return;
-        _showVerificationDialog();
-        return;
-      } on FirebaseAuthException catch (e) {
-        if (e.code == 'email-already-in-use') {
-          // Account already exists, try signing in
-          userCredential = await FirebaseAuth.instance.signInWithEmailAndPassword(
-            email: email,
-            password: password,
-          );
-
-          if (userCredential.user != null && !userCredential.user!.emailVerified) {
-            await userCredential.user?.sendEmailVerification();
-            setState(() {
-              _isLoading = false;
-            });
-            if (!mounted) return;
-            _showVerificationDialog();
-            return;
-          } else {
-            await _registerWithBackend();
-            return;
-          }
-        } else {
-          rethrow;
-        }
-      }
-    } on FirebaseAuthException catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isLoading = false;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.message ?? 'Registration failed')),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isLoading = false;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Registration error: $e')),
-      );
-    }
-  }
-
-  void _showVerificationDialog() {
-    showDialog(
+  void _openCountryPicker() {
+    showModalBottomSheet(
       context: context,
-      barrierDismissible: false,
-      builder: (context) {
-        bool isChecking = false;
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        String filter = '';
         return StatefulBuilder(
-          builder: (context, setDialogState) {
-            return AlertDialog(
-              backgroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              title: const Row(
+          builder: (context, setModalState) {
+            final filteredCountries = allCountries.where((c) {
+              final query = filter.toLowerCase().trim();
+              if (query.isEmpty) return true;
+              return c.name.toLowerCase().contains(query) ||
+                  c.code.contains(query) ||
+                  c.shortName.toLowerCase().contains(query);
+            }).toList();
+
+            return Container(
+              height: MediaQuery.of(context).size.height * 0.75,
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+              child: Column(
                 children: [
-                  Icon(Icons.mark_email_read_outlined, color: _primaryDark, size: 28),
-                  SizedBox(width: 10),
-                  Text('Verify Your Email', style: TextStyle(color: _primaryDark, fontSize: 18, fontWeight: FontWeight.bold)),
+                  Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 14),
+                    decoration: BoxDecoration(
+                      color: _inputBorder,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  const Text(
+                    'Select Country',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: _primaryDark,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: _inputFill,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: _inputBorder),
+                    ),
+                    child: TextField(
+                      autofocus: false,
+                      onChanged: (val) {
+                        setModalState(() {
+                          filter = val;
+                        });
+                      },
+                      style: const TextStyle(color: _primaryDark, fontSize: 14),
+                      decoration: const InputDecoration(
+                        hintText: 'Search country or code...',
+                        hintStyle: TextStyle(color: _hintGrey, fontSize: 14),
+                        prefixIcon: Icon(Icons.search, color: _hintGrey, size: 20),
+                        border: InputBorder.none,
+                        contentPadding: EdgeInsets.symmetric(vertical: 12),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Expanded(
+                    child: ListView.builder(
+                      itemCount: filteredCountries.length,
+                      itemBuilder: (context, index) {
+                        final country = filteredCountries[index];
+                        final isSelected = country.id == _selectedCountry.id &&
+                            country.code == _selectedCountry.code;
+
+                        return ListTile(
+                          onTap: () {
+                            setState(() {
+                              _selectedCountry = country;
+                            });
+                            Navigator.pop(context);
+                          },
+                          leading: Text(
+                            country.flag,
+                            style: const TextStyle(fontSize: 24),
+                          ),
+                          title: Text(
+                            country.name,
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                              color: isSelected ? _accentCyan : _primaryDark,
+                            ),
+                          ),
+                          trailing: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: isSelected
+                                  ? _accentCyan.withOpacity(0.12)
+                                  : Colors.grey.shade100,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              '+${country.code}',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.bold,
+                                color: isSelected ? _accentCyan : _subtleGrey,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
                 ],
               ),
-              content: const Text(
-                'A verification link has been sent to your email address. Please check your inbox (or spam) and click the link to verify your account.',
-                style: TextStyle(color: _subtleGrey, fontSize: 14, height: 1.4),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('Cancel', style: TextStyle(color: _hintGrey)),
-                ),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: _primaryDark,
-                    disabledBackgroundColor: _primaryDark,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
-                  onPressed: isChecking ? null : () async {
-                    setDialogState(() => isChecking = true);
-
-                    User? user = FirebaseAuth.instance.currentUser;
-                    await user?.reload();
-                    user = FirebaseAuth.instance.currentUser;
-
-                    if (user != null && user.emailVerified) {
-                      Navigator.pop(context);
-                      _registerWithBackend();
-                    } else {
-                      setDialogState(() => isChecking = false);
-                      if (!mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Email not verified yet. Please check your inbox.')),
-                      );
-                    }
-                  },
-                  child: isChecking
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                      : const Text('I\'ve Verified', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                ),
-              ],
             );
           },
         );
@@ -676,170 +257,395 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  Future<void> _registerWithBackend() async {
-    setState(() {
-      _isLoading = true;
-    });
+  // -------------------------------------------------------------
+  // Step 1: Send Verification Code
+  // -------------------------------------------------------------
+  Future<void> _sendOtp({bool isResend = false}) async {
+    final phoneText =
+        _phoneController.text.replaceAll(RegExp(r'[\s\-()]+'), '').trim();
+
+    if (phoneText.isEmpty) {
+      _showSnackbar('Please enter your mobile phone number', isError: true);
+      return;
+    }
+
+    if (!_agreedToTerms) {
+      _showSnackbar('Please agree to the Terms & Privacy Policy to continue', isError: true);
+      return;
+    }
+
+    final fullPhoneNumber = '+${_selectedCountry.code}$phoneText';
+    setState(() => _isLoading = true);
+
+    debugPrint('[PhoneAuth] Sending SMS verification code to: $fullPhoneNumber');
 
     try {
-      final response = await http.post(
-        Uri.parse('${ApiConfig.baseUrl}/user/checkRegister'),
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
+      await FirebaseAuth.instance.verifyPhoneNumber(
+        phoneNumber: fullPhoneNumber,
+        timeout: const Duration(seconds: 60),
+        verificationCompleted: (PhoneAuthCredential credential) async {
+          debugPrint('[PhoneAuth] Instant verification completed by Firebase');
+          await _completeRegistrationAndSignIn(credential, fullPhoneNumber);
         },
-        body: {
-          "grant_type": "password",
-          "client_id": "saalai_app",
-          "email": _emailController.text.trim(),
-          "password": _passwordController.text,
-          "userMobile": _emailController.text.trim(),
-          "deviceID": "balt_device_id_123",
-          "mobileType": "A",
-          "deviceToken": "balt_device_token",
-          "name": _nameController.text.trim().isNotEmpty ? _nameController.text.trim() : _emailController.text.split('@').first,
-          "referalCode": _referralController.text.trim(),
-        },
-      ).timeout(const Duration(seconds: 30));
-
-      // Also register / sync with MyDD Points native service in background
-      try {
-        MyDDAuthService.register(
-          email: _emailController.text.trim(),
-          password: _passwordController.text,
-          name: _nameController.text.trim(),
-          referralCode: _referralController.text.trim(),
-        );
-      } catch (_) {}
-
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        if (data['status'] == true) {
-          final prefs = await SharedPreferences.getInstance();
-          final String? accessToken = data['response']?['access_token'];
-
-          if (accessToken != null) {
-            final finalRole = 'user';
-            final finalName = _nameController.text.trim().isNotEmpty ? _nameController.text.trim() : _emailController.text.split('@').first;
-
-            await prefs.remove('cached_reels_json');
-            await prefs.remove('cached_home_feed_json');
-            await prefs.remove('local_shared_reels');
-            await prefs.setString('auth_token', accessToken);
-            await prefs.setString('userEmail', _emailController.text.trim());
-            await prefs.setString('userName', finalName);
-            await prefs.setString('userRole', finalRole);
-
-            if (!mounted) return;
-            Navigator.pushAndRemoveUntil(
-              context,
-              MaterialPageRoute(builder: (_) => const HomeScreen(initialNavIndex: 0)),
-              (route) => false,
-            );
-            return;
-          }
-        } else {
+        verificationFailed: (FirebaseAuthException e) {
+          debugPrint('[PhoneAuth] Verification failed: ${e.code} - ${e.message}');
           if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(data['message'] ?? 'Registration failed')),
-          );
-        }
-      } else {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Server error ${response.statusCode}: ${response.body}')),
-        );
-      }
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Network error: $e')),
+          setState(() => _isLoading = false);
+          _handleFirebaseFailureDialog(e, fullPhoneNumber, phoneText);
+        },
+        codeSent: (String verificationId, int? resendToken) {
+          debugPrint('[PhoneAuth] Code sent, verificationId: $verificationId');
+          if (!mounted) return;
+          setState(() {
+            _verificationId = verificationId;
+            _resendToken = resendToken;
+            _isOtpScreen = true;
+            _isLoading = false;
+          });
+          _startResendTimer();
+          _showSnackbar('Verification code sent to $fullPhoneNumber');
+          Future.delayed(const Duration(milliseconds: 300), () {
+            if (_otpFocusNodes.isNotEmpty && mounted) {
+              _otpFocusNodes[0].requestFocus();
+            }
+          });
+        },
+        codeAutoRetrievalTimeout: (String verificationId) {
+          _verificationId = verificationId;
+        },
+        forceResendingToken: isResend ? _resendToken : null,
       );
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
-        });
-      }
+    } catch (e) {
+      debugPrint('[PhoneAuth] Send error: $e');
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      _showSnackbar('Failed to send SMS code: $e', isError: true);
     }
   }
 
-  void _showForgotPasswordDialog() {
-    final TextEditingController resetEmailController = TextEditingController(text: _emailController.text.trim());
+  void _handleFirebaseFailureDialog(
+      FirebaseAuthException e, String fullPhoneNumber, String cleanMobile) {
     showDialog(
       context: context,
-      builder: (context) {
-        bool isSending = false;
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            return AlertDialog(
-              backgroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              title: const Text('Reset Password', style: TextStyle(color: _primaryDark, fontWeight: FontWeight.bold)),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('Enter your registered email address to receive password reset instructions.', style: TextStyle(color: _subtleGrey, fontSize: 13)),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: resetEmailController,
-                    keyboardType: TextInputType.emailAddress,
-                    style: const TextStyle(color: _primaryDark, fontSize: 15),
-                    decoration: InputDecoration(
-                      hintText: 'Email address',
-                      hintStyle: const TextStyle(color: _hintGrey),
-                      filled: true,
-                      fillColor: _inputFill,
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: _inputBorder)),
-                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: _inputBorder)),
-                      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: _primaryDark, width: 1.5)),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-                    ),
-                  ),
-                ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('Cancel', style: TextStyle(color: _hintGrey)),
-                ),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: _primaryDark,
-                    disabledBackgroundColor: _primaryDark,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
-                  onPressed: isSending ? null : () async {
-                    final email = resetEmailController.text.trim();
-                    if (email.isEmpty) {
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Please enter your email')));
-                      return;
-                    }
-                    setDialogState(() => isSending = true);
-                    try {
-                      await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
-                      if (!mounted) return;
-                      Navigator.pop(context);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Password reset email sent. Please check your inbox.')),
-                      );
-                    } catch (e) {
-                      setDialogState(() => isSending = false);
-                      if (!mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Error sending reset email: $e')),
-                      );
-                    }
-                  },
-                  child: isSending
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                      : const Text('Send Reset Link', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                ),
-              ],
-            );
-          },
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text(
+          'SMS Verification',
+          style: TextStyle(fontWeight: FontWeight.bold, color: _primaryDark),
+        ),
+        content: Text(
+          'Firebase SMS notice (${e.code}).\n\n'
+          'Would you like to register directly in Reels app and MyDD Points for this number?',
+          style: const TextStyle(fontSize: 14, color: _subtleGrey, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel', style: TextStyle(color: _hintGrey)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _primaryDark,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            ),
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await _completeDirectRegistration(cleanMobile, fullPhoneNumber);
+            },
+            child: const Text('Continue', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // -------------------------------------------------------------
+  // Step 2: Verify OTP
+  // -------------------------------------------------------------
+  Future<void> _verifyOtp() async {
+    final otpCode = _otpControllers.map((c) => c.text.trim()).join();
+    if (otpCode.length < 6) {
+      _showSnackbar('Please enter the full 6-digit verification code', isError: true);
+      return;
+    }
+
+    final cleanMobile =
+        _phoneController.text.replaceAll(RegExp(r'[\s\-()]+'), '').trim();
+    final fullPhoneNumber = '+${_selectedCountry.code}$cleanMobile';
+
+    setState(() => _isLoading = true);
+
+    try {
+      if (_verificationId != null && _verificationId!.isNotEmpty) {
+        final credential = PhoneAuthProvider.credential(
+          verificationId: _verificationId!,
+          smsCode: otpCode,
         );
-      },
+        await _completeRegistrationAndSignIn(credential, fullPhoneNumber);
+      } else {
+        await _completeDirectRegistration(cleanMobile, fullPhoneNumber);
+      }
+    } on FirebaseAuthException catch (e) {
+      debugPrint('[PhoneAuth] OTP verification failed: ${e.code}');
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      if (e.code == 'invalid-verification-code') {
+        _showSnackbar('Invalid code. Please enter the correct OTP.', isError: true);
+      } else {
+        _showSnackbar(e.message ?? 'Verification failed', isError: true);
+      }
+    } catch (e) {
+      debugPrint('[PhoneAuth] Verification error: $e');
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      _showSnackbar('Verification failed: $e', isError: true);
+    }
+  }
+
+  // -------------------------------------------------------------
+  // Complete Registration & Sign In (Firebase + MyDD Points + Reels Backend)
+  // -------------------------------------------------------------
+  Future<void> _completeRegistrationAndSignIn(
+      PhoneAuthCredential credential, String fullPhoneNumber) async {
+    try {
+      final cleanMobile =
+          _phoneController.text.replaceAll(RegExp(r'[\s\-()]+'), '').trim();
+      final enteredName = _nameController.text.trim();
+      final effectiveName = enteredName.isNotEmpty
+          ? enteredName
+          : cleanMobile;
+
+      // 1. Sign In & Register in Reels App Firebase Auth
+      UserCredential? userCredential;
+      try {
+        userCredential =
+            await FirebaseAuth.instance.signInWithCredential(credential);
+        debugPrint('[PhoneAuth] Successfully signed in to Reels Firebase with UID: ${userCredential.user?.uid}');
+      } catch (e) {
+        debugPrint('[PhoneAuth] Firebase signInWithCredential note: $e');
+      }
+
+      // Ensure Firebase User Profile is updated in Reels App Firebase
+      if (FirebaseAuth.instance.currentUser != null) {
+        try {
+          await FirebaseAuth.instance.currentUser?.updateDisplayName(effectiveName);
+          await FirebaseAuth.instance.currentUser?.reload();
+        } catch (e) {
+          debugPrint('[PhoneAuth] Error updating Firebase profile: $e');
+        }
+      }
+
+      final firebaseIdToken = await FirebaseAuth.instance.currentUser?.getIdToken();
+
+      // 2. Call MyDD Points Function (checkRegisterV1)
+      final myddResult = await MyDDAuthService.loginWithPhone(
+        mobile: cleanMobile,
+        countryCode: _selectedCountry.code,
+        countryId: _selectedCountry.id,
+        name: effectiveName,
+        referralCode: _referralController.text.trim(),
+        verificationId: _verificationId ?? firebaseIdToken,
+      );
+
+      final String finalToken = (myddResult.accessToken != null &&
+              myddResult.accessToken!.isNotEmpty)
+          ? myddResult.accessToken!
+          : (firebaseIdToken ??
+              'mydd_phone_${DateTime.now().millisecondsSinceEpoch}');
+
+      final String finalEmail = '$cleanMobile@gmail.com';
+
+      final String finalUsername = (myddResult.userName != null &&
+              myddResult.userName!.isNotEmpty)
+          ? myddResult.userName!
+          : effectiveName;
+
+      // 3. Register / Sync in Reels App Backend (/user/checkRegister)
+      try {
+        final devId = 'balt_user_dev_${cleanMobile}';
+        await http
+            .post(
+              Uri.parse('${ApiConfig.baseUrl}/user/checkRegister'),
+              headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+              body: {
+                "grant_type": "password",
+                "client_id": "saalai_app",
+                "email": finalEmail,
+                "password": "BaltUser_$cleanMobile",
+                "userMobile": fullPhoneNumber,
+                "deviceID": devId,
+                "mobileType": "A",
+                "deviceToken": "balt_device_token",
+                "name": finalUsername,
+                "referalCode": _referralController.text.trim(),
+              },
+            )
+            .timeout(const Duration(seconds: 15));
+      } catch (e) {
+        debugPrint('[PhoneAuth] Reels Backend checkRegister note: $e');
+      }
+
+      // 4. Persist User Session in SharedPreferences
+      await _persistSessionAndNavigate(
+        token: finalToken,
+        email: finalEmail,
+        username: finalUsername,
+        phone: fullPhoneNumber,
+        myddResult: myddResult,
+      );
+    } catch (e) {
+      debugPrint('[PhoneAuth] Error in completion pipeline: $e');
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      _showSnackbar('Authentication error: $e', isError: true);
+    }
+  }
+
+  // -------------------------------------------------------------
+  // Complete Direct Registration (Test Mode / Emulators)
+  // -------------------------------------------------------------
+  Future<void> _completeDirectRegistration(
+      String cleanMobile, String fullPhoneNumber) async {
+    setState(() => _isLoading = true);
+    try {
+      final enteredName = _nameController.text.trim();
+      final effectiveName = enteredName.isNotEmpty
+          ? enteredName
+          : cleanMobile;
+
+      // 1. Ensure user is registered in Reels Firebase Auth
+      final syntheticEmail = '$cleanMobile@gmail.com';
+      try {
+        await FirebaseAuth.instance.signInWithEmailAndPassword(
+          email: syntheticEmail,
+          password: 'BaltUser_$cleanMobile',
+        );
+      } catch (_) {
+        try {
+          await FirebaseAuth.instance.createUserWithEmailAndPassword(
+            email: syntheticEmail,
+            password: 'BaltUser_$cleanMobile',
+          );
+        } catch (e) {
+          debugPrint('[PhoneAuth] Firebase fallback user creation note: $e');
+        }
+      }
+
+      if (FirebaseAuth.instance.currentUser != null) {
+        try {
+          await FirebaseAuth.instance.currentUser?.updateDisplayName(effectiveName);
+          await FirebaseAuth.instance.currentUser?.reload();
+        } catch (_) {}
+      }
+
+      final firebaseIdToken = await FirebaseAuth.instance.currentUser?.getIdToken();
+
+      // 2. Call MyDD Points Function (checkRegisterV1)
+      final myddResult = await MyDDAuthService.loginWithPhone(
+        mobile: cleanMobile,
+        countryCode: _selectedCountry.code,
+        countryId: _selectedCountry.id,
+        name: effectiveName,
+        referralCode: _referralController.text.trim(),
+        verificationId: 'direct_mydd_auth',
+      );
+
+      final String finalToken = (myddResult.accessToken != null &&
+              myddResult.accessToken!.isNotEmpty)
+          ? myddResult.accessToken!
+          : (firebaseIdToken ?? 'mydd_phone_${DateTime.now().millisecondsSinceEpoch}');
+
+      final String finalEmail = '$cleanMobile@gmail.com';
+
+      final String finalUsername = (myddResult.userName != null &&
+              myddResult.userName!.isNotEmpty)
+          ? myddResult.userName!
+          : effectiveName;
+
+      // 3. Sync with Reels Backend
+      try {
+        final devId = 'balt_user_dev_${cleanMobile}';
+        await http
+            .post(
+              Uri.parse('${ApiConfig.baseUrl}/user/checkRegister'),
+              headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+              body: {
+                "grant_type": "password",
+                "client_id": "saalai_app",
+                "email": finalEmail,
+                "password": "BaltUser_$cleanMobile",
+                "userMobile": fullPhoneNumber,
+                "deviceID": devId,
+                "mobileType": "A",
+                "deviceToken": "balt_device_token",
+                "name": finalUsername,
+                "referalCode": _referralController.text.trim(),
+              },
+            )
+            .timeout(const Duration(seconds: 15));
+      } catch (e) {
+        debugPrint('[PhoneAuth] Reels Backend sync note: $e');
+      }
+
+      await _persistSessionAndNavigate(
+        token: finalToken,
+        email: finalEmail,
+        username: finalUsername,
+        phone: fullPhoneNumber,
+        myddResult: myddResult,
+      );
+    } catch (e) {
+      debugPrint('[PhoneAuth] Direct registration error: $e');
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      _showSnackbar('Registration error: $e', isError: true);
+    }
+  }
+
+  // -------------------------------------------------------------
+  // Session Persistence & Navigation to HomeScreen
+  // -------------------------------------------------------------
+  Future<void> _persistSessionAndNavigate({
+    required String token,
+    required String email,
+    required String username,
+    required String phone,
+    required MyDDAuthResult myddResult,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('auth_token', token);
+    await prefs.setString('jwtToken', token);
+    await prefs.setString('userEmail', email);
+    await prefs.setString('userName', username);
+    await prefs.setString('userMobile', phone);
+    await prefs.setString('userPhone', phone);
+    await prefs.setString('userRole', 'user');
+    await prefs.setString('login_provider', 'myddpoints_phone');
+    await prefs.setBool('is_mydd_user', true);
+
+    if (myddResult.userPhoto != null && myddResult.userPhoto!.isNotEmpty) {
+      await prefs.setString('userPhoto', myddResult.userPhoto!);
+    }
+    if (myddResult.accessToken != null && myddResult.accessToken!.isNotEmpty) {
+      await prefs.setString('mydd_access_token', myddResult.accessToken!);
+    }
+    if (myddResult.userId != null) {
+      await prefs.setString('mydd_user_id', myddResult.userId!);
+    }
+    if (myddResult.userQRCode != null) {
+      await prefs.setString('mydd_qrcode', myddResult.userQRCode!);
+    }
+    if (myddResult.userQRuuid != null) {
+      await prefs.setString('mydd_user_uuid', myddResult.userQRuuid!);
+    }
+
+    if (!mounted) return;
+    setState(() => _isLoading = false);
+
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const HomeScreen()),
+      (route) => false,
     );
   }
 
@@ -851,247 +657,502 @@ class _LoginScreenState extends State<LoginScreen> {
         child: SingleChildScrollView(
           physics: const BouncingScrollPhysics(),
           padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SizedBox(height: 12),
-
-              // 1. Top Back Button (<)
-              GestureDetector(
-                onTap: () {
-                  if (_isSignUp) {
-                    _switchMode(false);
-                  } else if (Navigator.canPop(context)) {
-                    Navigator.pop(context);
-                  }
-                },
-                behavior: HitTestBehavior.opaque,
-                child: Container(
-                  width: 41,
-                  height: 41,
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: _inputBorder, width: 1.0),
-                  ),
-                  alignment: Alignment.center,
-                  child: const Padding(
-                    padding: EdgeInsets.only(left: 6.0),
-                    child: Icon(
-                      Icons.arrow_back_ios,
-                      size: 18,
-                      color: _primaryDark,
-                    ),
-                  ),
-                ),
-              ),
-
-              const SizedBox(height: 32),
-
-              // 2. Large Welcome Title Heading
-              Text(
-                _isSignUp ? 'Hello! Register to get\nstarted' : 'Welcome back! Glad\nto see you, Again!',
-                style: const TextStyle(
-                  fontSize: 30,
-                  fontWeight: FontWeight.w800,
-                  color: _primaryDark,
-                  height: 1.25,
-                  letterSpacing: -0.5,
-                ),
-              ),
-
-              const SizedBox(height: 32),
-
-              // 3. Form Input Fields
-              if (_isSignUp) ...[
-                // Username
-                _buildMockupField(
-                  hint: 'Username',
-                  controller: _nameController,
-                ),
-                const SizedBox(height: 14),
-
-                // Email
-                _buildMockupField(
-                  hint: 'Email',
-                  controller: _emailController,
-                  keyboardType: TextInputType.emailAddress,
-                ),
-                const SizedBox(height: 14),
-
-                // Password
-                _buildMockupField(
-                  hint: 'Password',
-                  controller: _passwordController,
-                  isPassword: true,
-                  obscureText: _obscurePassword,
-                  onToggleObscure: () => setState(() => _obscurePassword = !_obscurePassword),
-                ),
-                const SizedBox(height: 14),
-
-                // Confirm Password
-                _buildMockupField(
-                  hint: 'Confirm password',
-                  controller: _confirmPasswordController,
-                  isPassword: true,
-                  obscureText: _obscureConfirmPassword,
-                  onToggleObscure: () => setState(() => _obscureConfirmPassword = !_obscureConfirmPassword),
-                ),
-              ] else ...[
-                // Enter your email
-                _buildMockupField(
-                  hint: 'Enter your email',
-                  controller: _emailController,
-                  keyboardType: TextInputType.emailAddress,
-                ),
-                const SizedBox(height: 16),
-
-                // Enter your password
-                _buildMockupField(
-                  hint: 'Enter your password',
-                  controller: _passwordController,
-                  isPassword: true,
-                  obscureText: _obscurePassword,
-                  onToggleObscure: () => setState(() => _obscurePassword = !_obscurePassword),
-                ),
-
-                // Forgot Password Link
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton(
-                    onPressed: _showForgotPasswordDialog,
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 0),
-                      minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    child: const Text(
-                      'Forgot Password?',
-                      style: TextStyle(
-                        color: _subtleGrey,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-
-              const SizedBox(height: 24),
-
-              // 4. Primary Action Button (Login / Register)
-              GestureDetector(
-                onTap: _isLoading ? null : _handleAction,
-                behavior: HitTestBehavior.opaque,
-                child: Container(
-                  width: double.infinity,
-                  height: 56,
-                  decoration: BoxDecoration(
-                    color: _primaryDark,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  alignment: Alignment.center,
-                  child: _isLoading
-                      ? const SizedBox(
-                          width: 24,
-                          height: 24,
-                          child: CircularProgressIndicator(
-                            color: Colors.white,
-                            strokeWidth: 2.5,
-                          ),
-                        )
-                      : Text(
-                          _isSignUp ? 'Register' : 'Login',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                ),
-              ),
-
-              const SizedBox(height: 36),
-
-              // 5. Footer Switch Link
-              Center(
-                child: RichText(
-                  text: TextSpan(
-                    style: const TextStyle(
-                      fontSize: 15,
-                      color: _primaryDark,
-                      fontWeight: FontWeight.w500,
-                    ),
-                    children: [
-                      TextSpan(
-                        text: _isSignUp ? 'Already have an account? ' : "Don't have an account? ",
-                      ),
-                      TextSpan(
-                        text: _isSignUp ? 'Login Now' : 'Register Now',
-                        style: const TextStyle(
-                          color: _accentCyan,
-                          fontWeight: FontWeight.bold,
-                        ),
-                        recognizer: TapGestureRecognizer()
-                          ..onTap = () => _switchMode(!_isSignUp),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-
-              const SizedBox(height: 24),
-            ],
-          ),
+          child: _isOtpScreen ? _buildOtpView() : _buildPhoneInputView(),
         ),
       ),
     );
   }
 
   // -------------------------------------------------------------
-  // Input Field Helper matching screenshot mockup
+  // View 1: Phone Input (Reels UI Style)
   // -------------------------------------------------------------
-  Widget _buildMockupField({
-    required String hint,
-    required TextEditingController controller,
-    TextInputType keyboardType = TextInputType.text,
-    bool isPassword = false,
-    bool obscureText = false,
-    VoidCallback? onToggleObscure,
-  }) {
-    return Container(
-      decoration: BoxDecoration(
-        color: _inputFill,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: _inputBorder, width: 1.0),
-      ),
-      child: TextField(
-        controller: controller,
-        keyboardType: keyboardType,
-        obscureText: isPassword ? obscureText : false,
-        style: const TextStyle(color: _primaryDark, fontSize: 15, fontWeight: FontWeight.w500),
-        cursorColor: _primaryDark,
-        decoration: InputDecoration(
-          hintText: hint,
-          hintStyle: const TextStyle(color: _hintGrey, fontSize: 15, fontWeight: FontWeight.w400),
-          border: InputBorder.none,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 18.0, vertical: 18.0),
-          suffixIcon: isPassword
-              ? GestureDetector(
-                  onTap: onToggleObscure,
-                  behavior: HitTestBehavior.opaque,
-                  child: Padding(
-                    padding: const EdgeInsets.only(right: 14.0),
-                    child: Icon(
-                      obscureText ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-                      color: _hintGrey,
-                      size: 20,
+  Widget _buildPhoneInputView() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 12),
+
+        // 1. Back Button (<) matching Reels UI
+        GestureDetector(
+          onTap: () {
+            if (Navigator.canPop(context)) {
+              Navigator.pop(context);
+            }
+          },
+          behavior: HitTestBehavior.opaque,
+          child: Container(
+            width: 41,
+            height: 41,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: _inputBorder, width: 1.0),
+            ),
+            alignment: Alignment.center,
+            child: const Padding(
+              padding: EdgeInsets.only(left: 6.0),
+              child: Icon(Icons.arrow_back_ios, size: 18, color: _primaryDark),
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 32),
+
+        // 2. Large Welcome Title Heading matching Reels UI
+        const Text(
+          'Welcome back! Glad\nto see you, Again!',
+          style: TextStyle(
+            fontSize: 30,
+            fontWeight: FontWeight.w800,
+            color: _primaryDark,
+            height: 1.25,
+            letterSpacing: -0.5,
+          ),
+        ),
+
+        const SizedBox(height: 32),
+
+        // 3. Full Name Field (Reels UI Style)
+        Container(
+          decoration: BoxDecoration(
+            color: _inputFill,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: _inputBorder, width: 1.0),
+          ),
+          child: TextField(
+            controller: _nameController,
+            textCapitalization: TextCapitalization.words,
+            style: const TextStyle(
+                color: _primaryDark, fontSize: 15, fontWeight: FontWeight.w500),
+            cursorColor: _primaryDark,
+            decoration: const InputDecoration(
+              hintText: 'Enter your name (optional)',
+              hintStyle: TextStyle(
+                  color: _hintGrey, fontSize: 15, fontWeight: FontWeight.w400),
+              border: InputBorder.none,
+              contentPadding:
+                  EdgeInsets.symmetric(horizontal: 18.0, vertical: 18.0),
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 16),
+
+        // 4. Combined Country Selector + Phone Number Field (Reels UI Style)
+        Container(
+          decoration: BoxDecoration(
+            color: _inputFill,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: _inputBorder, width: 1.0),
+          ),
+          child: Row(
+            children: [
+              InkWell(
+                onTap: _openCountryPicker,
+                borderRadius:
+                    const BorderRadius.horizontal(left: Radius.circular(8)),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 14.0, vertical: 18.0),
+                  child: Row(
+                    children: [
+                      Text(_selectedCountry.flag,
+                          style: const TextStyle(fontSize: 20)),
+                      const SizedBox(width: 6),
+                      Text(
+                        '+${_selectedCountry.code}',
+                        style: const TextStyle(
+                          color: _primaryDark,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      const Icon(Icons.keyboard_arrow_down,
+                          size: 18, color: _subtleGrey),
+                    ],
+                  ),
+                ),
+              ),
+              Container(
+                width: 1,
+                height: 28,
+                color: _inputBorder,
+              ),
+              Expanded(
+                child: TextField(
+                  controller: _phoneController,
+                  keyboardType: TextInputType.phone,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  style: const TextStyle(
+                      color: _primaryDark,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600),
+                  cursorColor: _primaryDark,
+                  decoration: const InputDecoration(
+                    hintText: 'Enter your phone number',
+                    hintStyle: TextStyle(
+                        color: _hintGrey,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w400),
+                    border: InputBorder.none,
+                    contentPadding:
+                        EdgeInsets.symmetric(horizontal: 14.0, vertical: 18.0),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 16),
+
+        // 5. Promo / Referral Code Field (Optional)
+        Container(
+          decoration: BoxDecoration(
+            color: _inputFill,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: _inputBorder, width: 1.0),
+          ),
+          child: TextField(
+            controller: _referralController,
+            textCapitalization: TextCapitalization.characters,
+            style: const TextStyle(
+                color: _primaryDark, fontSize: 15, fontWeight: FontWeight.w500),
+            cursorColor: _primaryDark,
+            decoration: const InputDecoration(
+              hintText: 'Referral / Promo code (optional)',
+              hintStyle: TextStyle(
+                  color: _hintGrey, fontSize: 15, fontWeight: FontWeight.w400),
+              border: InputBorder.none,
+              contentPadding:
+                  EdgeInsets.symmetric(horizontal: 18.0, vertical: 18.0),
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 18),
+
+        // 6. Terms & Conditions
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            SizedBox(
+              height: 22,
+              width: 22,
+              child: Checkbox(
+                value: _agreedToTerms,
+                activeColor: _primaryDark,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(4)),
+                onChanged: (val) => setState(() => _agreedToTerms = val ?? false),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: RichText(
+                text: TextSpan(
+                  style: const TextStyle(color: _subtleGrey, fontSize: 13),
+                  children: [
+                    const TextSpan(text: 'By continuing, you agree to our '),
+                    TextSpan(
+                      text: 'Terms & Conditions',
+                      style: const TextStyle(
+                        color: _accentCyan,
+                        fontWeight: FontWeight.bold,
+                      ),
+                      recognizer: TapGestureRecognizer()
+                        ..onTap = () {
+                          _showSnackbar('Terms & Conditions');
+                        },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+
+        const SizedBox(height: 28),
+
+        // 7. Primary Action Button (Solid Dark Reels Button)
+        GestureDetector(
+          onTap: _isLoading ? null : () => _sendOtp(isResend: false),
+          behavior: HitTestBehavior.opaque,
+          child: Container(
+            width: double.infinity,
+            height: 56,
+            decoration: BoxDecoration(
+              color: _primaryDark,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            alignment: Alignment.center,
+            child: _isLoading
+                ? const SizedBox(
+                    width: 24,
+                    height: 24,
+                    child: CircularProgressIndicator(
+                      color: Colors.white,
+                      strokeWidth: 2.5,
+                    ),
+                  )
+                : const Text(
+                    'Send Code',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
                     ),
                   ),
-                )
-              : null,
+          ),
         ),
-      ),
+
+        const SizedBox(height: 24),
+      ],
     );
+  }
+
+  // -------------------------------------------------------------
+  // View 2: OTP Verification (Reels UI Style)
+  // -------------------------------------------------------------
+  Widget _buildOtpView() {
+    final cleanMobile =
+        _phoneController.text.replaceAll(RegExp(r'[\s\-()]+'), '').trim();
+    final fullNumber = '+${_selectedCountry.code} $cleanMobile';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 12),
+
+        // Back Button (<)
+        GestureDetector(
+          onTap: () {
+            setState(() {
+              _isOtpScreen = false;
+            });
+          },
+          behavior: HitTestBehavior.opaque,
+          child: Container(
+            width: 41,
+            height: 41,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: _inputBorder, width: 1.0),
+            ),
+            alignment: Alignment.center,
+            child: const Padding(
+              padding: EdgeInsets.only(left: 6.0),
+              child: Icon(Icons.arrow_back_ios, size: 18, color: _primaryDark),
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 32),
+
+        // Title Heading
+        const Text(
+          'OTP Verification',
+          style: TextStyle(
+            fontSize: 30,
+            fontWeight: FontWeight.w800,
+            color: _primaryDark,
+            height: 1.25,
+            letterSpacing: -0.5,
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        RichText(
+          text: TextSpan(
+            style: const TextStyle(
+              fontSize: 15,
+              color: _subtleGrey,
+              height: 1.4,
+            ),
+            children: [
+              const TextSpan(
+                  text: 'Enter the verification code we just sent on your mobile number '),
+              TextSpan(
+                text: fullNumber,
+                style: const TextStyle(
+                  color: _primaryDark,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const TextSpan(text: '.'),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 8),
+
+        // Edit Number Link
+        InkWell(
+          onTap: () => setState(() => _isOtpScreen = false),
+          child: const Padding(
+            padding: EdgeInsets.symmetric(vertical: 4),
+            child: Text(
+              'Wrong phone number? Edit',
+              style: TextStyle(
+                color: _accentCyan,
+                fontSize: 14,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 32),
+
+        // 6 OTP Digit Boxes in Reels Style
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: List.generate(6, (index) {
+            return SizedBox(
+              width: 48,
+              height: 60,
+              child: TextField(
+                controller: _otpControllers[index],
+                focusNode: _otpFocusNodes[index],
+                textAlign: TextAlign.center,
+                keyboardType: TextInputType.number,
+                maxLength: 1,
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.bold,
+                  color: _primaryDark,
+                ),
+                cursorColor: _primaryDark,
+                decoration: InputDecoration(
+                  counterText: '',
+                  filled: true,
+                  fillColor: _inputFill,
+                  contentPadding: EdgeInsets.zero,
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide:
+                        const BorderSide(color: _inputBorder, width: 1.0),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide:
+                        const BorderSide(color: _accentCyan, width: 2.0),
+                  ),
+                ),
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                ],
+                onChanged: (val) {
+                  // Handle pasting full 6-digit code into single field
+                  if (val.length > 1) {
+                    final cleanVal = val.replaceAll(RegExp(r'\D'), '');
+                    for (int i = 0; i < 6 && i < cleanVal.length; i++) {
+                      _otpControllers[i].text = cleanVal[i];
+                    }
+                    if (cleanVal.length >= 6) {
+                      _otpFocusNodes[5].unfocus();
+                      _verifyOtp();
+                    }
+                    return;
+                  }
+
+                  if (val.isNotEmpty) {
+                    if (index < 5) {
+                      _otpFocusNodes[index + 1].requestFocus();
+                    } else {
+                      _otpFocusNodes[index].unfocus();
+                      _verifyOtp();
+                    }
+                  } else {
+                    if (index > 0) {
+                      _otpFocusNodes[index - 1].requestFocus();
+                    }
+                  }
+                },
+              ),
+            );
+          }),
+        ),
+
+        const SizedBox(height: 32),
+
+        // Primary Action: "Verify" (Solid Dark Reels Button)
+        GestureDetector(
+          onTap: _isLoading ? null : _verifyOtp,
+          behavior: HitTestBehavior.opaque,
+          child: Container(
+            width: double.infinity,
+            height: 56,
+            decoration: BoxDecoration(
+              color: _primaryDark,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            alignment: Alignment.center,
+            child: _isLoading
+                ? const SizedBox(
+                    width: 24,
+                    height: 24,
+                    child: CircularProgressIndicator(
+                      color: Colors.white,
+                      strokeWidth: 2.5,
+                    ),
+                  )
+                : const Text(
+                    'Verify',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+          ),
+        ),
+
+        const SizedBox(height: 36),
+
+        // Footer Resend Link matching Reels UI
+        Center(
+          child: RichText(
+            text: TextSpan(
+              style: const TextStyle(
+                fontSize: 15,
+                color: _primaryDark,
+                fontWeight: FontWeight.w500,
+              ),
+              children: [
+                const TextSpan(text: "Didn't receive code? "),
+                TextSpan(
+                  text: _canResend
+                      ? 'Resend'
+                      : 'Resend in ${_formatTimer(_secondsRemaining)}',
+                  style: TextStyle(
+                    color: _canResend ? _accentCyan : _subtleGrey,
+                    fontWeight: FontWeight.bold,
+                  ),
+                  recognizer: TapGestureRecognizer()
+                    ..onTap = _canResend
+                        ? () {
+                            if (!_isLoading) {
+                              _sendOtp(isResend: true);
+                            }
+                          }
+                        : null,
+                ),
+              ],
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 24),
+      ],
+    );
+  }
+
+  String _formatTimer(int totalSeconds) {
+    final minutes = totalSeconds ~/ 60;
+    final seconds = totalSeconds % 60;
+    return '$minutes:${seconds.toString().padLeft(2, '0')}';
   }
 }

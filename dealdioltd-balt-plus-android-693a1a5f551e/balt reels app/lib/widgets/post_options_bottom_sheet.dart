@@ -5,6 +5,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
 import '../api_config.dart';
 import '../home_screen.dart';
+import 'home_feed_utils.dart';
+import '../audio_cache_manager.dart';
 
 void showGlobalPostOptionsSheet(
   BuildContext context,
@@ -17,15 +19,10 @@ void showGlobalPostOptionsSheet(
 
   // Only the owner of the post or admin can manage options / delete
   final currentUsername = (prefs.getString('userName') ?? prefs.getString('username') ?? '').trim().toLowerCase();
-  final currentShopName = (prefs.getString('shopName') ?? prefs.getString('brandName') ?? '').trim().toLowerCase();
-  final currentUserId = (prefs.getString('userId') ?? prefs.getString('user_id') ?? '').trim();
   final postOwner = (post['username'] ?? post['userName'] ?? '').toString().trim().toLowerCase();
-  final postUserId = (post['userId'] ?? post['user_id'] ?? '').toString().trim();
-  final isOwner = (postOwner.isNotEmpty && (postOwner == currentUsername || (currentShopName.isNotEmpty && postOwner == currentShopName))) ||
-                  (currentUserId.isNotEmpty && postUserId.isNotEmpty && currentUserId == postUserId);
+  final isOwner = postOwner.isNotEmpty && postOwner == currentUsername;
   final isAdmin = userRole == 'admin';
-  final isShopOwner = (userRole == 'shopowner' || userRole == 'shop' || userRole == 'vendor') &&
-      (postOwner.isEmpty || postOwner == currentUsername || (currentShopName.isNotEmpty && postOwner == currentShopName) || (currentUserId.isNotEmpty && postUserId.isNotEmpty && currentUserId == postUserId));
+  final isShopOwner = userRole == 'shopowner' && (postOwner.isEmpty || postOwner == currentUsername);
 
   if (!isOwner && !isAdmin && !isShopOwner) {
     return;
@@ -60,113 +57,6 @@ void showGlobalPostOptionsSheet(
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
-
-                // --- PUBLISH / VISIBILITY STATUS SECTION ---
-                Builder(
-                  builder: (context) {
-                    final bool isAdminUnpub = post['adminPublished'] == false ||
-                        post['adminPublished'] == 0 ||
-                        post['status'] == 'unpublished_by_admin';
-                    final bool isShopUnpub = !isAdminUnpub &&
-                        (post['shopPublished'] == false ||
-                            post['shopPublished'] == 0 ||
-                            post['status'] == 'unpublished_by_shop');
-
-                    final String statusLabel = isAdminUnpub
-                        ? 'Unpublished by Admin'
-                        : (isShopUnpub ? 'Unpublished by Shop' : 'Published');
-
-                    final Color statusColor = isAdminUnpub
-                        ? const Color(0xFFEF4444)
-                        : (isShopUnpub ? const Color(0xFFF59E0B) : const Color(0xFF10B981));
-
-                    final Color statusBg = isAdminUnpub
-                        ? const Color(0x33EF4444)
-                        : (isShopUnpub ? const Color(0x33F59E0B) : const Color(0x3310B981));
-
-                    final IconData statusIcon = isAdminUnpub
-                        ? Icons.shield_outlined
-                        : (isShopUnpub ? Icons.visibility_off_outlined : Icons.check_circle_outline);
-
-                    final String statusDesc = isAdminUnpub
-                        ? 'This reel was unpublished by Admin. Please contact Admin to publish it again.'
-                        : (isShopUnpub ? 'Hidden from users. Tap Publish to make it visible.' : 'Visible to all users in the Balt app.');
-
-                    return Container(
-                      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF262626),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: statusColor.withOpacity(0.4), width: 1),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: statusBg,
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(statusIcon, color: statusColor, size: 14),
-                                    const SizedBox(width: 5),
-                                    Text(
-                                      statusLabel,
-                                      style: TextStyle(
-                                        color: statusColor,
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const Spacer(),
-                              ElevatedButton(
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: isAdminUnpub
-                                      ? Colors.white12
-                                      : (isShopUnpub ? const Color(0xFF10B981) : const Color(0xFFDC2626)),
-                                  foregroundColor: Colors.white,
-                                  elevation: 0,
-                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                ),
-                                onPressed: () => _handlePublishToggle(
-                                  context: context,
-                                  post: post,
-                                  setModalState: setModalState,
-                                  onSettingsChanged: onSettingsChanged,
-                                ),
-                                child: Text(
-                                  isAdminUnpub ? 'Publish' : (isShopUnpub ? 'Publish' : 'Unpublish'),
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.bold,
-                                    color: isAdminUnpub ? Colors.white38 : Colors.white,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            statusDesc,
-                            style: TextStyle(color: Colors.white.withOpacity(0.6), fontSize: 12),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-
-                const Divider(color: Colors.white12, height: 1),
 
                 // Comments Switch Tile
                 ListTile(
@@ -475,7 +365,7 @@ Future<void> _togglePostSetting(
   bool newValue,
   VoidCallback? onSettingsChanged,
 ) async {
-  final id = post['id'] ?? post['serverId'] ?? post['feedItemId'];
+  final id = post['serverId'] ?? post['id'] ?? post['feedItemId'];
   final idStr = id?.toString().trim() ?? '';
   if (idStr.isEmpty) return;
 
@@ -562,6 +452,10 @@ Future<void> _togglePostSetting(
     // 5. Broadcast globally
     HomeScreen.globalPostSettingsNotifier.value = {
       'id': idStr,
+      'serverId': post['serverId']?.toString(),
+      'feedItemId': post['feedItemId']?.toString(),
+      'videoUrl': post['videoUrl']?.toString(),
+      'imageUrl': post['imageUrl']?.toString(),
       'setting': setting,
       'value': newValue,
     };
@@ -575,6 +469,10 @@ Future<void> _togglePostSetting(
     final body = jsonEncode({
       'setting': setting,
       'value': newValue,
+      'serverId': post['serverId']?.toString(),
+      'videoUrl': post['videoUrl']?.toString(),
+      'imageUrl': post['imageUrl']?.toString(),
+      'username': (post['username'] ?? post['userName'])?.toString(),
       if (setting == 'comments') 'comments_disabled': newValue,
       if (setting == 'likes') 'likes_disabled': newValue,
       if (setting == 'shares') 'shares_disabled': newValue,
@@ -599,200 +497,3 @@ Future<void> _togglePostSetting(
     debugPrint("Error toggling post setting: $e");
   }
 }
-
-Future<void> _handlePublishToggle({
-  required BuildContext context,
-  required Map<String, dynamic> post,
-  required StateSetter setModalState,
-  required VoidCallback? onSettingsChanged,
-}) async {
-  final bool isAdminUnpublished = post['adminPublished'] == false ||
-      post['adminPublished'] == 0 ||
-      post['status'] == 'unpublished_by_admin';
-
-  final bool isShopUnpublished = !isAdminUnpublished &&
-      (post['shopPublished'] == false ||
-          post['shopPublished'] == 0 ||
-          post['status'] == 'unpublished_by_shop');
-
-  // Scenario: Admin has unpublished this reel (Requirement 2 & test 4)
-  if (isAdminUnpublished) {
-    showDialog(
-      context: context,
-      builder: (dlgCtx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        backgroundColor: const Color(0xFF262626),
-        title: Row(
-          children: const [
-            Icon(Icons.shield_outlined, color: Colors.redAccent, size: 24),
-            SizedBox(width: 8),
-            Text(
-              'Publishing Restricted',
-              style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
-            ),
-          ],
-        ),
-        content: const Text(
-          'This reel was unpublished by Admin. Please contact Admin to publish it again.',
-          style: TextStyle(color: Colors.white70, fontSize: 14, height: 1.4),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dlgCtx),
-            child: const Text('OK', style: TextStyle(color: Color(0xFFF05123), fontWeight: FontWeight.bold)),
-          ),
-        ],
-      ),
-    );
-    return;
-  }
-
-  final bool willPublish = isShopUnpublished;
-
-  // Confirmation dialog before publishing or unpublishing (Requirement 2)
-  final bool? confirm = await showDialog<bool>(
-    context: context,
-    builder: (dlgCtx) => AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      backgroundColor: const Color(0xFF262626),
-      title: Row(
-        children: [
-          Icon(
-            willPublish ? Icons.visibility_outlined : Icons.visibility_off_outlined,
-            color: willPublish ? Colors.greenAccent : const Color(0xFFFF9800),
-            size: 24,
-          ),
-          const SizedBox(width: 8),
-          Text(
-            willPublish ? 'Publish Reel?' : 'Unpublish Reel?',
-            style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
-          ),
-        ],
-      ),
-      content: Text(
-        willPublish
-            ? 'This reel will be visible to all users in the Balt app.'
-            : 'This reel will be hidden from public feeds and user app. You can publish it again anytime.',
-        style: const TextStyle(color: Colors.white70, fontSize: 14, height: 1.4),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(dlgCtx, false),
-          child: const Text('Cancel', style: TextStyle(color: Colors.white54)),
-        ),
-        ElevatedButton(
-          style: ElevatedButton.styleFrom(
-            backgroundColor: willPublish ? const Color(0xFF16A34A) : const Color(0xFFDC2626),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-          ),
-          onPressed: () => Navigator.pop(dlgCtx, true),
-          child: Text(
-            willPublish ? 'Publish' : 'Unpublish',
-            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-          ),
-        ),
-      ],
-    ),
-  );
-
-  if (confirm != true) return;
-
-  final reelId = post['id']?.toString() ?? post['serverId']?.toString();
-  if (reelId == null || reelId.isEmpty) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Cannot update status: Missing reel ID')),
-    );
-    return;
-  }
-
-  try {
-    final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('auth_token') ?? prefs.getString('jwtToken');
-    final headers = {
-      'Content-Type': 'application/json',
-      if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
-    };
-
-    final url = '${ApiConfig.baseUrl}/user/reels/$reelId/publish-status';
-    final response = await http.put(
-      Uri.parse(url),
-      headers: headers,
-      body: jsonEncode({'shopPublished': willPublish}),
-    ).timeout(const Duration(seconds: 8));
-
-    if (response.statusCode == 200) {
-      final data = jsonDecode(response.body);
-      final updatedReel = data['reel'] as Map<String, dynamic>?;
-
-      setModalState(() {
-        post['shopPublished'] = willPublish;
-        post['isPublished'] = updatedReel != null ? updatedReel['isPublished'] : willPublish;
-        post['status'] = willPublish ? 'published' : 'unpublished_by_shop';
-      });
-
-      // Update in local cached brand feeds
-      final allKeys = prefs.getKeys();
-      for (final k in allKeys) {
-        if (k.startsWith('cached_profile_reels_') || k.startsWith('cached_profile_posts_') ||
-            k.startsWith('cached_brand_reels_') || k.startsWith('cached_brand_posts_')) {
-          final strVal = prefs.getString(k);
-          if (strVal != null && strVal.isNotEmpty) {
-            try {
-              final List<dynamic> list = jsonDecode(strVal);
-              for (final item in list) {
-                if (item is Map && (item['id']?.toString() == reelId || isSameFeedPost(Map<String, dynamic>.from(item), post))) {
-                  item['shopPublished'] = willPublish;
-                  item['isPublished'] = updatedReel != null ? updatedReel['isPublished'] : willPublish;
-                  item['status'] = willPublish ? 'published' : 'unpublished_by_shop';
-                }
-              }
-              await prefs.setString(k, jsonEncode(list));
-            } catch (_) {}
-          }
-        }
-      }
-
-      if (onSettingsChanged != null) {
-        onSettingsChanged();
-      }
-
-      // If unpublished by shop, also inform global deleted notifier or refresh triggers so User feeds hide it immediately
-      if (!willPublish) {
-        HomeScreen.globalDeletedPostNotifier.value = 'unpub_$reelId';
-      }
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            willPublish ? 'Reel published successfully.' : 'Reel unpublished by Shop.',
-          ),
-          backgroundColor: willPublish ? const Color(0xFF16A34A) : const Color(0xFFD97706),
-        ),
-      );
-    } else {
-      final err = jsonDecode(response.body);
-      final errorMsg = err['message'] ?? err['error'] ?? 'Failed to update publish status';
-      showDialog(
-        context: context,
-        builder: (dlgCtx) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          backgroundColor: const Color(0xFF262626),
-          title: const Text('Cannot Publish', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
-          content: Text(errorMsg, style: const TextStyle(color: Colors.white70, fontSize: 14)),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dlgCtx),
-              child: const Text('OK', style: TextStyle(color: Color(0xFFF05123))),
-            )
-          ],
-        ),
-      );
-    }
-  } catch (e) {
-    debugPrint("Publish toggle error: $e");
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Network error: $e')),
-    );
-  }
-}
-

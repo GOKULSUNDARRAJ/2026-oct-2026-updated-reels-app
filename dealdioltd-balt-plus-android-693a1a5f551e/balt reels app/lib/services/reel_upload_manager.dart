@@ -29,6 +29,7 @@ class UploadTaskInfo {
   final int feedItemId;
   final String mediaPath;
   final bool isVideo;
+  final bool isPostMode;
   final String? customCoverPath;
   final Uint8List? thumbnailBytes;
   final String captionText;
@@ -65,6 +66,7 @@ class UploadTaskInfo {
     required this.feedItemId,
     required this.mediaPath,
     required this.isVideo,
+    this.isPostMode = false,
     this.customCoverPath,
     this.thumbnailBytes,
     required this.captionText,
@@ -104,12 +106,14 @@ class UploadTaskInfo {
     double? videoVolume,
     double? musicVolume,
     int? imageDurationMs,
+    bool? isPostMode,
   }) {
     final t = UploadTaskInfo(
       id: id,
       feedItemId: feedItemId,
       mediaPath: mediaPath,
       isVideo: isVideo,
+      isPostMode: isPostMode ?? this.isPostMode,
       customCoverPath: customCoverPath,
       thumbnailBytes: thumbnailBytes,
       captionText: captionText,
@@ -145,6 +149,7 @@ class UploadTaskInfo {
       'feedItemId': feedItemId,
       'mediaPath': mediaPath,
       'isVideo': isVideo,
+      'isPostMode': isPostMode,
       'customCoverPath': customCoverPath,
       'captionText': captionText,
       'isDealEnabled': isDealEnabled,
@@ -192,6 +197,7 @@ class UploadTaskInfo {
       feedItemId: json['feedItemId'],
       mediaPath: json['mediaPath']?.toString() ?? '',
       isVideo: json['isVideo'] == true,
+      isPostMode: json['isPostMode'] == true,
       customCoverPath: json['customCoverPath']?.toString(),
       captionText: json['captionText']?.toString() ?? '',
       isDealEnabled: json['isDealEnabled'] == true,
@@ -469,7 +475,7 @@ class ReelUploadManager {
       task = task.copyWith(
         status: UploadStatus.preparing,
         progress: 0.10,
-        statusMessage: task.isVideo ? 'Preparing your reel...' : 'Preparing your post...',
+        statusMessage: task.isPostMode ? 'Preparing your post...' : (task.isVideo ? 'Preparing your reel...' : 'Preparing your post...'),
       );
       _updateTask(task);
 
@@ -477,6 +483,7 @@ class ReelUploadManager {
       final bool hasMultipleClips = task.videoClips != null && task.videoClips!.length > 1;
       final bool hasTextOverlays = task.textClips != null && task.textClips!.isNotEmpty;
       final bool hasStickers = task.stickers != null && task.stickers!.isNotEmpty;
+      final bool isPureImagePost = task.isPostMode || !task.isVideo;
       final bool hasTransformOrFilter = task.videoClips != null && task.videoClips!.any((c) {
         final sc = (c['scale'] as num?)?.toDouble() ?? 1.0;
         final rot = (c['rotation'] as num?)?.toDouble() ?? 0.0;
@@ -485,11 +492,10 @@ class ReelUploadManager {
         final filt = c['filterName']?.toString();
         final speed = (c['speed'] as num?)?.toDouble() ?? 1.0;
         final trimStart = (c['trimStartMs'] as num?)?.toInt() ?? 0;
-        final isFit = c['isFitMode'] == true;
+        final isFit = !isPureImagePost && (c['isFitMode'] == true);
         return (sc - 1.0).abs() > 0.01 || rot.abs() > 0.01 || ox.abs() > 0.5 || oy.abs() > 0.5 || (filt != null && filt != 'Normal' && filt != 'No effect') || (speed - 1.0).abs() > 0.01 || trimStart > 0 || isFit;
       });
       final bool hasGlobalFilter = task.filterName != null && task.filterName != 'Normal' && task.filterName != 'No effect';
-      final bool isPureImagePost = !task.isVideo && !hasSelectedMusic(task) && !hasMultipleClips;
       final bool needsRenderEngine = !isPureImagePost && (hasMultipleClips || hasTextOverlays || hasStickers || hasTransformOrFilter || hasGlobalFilter);
 
       if (needsRenderEngine) {
@@ -536,12 +542,42 @@ class ReelUploadManager {
         }
       }
 
-      // Audio Compositing / Music Muxing Phase (Video + Selected Music OR Image + Selected Music)
-      final bool isRenderedVideoBeforeMux = actualPathToUpload.endsWith('.mp4');
-      if ((task.isVideo || isRenderedVideoBeforeMux || hasMultipleClips) && actualPathToUpload.isNotEmpty && File(actualPathToUpload).existsSync()) {
-        actualPathToUpload = await _compositeVideoWithMusic(task, actualPathToUpload);
-      } else if (!task.isVideo && hasSelectedMusic(task) && actualPathToUpload.isNotEmpty && File(actualPathToUpload).existsSync()) {
-        actualPathToUpload = await _renderImageWithMusic(task, actualPathToUpload);
+      // If this is an image POST and actualPathToUpload somehow points to an .mp4, convert/fallback to a static .jpg image
+      if (isPureImagePost && actualPathToUpload.toLowerCase().endsWith('.mp4')) {
+        try {
+          final tempDir = await getTemporaryDirectory();
+          final extractedImg = '${tempDir.path}/post_img_${task.feedItemId}_${DateTime.now().millisecondsSinceEpoch}.jpg';
+          await FFmpegKit.execute('-y -i "$actualPathToUpload" -ss 00:00:00.100 -vframes 1 -q:v 2 "$extractedImg"');
+          if (File(extractedImg).existsSync() && File(extractedImg).lengthSync() > 500) {
+            actualPathToUpload = extractedImg;
+          } else if (task.mediaPath.isNotEmpty && File(task.mediaPath).existsSync() && !task.mediaPath.toLowerCase().endsWith('.mp4')) {
+            actualPathToUpload = task.mediaPath;
+          }
+        } catch (_) {
+          if (task.mediaPath.isNotEmpty && File(task.mediaPath).existsSync() && !task.mediaPath.toLowerCase().endsWith('.mp4')) {
+            actualPathToUpload = task.mediaPath;
+          }
+        }
+      }
+
+      // Audio Compositing / Music Muxing Phase (Video + Selected Music OR Image Reel -> MP4)
+      final String lowerActual = actualPathToUpload.toLowerCase();
+      final bool isStillStaticImage = lowerActual.endsWith('.jpg') ||
+          lowerActual.endsWith('.jpeg') ||
+          lowerActual.endsWith('.png') ||
+          lowerActual.endsWith('.webp');
+
+      if (!isPureImagePost && isStillStaticImage && actualPathToUpload.isNotEmpty && File(actualPathToUpload).existsSync()) {
+        if (hasSelectedMusic(task)) {
+          actualPathToUpload = await _renderImageWithMusic(task, actualPathToUpload);
+        } else {
+          actualPathToUpload = await _renderSingleClipTransformFallback(task);
+        }
+      } else {
+        final bool isRenderedVideoBeforeMux = actualPathToUpload.toLowerCase().endsWith('.mp4');
+        if (!isPureImagePost && (task.isVideo || isRenderedVideoBeforeMux || hasMultipleClips) && actualPathToUpload.isNotEmpty && File(actualPathToUpload).existsSync()) {
+          actualPathToUpload = await _compositeVideoWithMusic(task, actualPathToUpload);
+        }
       }
 
       if (hasTextOverlays) {
@@ -552,7 +588,7 @@ class ReelUploadManager {
         debugPrint('[TextLifecycle] renderCompleted = true');
       }
 
-      final bool isRenderedVideo = actualPathToUpload.endsWith('.mp4') && !isPureImagePost;
+      final bool isRenderedVideo = actualPathToUpload.toLowerCase().endsWith('.mp4') && !isPureImagePost;
 
       // 2. Firebase Storage Upload Phase
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelUpload] uploadingRenderedFile = $actualPathToUpload");
@@ -598,7 +634,7 @@ class ReelUploadManager {
                 final response = await http.post(
                   uploadUri,
                   headers: {
-                    'Content-Type': mediaContentType,
+                    'Content-Type': 'application/octet-stream',
                     'x-file-name': uniqueFileName,
                   },
                   body: bytes,
@@ -693,7 +729,7 @@ class ReelUploadManager {
                   final response = await http.post(
                     uploadUri,
                     headers: {
-                      'Content-Type': 'image/jpeg',
+                      'Content-Type': 'application/octet-stream',
                       'x-file-name': thumbFileName,
                     },
                     body: thumbBytes,
@@ -748,7 +784,7 @@ class ReelUploadManager {
 
       String finalCaption = task.captionText.isNotEmpty
           ? task.captionText
-          : (task.isVideo ? 'My new Reel 🔥 #balt' : 'My new Post 📸 #balt');
+          : (task.isPostMode ? 'My new Post 📸 #balt' : (task.isVideo ? 'My new Reel 🔥 #balt' : 'My new Post 📸 #balt'));
 
       if (task.isDealEnabled && task.selectedDeal != null) {
         final dealJsonStr = jsonEncode(task.selectedDeal);
@@ -763,18 +799,18 @@ class ReelUploadManager {
           ? (hasAudio ? (task.audioTitle ?? 'Original Audio') : null)
           : (task.audioTitle ?? (hasAudio ? 'Original Audio' : 'Original Sound - $currentShopName'));
 
-      final bool isVideoOrRenderedImage = task.isVideo || isRenderedVideo || hasMultipleClips;
+      final bool isActualVideo = !task.isPostMode && (actualPathToUpload.toLowerCase().endsWith('.mp4') || actualPathToUpload.toLowerCase().endsWith('.mov') || actualPathToUpload.toLowerCase().endsWith('.webm'));
 
       final newFeedItem = {
         'id': task.feedItemId,
         'isLocal': true,
-        'type': isVideoOrRenderedImage ? 'REEL' : 'POST',
-        'videoUrl': isVideoOrRenderedImage ? uploadedMediaUrl : null,
-        'localVideoPath': isVideoOrRenderedImage ? (actualPathToUpload.isNotEmpty ? actualPathToUpload : uploadedMediaUrl) : null,
-        'localImagePath': task.mediaPath.isNotEmpty ? task.mediaPath : actualPathToUpload,
+        'type': task.isPostMode ? 'POST' : (isActualVideo ? 'REEL' : 'POST'),
+        'videoUrl': isActualVideo ? uploadedMediaUrl : null,
+        'localVideoPath': isActualVideo ? (actualPathToUpload.isNotEmpty ? actualPathToUpload : uploadedMediaUrl) : null,
+        'localImagePath': isActualVideo ? null : (task.mediaPath.isNotEmpty ? task.mediaPath : actualPathToUpload),
         'mediaPath': task.mediaPath,
-        'imageUrl': isVideoOrRenderedImage ? ((thumbUrl != null && thumbUrl.isNotEmpty) ? thumbUrl : (task.customCoverPath ?? (task.mediaPath.isNotEmpty ? task.mediaPath : ''))) : uploadedMediaUrl,
-        'isFinalComposited': isVideoOrRenderedImage,
+        'imageUrl': isActualVideo ? ((thumbUrl != null && thumbUrl.isNotEmpty) ? thumbUrl : (task.customCoverPath ?? (task.mediaPath.isNotEmpty ? task.mediaPath : ''))) : uploadedMediaUrl,
+        'isFinalComposited': isActualVideo,
         'username': currentShopName,
         'userName': currentShopName,
         'email': myShopEmail,
@@ -815,8 +851,14 @@ class ReelUploadManager {
         'location': task.selectedLocation,
         if (task.isDealEnabled && task.selectedDeal != null) 'dealTitle': task.selectedDeal!['title'],
         if (task.isDealEnabled && task.selectedDeal != null) 'dealDescription': task.selectedDeal!['description'],
-        if (task.isDealEnabled && task.selectedDeal != null) 'dealPrice': task.selectedDeal!['price'],
+        if (task.isDealEnabled && task.selectedDeal != null) 'dealPrice': task.selectedDeal!['offerPrice'] ?? task.selectedDeal!['price'],
+        if (task.isDealEnabled && task.selectedDeal != null) 'offerPrice': task.selectedDeal!['offerPrice'] ?? task.selectedDeal!['price'],
+        if (task.isDealEnabled && task.selectedDeal != null) 'originalPrice': task.selectedDeal!['originalPrice'],
+        if (task.isDealEnabled && task.selectedDeal != null) 'discount': task.selectedDeal!['discount'],
         if (task.isDealEnabled && task.selectedDeal != null) 'dealExpiry': task.selectedDeal!['dealExpiry'],
+        if (task.isDealEnabled && task.selectedDeal != null) 'dealExpiryDateTime': task.selectedDeal!['dealExpiryDateTime'] ?? task.selectedDeal!['dealExpiry'],
+        if (task.isDealEnabled && task.selectedDeal != null) 'dealSwipeLimit': task.selectedDeal!['dealSwipeLimit'] ?? task.selectedDeal!['maxSwipes'] ?? 1,
+        if (task.isDealEnabled && task.selectedDeal != null) 'maxSwipes': task.selectedDeal!['maxSwipes'] ?? task.selectedDeal!['dealSwipeLimit'] ?? 1,
         if (task.isDealEnabled && task.selectedDeal != null) 'buyProduct': task.selectedDeal!['buyProduct'],
         if (task.isDealEnabled && task.selectedDeal != null) 'getProduct': task.selectedDeal!['getProduct'],
       };
@@ -930,14 +972,14 @@ class ReelUploadManager {
       task = task.copyWith(
         status: UploadStatus.completed,
         progress: 1.0,
-        statusMessage: task.isVideo ? 'Your reel has been posted' : 'Your post has been published',
+        statusMessage: task.isPostMode ? 'Your post has been posted' : 'Your reel has been posted',
       );
       _updateTask(task);
 
       await NotificationService().showUploadCompleteNotification(
         id: notifId,
         title: 'Upload Complete! 🎉',
-        body: task.isVideo ? 'Your reel is now live on Balt.' : 'Your post is now live on Balt.',
+        body: task.isPostMode ? 'Your post is now live on Balt.' : 'Your reel is now live on Balt.',
         thumbnailPath: notificationThumbPath,
         thumbnailBytes: notificationThumbBytes,
       );
@@ -1097,15 +1139,13 @@ class ReelUploadManager {
       final double exportDx = ox * 2.0;
       final double exportDy = oy * 2.0;
 
-      String vFilter = 'scale=720:1280:force_original_aspect_ratio=decrease';
+      String vFilter = 'scale=trunc(iw/2)*2:trunc(ih/2)*2';
       if ((targetSc - 1.0).abs() > 0.01) {
         vFilter += ',scale=w=trunc(iw*${targetSc.toStringAsFixed(3)}/2)*2:h=trunc(ih*${targetSc.toStringAsFixed(3)}/2)*2';
       }
       if (clipRot.abs() > 0.001) {
         vFilter += ',rotate=${clipRot.toStringAsFixed(4)}:c=black:ow=rotw(${clipRot.toStringAsFixed(4)}):oh=roth(${clipRot.toStringAsFixed(4)})';
       }
-      vFilter += ',pad=w=max(720\\,iw):h=max(1280\\,ih):x=(ow-iw)/2+(${exportDx.round()}):y=(oh-ih)/2+(${exportDy.round()}):color=black';
-      vFilter += ',crop=720:1280:(iw-720)/2:(ih-1280)/2';
 
       if (filt != null && filt != 'Normal' && filt != 'No effect') {
         final n = filt.toLowerCase();
@@ -1173,15 +1213,13 @@ class ReelUploadManager {
       final double exportDx = ox * 2.0;
       final double exportDy = oy * 2.0;
 
-      String vFilter = 'scale=720:1280:force_original_aspect_ratio=decrease';
+      String vFilter = 'scale=trunc(iw/2)*2:trunc(ih/2)*2';
       if ((targetSc - 1.0).abs() > 0.01) {
         vFilter += ',scale=w=trunc(iw*${targetSc.toStringAsFixed(3)}/2)*2:h=trunc(ih*${targetSc.toStringAsFixed(3)}/2)*2';
       }
       if (clipRot.abs() > 0.001) {
         vFilter += ',rotate=${clipRot.toStringAsFixed(4)}:c=black:ow=rotw(${clipRot.toStringAsFixed(4)}):oh=roth(${clipRot.toStringAsFixed(4)})';
       }
-      vFilter += ',pad=w=max(720\\,iw):h=max(1280\\,ih):x=(ow-iw)/2+(${exportDx.round()}):y=(oh-ih)/2+(${exportDy.round()}):color=black';
-      vFilter += ',crop=720:1280:(iw-720)/2:(ih-1280)/2';
 
       if (filt != null && filt != 'Normal' && filt != 'No effect') {
         final n = filt.toLowerCase();

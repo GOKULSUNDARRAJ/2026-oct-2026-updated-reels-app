@@ -32,6 +32,9 @@ class PostTextOverlayLayer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (textOverlays.isEmpty) {
+      return const SizedBox.shrink();
+    }
     return Stack(
       children: textOverlays.asMap().entries.map((entry) {
         final index = entry.key;

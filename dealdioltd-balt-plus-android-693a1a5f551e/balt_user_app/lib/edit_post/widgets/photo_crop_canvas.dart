@@ -36,20 +36,21 @@ class PhotoCropCanvas extends StatefulWidget {
 class PhotoCropCanvasState extends State<PhotoCropCanvas> {
   final GlobalKey _cropBoundaryKey = GlobalKey();
   final TransformationController _transformationController = TransformationController();
-  bool _isInteracting = false;
-  double _horizontalDragDistance = 0.0;
-  bool _hasSwitchedInSwipe = false;
+  final ValueNotifier<bool> _isInteractingNotifier = ValueNotifier<bool>(false);
 
   @override
   void dispose() {
+    _isInteractingNotifier.dispose();
     _transformationController.dispose();
     super.dispose();
   }
 
   void resetTransform() {
     _transformationController.value = Matrix4.identity();
-    setState(() {});
   }
+
+  bool get hasTransformChanged =>
+      _transformationController.value != Matrix4.identity();
 
   Future<File?> exportCroppedImage() async {
     try {
@@ -72,9 +73,9 @@ class PhotoCropCanvasState extends State<PhotoCropCanvas> {
     }
   }
 
-  Widget _buildRawImage() {
+  Widget _buildRawImage(double width, double height) {
     BoxFit fit = widget.isFitMode ? BoxFit.contain : BoxFit.cover;
-    if (widget.cropPreset != CropAspectRatioPreset.original) {
+    if (widget.cropPreset != CropAspectRatioPreset.original && !widget.isFitMode) {
       fit = BoxFit.cover;
     }
 
@@ -82,30 +83,28 @@ class PhotoCropCanvasState extends State<PhotoCropCanvas> {
       return Image.file(
         File(widget.mediaPath!),
         fit: fit,
-        width: double.infinity,
-        height: double.infinity,
+        width: width,
+        height: height,
       );
     } else if (widget.thumbnailBytes != null) {
       return Image.memory(
         widget.thumbnailBytes!,
         fit: fit,
-        width: double.infinity,
-        height: double.infinity,
+        width: width,
+        height: height,
       );
     } else {
       return Image.network(
         widget.mockUrl ?? 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=800',
         fit: fit,
-        width: double.infinity,
-        height: double.infinity,
+        width: width,
+        height: height,
       );
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final showGrid = widget.isCropModeActive || _isInteracting;
-
     return LayoutBuilder(
       builder: (context, constraints) {
         final double maxWidth = constraints.maxWidth;
@@ -123,7 +122,7 @@ class PhotoCropCanvasState extends State<PhotoCropCanvas> {
             targetHeight = size;
           } else if (presetRatio < 1.0) {
             // Portrait (4:5)
-            targetHeight = maxHeight * 0.92;
+            targetHeight = maxHeight * 0.94;
             targetWidth = targetHeight * presetRatio;
             if (targetWidth > maxWidth) {
               targetWidth = maxWidth;
@@ -155,60 +154,32 @@ class PhotoCropCanvasState extends State<PhotoCropCanvas> {
                   RepaintBoundary(
                     key: _cropBoundaryKey,
                     child: ClipRRect(
-                      borderRadius: BorderRadius.circular(widget.cropPreset == CropAspectRatioPreset.original ? 0 : 2),
-                      child: ColorFiltered(
-                        colorFilter: widget.activeColorFilter ?? const ColorFilter.mode(Colors.transparent, BlendMode.dst),
-                        child: Listener(
-                          onPointerDown: (_) {
-                            setState(() => _isInteracting = true);
-                          },
-                          onPointerUp: (_) {
-                            setState(() => _isInteracting = false);
-                          },
-                          onPointerCancel: (_) {
-                            setState(() => _isInteracting = false);
-                          },
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onHorizontalDragStart: (_) {
-                              _horizontalDragDistance = 0.0;
-                              _hasSwitchedInSwipe = false;
+                      borderRadius: BorderRadius.circular(
+                        widget.cropPreset == CropAspectRatioPreset.original ? 0 : 2,
+                      ),
+                      child: ColoredBox(
+                        color: Colors.black,
+                        child: ColorFiltered(
+                          colorFilter: widget.activeColorFilter ??
+                              const ColorFilter.mode(Colors.transparent, BlendMode.dst),
+                          child: InteractiveViewer(
+                            transformationController: _transformationController,
+                            panEnabled: true,
+                            scaleEnabled: true,
+                            minScale: 0.5,
+                            maxScale: 6.0,
+                            boundaryMargin: const EdgeInsets.all(400),
+                            clipBehavior: Clip.hardEdge,
+                            onInteractionStart: (_) {
+                              _isInteractingNotifier.value = true;
                             },
-                            onHorizontalDragUpdate: (details) {
-                              if (widget.isCropModeActive) return;
-                              _horizontalDragDistance += details.delta.dx;
-                              if (!_hasSwitchedInSwipe && _horizontalDragDistance.abs() >= 36.0) {
-                                _hasSwitchedInSwipe = true;
-                                widget.onSwipeFilter?.call(_horizontalDragDistance < 0 ? 1 : -1);
-                                _horizontalDragDistance = 0.0;
-                              } else if (_hasSwitchedInSwipe && _horizontalDragDistance.abs() >= 95.0) {
-                                widget.onSwipeFilter?.call(_horizontalDragDistance < 0 ? 1 : -1);
-                                _horizontalDragDistance = 0.0;
-                              }
+                            onInteractionEnd: (_) {
+                              _isInteractingNotifier.value = false;
                             },
-                            onHorizontalDragEnd: (details) {
-                              if (widget.isCropModeActive) return;
-                              final double vx = details.primaryVelocity ?? 0.0;
-                              if (!_hasSwitchedInSwipe && (vx.abs() > 180.0 || _horizontalDragDistance.abs() > 20.0)) {
-                                final bool swipeLeft = vx.abs() > 180.0 ? vx < 0 : _horizontalDragDistance < 0;
-                                widget.onSwipeFilter?.call(swipeLeft ? 1 : -1);
-                              }
-                            },
-                            child: InteractiveViewer(
-                              transformationController: _transformationController,
-                              minScale: 1.0,
-                              maxScale: 4.5,
-                              boundaryMargin: const EdgeInsets.all(200),
-                              clipBehavior: Clip.hardEdge,
-                              onInteractionStart: (_) {
-                                setState(() => _isInteracting = true);
-                              },
-                              onInteractionEnd: (_) {
-                                setState(() => _isInteracting = false);
-                              },
-                              child: Center(
-                                child: _buildRawImage(),
-                              ),
+                            child: SizedBox(
+                              width: targetWidth,
+                              height: targetHeight,
+                              child: _buildRawImage(targetWidth, targetHeight),
                             ),
                           ),
                         ),
@@ -218,16 +189,22 @@ class PhotoCropCanvasState extends State<PhotoCropCanvas> {
 
                   // 2. The 3x3 Rule-of-Thirds Grid Overlay (like Instagram crop)
                   IgnorePointer(
-                    child: AnimatedOpacity(
-                      duration: const Duration(milliseconds: 150),
-                      opacity: showGrid ? 1.0 : 0.0,
-                      child: CustomPaint(
-                        size: Size(targetWidth, targetHeight),
-                        painter: const CropGridPainter(
-                          opacity: 1.0,
-                          gridColor: Color(0xFF1E293B),
-                        ),
-                      ),
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: _isInteractingNotifier,
+                      builder: (context, isInteracting, _) {
+                        final bool showGrid = widget.isCropModeActive || isInteracting;
+                        return AnimatedOpacity(
+                          duration: const Duration(milliseconds: 150),
+                          opacity: showGrid ? 1.0 : 0.0,
+                          child: CustomPaint(
+                            size: Size(targetWidth, targetHeight),
+                            painter: const CropGridPainter(
+                              opacity: 1.0,
+                              gridColor: Color(0xFF1E293B),
+                            ),
+                          ),
+                        );
+                      },
                     ),
                   ),
                 ],

@@ -277,8 +277,8 @@ input:focus, select:focus, textarea:focus {
 }
 
 .saas-content {
-  padding: 24px 28px 56px 28px;
-  max-width: 1520px;
+  padding: 24px 22px 56px 22px;
+  max-width: 1880px;
   width: 100%;
   margin: 0 auto;
 }
@@ -468,10 +468,29 @@ input:focus, select:focus, textarea:focus {
   margin-top: 14px;
 }
 
+.merchant-split-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 390px;
+  gap: 20px;
+  align-items: stretch;
+}
+
 .reels-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 20px;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.merchant-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.shop-reels-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
 }
 
 .dashboard-kpi-grid {
@@ -482,8 +501,15 @@ input:focus, select:focus, textarea:focus {
 }
 
 @media (max-width: 1280px) {
-  .reels-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .merchant-split-layout {
+    grid-template-columns: 1fr;
+  }
+  .reels-grid,
+  .merchant-cards-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .shop-reels-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
   .merchant-hero-body {
     grid-template-columns: 1fr;
@@ -504,6 +530,13 @@ input:focus, select:focus, textarea:focus {
   .dashboard-kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .reels-grid,
+  .merchant-cards-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .shop-reels-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 768px) {
@@ -516,7 +549,11 @@ input:focus, select:focus, textarea:focus {
   .merchant-stats-row {
     grid-template-columns: 1fr;
   }
-  .reels-grid {
+  .reels-grid,
+  .merchant-cards-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .shop-reels-grid {
     grid-template-columns: 1fr;
   }
   .dashboard-kpi-grid {

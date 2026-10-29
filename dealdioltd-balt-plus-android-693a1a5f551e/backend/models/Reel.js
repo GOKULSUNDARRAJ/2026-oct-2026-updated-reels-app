@@ -113,6 +113,21 @@ const Reel = sequelize.define('Reel', {
   unpublishedAt: {
     type: DataTypes.DATE,
     allowNull: true
+  },
+  comments_disabled: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false
+  },
+  likes_disabled: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false
+  },
+  shares_disabled: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false
   }
 }, {
   tableName: 'reels',

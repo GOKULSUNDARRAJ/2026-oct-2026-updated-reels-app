@@ -14,6 +14,7 @@ import '../api_config.dart';
 import '../notification_model.dart';
 import '../deal_claim_bottom_sheet.dart';
 import '../screens/favourites_screen.dart';
+import '../services/reels_recommendation_service.dart';
 import 'home_feed_utils.dart';
 import 'likes_and_plays_bottom_sheet.dart';
 
@@ -96,6 +97,10 @@ class _FeedPostLikeButtonState extends State<FeedPostLikeButton> {
     });
     widget.post['likes'] = _likesCount.toString();
     widget.post['isLiked'] = _isLiked;
+    ReelsRecommendationService.instance.recordReelInteraction(
+      widget.post,
+      isLiked: _isLiked,
+    );
     _syncLikeWithApi();
   }
 
@@ -273,6 +278,11 @@ class _FeedPostSaveButtonState extends State<FeedPostSaveButton> {
     setState(() {
       _isSaved = !_isSaved;
     });
+    ReelsRecommendationService.instance.recordReelInteraction(
+      widget.post,
+      isLiked: widget.post['isLiked'] == true,
+      isSaved: _isSaved,
+    );
 
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -429,6 +439,10 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
     setState(() {
       _isFollowing = newStatus;
     });
+    ReelsRecommendationService.instance.recordFollowChange(
+      widget.targetUsername,
+      newStatus,
+    );
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('following_${widget.targetUsername}', newStatus);
 
@@ -858,23 +872,25 @@ class _DealCardOverlayState extends State<DealCardOverlay> {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF2F5F2),
+                      color: const Color(0xFFFFF7ED),
                       borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFFED7AA)),
                     ),
-                    child: Row(
-                      children: const [
+                    child: const Row(
+                      children: [
                         Icon(
-                          Icons.confirmation_number_outlined,
-                          color: Color(0xFF556655),
+                          Icons.storefront_rounded,
+                          color: Color(0xFFEA580C),
                           size: 18,
                         ),
                         SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'Tap "Claim deal" and add eligible items to your basket',
+                            'Swipe only in front of the shop to claim (1-time swipe only)',
                             style: TextStyle(
-                              color: Color(0xFF556655),
+                              color: Color(0xFF9A3412),
                               fontSize: 12,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                         ),

@@ -4,10 +4,11 @@ import {
   ArrowLeft, Store, Users, Video, Image as ImageIcon, Heart, MessageSquare, 
   MapPin, Globe, Clock, ShieldCheck, Plus, Pencil, Trash2, 
   Eye, EyeOff, Upload, AlertCircle, AlertTriangle, CheckCircle, RefreshCw, ExternalLink, X,
-  Share2, Search, ChevronLeft, ChevronRight, Calendar, MoreVertical, Camera
+  Search, ChevronLeft, ChevronRight, Calendar, MoreVertical, MoreHorizontal, Camera, Play, Phone, Mail
 } from 'lucide-react';
 
-import { WeeklyHoursEditor, parseOpeningHoursToSchedule } from './WeeklyHoursEditor';
+import { parseOpeningHoursToSchedule } from './WeeklyHoursEditor';
+import { MerchantDetailsModals } from './MerchantDetailsModals';
 
 const API_BASE = window.location.origin.includes('localhost:5173')
   ? 'http://localhost:3001/api'
@@ -75,6 +76,9 @@ export function MerchantDetailsView({ merchantId, token, onBack, onUpdated }: Me
   const [activeSubTab, setActiveSubTab] = useState<'reels' | 'posts' | 'followers' | 'comments' | 'settings'>('reels');
   const [showLoginDetails, setShowLoginDetails] = useState(false);
   const [openMenuCardId, setOpenMenuCardId] = useState<number | null>(null);
+  const [reelSearchQuery, setReelSearchQuery] = useState('');
+  const [reelStatusFilter, setReelStatusFilter] = useState<'all' | 'published' | 'unpublished'>('all');
+  const [shopDetailsMiniTab, setShopDetailsMiniTab] = useState<'location' | 'hours' | 'social'>('location');
 
   // Media upload indicators
   const [isUploadingCover, setIsUploadingCover] = useState(false);
@@ -89,7 +93,12 @@ export function MerchantDetailsView({ merchantId, token, onBack, onUpdated }: Me
   // Dedicated Content Details Modal state (Post & Reel)
   const [showContentDetailsModal, setShowContentDetailsModal] = useState(false);
   const [selectedContent, setSelectedContent] = useState<any>(null);
-  const [contentDetailsTab, setContentDetailsTab] = useState<'likes' | 'comments'>('likes');
+  const [contentDetailsTab, setContentDetailsTab] = useState<'swipes' | 'likes' | 'comments'>('swipes');
+
+  const [contentSwipes, setContentSwipes] = useState<any[]>([]);
+  const [contentSwipesTotal, setContentSwipesTotal] = useState(0);
+  const [contentDealSwipesTotal, setContentDealSwipesTotal] = useState(0);
+  const [contentSwipesLoading, setContentSwipesLoading] = useState(false);
 
   const [contentLikes, setContentLikes] = useState<any[]>([]);
   const [contentLikesTotal, setContentLikesTotal] = useState(0);
@@ -122,6 +131,8 @@ export function MerchantDetailsView({ merchantId, token, onBack, onUpdated }: Me
   const [isUploadingMedia, setIsUploadingMedia] = useState(false);
 
   // Edit Profile form state
+  const [editShopId, setEditShopId] = useState('');
+  const [editIsRewardEnabled, setEditIsRewardEnabled] = useState(true);
   const [editUsername, setEditUsername] = useState('');
   const [editEmail, setEditEmail] = useState('');
   const [editPassword, setEditPassword] = useState('');
@@ -291,6 +302,8 @@ export function MerchantDetailsView({ merchantId, token, onBack, onUpdated }: Me
       if (res.data?.merchant && !showEditProfileModal) {
         const m = res.data.merchant;
         const pb = parseBioMetadata(m.bio || '');
+        setEditShopId(m.shopId ? String(m.shopId) : '');
+        setEditIsRewardEnabled(m.isRewardEnabled !== false);
         setEditUsername(m.username || '');
         setEditEmail(m.email || pb.email || '');
         setEditPhone(m.phoneNumber || '');
@@ -460,6 +473,8 @@ export function MerchantDetailsView({ merchantId, token, onBack, onUpdated }: Me
     try {
       const config = { headers: { Authorization: `Bearer ${token}` } };
       const payload: any = {
+        shopId: editShopId.trim() ? editShopId.trim() : null,
+        isRewardEnabled: editIsRewardEnabled,
         username: editUsername,
         email: editEmail,
         phoneNumber: editPhone,
@@ -626,11 +641,53 @@ export function MerchantDetailsView({ merchantId, token, onBack, onUpdated }: Me
     }
   };
 
+  // Fetch swiped users for a specific post/reel
+  const fetchContentSwipes = async (contentId: number, fallbackItem?: any) => {
+    setContentSwipesLoading(true);
+    try {
+      const config = { headers: { Authorization: `Bearer ${token}` } };
+      try {
+        const res = await axios.get(`${API_BASE}/admin/content/${contentId}/swipes`, config);
+        const list = res.data.swipedUsers || [];
+        setContentSwipes(list);
+        setContentSwipesTotal(res.data.totalSwipes ?? (fallbackItem?.swipesCount || parseInt(fallbackItem?.swipes, 10) || 0));
+        setContentDealSwipesTotal(res.data.totalDealSwipes ?? list.reduce((acc: number, u: any) => acc + (parseInt(u.dealSwipeCount, 10) || 0), 0));
+        setContentSwipesLoading(false);
+        return;
+      } catch (_) {}
+
+      // Fallback to public swipe endpoint
+      const pubRes = await axios.get(`${API_BASE}/reels/${contentId}/swipe`);
+      const list = pubRes.data.swipedUsers || [];
+      setContentSwipes(list);
+      setContentSwipesTotal(pubRes.data.swipesCount ?? (parseInt(pubRes.data.swipes, 10) || 0));
+      setContentDealSwipesTotal(list.reduce((acc: number, u: any) => acc + (parseInt(u.dealSwipeCount, 10) || 0), 0));
+    } catch (err) {
+      console.error('Fetch content swipes error:', err);
+      const fallbackList = Array.isArray(fallbackItem?.swipedUsers) ? fallbackItem.swipedUsers : [];
+      setContentSwipes(fallbackList);
+      setContentSwipesTotal(fallbackItem?.swipesCount || parseInt(fallbackItem?.swipes, 10) || 0);
+      setContentDealSwipesTotal(fallbackList.reduce((acc: number, u: any) => acc + (parseInt(u.dealSwipeCount, 10) || 0), 0));
+    } finally {
+      setContentSwipesLoading(false);
+    }
+  };
+
   // Open dedicated post / reel details modal
   const openContentDetails = (item: any) => {
     setSelectedContent(item);
     setShowContentDetailsModal(true);
-    setContentDetailsTab('likes');
+    setContentDetailsTab('swipes');
+    if (Array.isArray(item.swipedUsers)) {
+      setContentSwipes(item.swipedUsers);
+      setContentSwipesTotal(item.swipesCount || parseInt(item.swipes, 10) || 0);
+      setContentDealSwipesTotal(item.swipedUsers.reduce((acc: number, u: any) => acc + (parseInt(u.dealSwipeCount, 10) || 0), 0));
+    } else {
+      setContentSwipes([]);
+      setContentSwipesTotal(item.swipesCount || parseInt(item.swipes, 10) || 0);
+      setContentDealSwipesTotal(0);
+    }
+    fetchContentSwipes(item.id, item);
     fetchContentLikes(item.id, 1);
     fetchContentComments(item.id, 1);
   };
@@ -738,7 +795,7 @@ export function MerchantDetailsView({ merchantId, token, onBack, onUpdated }: Me
     );
   }
 
-  const { merchant, stats, posts, reels, followers, recentComments } = data;
+  const { merchant, posts, reels, followers, recentComments } = data;
   const parsedBio = parseBioMetadata(merchant?.bio || '');
   const DEFAULT_PLACEHOLDER = '/placeholder.png';
   let effectiveCover = merchant?.coverImage || merchant?.cover || parsedBio.coverImage;
@@ -767,174 +824,28 @@ export function MerchantDetailsView({ merchantId, token, onBack, onUpdated }: Me
           ...fullSchedule.slice(0, todayIndexInSchedule),
         ]
       : fullSchedule;
-  const todayItem = orderedSchedule[0] || {
-    day: todayName,
-    isOpen: true,
-    openTime: '10:00 AM',
-    closeTime: '10:00 PM',
-  };
 
   const statusNormalized = (merchant.status || 'active').toLowerCase();
 
+  const filteredReels = (reels || []).filter((item: any) => {
+    const isAdminUnpub = item.adminPublished === false || item.status === 'unpublished_by_admin';
+    const isShopUnpub = !isAdminUnpub && (item.shopPublished === false || item.status === 'unpublished_by_shop');
+    const isRemoved = item.status === 'removed';
+    const isUnpublished = isRemoved || isAdminUnpub || isShopUnpub;
+
+    if (reelStatusFilter === 'published' && isUnpublished) return false;
+    if (reelStatusFilter === 'unpublished' && !isUnpublished) return false;
+
+    if (reelSearchQuery.trim()) {
+      const q = reelSearchQuery.trim().toLowerCase();
+      const cap = (item.caption || '').toLowerCase();
+      if (!cap.includes(q) && !String(item.id).includes(q)) return false;
+    }
+    return true;
+  });
+
   return (
     <div className="fade-in" style={{ paddingBottom: '48px' }} onClick={() => setOpenMenuCardId(null)}>
-      {/* =========================================================
-          1. TOP HEADER ROW (ABOVE HERO CARD)
-          ========================================================= */}
-      <div className="merchant-top-header">
-        {/* Left: Back Arrow + Circular Shop Logo + Shop Name/Badge + Category/Bio + Account ID/Joined */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-          <button
-            onClick={onBack}
-            style={{
-              width: '38px',
-              height: '38px',
-              borderRadius: '50%',
-              border: '1px solid #E2E8F0',
-              backgroundColor: '#FFFFFF',
-              color: '#334155',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)',
-              flexShrink: 0
-            }}
-            title="Back to Merchant Accounts"
-          >
-            <ArrowLeft size={17} />
-          </button>
-
-          {/* Top Small Circular Shop Logo */}
-          <div style={{
-            width: '54px',
-            height: '54px',
-            borderRadius: '50%',
-            backgroundColor: '#DC2626',
-            border: '2px solid #FFFFFF',
-            boxShadow: '0 2px 8px rgba(15, 23, 42, 0.1)',
-            overflow: 'hidden',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            flexShrink: 0
-          }}>
-            <img
-              src={merchant.userPhoto || DEFAULT_PLACEHOLDER}
-              alt={merchant.username}
-              onError={(e) => { e.currentTarget.src = DEFAULT_PLACEHOLDER; }}
-              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-            />
-          </div>
-
-          {/* Shop Name, Status Pill, Category Subtitle, and Account ID/Joined */}
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-              <h1 style={{ fontSize: '22px', fontWeight: 800, color: '#0F172A', margin: 0, letterSpacing: '-0.02em', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                {merchant.username || 'Shop Profile'}
-                {merchant.isVerified && (
-                  <span title="Verified Merchant" style={{ display: 'inline-flex' }}>
-                    <ShieldCheck size={19} color="#2563EB" />
-                  </span>
-                )}
-              </h1>
-              <span className={`status-pill ${statusNormalized}`}>
-                {statusNormalized === 'suspended' ? 'Suspended' : statusNormalized === 'deactivated' ? 'Deactivated' : 'Active'}
-              </span>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: '#64748B', marginTop: '3px', fontWeight: 500, flexWrap: 'wrap' }}>
-              <span>🍔 {effectiveCategory}</span>
-              <span style={{ color: '#CBD5E1' }}>•</span>
-              <span>{effectiveBio ? (effectiveBio.length > 55 ? `${effectiveBio.slice(0, 55)}...` : effectiveBio) : 'Fast Food & Local Deals'}</span>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '12px', color: '#64748B', marginTop: '3px', flexWrap: 'wrap' }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                <Store size={12} color="#64748B" /> Account ID: <strong style={{ color: '#0F172A' }}>#{merchant.id.toString().padStart(4, '0')}</strong>
-              </span>
-              <span style={{ color: '#CBD5E1' }}>•</span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                <Calendar size={12} color="#64748B" /> Joined: <strong style={{ color: '#0F172A' }}>{new Date(merchant.created_at || Date.now()).toLocaleDateString('en-GB')}</strong>
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Right: Consistent Action Bar */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-          {statusNormalized !== 'active' && (
-            <button
-              onClick={handleReactivateAccount}
-              disabled={isUpdatingStatus}
-              className="btn-saas"
-              style={{
-                backgroundColor: '#16A34A',
-                color: '#FFFFFF',
-                boxShadow: '0 2px 6px rgba(22, 163, 74, 0.25)'
-              }}
-            >
-              <CheckCircle size={14} /> Reactivate
-            </button>
-          )}
-
-          {/* Status Dropdown Pill */}
-          <div style={{
-            position: 'relative',
-            display: 'inline-flex',
-            alignItems: 'center',
-            backgroundColor: '#FFFFFF',
-            border: '1px solid #E2E8F0',
-            borderRadius: '999px',
-            padding: '0 12px',
-            height: '36px',
-            boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)'
-          }}>
-            <span style={{
-              width: '8px',
-              height: '8px',
-              borderRadius: '50%',
-              backgroundColor: statusNormalized === 'active' ? '#16A34A' : statusNormalized === 'suspended' ? '#D97706' : '#DC2626',
-              marginRight: '8px',
-              flexShrink: 0
-            }} />
-            <span style={{ fontSize: '12.5px', color: '#64748B', fontWeight: 500, marginRight: '4px' }}>Status:</span>
-            <select
-              value={merchant.status || 'active'}
-              onChange={(e) => handleStatusChange(e.target.value)}
-              style={{
-                border: 'none',
-                background: 'transparent',
-                fontSize: '12.5px',
-                fontWeight: 700,
-                color: '#0F172A',
-                cursor: 'pointer',
-                paddingRight: '4px',
-                outline: 'none',
-                boxShadow: 'none'
-              }}
-            >
-              <option value="active">Active</option>
-              <option value="suspended">Suspended</option>
-              <option value="deactivated">Deactivated</option>
-            </select>
-          </div>
-
-          <button
-            onClick={openEditProfileModal}
-            className="btn-saas btn-saas-secondary"
-          >
-            <Pencil size={14} color="#475569" /> Edit Shop Profile
-          </button>
-
-          <button
-            onClick={() => setShowDeleteShopModal(true)}
-            className="btn-saas btn-saas-danger-soft"
-          >
-            <Trash2 size={14} /> Delete Shop
-          </button>
-        </div>
-      </div>
-
       {/* Account Suspended / Deactivated Alert Banner */}
       {(statusNormalized === 'suspended' || statusNormalized === 'deactivated') && (
         <div style={{
@@ -984,795 +895,705 @@ export function MerchantDetailsView({ merchantId, token, onBack, onUpdated }: Me
       )}
 
       {/* =========================================================
-          2. UNIFIED HERO PROFILE CARD (COVER + AVATAR + LOGIN + STATS + WEEKLY HOURS)
+          2-COLUMN SPLIT LAYOUT (LEFT: HEADER + TABS + CONTENT | RIGHT: SHOP DETAILS)
           ========================================================= */}
-      <div className="saas-card" style={{ padding: '14px', marginBottom: '22px', overflow: 'hidden' }}>
-        {/* Cover Banner */}
-        <div style={{
-          height: '185px',
-          width: '100%',
-          borderRadius: '14px',
-          backgroundColor: '#0F172A',
-          overflow: 'hidden',
-          position: 'relative'
-        }}>
-          <img 
-            src={effectiveCover} 
-            alt="Merchant cover" 
-            onError={(e) => { e.currentTarget.src = '/placeholder.png'; }}
-            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} 
-          />
-          <button
-            type="button"
-            disabled={isUploadingCover}
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              coverFileRef.current?.click();
-            }}
-            style={{
-              position: 'absolute',
-              bottom: '12px',
-              right: '14px',
-              backgroundColor: 'rgba(15, 23, 42, 0.78)',
-              color: 'white',
-              padding: '7px 14px',
-              borderRadius: '10px',
-              fontSize: '12px',
-              fontWeight: 600,
-              cursor: isUploadingCover ? 'not-allowed' : 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              border: '1px solid rgba(255,255,255,0.22)',
-              backdropFilter: 'blur(6px)',
-              boxShadow: '0 2px 8px rgba(0,0,0,0.3)',
-              zIndex: 10
-            }}
-          >
-            {isUploadingCover ? <RefreshCw size={13} className="animate-spin" /> : <ImageIcon size={13} />}
-            {isUploadingCover ? 'Uploading...' : 'Change Cover'}
-          </button>
-          <input 
-            ref={coverFileRef}
-            type="file" 
-            accept="image/*" 
-            disabled={isUploadingCover}
-            style={{ display: 'none' }} 
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) handleFileUpload(file, 'cover');
-              e.target.value = '';
-            }} 
-          />
-        </div>
-
-        {/* 2-Column Body Below Cover */}
-        <div className="merchant-hero-body">
-          {/* LEFT / CENTER COLUMN */}
-          <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-            {/* Row 1: Overlapping Circular Avatar on Left + Location on Right */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', flexWrap: 'wrap' }}>
-              {/* Overlapping Circular Avatar */}
-              <div style={{ position: 'relative', marginTop: '-68px', marginLeft: '8px', flexShrink: 0 }}>
-                <div style={{
-                  width: '106px',
-                  height: '106px',
-                  borderRadius: '50%',
-                  border: '4px solid #FFFFFF',
-                  backgroundColor: '#F05123',
-                  overflow: 'hidden',
-                  boxShadow: '0 6px 16px rgba(15, 23, 42, 0.14)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center'
-                }}>
-                  <img 
-                    src={merchant.userPhoto || DEFAULT_PLACEHOLDER} 
-                    alt={merchant.username} 
-                    onError={(e) => { e.currentTarget.src = DEFAULT_PLACEHOLDER; }}
-                    style={{ width: '100%', height: '100%', objectFit: 'cover' }} 
-                  />
-                </div>
-                <button
-                  type="button"
-                  disabled={isUploadingAvatar}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    avatarFileRef.current?.click();
-                  }}
-                  style={{
-                    position: 'absolute',
-                    bottom: '4px',
-                    right: '4px',
-                    backgroundColor: '#0F172A',
-                    color: 'white',
-                    width: '30px',
-                    height: '30px',
-                    borderRadius: '50%',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    cursor: isUploadingAvatar ? 'not-allowed' : 'pointer',
-                    boxShadow: '0 2px 6px rgba(0,0,0,0.25)',
-                    border: '2px solid white',
-                    padding: 0,
-                    zIndex: 10
-                  }}
-                  title="Change Shop Logo"
-                >
-                  {isUploadingAvatar ? <RefreshCw size={13} className="animate-spin" /> : <Camera size={13} />}
-                </button>
-                <input 
-                  ref={avatarFileRef}
-                  type="file" 
-                  accept="image/*" 
-                  disabled={isUploadingAvatar}
-                  style={{ display: 'none' }} 
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) handleFileUpload(file, 'photo');
-                    e.target.value = '';
-                  }} 
-                />
-              </div>
-
-              {/* Location Block (Right side of Left Column) */}
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', maxWidth: '340px' }}>
-                <MapPin size={15} color="#E11D48" style={{ marginTop: '2px', flexShrink: 0 }} />
-                <div>
-                  <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#0F172A' }}>Location:</div>
-                  <div style={{ fontSize: '12.5px', color: '#475569', lineHeight: 1.4 }}>
-                    {merchant.address || merchant.location || 'Johanna St Lower Marsh, London SE1 7RH, UK'}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Row 2: Shop Login Details Compact Bar */}
+      <div className="merchant-split-layout">
+        {/* ==================== LEFT COLUMN ==================== */}
+        <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: '18px', height: '100%' }}>
+          {/* 1. TOP HEADER & 5-TAB NAVIGATION CARD */}
+          <div className="saas-card" style={{ borderRadius: '16px', overflow: 'hidden', padding: 0 }}>
+            {/* Upper Row: Shop Identity + Status Dropdown + Edit/Delete Actions */}
             <div style={{
-              marginTop: '14px',
-              padding: '10px 16px',
-              backgroundColor: '#F8FAFC',
-              borderRadius: '12px',
-              border: '1px solid #E2E8F0',
+              padding: '20px 22px 16px 22px',
               display: 'flex',
-              alignItems: 'center',
+              alignItems: 'flex-start',
               justifyContent: 'space-between',
-              gap: '14px',
+              gap: '16px',
               flexWrap: 'wrap'
             }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '18px', flexWrap: 'wrap' }}>
-                <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#1E3A8A', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <ShieldCheck size={15} color="#F05123" />
-                  Shop Login Details:
-                </div>
-                <div style={{ fontSize: '12.5px', color: '#64748B' }}>
-                  Email:{' '}
-                  <strong style={{ color: '#0F172A', fontWeight: 700 }}>
-                    {showLoginDetails
-                      ? (effectiveEmail || 'N/A')
-                      : (effectiveEmail.includes('@')
-                          ? `${effectiveEmail.slice(0, 2)}••••@${effectiveEmail.split('@')[1]}`
-                          : '••••••••')}
-                  </strong>
-                </div>
-                <div style={{ fontSize: '12.5px', color: '#64748B' }}>
-                  Password:{' '}
-                  <strong style={{ color: '#0F172A', fontWeight: 700, letterSpacing: showLoginDetails ? '0.2px' : '1.5px' }}>
-                    {showLoginDetails ? (merchant.password || 'Not set') : '••••••••'}
-                  </strong>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setShowLoginDetails(!showLoginDetails)}
-                style={{
-                  padding: '5px 12px',
-                  borderRadius: '8px',
-                  fontSize: '12px',
-                  fontWeight: 600,
-                  backgroundColor: '#FFFFFF',
-                  color: '#334155',
-                  border: '1px solid #E2E8F0',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                  boxShadow: '0 1px 2px rgba(15, 23, 42, 0.03)'
-                }}
-              >
-                {showLoginDetails ? <EyeOff size={13} /> : <Eye size={13} />}
-                {showLoginDetails ? 'Hide' : 'Show'}
-              </button>
-            </div>
-
-            {/* Row 3: 3 Modern Statistic Cards (Followers, Short Reels, Posts & Photos) */}
-            <div className="merchant-stats-row">
-              {/* Stat Card 1: Followers */}
-              <div
-                onClick={() => setActiveSubTab('followers')}
-                style={{
-                  backgroundColor: '#FFFFFF',
-                  border: '1px solid #E2E8F0',
-                  borderRadius: '14px',
-                  padding: '14px 16px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  cursor: 'pointer',
-                  boxShadow: '0 1px 3px rgba(15, 23, 42, 0.02)'
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                  <div style={{
-                    width: '42px',
-                    height: '42px',
-                    borderRadius: '50%',
-                    backgroundColor: '#F3E8FF',
-                    color: '#8B5CF6',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    flexShrink: 0
-                  }}>
-                    <Users size={19} />
-                  </div>
-                  <div>
-                    <div style={{ fontSize: '12px', color: '#64748B', fontWeight: 500, marginBottom: '2px' }}>Followers</div>
-                    <div style={{ fontSize: '24px', fontWeight: 800, color: '#0F172A', lineHeight: 1.1 }}>{stats?.followersCount ?? 0}</div>
-                  </div>
-                </div>
-                <div style={{ alignSelf: 'flex-end', fontSize: '11.5px', fontWeight: 700, color: '#16A34A' }}>
-                  ↑ {(stats?.followersCount ?? 0) > 0 ? '100%' : '0%'}
-                </div>
-              </div>
-
-              {/* Stat Card 2: Short Reels */}
-              <div
-                onClick={() => setActiveSubTab('reels')}
-                style={{
-                  backgroundColor: '#FFFFFF',
-                  border: '1px solid #E2E8F0',
-                  borderRadius: '14px',
-                  padding: '14px 16px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  cursor: 'pointer',
-                  boxShadow: '0 1px 3px rgba(15, 23, 42, 0.02)'
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                  <div style={{
-                    width: '42px',
-                    height: '42px',
-                    borderRadius: '50%',
-                    backgroundColor: '#FFE4E6',
-                    color: '#F43F5E',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    flexShrink: 0
-                  }}>
-                    <Video size={19} />
-                  </div>
-                  <div>
-                    <div style={{ fontSize: '12px', color: '#64748B', fontWeight: 500, marginBottom: '2px' }}>Short Reels</div>
-                    <div style={{ fontSize: '24px', fontWeight: 800, color: '#0F172A', lineHeight: 1.1 }}>{stats?.reelsCount ?? 0}</div>
-                  </div>
-                </div>
-                <div style={{ alignSelf: 'flex-end', fontSize: '11.5px', fontWeight: 700, color: '#16A34A' }}>
-                  ↑ {(stats?.reelsCount ?? 0) > 0 ? '100%' : '0%'}
-                </div>
-              </div>
-
-              {/* Stat Card 3: Posts & Photos */}
-              <div
-                onClick={() => setActiveSubTab('posts')}
-                style={{
-                  backgroundColor: '#FFFFFF',
-                  border: '1px solid #E2E8F0',
-                  borderRadius: '14px',
-                  padding: '14px 16px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  cursor: 'pointer',
-                  boxShadow: '0 1px 3px rgba(15, 23, 42, 0.02)'
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                  <div style={{
-                    width: '42px',
-                    height: '42px',
-                    borderRadius: '50%',
-                    backgroundColor: '#D1FAE5',
-                    color: '#10B981',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    flexShrink: 0
-                  }}>
-                    <ImageIcon size={19} />
-                  </div>
-                  <div>
-                    <div style={{ fontSize: '12px', color: '#64748B', fontWeight: 500, marginBottom: '2px' }}>Posts &amp; Photos</div>
-                    <div style={{ fontSize: '24px', fontWeight: 800, color: '#0F172A', lineHeight: 1.1 }}>{stats?.postsCount ?? 0}</div>
-                  </div>
-                </div>
-                <div style={{ alignSelf: 'flex-end', fontSize: '11.5px', fontWeight: 700, color: '#16A34A' }}>
-                  ↑ {(stats?.postsCount ?? 0) > 0 ? '100%' : '0%'}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* RIGHT COLUMN: Open Today + Website Link + Weekly Opening Hours Card */}
-          <div style={{ display: 'flex', flexDirection: 'column', borderLeft: '1px solid #F1F5F9', paddingLeft: '20px' }}>
-            {/* Header Row: Open Today + Website */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', marginBottom: '10px', flexWrap: 'wrap' }}>
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px' }}>
-                <Clock size={14} color="#1E3A8A" />
-                <span style={{ fontWeight: 700, color: todayItem.isOpen ? '#1E3A8A' : '#EF4444' }}>
-                  {todayItem.isOpen ? 'Open :' : 'Closed :'}
-                </span>
-                <span style={{ fontWeight: 600, color: '#334155' }}>
-                  {todayItem.isOpen ? `${todayItem.openTime} - ${todayItem.closeTime} (Today)` : 'Closed (Today)'}
-                </span>
-              </div>
-
-              {effectiveWebsite ? (
-                <a
-                  href={effectiveWebsite.startsWith('http') ? effectiveWebsite : `https://${effectiveWebsite}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  style={{ fontSize: '12.5px', color: '#2563EB', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 600 }}
-                >
-                  <Globe size={13} /> Website <ExternalLink size={11} />
-                </a>
-              ) : (
+              {/* Left: Back Arrow + Circular Shop Logo + Name/Status/Category/Pills */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
                 <button
-                  type="button"
-                  onClick={openEditProfileModal}
-                  style={{ background: 'none', border: 'none', padding: 0, fontSize: '12.5px', color: '#2563EB', display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 600 }}
+                  onClick={onBack}
+                  style={{
+                    width: '36px',
+                    height: '36px',
+                    borderRadius: '50%',
+                    border: '1px solid #E2E8F0',
+                    backgroundColor: '#FFFFFF',
+                    color: '#334155',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)',
+                    flexShrink: 0
+                  }}
+                  title="Back to Merchant Accounts"
                 >
-                  <Globe size={13} /> Website <ExternalLink size={11} />
+                  <ArrowLeft size={16} />
                 </button>
-              )}
-            </div>
 
-            {/* Weekly Opening Hours Card */}
-            <div style={{
-              backgroundColor: '#F8FAFC',
-              borderRadius: '12px',
-              border: '1px solid #E2E8F0',
-              padding: '12px 16px'
-            }}>
-              <div style={{
-                fontSize: '12px',
-                fontWeight: 700,
-                color: '#1E3A8A',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                marginBottom: '10px'
-              }}>
-                <Calendar size={13} color="#2563EB" />
-                Weekly Opening Hours
-              </div>
+                <div style={{
+                  width: '62px',
+                  height: '62px',
+                  borderRadius: '50%',
+                  backgroundColor: '#0F4C81',
+                  border: '2px solid #FFFFFF',
+                  boxShadow: '0 2px 10px rgba(15, 23, 42, 0.12)',
+                  overflow: 'hidden',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0
+                }}>
+                  <img
+                    src={merchant.userPhoto || DEFAULT_PLACEHOLDER}
+                    alt={merchant.username}
+                    onError={(e) => { e.currentTarget.src = DEFAULT_PLACEHOLDER; }}
+                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  />
+                </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                {orderedSchedule.map((item, idx) => (
-                  <div
-                    key={item.day}
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      fontSize: '12px',
-                      fontWeight: idx === 0 ? 700 : 500,
-                      color: idx === 0 ? '#0F172A' : '#475569'
-                    }}
-                  >
-                    <span>{item.day}</span>
-                    <span style={{ color: item.isOpen ? (idx === 0 ? '#0F172A' : '#475569') : '#EF4444' }}>
-                      {item.isOpen ? `${item.openTime} - ${item.closeTime}` : 'Closed'}
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                    <h1 style={{ fontSize: '21px', fontWeight: 800, color: '#0F172A', margin: 0, letterSpacing: '-0.02em', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      {merchant.username || 'Shop Profile'}
+                      {merchant.isVerified && (
+                        <span title="Verified Merchant" style={{ display: 'inline-flex' }}>
+                          <ShieldCheck size={18} color="#2563EB" />
+                        </span>
+                      )}
+                    </h1>
+                    <span className={`status-pill ${statusNormalized}`}>
+                      {statusNormalized === 'suspended' ? 'Suspended' : statusNormalized === 'deactivated' ? 'Deactivated' : 'Active'}
                     </span>
                   </div>
-                ))}
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: '#64748B', marginTop: '4px', fontWeight: 500, flexWrap: 'wrap' }}>
+                    <span>🍴 {effectiveCategory}</span>
+                    <span style={{ color: '#CBD5E1' }}>•</span>
+                    <span>⚡ {effectiveBio ? (effectiveBio.length > 42 ? `${effectiveBio.slice(0, 42)}...` : effectiveBio) : 'Fast food'}</span>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11.5px', color: '#64748B', marginTop: '8px', flexWrap: 'wrap' }}>
+                    <span style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      backgroundColor: '#ECFDF5',
+                      color: '#047857',
+                      border: '1px solid #A7F3D0',
+                      padding: '2px 9px',
+                      borderRadius: '6px',
+                      fontWeight: 700
+                    }}>
+                      <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#10B981' }} />
+                      Shop ID: #{merchant.shopId || merchant.id}
+                    </span>
+
+                    <span style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      backgroundColor: '#EFF6FF',
+                      color: '#1D4ED8',
+                      border: '1px solid #BFDBFE',
+                      padding: '2px 9px',
+                      borderRadius: '6px',
+                      fontWeight: 700
+                    }}>
+                      <Store size={11} color="#2563EB" />
+                      Account ID: #{merchant.id.toString().padStart(4, '0')}
+                    </span>
+
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '2px 6px' }}>
+                      <Calendar size={12} color="#64748B" /> Joined: <strong style={{ color: '#0F172A' }}>{new Date(merchant.created_at || Date.now()).toLocaleDateString('en-GB')}</strong>
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const res = await axios.put(`${API_BASE}/admin/merchants/${merchant.id}/toggle-rewards`, {}, { headers: { Authorization: `Bearer ${token}` } });
+                          setData((prev: any) => ({ ...prev, merchant: { ...prev.merchant, isRewardEnabled: res.data.isRewardEnabled } }));
+                        } catch (_) {}
+                      }}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '7px',
+                        backgroundColor: merchant.isRewardEnabled !== false ? '#F0FDF4' : '#F8FAFC',
+                        border: `1px solid ${merchant.isRewardEnabled !== false ? '#BBF7D0' : '#E2E8F0'}`,
+                        padding: '3px 6px 3px 9px',
+                        borderRadius: '999px',
+                        fontWeight: 700,
+                        fontSize: '11.5px',
+                        cursor: 'pointer'
+                      }}
+                      title="Click to toggle MyDD Rewards for this shop"
+                    >
+                      <span style={{ color: '#475569', fontWeight: 600 }}>Reward:</span>
+                      {/* Toggle Switch Track */}
+                      <span
+                        style={{
+                          width: '32px',
+                          height: '18px',
+                          borderRadius: '999px',
+                          backgroundColor: merchant.isRewardEnabled !== false ? '#16A34A' : '#CBD5E1',
+                          position: 'relative',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          padding: '2px',
+                          transition: 'background-color 0.2s ease',
+                          flexShrink: 0
+                        }}
+                      >
+                        {/* Toggle Switch Knob */}
+                        <span
+                          style={{
+                            width: '14px',
+                            height: '14px',
+                            borderRadius: '50%',
+                            backgroundColor: '#FFFFFF',
+                            boxShadow: '0 1px 3px rgba(0, 0, 0, 0.25)',
+                            transform: merchant.isRewardEnabled !== false ? 'translateX(14px)' : 'translateX(0px)',
+                            transition: 'transform 0.2s cubic-bezier(0.16, 1, 0.3, 1)'
+                          }}
+                        />
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Right: Status Dropdown Pill + Blue Edit Shop + Red Delete Shop + More */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                {/* Status Dropdown Pill (from screenshot 1) */}
+                <div style={{
+                  position: 'relative',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  backgroundColor: '#FFFFFF',
+                  border: '1px solid #E2E8F0',
+                  borderRadius: '999px',
+                  padding: '0 12px',
+                  height: '36px',
+                  boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)'
+                }}>
+                  <span style={{
+                    width: '8px',
+                    height: '8px',
+                    borderRadius: '50%',
+                    backgroundColor: statusNormalized === 'active' ? '#16A34A' : statusNormalized === 'suspended' ? '#D97706' : '#DC2626',
+                    marginRight: '8px',
+                    flexShrink: 0
+                  }} />
+                  <span style={{ fontSize: '12.5px', color: '#64748B', fontWeight: 500, marginRight: '4px' }}>Status:</span>
+                  <select
+                    value={merchant.status || 'active'}
+                    onChange={(e) => handleStatusChange(e.target.value)}
+                    style={{
+                      border: 'none',
+                      background: 'transparent',
+                      fontSize: '12.5px',
+                      fontWeight: 700,
+                      color: '#0F172A',
+                      cursor: 'pointer',
+                      paddingRight: '4px',
+                      outline: 'none',
+                      boxShadow: 'none'
+                    }}
+                  >
+                    <option value="active">Active</option>
+                    <option value="suspended">Suspended</option>
+                    <option value="deactivated">Deactivated</option>
+                  </select>
+                </div>
+
+                {/* Blue Edit Shop Button */}
+                <button
+                  onClick={openEditProfileModal}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    height: '36px',
+                    padding: '0 16px',
+                    borderRadius: '10px',
+                    backgroundColor: '#3B82F6',
+                    color: '#FFFFFF',
+                    border: 'none',
+                    fontSize: '12.5px',
+                    fontWeight: 700,
+                    boxShadow: '0 2px 6px rgba(59, 130, 246, 0.28)'
+                  }}
+                >
+                  <Pencil size={13} /> Edit Shop
+                </button>
+
+                {/* Soft Red Delete Shop Button */}
+                <button
+                  onClick={() => setShowDeleteShopModal(true)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    height: '36px',
+                    padding: '0 15px',
+                    borderRadius: '10px',
+                    backgroundColor: '#FFF1F2',
+                    color: '#E11D48',
+                    border: '1px solid #FECDD3',
+                    fontSize: '12.5px',
+                    fontWeight: 700
+                  }}
+                >
+                  <Trash2 size={13} /> Delete Shop
+                </button>
+
+                {/* 3-Dots Button */}
+                <button
+                  type="button"
+                  onClick={() => setActiveSubTab('settings')}
+                  title="Shop Info & Settings"
+                  style={{
+                    width: '36px',
+                    height: '36px',
+                    borderRadius: '10px',
+                    border: '1px solid #E2E8F0',
+                    backgroundColor: '#FFFFFF',
+                    color: '#64748B',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    padding: 0
+                  }}
+                >
+                  <MoreHorizontal size={16} />
+                </button>
               </div>
             </div>
-          </div>
-        </div>
-      </div>
 
-      {/* =========================================================
-          3. CLEAN SAAS TAB NAVIGATION BAR
-          ========================================================= */}
-      <div style={{
-        display: 'flex',
-        alignItems: 'center',
-        borderBottom: '1px solid #E2E8F0',
-        marginBottom: '22px',
-        gap: '6px',
-        overflowX: 'auto'
-      }}>
-        {[
-          { id: 'reels', label: `Reels (${reels?.length || 0})`, icon: Video },
-          { id: 'posts', label: `Posts (${posts?.length || 0})`, icon: ImageIcon },
-          { id: 'followers', label: `Followers (${followers?.length || 0})`, icon: Users },
-          { id: 'comments', label: `Comments Moderation (${modCommentsTotal || recentComments?.length || 0})`, icon: MessageSquare },
-          { id: 'settings', label: 'Shop Info & Settings', icon: Store }
-        ].map((tab) => {
-          const IconComponent = tab.icon;
-          const isActive = activeSubTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => setActiveSubTab(tab.id as any)}
-              style={{
-                padding: '12px 18px',
-                backgroundColor: 'transparent',
-                border: 'none',
-                borderBottom: isActive ? '2.5px solid #F43F5E' : '2.5px solid transparent',
-                color: isActive ? '#F43F5E' : '#64748B',
-                fontWeight: isActive ? 700 : 600,
-                fontSize: '13.5px',
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '8px',
-                whiteSpace: 'nowrap',
-                transition: 'all 0.15s ease'
-              }}
-            >
-              <IconComponent size={15} />
-              {tab.label}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* =========================================================
-          TAB 1: SHOP REELS GRID
-          ========================================================= */}
-      {activeSubTab === 'reels' && (
-        <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px', gap: '16px', flexWrap: 'wrap' }}>
-            <div>
-              <h3 style={{ fontSize: '18px', fontWeight: 800, color: '#0F172A', margin: '0 0 2px 0' }}>
-                Shop Reels ({reels?.length || 0})
-              </h3>
-              <p style={{ fontSize: '12.5px', color: '#64748B', margin: 0 }}>
-                Manage and moderate your shop reels
-              </p>
-            </div>
-            <button
-              onClick={() => {
-                setContentType('REEL');
-                setShowAddContentModal(true);
-              }}
-              className="btn-saas btn-saas-primary btn-saas-rect"
-              style={{ padding: '9px 18px' }}
-            >
-              <Upload size={14} /> Upload Reel
-            </button>
-          </div>
-
-          {reels?.length === 0 ? (
-            <div className="saas-card" style={{ padding: '56px 24px', textAlign: 'center', color: '#64748B' }}>
-              <Video size={42} color="#CBD5E1" style={{ margin: '0 auto 12px auto' }} />
-              <p style={{ fontWeight: 700, fontSize: '15px', margin: '0 0 6px 0', color: '#1E293B' }}>No reels uploaded yet</p>
-              <p style={{ fontSize: '13px', margin: '0 0 18px 0' }}>Click the "Upload Reel" button above to publish this shop's first short video.</p>
-              <button
-                onClick={() => {
-                  setContentType('REEL');
-                  setShowAddContentModal(true);
-                }}
-                className="btn-saas btn-saas-primary"
-              >
-                <Plus size={15} /> Upload First Reel
-              </button>
-            </div>
-          ) : (
-            <div className="reels-grid">
-              {reels.map((item: any) => {
-                const isAdminUnpub = item.adminPublished === false || item.status === 'unpublished_by_admin';
-                const isShopUnpub = !isAdminUnpub && (item.shopPublished === false || item.status === 'unpublished_by_shop');
-                const isRemoved = item.status === 'removed';
-                const likeCount = item.likesCount !== undefined ? item.likesCount : (parseInt(item.likes, 10) || 0);
-                const commentCount = item.commentsCount !== undefined ? item.commentsCount : (parseInt(item.comments, 10) || 0);
-                const shareCount = item.sharesCount !== undefined ? item.sharesCount : (parseInt(item.shares, 10) || 0);
-                const viewsCount = item.viewsCount !== undefined ? item.viewsCount : (item.views !== undefined ? item.views : Math.max(likeCount * 4 + commentCount * 3, 0));
-                const createdDate = new Date(item.created_at || Date.now());
-                const dateFormatted = createdDate.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-                const timeFormatted = createdDate.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
-
-                const captionLines = (item.caption || '').split('\n').filter(Boolean);
-                const primaryTitle = captionLines[0] || item.caption || 'Untitled Shop Reel';
-                const secondarySubtitle = captionLines[1] || item.musicName || effectiveCategory || 'Fresh • Hot • Tasty';
-
+            {/* Bottom Row of Top Card: The 5 Menu Tabs (from screenshot 3) */}
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              borderTop: '1px solid #F1F5F9',
+              padding: '0 16px',
+              gap: '4px',
+              overflowX: 'auto',
+              backgroundColor: '#FFFFFF'
+            }}>
+              {[
+                { id: 'reels', label: `Reels (${reels?.length || 0})`, icon: Video },
+                { id: 'posts', label: `Posts (${posts?.length || 0})`, icon: ImageIcon },
+                { id: 'followers', label: `Followers (${followers?.length || 0})`, icon: Users },
+                { id: 'comments', label: `Comments Moderation (${modCommentsTotal || recentComments?.length || 0})`, icon: MessageSquare },
+                { id: 'settings', label: 'Shop Info & Settings', icon: Store }
+              ].map((tab) => {
+                const IconComponent = tab.icon;
+                const isActive = activeSubTab === tab.id;
                 return (
-                  <div key={item.id} className="saas-card saas-card-hover" style={{ overflow: 'hidden', display: 'flex', flexDirection: 'column', position: 'relative' }}>
-                    {/* Thumbnail Header */}
-                    <div
-                      onClick={() => openContentDetails(item)}
-                      style={{ height: '185px', backgroundColor: '#0F172A', position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', overflow: 'hidden' }}
-                    >
-                      {item.imageUrl ? (
-                        <img
-                          src={item.imageUrl}
-                          alt={primaryTitle}
-                          onError={(e: any) => { e.currentTarget.src = DEFAULT_PLACEHOLDER; }}
-                          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                        />
-                      ) : item.videoUrl ? (
-                        <video
-                          src={item.videoUrl}
-                          muted
-                          playsInline
-                          preload="metadata"
-                          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                        />
-                      ) : (
-                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', color: '#64748B' }}>
-                          <Video size={38} />
-                          <span style={{ fontSize: '11px', fontWeight: 600 }}>Reel Video</span>
-                        </div>
-                      )}
-
-                      {/* Top-Left Status Pill */}
-                      <span style={{
-                        position: 'absolute',
-                        top: '12px',
-                        left: '12px',
-                        padding: '4px 10px',
-                        borderRadius: '999px',
-                        fontSize: '11px',
-                        fontWeight: 700,
-                        backgroundColor: isRemoved ? '#EF4444' : isAdminUnpub ? '#DC2626' : isShopUnpub ? '#D97706' : '#16A34A',
-                        color: '#FFFFFF',
-                        boxShadow: '0 2px 6px rgba(0,0,0,0.2)'
-                      }}>
-                        {isRemoved ? 'Removed' : isAdminUnpub ? 'Unpublished (Admin)' : isShopUnpub ? 'Unpublished (Shop)' : 'Published'}
-                      </span>
-
-                      {/* Top-Right Reel ID Pill */}
-                      <span style={{
-                        position: 'absolute',
-                        top: '12px',
-                        right: '12px',
-                        padding: '4px 9px',
-                        borderRadius: '8px',
-                        fontSize: '10.5px',
-                        fontWeight: 700,
-                        backgroundColor: 'rgba(15, 23, 42, 0.78)',
-                        color: '#F8FAFC',
-                        backdropFilter: 'blur(4px)'
-                      }}>
-                        #REEL-{item.id}
-                      </span>
-
-                      {/* Bottom-Right Duration Badge */}
-                      <span style={{
-                        position: 'absolute',
-                        bottom: '10px',
-                        right: '12px',
-                        padding: '3px 8px',
-                        borderRadius: '6px',
-                        fontSize: '10.5px',
-                        fontWeight: 700,
-                        backgroundColor: 'rgba(15, 23, 42, 0.82)',
-                        color: '#FFFFFF'
-                      }}>
-                        {item.duration || '00:30'}
-                      </span>
-                    </div>
-
-                    {/* Card Content Body */}
-                    <div style={{ padding: '14px 16px', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-                      {/* Title + Subtitle + 3-dots Action Dropdown */}
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px', position: 'relative' }}>
-                        <div style={{ minWidth: 0, flex: 1 }} onClick={() => openContentDetails(item)}>
-                          <div style={{
-                            fontSize: '15px',
-                            fontWeight: 700,
-                            color: '#0F172A',
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            cursor: 'pointer'
-                          }} title={item.caption}>
-                            {primaryTitle}
-                          </div>
-                          <div style={{
-                            fontSize: '12px',
-                            color: '#64748B',
-                            marginTop: '2px',
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis'
-                          }}>
-                            {secondarySubtitle}
-                          </div>
-                        </div>
-
-                        {/* 3-Dots Menu Trigger */}
-                        <div style={{ position: 'relative' }} onClick={(e) => e.stopPropagation()}>
-                          <button
-                            type="button"
-                            onClick={() => setOpenMenuCardId(openMenuCardId === item.id ? null : item.id)}
-                            style={{
-                              width: '28px',
-                              height: '28px',
-                              borderRadius: '8px',
-                              border: 'none',
-                              backgroundColor: openMenuCardId === item.id ? '#F1F5F9' : 'transparent',
-                              color: '#64748B',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center'
-                            }}
-                            title="Reel Actions"
-                          >
-                            <MoreVertical size={16} />
-                          </button>
-
-                          {openMenuCardId === item.id && (
-                            <div style={{
-                              position: 'absolute',
-                              top: '32px',
-                              right: 0,
-                              width: '185px',
-                              backgroundColor: '#FFFFFF',
-                              borderRadius: '12px',
-                              border: '1px solid #E2E8F0',
-                              boxShadow: '0 10px 25px rgba(15, 23, 42, 0.14)',
-                              padding: '6px',
-                              zIndex: 40
-                            }}>
-                              <button
-                                onClick={() => { setOpenMenuCardId(null); openContentDetails(item); }}
-                                style={{ width: '100%', padding: '8px 10px', border: 'none', background: 'transparent', borderRadius: '8px', fontSize: '12.5px', fontWeight: 600, color: '#0F172A', display: 'flex', alignItems: 'center', gap: '8px', textAlign: 'left' }}
-                              >
-                                <Eye size={14} color="#2563EB" /> View Engagement
-                              </button>
-                              <button
-                                onClick={() => { setOpenMenuCardId(null); handleTogglePublish(item); }}
-                                style={{ width: '100%', padding: '8px 10px', border: 'none', background: 'transparent', borderRadius: '8px', fontSize: '12.5px', fontWeight: 600, color: isAdminUnpub ? '#16A34A' : '#D97706', display: 'flex', alignItems: 'center', gap: '8px', textAlign: 'left' }}
-                              >
-                                {isAdminUnpub ? <Eye size={14} /> : <EyeOff size={14} />}
-                                {isAdminUnpub ? 'Publish Reel' : 'Unpublish Reel'}
-                              </button>
-                              <button
-                                onClick={() => {
-                                  setOpenMenuCardId(null);
-                                  setEditingContent({ ...item });
-                                  setShowEditContentModal(true);
-                                }}
-                                style={{ width: '100%', padding: '8px 10px', border: 'none', background: 'transparent', borderRadius: '8px', fontSize: '12.5px', fontWeight: 600, color: '#334155', display: 'flex', alignItems: 'center', gap: '8px', textAlign: 'left' }}
-                              >
-                                <Pencil size={14} /> Edit Reel
-                              </button>
-                              <button
-                                onClick={() => { setOpenMenuCardId(null); handleDeleteContent(item.id); }}
-                                style={{ width: '100%', padding: '8px 10px', border: 'none', background: 'transparent', borderRadius: '8px', fontSize: '12.5px', fontWeight: 600, color: '#E11D48', display: 'flex', alignItems: 'center', gap: '8px', textAlign: 'left' }}
-                              >
-                                <Trash2 size={14} /> Delete Reel
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Stats & Date/Time Footer Row (Matches Mockup) */}
-                      <div style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'flex-end',
-                        marginTop: '14px',
-                        paddingTop: '10px',
-                        borderTop: '1px solid #F1F5F9'
-                      }}>
-                        <div
-                          onClick={() => openContentDetails(item)}
-                          style={{ display: 'flex', alignItems: 'center', gap: '14px', fontSize: '12px', fontWeight: 600, color: '#475569', cursor: 'pointer' }}
-                        >
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }} title="Views">
-                            <Eye size={13} color="#64748B" /> {viewsCount}
-                          </span>
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }} title="Likes">
-                            <Heart size={13} color="#EF4444" fill="#EF4444" /> {likeCount}
-                          </span>
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }} title="Comments">
-                            <MessageSquare size={13} color="#64748B" /> {commentCount}
-                          </span>
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }} title="Shares">
-                            <Share2 size={13} color="#64748B" /> {shareCount}
-                          </span>
-                        </div>
-
-                        <div style={{ textAlign: 'right', lineHeight: 1.3 }}>
-                          <div style={{ fontSize: '11px', fontWeight: 600, color: '#64748B' }}>{dateFormatted}</div>
-                          <div style={{ fontSize: '10.5px', color: '#94A3B8' }}>{timeFormatted}</div>
-                        </div>
-                      </div>
-
-                      {/* Quick Action Buttons Row */}
-                      <div style={{ display: 'flex', gap: '6px', marginTop: '10px', paddingTop: '10px', borderTop: '1px solid #F8FAFC' }}>
-                        <button
-                          onClick={() => openContentDetails(item)}
-                          style={{
-                            flex: 1.3,
-                            padding: '6px 10px',
-                            backgroundColor: '#F8FAFC',
-                            color: '#0F172A',
-                            border: '1px solid #E2E8F0',
-                            borderRadius: '8px',
-                            fontSize: '11.5px',
-                            fontWeight: 600,
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: '5px'
-                          }}
-                        >
-                          <Eye size={12} color="#2563EB" /> Details
-                        </button>
-                        <button
-                          onClick={() => handleTogglePublish(item)}
-                          style={{
-                            flex: 1,
-                            padding: '6px 10px',
-                            backgroundColor: isAdminUnpub ? '#DCFCE7' : '#FEF3C7',
-                            color: isAdminUnpub ? '#166534' : '#92400E',
-                            border: 'none',
-                            borderRadius: '8px',
-                            fontSize: '11.5px',
-                            fontWeight: 700,
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: '4px'
-                          }}
-                        >
-                          {isAdminUnpub ? <Eye size={12} /> : <EyeOff size={12} />}
-                          {isAdminUnpub ? 'Publish' : 'Unpublish'}
-                        </button>
-                        <button
-                          onClick={() => {
-                            setEditingContent({ ...item });
-                            setShowEditContentModal(true);
-                          }}
-                          style={{ padding: '6px 9px', backgroundColor: '#F1F5F9', color: '#334155', border: 'none', borderRadius: '8px' }}
-                          title="Edit Reel"
-                        >
-                          <Pencil size={13} />
-                        </button>
-                        <button
-                          onClick={() => handleDeleteContent(item.id)}
-                          style={{ padding: '6px 9px', backgroundColor: '#FFE4E6', color: '#E11D48', border: 'none', borderRadius: '8px' }}
-                          title="Delete Reel"
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
+                  <button
+                    key={tab.id}
+                    onClick={() => setActiveSubTab(tab.id as any)}
+                    style={{
+                      padding: '13px 16px',
+                      backgroundColor: 'transparent',
+                      border: 'none',
+                      borderBottom: isActive ? '2.5px solid #2563EB' : '2.5px solid transparent',
+                      color: isActive ? '#2563EB' : '#64748B',
+                      fontWeight: isActive ? 700 : 600,
+                      fontSize: '13px',
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '7px',
+                      whiteSpace: 'nowrap',
+                      transition: 'all 0.15s ease'
+                    }}
+                  >
+                    <IconComponent size={15} />
+                    {tab.label}
+                  </button>
                 );
               })}
             </div>
+          </div>
+
+          {/* =========================================================
+              TAB 1: SHOP REELS GRID CARD
+              ========================================================= */}
+          {activeSubTab === 'reels' && (
+            <div className="saas-card" style={{ padding: '20px 22px', borderRadius: '16px', flex: 1 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px', gap: '14px', flexWrap: 'wrap' }}>
+                <div>
+                  <h3 style={{ fontSize: '18px', fontWeight: 800, color: '#0F172A', margin: '0 0 2px 0' }}>
+                    Shop Reels ({filteredReels.length})
+                  </h3>
+                  <p style={{ fontSize: '12.5px', color: '#64748B', margin: 0 }}>
+                    Manage and moderate your shop's latest reels
+                  </p>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                  {/* Search Reels Input */}
+                  <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                    <Search size={14} color="#94A3B8" style={{ position: 'absolute', left: '11px', pointerEvents: 'none' }} />
+                    <input
+                      type="text"
+                      placeholder="Search reels..."
+                      value={reelSearchQuery}
+                      onChange={(e) => setReelSearchQuery(e.target.value)}
+                      style={{
+                        height: '36px',
+                        width: '200px',
+                        padding: '0 12px 0 32px',
+                        borderRadius: '9px',
+                        border: '1px solid #E2E8F0',
+                        backgroundColor: '#F8FAFC',
+                        fontSize: '12.5px',
+                        color: '#0F172A'
+                      }}
+                    />
+                  </div>
+
+                  {/* Status Filter Dropdown */}
+                  <select
+                    value={reelStatusFilter}
+                    onChange={(e) => setReelStatusFilter(e.target.value as any)}
+                    style={{
+                      height: '36px',
+                      padding: '0 12px',
+                      borderRadius: '9px',
+                      border: '1px solid #E2E8F0',
+                      backgroundColor: '#FFFFFF',
+                      fontSize: '12.5px',
+                      fontWeight: 600,
+                      color: '#334155',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <option value="all">All Status</option>
+                    <option value="published">Published</option>
+                    <option value="unpublished">Unpublished</option>
+                  </select>
+
+                  <button
+                    onClick={() => {
+                      setContentType('REEL');
+                      setShowAddContentModal(true);
+                    }}
+                    className="btn-saas btn-saas-primary btn-saas-rect"
+                    style={{ height: '36px', padding: '0 14px', fontSize: '12.5px' }}
+                  >
+                    <Upload size={13} /> Upload Reel
+                  </button>
+                </div>
+              </div>
+
+              {filteredReels.length === 0 ? (
+                <div style={{ padding: '48px 24px', textAlign: 'center', color: '#64748B', backgroundColor: '#F8FAFC', borderRadius: '12px', border: '1px dashed #CBD5E1' }}>
+                  <Video size={40} color="#CBD5E1" style={{ margin: '0 auto 10px auto' }} />
+                  <p style={{ fontWeight: 700, fontSize: '15px', margin: '0 0 6px 0', color: '#1E293B' }}>No reels found</p>
+                  <p style={{ fontSize: '13px', margin: '0 0 16px 0' }}>
+                    {reels?.length === 0
+                      ? 'Click the "Upload Reel" button above to publish this shop\'s first short video.'
+                      : 'Try clearing your search or status filter.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="shop-reels-grid">
+                  {filteredReels.map((item: any) => {
+                    const isAdminUnpub = item.adminPublished === false || item.status === 'unpublished_by_admin';
+                    const isShopUnpub = !isAdminUnpub && (item.shopPublished === false || item.status === 'unpublished_by_shop');
+                    const isRemoved = item.status === 'removed';
+                    const isUnpublished = isRemoved || isAdminUnpub || isShopUnpub;
+                    const likeCount = item.likesCount !== undefined ? item.likesCount : (parseInt(item.likes, 10) || 0);
+                    const commentCount = item.commentsCount !== undefined ? item.commentsCount : (parseInt(item.comments, 10) || 0);
+                    const swipesCount = Number(item.swipesCount || 0);
+                    const viewsCount = Number(item.viewsCount !== undefined ? item.viewsCount : (item.views !== undefined ? item.views : Math.max(likeCount * 4 + commentCount * 3, 0))) || 0;
+
+                    const viewsShort = viewsCount >= 1000000
+                      ? `${(viewsCount / 1000000).toFixed(1).replace(/\.0$/, '')}M`
+                      : viewsCount >= 1000
+                      ? `${(viewsCount / 1000).toFixed(1).replace(/\.0$/, '')}K`
+                      : `${viewsCount}`;
+
+                    const createdDate = new Date(item.created_at || Date.now());
+                    const diffMs = Math.max(0, Date.now() - createdDate.getTime());
+                    const diffMins = Math.floor(diffMs / 60000);
+                    const diffHours = Math.floor(diffMins / 60);
+                    const diffDays = Math.floor(diffHours / 24);
+                    const timeAgoFormatted = diffMins < 1
+                      ? 'Just now'
+                      : diffMins < 60
+                      ? `${diffMins}m ago`
+                      : diffHours < 24
+                      ? `${diffHours} ${diffHours === 1 ? 'hr' : 'hrs'} ago`
+                      : `${diffDays} ${diffDays === 1 ? 'day' : 'days'} ago`;
+
+                    let rawCaption = item.caption || '';
+                    let extractedDealTitle = '';
+                    for (const marker of ['||DEAL_DATA:', '||MENU_DATA:']) {
+                      const mIdx = rawCaption.indexOf(marker);
+                      if (mIdx >= 0) {
+                        const jsonPart = rawCaption.substring(mIdx + marker.length).trim();
+                        try {
+                          const parsed = JSON.parse(jsonPart.split('\n')[0]);
+                          if (parsed?.title && !extractedDealTitle) extractedDealTitle = parsed.title;
+                        } catch (_) {}
+                        rawCaption = rawCaption.substring(0, mIdx).trim();
+                      }
+                    }
+                    const captionLines = rawCaption.split('\n').map((s: string) => s.trim()).filter(Boolean);
+                    const primaryTitle = captionLines[0] || extractedDealTitle || 'Untitled Shop Reel';
+
+                    return (
+                      <div
+                        key={item.id}
+                        className="saas-card saas-card-hover"
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          position: 'relative',
+                          borderRadius: '14px',
+                          border: '1px solid #E2E8F0',
+                          boxShadow: '0 1px 3px rgba(15, 23, 42, 0.03)'
+                        }}
+                      >
+                        {/* Thumbnail Header */}
+                        <div
+                          onClick={() => openContentDetails(item)}
+                          style={{
+                            height: '155px',
+                            backgroundColor: '#0F172A',
+                            position: 'relative',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            cursor: 'pointer',
+                            overflow: 'hidden',
+                            borderRadius: '13px 13px 0 0'
+                          }}
+                        >
+                          {item.imageUrl ? (
+                            <img
+                              src={item.imageUrl}
+                              alt={primaryTitle}
+                              onError={(e: any) => { e.currentTarget.src = DEFAULT_PLACEHOLDER; }}
+                              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                            />
+                          ) : item.videoUrl ? (
+                            <video
+                              src={item.videoUrl}
+                              muted
+                              playsInline
+                              preload="metadata"
+                              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                            />
+                          ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', color: '#64748B' }}>
+                              <Video size={32} />
+                              <span style={{ fontSize: '11px', fontWeight: 600 }}>Reel Video</span>
+                            </div>
+                          )}
+
+                          {/* Top-Left Status Pill */}
+                          <span style={{
+                            position: 'absolute',
+                            top: '10px',
+                            left: '10px',
+                            padding: '4px 10px',
+                            borderRadius: '999px',
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            backgroundColor: isUnpublished ? '#EF4444' : '#16A34A',
+                            color: '#FFFFFF',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            boxShadow: '0 2px 6px rgba(0,0,0,0.22)'
+                          }}>
+                            <span style={{
+                              width: '6px',
+                              height: '6px',
+                              borderRadius: '50%',
+                              backgroundColor: '#FFFFFF',
+                              display: 'inline-block'
+                            }} />
+                            {isRemoved ? 'Removed' : isUnpublished ? 'Unpublished' : 'Published'}
+                          </span>
+
+                          {/* Bottom-Right Duration Badge */}
+                          <span style={{
+                            position: 'absolute',
+                            bottom: '10px',
+                            right: '10px',
+                            padding: '3.5px 8px',
+                            borderRadius: '6px',
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            backgroundColor: 'rgba(15, 23, 42, 0.84)',
+                            color: '#FFFFFF',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            backdropFilter: 'blur(4px)'
+                          }}>
+                            <Play size={9} fill="#FFFFFF" color="#FFFFFF" />
+                            {item.duration || '00:30'}
+                          </span>
+                        </div>
+
+                        {/* Card Body (matching screenshot 2) */}
+                        <div style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                          {/* Row 1: Title + 3-Dots Menu */}
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                            <div
+                              onClick={() => openContentDetails(item)}
+                              style={{
+                                fontSize: '14px',
+                                fontWeight: 700,
+                                color: '#0F172A',
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                cursor: 'pointer',
+                                flex: 1
+                              }}
+                              title={primaryTitle}
+                            >
+                              {primaryTitle}
+                            </div>
+
+                            <div style={{ position: 'relative', flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
+                              <button
+                                type="button"
+                                onClick={() => setOpenMenuCardId(openMenuCardId === item.id ? null : item.id)}
+                                style={{
+                                  width: '26px',
+                                  height: '26px',
+                                                                  borderRadius: '8px',
+                                  border: 'none',
+                                  backgroundColor: openMenuCardId === item.id ? '#F1F5F9' : 'transparent',
+                                  color: '#64748B',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  padding: 0
+                                }}
+                                title="Reel Actions"
+                              >
+                                <MoreVertical size={15} />
+                              </button>
+
+                              {openMenuCardId === item.id && (
+                                <div style={{
+                                  position: 'absolute',
+                                  bottom: '30px',
+                                  right: 0,
+                                  width: '175px',
+                                  backgroundColor: '#FFFFFF',
+                                  borderRadius: '12px',
+                                  border: '1px solid #E2E8F0',
+                                  boxShadow: '0 10px 25px rgba(15, 23, 42, 0.16)',
+                                  padding: '6px',
+                                  zIndex: 50
+                                }}>
+                                  <button
+                                    onClick={() => { setOpenMenuCardId(null); openContentDetails(item); }}
+                                    style={{ width: '100%', padding: '8px 10px', border: 'none', background: 'transparent', borderRadius: '8px', fontSize: '12.5px', fontWeight: 600, color: '#0F172A', display: 'flex', alignItems: 'center', gap: '8px', textAlign: 'left' }}
+                                  >
+                                    <Eye size={14} color="#2563EB" /> View Details
+                                  </button>
+                                  <button
+                                    onClick={() => { setOpenMenuCardId(null); handleTogglePublish(item); }}
+                                    style={{ width: '100%', padding: '8px 10px', border: 'none', background: 'transparent', borderRadius: '8px', fontSize: '12.5px', fontWeight: 600, color: isAdminUnpub ? '#16A34A' : '#D97706', display: 'flex', alignItems: 'center', gap: '8px', textAlign: 'left' }}
+                                  >
+                                    {isAdminUnpub ? <Eye size={14} /> : <EyeOff size={14} />}
+                                    {isAdminUnpub ? 'Publish Reel' : 'Unpublish Reel'}
+                                  </button>
+                                  <button
+                                    onClick={() => {
+                                      setOpenMenuCardId(null);
+                                      setEditingContent({ ...item });
+                                      setShowEditContentModal(true);
+                                    }}
+                                    style={{ width: '100%', padding: '8px 10px', border: 'none', background: 'transparent', borderRadius: '8px', fontSize: '12.5px', fontWeight: 600, color: '#334155', display: 'flex', alignItems: 'center', gap: '8px', textAlign: 'left' }}
+                                  >
+                                    <Pencil size={14} /> Edit Reel
+                                  </button>
+                                  <button
+                                    onClick={() => { setOpenMenuCardId(null); handleDeleteContent(item.id); }}
+                                    style={{ width: '100%', padding: '8px 10px', border: 'none', background: 'transparent', borderRadius: '8px', fontSize: '12.5px', fontWeight: 600, color: '#E11D48', display: 'flex', alignItems: 'center', gap: '8px', textAlign: 'left' }}
+                                  >
+                                    <Trash2 size={14} /> Delete Reel
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Row 2: Views, Likes, Comments */}
+                          <div
+                            onClick={() => openContentDetails(item)}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '14px',
+                              fontSize: '12px',
+                              fontWeight: 600,
+                              color: '#64748B',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                              <Eye size={13} color="#64748B" /> {viewsShort}
+                            </span>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                              <Heart size={13} color="#64748B" /> {likeCount}
+                            </span>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                              <MessageSquare size={13} color="#64748B" /> {commentCount}
+                            </span>
+                            {swipesCount > 0 && (
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', color: '#4F46E5' }} title="Swiped Users">
+                                👆 {swipesCount}
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Row 3: Time Ago */}
+                          <div
+                            onClick={() => openContentDetails(item)}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '5px',
+                              fontSize: '11.5px',
+                              color: '#94A3B8',
+                              fontWeight: 500,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            <Clock size={12} color="#94A3B8" />
+                            <span>{timeAgoFormatted}</span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           )}
-        </div>
-      )}
 
       {/* =========================================================
           TAB 2: SHOP POSTS GRID
           ========================================================= */}
       {activeSubTab === 'posts' && (
-        <div>
+        <div className="saas-card" style={{ padding: '20px 22px', borderRadius: '16px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px', gap: '16px', flexWrap: 'wrap' }}>
             <div>
               <h3 style={{ fontSize: '18px', fontWeight: 800, color: '#0F172A', margin: '0 0 2px 0' }}>
@@ -1810,28 +1631,72 @@ export function MerchantDetailsView({ merchantId, token, onBack, onUpdated }: Me
               </button>
             </div>
           ) : (
-            <div className="reels-grid">
+            <div className="shop-reels-grid">
               {posts.map((item: any) => {
                 const isAdminUnpub = item.adminPublished === false || item.status === 'unpublished_by_admin';
                 const isShopUnpub = !isAdminUnpub && (item.shopPublished === false || item.status === 'unpublished_by_shop');
                 const isRemoved = item.status === 'removed';
+                const isUnpublished = isRemoved || isAdminUnpub || isShopUnpub;
                 const likeCount = item.likesCount !== undefined ? item.likesCount : (parseInt(item.likes, 10) || 0);
                 const commentCount = item.commentsCount !== undefined ? item.commentsCount : (parseInt(item.comments, 10) || 0);
-                const shareCount = item.sharesCount !== undefined ? item.sharesCount : (parseInt(item.shares, 10) || 0);
-                const viewsCount = item.viewsCount !== undefined ? item.viewsCount : Math.max(likeCount * 3 + commentCount * 2, 0);
-                const createdDate = new Date(item.created_at || Date.now());
-                const dateFormatted = createdDate.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-                const timeFormatted = createdDate.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+                const viewsCount = Number(item.viewsCount !== undefined ? item.viewsCount : Math.max(likeCount * 3 + commentCount * 2, 0)) || 0;
 
-                const captionLines = (item.caption || '').split('\n').filter(Boolean);
-                const primaryTitle = captionLines[0] || item.caption || 'Untitled Shop Post';
-                const secondarySubtitle = captionLines[1] || effectiveCategory || 'Photo Post';
+                const viewsFormatted = viewsCount >= 1000000
+                  ? `${(viewsCount / 1000000).toFixed(1).replace(/\.0$/, '')}M views`
+                  : viewsCount >= 1000
+                  ? `${(viewsCount / 1000).toFixed(1).replace(/\.0$/, '')}K views`
+                  : `${viewsCount} views`;
+
+                const createdDate = new Date(item.created_at || Date.now());
+                const diffMs = Math.max(0, Date.now() - createdDate.getTime());
+                const diffMins = Math.floor(diffMs / 60000);
+                const diffHours = Math.floor(diffMins / 60);
+                const diffDays = Math.floor(diffHours / 24);
+                const timeAgoFormatted = diffMins < 1
+                  ? 'Just now'
+                  : diffMins < 60
+                  ? `${diffMins}m ago`
+                  : diffHours < 24
+                  ? `${diffHours} ${diffHours === 1 ? 'hr' : 'hrs'} ago`
+                  : `${diffDays} ${diffDays === 1 ? 'day' : 'days'} ago`;
+
+                let rawCaption = item.caption || '';
+                let extractedDealTitle = '';
+                for (const marker of ['||DEAL_DATA:', '||MENU_DATA:']) {
+                  const mIdx = rawCaption.indexOf(marker);
+                  if (mIdx >= 0) {
+                    const jsonPart = rawCaption.substring(mIdx + marker.length).trim();
+                    try {
+                      const parsed = JSON.parse(jsonPart.split('\n')[0]);
+                      if (parsed?.title && !extractedDealTitle) extractedDealTitle = parsed.title;
+                    } catch (_) {}
+                    rawCaption = rawCaption.substring(0, mIdx).trim();
+                  }
+                }
+                const captionLines = rawCaption.split('\n').map((s: string) => s.trim()).filter(Boolean);
+                const primaryTitle = captionLines[0] || extractedDealTitle || 'Untitled Shop Post';
 
                 return (
-                  <div key={item.id} className="saas-card saas-card-hover" style={{ overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+                  <div
+                    key={item.id}
+                    className="saas-card saas-card-hover"
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      position: 'relative',
+                      borderRadius: '14px'
+                    }}
+                  >
                     <div
                       onClick={() => openContentDetails(item)}
-                      style={{ height: '185px', backgroundColor: '#F1F5F9', position: 'relative', cursor: 'pointer', overflow: 'hidden' }}
+                      style={{
+                        height: '205px',
+                        backgroundColor: '#F1F5F9',
+                        position: 'relative',
+                        cursor: 'pointer',
+                        overflow: 'hidden',
+                        borderRadius: '13px 13px 0 0'
+                      }}
                     >
                       <img
                         src={item.imageUrl || item.videoUrl || DEFAULT_PLACEHOLDER}
@@ -1842,129 +1707,139 @@ export function MerchantDetailsView({ merchantId, token, onBack, onUpdated }: Me
 
                       <span style={{
                         position: 'absolute',
-                        top: '12px',
-                        left: '12px',
+                        top: '10px',
+                        left: '10px',
                         padding: '4px 10px',
                         borderRadius: '999px',
                         fontSize: '11px',
                         fontWeight: 700,
-                        backgroundColor: isRemoved ? '#EF4444' : isAdminUnpub ? '#DC2626' : isShopUnpub ? '#D97706' : '#16A34A',
-                        color: '#FFFFFF'
+                        backgroundColor: isUnpublished ? '#EF4444' : '#16A34A',
+                        color: '#FFFFFF',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                        boxShadow: '0 2px 6px rgba(0,0,0,0.22)'
                       }}>
-                        {isRemoved ? 'Removed' : isAdminUnpub ? 'Unpublished (Admin)' : isShopUnpub ? 'Unpublished (Shop)' : 'Published'}
-                      </span>
-
-                      <span style={{
-                        position: 'absolute',
-                        top: '12px',
-                        right: '12px',
-                        padding: '4px 9px',
-                        borderRadius: '8px',
-                        fontSize: '10.5px',
-                        fontWeight: 700,
-                        backgroundColor: 'rgba(15, 23, 42, 0.78)',
-                        color: '#F8FAFC'
-                      }}>
-                        #POST-{item.id}
+                        <span style={{
+                          width: '6px',
+                          height: '6px',
+                          borderRadius: '50%',
+                          backgroundColor: '#FFFFFF',
+                          display: 'inline-block'
+                        }} />
+                        {isRemoved ? 'Removed' : isUnpublished ? 'Unpublished' : 'Published'}
                       </span>
                     </div>
 
-                    <div style={{ padding: '14px 16px', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-                      <div>
-                        <div style={{ fontSize: '15px', fontWeight: 700, color: '#0F172A', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={item.caption}>
+                    <div style={{
+                      padding: '12px 12px',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '6px',
+                      position: 'relative'
+                    }}>
+                      <div
+                        style={{ minWidth: 0, flex: 1, cursor: 'pointer' }}
+                        onClick={() => openContentDetails(item)}
+                      >
+                        <div
+                          style={{
+                            fontSize: '13.5px',
+                            fontWeight: 700,
+                            color: '#0F172A',
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis'
+                          }}
+                          title={primaryTitle}
+                        >
                           {primaryTitle}
                         </div>
-                        <div style={{ fontSize: '12px', color: '#64748B', marginTop: '2px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          {secondarySubtitle}
+                        <div style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          fontSize: '11.5px',
+                          fontWeight: 500,
+                          color: '#64748B',
+                          marginTop: '4px',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis'
+                        }}>
+                          <Eye size={13} color="#64748B" style={{ flexShrink: 0 }} />
+                          <span>{viewsFormatted}</span>
+                          <span>•</span>
+                          <span>{timeAgoFormatted}</span>
                         </div>
                       </div>
 
-                      <div style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'flex-end',
-                        marginTop: '14px',
-                        paddingTop: '10px',
-                        borderTop: '1px solid #F1F5F9'
-                      }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '14px', fontSize: '12px', fontWeight: 600, color: '#475569' }}>
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                            <Eye size={13} color="#64748B" /> {viewsCount}
-                          </span>
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                            <Heart size={13} color="#EF4444" fill="#EF4444" /> {likeCount}
-                          </span>
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                            <MessageSquare size={13} color="#64748B" /> {commentCount}
-                          </span>
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                            <Share2 size={13} color="#64748B" /> {shareCount}
-                          </span>
-                        </div>
-
-                        <div style={{ textAlign: 'right', lineHeight: 1.3 }}>
-                          <div style={{ fontSize: '11px', fontWeight: 600, color: '#64748B' }}>{dateFormatted}</div>
-                          <div style={{ fontSize: '10.5px', color: '#94A3B8' }}>{timeFormatted}</div>
-                        </div>
-                      </div>
-
-                      <div style={{ display: 'flex', gap: '6px', marginTop: '10px', paddingTop: '10px', borderTop: '1px solid #F8FAFC' }}>
+                      <div style={{ position: 'relative', flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
                         <button
-                          onClick={() => openContentDetails(item)}
+                          type="button"
+                          onClick={() => setOpenMenuCardId(openMenuCardId === item.id ? null : item.id)}
                           style={{
-                            flex: 1.3,
-                            padding: '6px 10px',
-                            backgroundColor: '#F8FAFC',
-                            color: '#0F172A',
-                            border: '1px solid #E2E8F0',
+                            width: '26px',
+                            height: '26px',
                             borderRadius: '8px',
-                            fontSize: '11.5px',
-                            fontWeight: 600,
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: '5px'
-                          }}
-                        >
-                          <Eye size={12} color="#2563EB" /> Details
-                        </button>
-                        <button
-                          onClick={() => handleTogglePublish(item)}
-                          style={{
-                            flex: 1,
-                            padding: '6px 10px',
-                            backgroundColor: isAdminUnpub ? '#DCFCE7' : '#FEF3C7',
-                            color: isAdminUnpub ? '#166534' : '#92400E',
                             border: 'none',
-                            borderRadius: '8px',
-                            fontSize: '11.5px',
-                            fontWeight: 700,
-                            display: 'inline-flex',
+                            backgroundColor: openMenuCardId === item.id ? '#F1F5F9' : 'transparent',
+                            color: '#64748B',
+                            display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
-                            gap: '4px'
+                            padding: 0
                           }}
+                          title="Post Actions"
                         >
-                          {isAdminUnpub ? <Eye size={12} /> : <EyeOff size={12} />}
-                          {isAdminUnpub ? 'Publish' : 'Unpublish'}
+                          <MoreVertical size={15} />
                         </button>
-                        <button
-                          onClick={() => {
-                            setEditingContent({ ...item });
-                            setShowEditContentModal(true);
-                          }}
-                          style={{ padding: '6px 9px', backgroundColor: '#F1F5F9', color: '#334155', border: 'none', borderRadius: '8px' }}
-                          title="Edit Post"
-                        >
-                          <Pencil size={13} />
-                        </button>
-                        <button
-                          onClick={() => handleDeleteContent(item.id)}
-                          style={{ padding: '6px 9px', backgroundColor: '#FFE4E6', color: '#E11D48', border: 'none', borderRadius: '8px' }}
-                          title="Delete Post"
-                        >
-                          <Trash2 size={13} />
-                        </button>
+
+                        {openMenuCardId === item.id && (
+                          <div style={{
+                            position: 'absolute',
+                            bottom: '30px',
+                            right: 0,
+                            width: '175px',
+                            backgroundColor: '#FFFFFF',
+                            borderRadius: '12px',
+                            border: '1px solid #E2E8F0',
+                            boxShadow: '0 10px 25px rgba(15, 23, 42, 0.16)',
+                            padding: '6px',
+                            zIndex: 50
+                          }}>
+                            <button
+                              onClick={() => { setOpenMenuCardId(null); openContentDetails(item); }}
+                              style={{ width: '100%', padding: '8px 10px', border: 'none', background: 'transparent', borderRadius: '8px', fontSize: '12.5px', fontWeight: 600, color: '#0F172A', display: 'flex', alignItems: 'center', gap: '8px', textAlign: 'left' }}
+                            >
+                              <Eye size={14} color="#2563EB" /> View Details
+                            </button>
+                            <button
+                              onClick={() => { setOpenMenuCardId(null); handleTogglePublish(item); }}
+                              style={{ width: '100%', padding: '8px 10px', border: 'none', background: 'transparent', borderRadius: '8px', fontSize: '12.5px', fontWeight: 600, color: isAdminUnpub ? '#16A34A' : '#D97706', display: 'flex', alignItems: 'center', gap: '8px', textAlign: 'left' }}
+                            >
+                              {isAdminUnpub ? <Eye size={14} /> : <EyeOff size={14} />}
+                              {isAdminUnpub ? 'Publish Post' : 'Unpublish Post'}
+                            </button>
+                            <button
+                              onClick={() => {
+                                setOpenMenuCardId(null);
+                                setEditingContent({ ...item });
+                                setShowEditContentModal(true);
+                              }}
+                              style={{ width: '100%', padding: '8px 10px', border: 'none', background: 'transparent', borderRadius: '8px', fontSize: '12.5px', fontWeight: 600, color: '#334155', display: 'flex', alignItems: 'center', gap: '8px', textAlign: 'left' }}
+                            >
+                              <Pencil size={14} /> Edit Post
+                            </button>
+                            <button
+                              onClick={() => { setOpenMenuCardId(null); handleDeleteContent(item.id); }}
+                              style={{ width: '100%', padding: '8px 10px', border: 'none', background: 'transparent', borderRadius: '8px', fontSize: '12.5px', fontWeight: 600, color: '#E11D48', display: 'flex', alignItems: 'center', gap: '8px', textAlign: 'left' }}
+                            >
+                              <Trash2 size={14} /> Delete Post
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -2264,6 +2139,11 @@ export function MerchantDetailsView({ merchantId, token, onBack, onUpdated }: Me
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '16px' }}>
+            <div style={{ padding: '16px', backgroundColor: '#F0FDFA', borderRadius: '12px', border: '1.5px solid #99F6E4' }}>
+              <div style={{ fontSize: '11px', fontWeight: 700, color: '#0F766E', textTransform: 'uppercase', marginBottom: '4px' }}>MyDD Shop ID / Branch ID</div>
+              <div style={{ fontSize: '15px', fontWeight: 700, color: merchant.shopId ? '#0F766E' : '#94A3B8' }}>{merchant.shopId ? `#${merchant.shopId}` : 'Not linked'}</div>
+            </div>
+
             <div style={{ padding: '16px', backgroundColor: '#F8FAFC', borderRadius: '12px', border: '1px solid #E2E8F0' }}>
               <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase', marginBottom: '4px' }}>Shop Name</div>
               <div style={{ fontSize: '15px', fontWeight: 700, color: '#0F172A' }}>{merchant.username}</div>
@@ -2345,1134 +2225,635 @@ export function MerchantDetailsView({ merchantId, token, onBack, onUpdated }: Me
           </div>
         </div>
       )}
-
-      {/* --- MODAL 1: ADD CONTENT (REEL / POST) --- */}
-      {showAddContentModal && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '20px' }}>
-          <div style={{ backgroundColor: 'white', borderRadius: '18px', width: '100%', maxWidth: '520px', padding: '28px', maxHeight: '90vh', overflowY: 'auto', boxShadow: '0 25px 50px -12px rgba(15, 23, 42, 0.25)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-              <h2 style={{ fontSize: '20px', fontWeight: 800, color: '#0F172A', margin: 0 }}>
-                Publish New {contentType === 'REEL' ? 'Reel' : 'Post'}
-              </h2>
-              <button onClick={() => setShowAddContentModal(false)} style={{ background: 'none', border: 'none', color: '#64748B' }}>
-                <X size={20} />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateContent}>
-              <div style={{ display: 'flex', gap: '8px', marginBottom: '18px' }}>
-                <button
-                  type="button"
-                  onClick={() => setContentType('REEL')}
-                  style={{
-                    flex: 1,
-                    padding: '10px',
-                    borderRadius: '10px',
-                    border: '1px solid #CBD5E1',
-                    backgroundColor: contentType === 'REEL' ? '#0F172A' : 'white',
-                    color: contentType === 'REEL' ? 'white' : '#64748B',
-                    fontWeight: 700,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '6px'
-                  }}
-                >
-                  <Video size={16} /> Short Reel (Video)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setContentType('POST')}
-                  style={{
-                    flex: 1,
-                    padding: '10px',
-                    borderRadius: '10px',
-                    border: '1px solid #CBD5E1',
-                    backgroundColor: contentType === 'POST' ? '#0F172A' : 'white',
-                    color: contentType === 'POST' ? 'white' : '#64748B',
-                    fontWeight: 700,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '6px'
-                  }}
-                >
-                  <ImageIcon size={16} /> Image Post
-                </button>
-              </div>
-
-              <div style={{ marginBottom: '14px' }}>
-                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>
-                  {contentType === 'REEL' ? 'Video File / URL' : 'Image File / URL'}
-                </label>
-                <div style={{ display: 'flex', gap: '8px' }}>
-                  <input
-                    type="text"
-                    value={contentType === 'REEL' ? contentVideoUrl : contentImageUrl}
-                    onChange={(e) => contentType === 'REEL' ? setContentVideoUrl(e.target.value) : setContentImageUrl(e.target.value)}
-                    placeholder={contentType === 'REEL' ? 'https://... or upload video' : 'https://... or upload image'}
-                    style={{ flex: 1, padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px' }}
-                  />
-                  <label style={{
-                    padding: '10px 14px',
-                    backgroundColor: '#F1F5F9',
-                    color: '#334155',
-                    borderRadius: '8px',
-                    border: '1px solid #CBD5E1',
-                    fontWeight: 600,
-                    fontSize: '12px',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '4px'
-                  }}>
-                    <Upload size={14} /> Upload
-                    <input
-                      type="file"
-                      accept={contentType === 'REEL' ? 'video/*' : 'image/*'}
-                      style={{ display: 'none' }}
-                      onChange={(e) => {
-                        if (e.target.files && e.target.files[0]) {
-                          handleFileUpload(e.target.files[0], contentType === 'REEL' ? 'content-video' : 'content-img');
-                        }
-                      }}
-                    />
-                  </label>
-                </div>
-              </div>
-
-              {contentType === 'REEL' && (
-                <div style={{ marginBottom: '14px' }}>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Thumbnail Image (Optional)</label>
-                  <div style={{ display: 'flex', gap: '8px' }}>
-                    <input
-                      type="text"
-                      value={contentImageUrl}
-                      onChange={(e) => setContentImageUrl(e.target.value)}
-                      placeholder="https://... cover thumbnail image"
-                      style={{ flex: 1, padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px' }}
-                    />
-                    <label style={{ padding: '10px 14px', backgroundColor: '#F1F5F9', color: '#334155', borderRadius: '8px', border: '1px solid #CBD5E1', fontWeight: 600, fontSize: '12px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                      <Upload size={14} /> Upload
-                      <input type="file" accept="image/*" style={{ display: 'none' }} onChange={(e) => {
-                        if (e.target.files && e.target.files[0]) handleFileUpload(e.target.files[0], 'content-img');
-                      }} />
-                    </label>
-                  </div>
-                </div>
-              )}
-
-              <div style={{ marginBottom: '14px' }}>
-                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Caption &amp; Hashtags</label>
-                <textarea
-                  value={contentCaption}
-                  onChange={(e) => setContentCaption(e.target.value)}
-                  placeholder="Tell your customers about this dish, deal, or reel..."
-                  rows={3}
-                  required
-                  style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px' }}
-                />
-              </div>
-
-              {contentType === 'REEL' && (
-                <div style={{ marginBottom: '14px' }}>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Audio Track Name</label>
-                  <input
-                    type="text"
-                    value={contentMusicName}
-                    onChange={(e) => setContentMusicName(e.target.value)}
-                    placeholder="e.g. Original Audio - Shop Beat"
-                    style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px' }}
-                  />
-                </div>
-              )}
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '20px' }}>
-                <input
-                  type="checkbox"
-                  id="pubNow"
-                  checked={contentIsPublished}
-                  onChange={(e) => setContentIsPublished(e.target.checked)}
-                />
-                <label htmlFor="pubNow" style={{ fontSize: '13px', color: '#334155', fontWeight: 500, cursor: 'pointer' }}>
-                  Publish immediately (visible to all mobile users)
-                </label>
-              </div>
-
-              <div style={{ display: 'flex', gap: '10px' }}>
-                <button
-                  type="button"
-                  onClick={() => setShowAddContentModal(false)}
-                  style={{ flex: 1, padding: '11px', backgroundColor: '#F1F5F9', color: '#475569', border: 'none', borderRadius: '10px', fontWeight: 700 }}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isUploadingMedia}
-                  className="btn-saas btn-saas-primary btn-saas-rect"
-                  style={{ flex: 2, padding: '11px' }}
-                >
-                  {isUploadingMedia ? 'Uploading media...' : 'Publish Content'}
-                </button>
-              </div>
-            </form>
-          </div>
         </div>
-      )}
 
-      {/* --- MODAL 2: EDIT CONTENT --- */}
-      {showEditContentModal && editingContent && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '20px' }}>
-          <div style={{ backgroundColor: 'white', borderRadius: '18px', width: '100%', maxWidth: '480px', padding: '28px', boxShadow: '0 25px 50px -12px rgba(15, 23, 42, 0.25)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-              <h2 style={{ fontSize: '18px', fontWeight: 800, color: '#0F172A', margin: 0 }}>
-                Edit {editingContent.type || 'Content'}
-              </h2>
-              <button onClick={() => setShowEditContentModal(false)} style={{ background: 'none', border: 'none', color: '#64748B' }}>
-                <X size={20} />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveEditContent}>
-              <div style={{ marginBottom: '14px' }}>
-                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Caption</label>
-                <textarea
-                  value={editingContent.caption || ''}
-                  onChange={(e) => setEditingContent({ ...editingContent, caption: e.target.value })}
-                  rows={3}
-                  required
-                  style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px' }}
-                />
-              </div>
-
-              <div style={{ marginBottom: '14px' }}>
-                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Thumbnail / Image URL</label>
-                <input
-                  type="text"
-                  value={editingContent.imageUrl || ''}
-                  onChange={(e) => setEditingContent({ ...editingContent, imageUrl: e.target.value })}
-                  style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px' }}
-                />
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '20px' }}>
-                <input
-                  type="checkbox"
-                  id="editPub"
-                  checked={editingContent.isPublished !== false && editingContent.status !== 'unpublished'}
-                  onChange={(e) => setEditingContent({ ...editingContent, isPublished: e.target.checked })}
-                />
-                <label htmlFor="editPub" style={{ fontSize: '13px', color: '#334155', fontWeight: 500, cursor: 'pointer' }}>
-                  Published (visible in mobile app)
-                </label>
-              </div>
-
-              <div style={{ display: 'flex', gap: '10px' }}>
-                <button
-                  type="button"
-                  onClick={() => setShowEditContentModal(false)}
-                  style={{ flex: 1, padding: '10px', backgroundColor: '#F1F5F9', color: '#475569', border: 'none', borderRadius: '10px', fontWeight: 700 }}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn-saas btn-saas-dark btn-saas-rect"
-                  style={{ flex: 1, padding: '10px' }}
-                >
-                  Save Changes
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* --- MODAL 3: EDIT SHOP PROFILE --- */}
-      {showEditProfileModal && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '20px' }}>
-          <div style={{ backgroundColor: 'white', borderRadius: '18px', width: '100%', maxWidth: '860px', padding: '32px', maxHeight: '90vh', overflowY: 'auto', overflowX: 'hidden', boxShadow: '0 25px 50px -12px rgba(15, 23, 42, 0.25)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-              <h2 style={{ fontSize: '20px', fontWeight: 800, color: '#0F172A', margin: 0 }}>
-                Edit Shop Profile &amp; Details
-              </h2>
-              <button onClick={() => setShowEditProfileModal(false)} style={{ background: 'none', border: 'none', color: '#64748B' }}>
-                <X size={20} />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveProfile}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px', marginBottom: '14px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Shop Name *</label>
-                  <input type="text" value={editUsername} onChange={(e) => setEditUsername(e.target.value)} required placeholder="e.g. Morley's Chicken" style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }} />
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Business Category</label>
-                  <input type="text" value={editCategory} onChange={(e) => setEditCategory(e.target.value)} placeholder="e.g. Chicken Burger" style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }} />
-                </div>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px', marginBottom: '14px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Email</label>
-                  <input type="email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} placeholder="shop@example.com" style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }} />
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Phone Number</label>
-                  <input type="text" value={editPhone} onChange={(e) => setEditPhone(e.target.value)} placeholder="+44 20 7946 0921" style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }} />
-                </div>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px', marginBottom: '14px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Password (leave blank to keep current)</label>
-                  <input 
-                    type="password" 
-                    value={editPassword} 
-                    onChange={(e) => setEditPassword(e.target.value)} 
-                    placeholder="••••••••" 
-                    autoComplete="new-password"
-                    style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }} 
-                  />
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Website URL</label>
-                  <input type="text" value={editWebsite} onChange={(e) => setEditWebsite(e.target.value)} placeholder="e.g. www.mcdonalds.com" style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }} />
-                </div>
-              </div>
-
-              <div style={{ marginBottom: '14px' }}>
-                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Bio / Description</label>
-                <textarea value={editBio} onChange={(e) => setEditBio(e.target.value)} rows={2} placeholder="Fast Food • Fresh Burgers & Deals" style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px', resize: 'vertical' }} />
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px', marginBottom: '14px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>City / Location Name</label>
-                  <input type="text" value={editLocation} onChange={(e) => setEditLocation(e.target.value)} placeholder="e.g. London / Chennai" style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }} />
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Full Street Address</label>
-                  <input type="text" value={editAddress} onChange={(e) => setEditAddress(e.target.value)} placeholder="e.g. Johanna St Lower Marsh, London SE1 7RH, UK" style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px' }} />
-                </div>
-              </div>
-
-              <div style={{ marginBottom: '14px' }}>
-                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Account Status</label>
-                <select value={editStatus} onChange={(e) => setEditStatus(e.target.value)} style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '14px', backgroundColor: 'white' }}>
-                  <option value="active">Active (Visible)</option>
-                  <option value="suspended">Suspended</option>
-                  <option value="deactivated">Deactivated</option>
-                </select>
-                {editStatus !== 'active' && (
-                  <div style={{ marginTop: '10px' }}>
-                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#991B1B', marginBottom: '6px' }}>
-                      Reason for {editStatus === 'suspended' ? 'Suspension' : 'Deactivation'} (optional)
-                    </label>
-                    <input
-                      type="text"
-                      value={editStatusReason}
-                      onChange={(e) => setEditStatusReason(e.target.value)}
-                      placeholder="e.g., Policy violation, pending verification..."
-                      style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: '1px solid #FCA5A5', fontSize: '14px', backgroundColor: '#FEF2F2' }}
-                    />
-                  </div>
-                )}
-              </div>
-
-              <div style={{ marginBottom: '16px' }}>
-                <WeeklyHoursEditor
-                  value={editOpeningHours}
-                  onChange={setEditOpeningHours}
-                />
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px', marginBottom: '14px' }}>
-                <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                    <label style={{ fontSize: '13px', fontWeight: 600, color: '#334155' }}>Cover Image URL</label>
-                    {isUploadingCover && <span style={{ fontSize: '11px', color: '#F05123', fontWeight: 700 }}>Uploading...</span>}
-                  </div>
-                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                    <img 
-                      src={editCoverImage || DEFAULT_PLACEHOLDER} 
-                      alt="Cover preview" 
-                      onError={(e) => { e.currentTarget.src = DEFAULT_PLACEHOLDER; }}
-                      style={{ width: '38px', height: '38px', borderRadius: '6px', objectFit: 'cover', border: '1px solid #CBD5E1', flexShrink: 0 }} 
-                    />
-                    <input 
-                      type="text" 
-                      value={editCoverImage} 
-                      onChange={(e) => setEditCoverImage(e.target.value)} 
-                      placeholder="https://..." 
-                      style={{ flex: 1, padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', minWidth: 0 }} 
-                    />
-                    <button 
-                      type="button" 
-                      disabled={isUploadingCover}
-                      onClick={() => modalCoverFileRef.current?.click()}
-                      style={{ padding: '10px 12px', backgroundColor: '#F1F5F9', border: '1px solid #CBD5E1', borderRadius: '8px', fontSize: '12px', fontWeight: 600, color: '#334155', display: 'flex', alignItems: 'center', gap: '4px' }}
-                    >
-                      <Upload size={14} /> Upload
-                    </button>
-                    <input 
-                      ref={modalCoverFileRef}
-                      type="file" 
-                      accept="image/*" 
-                      style={{ display: 'none' }} 
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) handleFileUpload(file, 'cover');
-                        e.target.value = '';
-                      }} 
-                    />
-                  </div>
-                </div>
-                <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                    <label style={{ fontSize: '13px', fontWeight: 600, color: '#334155' }}>Profile Photo / Logo URL</label>
-                    {isUploadingAvatar && <span style={{ fontSize: '11px', color: '#F05123', fontWeight: 700 }}>Uploading...</span>}
-                  </div>
-                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                    <img 
-                      src={editUserPhoto || DEFAULT_PLACEHOLDER} 
-                      alt="Logo preview" 
-                      onError={(e) => { e.currentTarget.src = DEFAULT_PLACEHOLDER; }}
-                      style={{ width: '38px', height: '38px', borderRadius: '50%', objectFit: 'cover', border: '1px solid #CBD5E1', flexShrink: 0 }} 
-                    />
-                    <input 
-                      type="text" 
-                      value={editUserPhoto} 
-                      onChange={(e) => setEditUserPhoto(e.target.value)} 
-                      placeholder="https://..." 
-                      style={{ flex: 1, padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px', minWidth: 0 }} 
-                    />
-                    <button 
-                      type="button" 
-                      disabled={isUploadingAvatar}
-                      onClick={() => modalAvatarFileRef.current?.click()}
-                      style={{ padding: '10px 12px', backgroundColor: '#F1F5F9', border: '1px solid #CBD5E1', borderRadius: '8px', fontSize: '12px', fontWeight: 600, color: '#334155', display: 'flex', alignItems: 'center', gap: '4px' }}
-                    >
-                      <Upload size={14} /> Upload
-                    </button>
-                    <input 
-                      ref={modalAvatarFileRef}
-                      type="file" 
-                      accept="image/*" 
-                      style={{ display: 'none' }} 
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) handleFileUpload(file, 'photo');
-                        e.target.value = '';
-                      }} 
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Pin on Map Selector */}
-              <div style={{ marginBottom: '18px' }}>
-                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Store Map Coordinates &amp; Pin</label>
-                <div 
-                  onClick={() => setShowMapModal(true)}
-                  style={{ 
-                    padding: '12px 16px', 
-                    borderRadius: '10px', 
-                    border: '1.5px dashed #CBD5E1', 
-                    backgroundColor: '#F8FAFC', 
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between'
-                  }}
-                >
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: '14px', color: editLocation ? '#0F172A' : '#64748B' }}>
-                      📍 {editLocation || 'Click to pick shop location on interactive map'}
-                    </div>
-                    {editAddress && (
-                      <div style={{ fontSize: '12px', color: '#64748B', marginTop: '2px' }}>
-                        {editAddress} ({editLatitude.toFixed(4)}, {editLongitude.toFixed(4)})
-                      </div>
-                    )}
-                  </div>
-                  <span style={{ color: '#F05123', fontWeight: 700, fontSize: '12px', whiteSpace: 'nowrap' }}>
-                    {editLocation ? 'Edit Pin Map 📍' : 'Set Pin Map 📍'}
-                  </span>
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', gap: '12px' }}>
-                <button type="button" onClick={() => setShowEditProfileModal(false)} style={{ flex: 1, padding: '12px', backgroundColor: '#F1F5F9', color: '#334155', border: 'none', borderRadius: '10px', fontSize: '14px', fontWeight: 700 }}>
-                  Cancel
-                </button>
-                <button type="submit" disabled={savingProfile} className="btn-saas btn-saas-primary btn-saas-rect" style={{ flex: 2, padding: '12px', fontSize: '14px' }}>
-                  {savingProfile ? 'Saving...' : 'Save Shop Profile'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* --- INTERACTIVE MAP LOCATION PICKER MODAL FOR MERCHANT --- */}
-      {showMapModal && (
-        <div style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(15, 23, 42, 0.7)', backdropFilter: 'blur(4px)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1100 }}>
-          <div style={{ backgroundColor: 'white', padding: '24px', borderRadius: '18px', width: '580px', maxHeight: '92vh', overflowY: 'auto', position: 'relative' }}>
-            <button 
-              onClick={() => setShowMapModal(false)} 
-              style={{ position: 'absolute', top: '20px', right: '20px', width: '32px', height: '32px', backgroundColor: '#F1F5F9', border: 'none', borderRadius: '50%', color: '#64748B', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-            >
-              <X size={18} />
-            </button>
-            
-            <h3 style={{ margin: '0 0 6px 0', fontSize: '20px', fontWeight: 800, color: '#0F172A' }}>
-              Select Shop Location on Map
+        {/* ==================== RIGHT COLUMN: SHOP DETAILS SIDEBAR CARD ==================== */}
+        <div className="saas-card" style={{ borderRadius: '16px', padding: '20px', display: 'flex', flexDirection: 'column', height: '100%' }}>
+          {/* 1. Header: Shop Details + Status Pill */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
+            <h3 style={{ fontSize: '16px', fontWeight: 800, color: '#0F172A', margin: 0 }}>
+              Shop Details
             </h3>
-            <p style={{ margin: '0 0 16px 0', fontSize: '13px', color: '#64748b' }}>Pick location pin or search store city address (e.g. Salem, Chennai, London)</p>
+            <span className={`status-pill ${statusNormalized}`}>
+              {statusNormalized === 'suspended' ? 'Suspended' : statusNormalized === 'deactivated' ? 'Deactivated' : 'Active'}
+            </span>
+          </div>
 
-            <form onSubmit={(e) => { e.preventDefault(); handleMapSearch(mapSearchQuery); setShowSuggestions(false); }} style={{ display: 'grid', gridTemplateColumns: '1fr 130px', gap: '10px', marginBottom: '16px', width: '100%', position: 'relative' }}>
-              <div style={{ position: 'relative', width: '100%' }}>
-                <input 
-                  type="text" 
-                  value={mapSearchQuery} 
-                  onChange={(e) => handleSearchInputChange(e.target.value)}
-                  onFocus={() => { if (suggestions.length > 0) setShowSuggestions(true); }}
-                  placeholder="Type location (e.g. Salem, Chennai, London)..." 
-                  style={{ width: '100%', height: '42px', padding: '0 14px', borderRadius: '8px', border: '1.5px solid #CBD5E1', fontSize: '14px' }}
+          {/* 2. Cover Banner + Change Cover Button + Overlapping Avatar */}
+          <div style={{ position: 'relative', marginBottom: '12px' }}>
+            <div style={{
+              height: '145px',
+              width: '100%',
+              borderRadius: '12px',
+              backgroundColor: '#0F172A',
+              overflow: 'hidden',
+              position: 'relative'
+            }}>
+              <img
+                src={effectiveCover}
+                alt="Shop cover"
+                onError={(e) => { e.currentTarget.src = '/placeholder.png'; }}
+                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+              />
+              <button
+                type="button"
+                disabled={isUploadingCover}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  coverFileRef.current?.click();
+                }}
+                style={{
+                  position: 'absolute',
+                  bottom: '10px',
+                  right: '10px',
+                  backgroundColor: 'rgba(15, 23, 42, 0.82)',
+                  color: '#FFFFFF',
+                  padding: '5px 11px',
+                  borderRadius: '8px',
+                  fontSize: '11px',
+                  fontWeight: 600,
+                  cursor: isUploadingCover ? 'not-allowed' : 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  border: '1px solid rgba(255,255,255,0.22)',
+                  backdropFilter: 'blur(6px)',
+                  zIndex: 10
+                }}
+              >
+                {isUploadingCover ? <RefreshCw size={12} className="animate-spin" /> : <Camera size={12} />}
+                {isUploadingCover ? 'Uploading...' : 'Change Cover'}
+              </button>
+              <input
+                ref={coverFileRef}
+                type="file"
+                accept="image/*"
+                disabled={isUploadingCover}
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) handleFileUpload(file, 'cover');
+                  e.target.value = '';
+                }}
+              />
+            </div>
+
+            {/* Overlapping Circular Shop Avatar */}
+            <div style={{ position: 'relative', marginTop: '-42px', marginLeft: '14px', width: '72px', height: '72px', zIndex: 10 }}>
+              <div style={{
+                width: '72px',
+                height: '72px',
+                borderRadius: '50%',
+                border: '3px solid #FFFFFF',
+                backgroundColor: '#0F4C81',
+                overflow: 'hidden',
+                boxShadow: '0 4px 12px rgba(15, 23, 42, 0.16)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center'
+              }}>
+                <img
+                  src={merchant.userPhoto || DEFAULT_PLACEHOLDER}
+                  alt={merchant.username}
+                  onError={(e) => { e.currentTarget.src = DEFAULT_PLACEHOLDER; }}
+                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                 />
+              </div>
+              <button
+                type="button"
+                disabled={isUploadingAvatar}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  avatarFileRef.current?.click();
+                }}
+                style={{
+                  position: 'absolute',
+                  bottom: '0px',
+                  right: '0px',
+                  backgroundColor: '#0F172A',
+                  color: '#FFFFFF',
+                  width: '24px',
+                  height: '24px',
+                  borderRadius: '50%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  border: '2px solid #FFFFFF',
+                  padding: 0,
+                  cursor: isUploadingAvatar ? 'not-allowed' : 'pointer'
+                }}
+                title="Change Shop Logo"
+              >
+                {isUploadingAvatar ? <RefreshCw size={10} className="animate-spin" /> : <Camera size={10} />}
+              </button>
+              <input
+                ref={avatarFileRef}
+                type="file"
+                accept="image/*"
+                disabled={isUploadingAvatar}
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) handleFileUpload(file, 'photo');
+                  e.target.value = '';
+                }}
+              />
+            </div>
+          </div>
 
-                {showSuggestions && suggestions.length > 0 && (
-                  <div style={{ position: 'absolute', top: '46px', left: 0, right: 0, backgroundColor: 'white', borderRadius: '10px', boxShadow: '0 10px 25px rgba(0,0,0,0.2)', border: '1px solid #CBD5E1', maxHeight: '230px', overflowY: 'auto', zIndex: 2000, padding: '4px 0' }}>
-                    {suggestions.map((item, idx) => (
-                      <div
-                        key={idx}
-                        onClick={() => {
-                          setEditLocation(item.name);
-                          setEditAddress(item.address);
-                          setEditLatitude(item.lat);
-                          setEditLongitude(item.lng);
-                          setMapSearchQuery(item.name);
-                          setShowSuggestions(false);
-                        }}
-                        style={{ padding: '10px 14px', borderBottom: idx < suggestions.length - 1 ? '1px solid #F1F5F9' : 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
-                      >
-                        <div style={{ flex: 1, overflow: 'hidden' }}>
-                          <div style={{ fontWeight: 700, fontSize: '14px', color: '#0F172A' }}>📍 {item.name}</div>
-                          <div style={{ fontSize: '12px', color: '#64748B', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.address}</div>
-                        </div>
-                        <span style={{ fontSize: '10px', padding: '2px 6px', borderRadius: '4px', backgroundColor: '#FFEDD5', color: '#C2410C', fontWeight: 700, marginLeft: '8px' }}>
-                          {item.tag}
-                        </span>
-                      </div>
-                    ))}
+          {/* 3. Shop Name, Category & Bio */}
+          <div>
+            <h4 style={{ fontSize: '18px', fontWeight: 800, color: '#0F172A', margin: '0 0 3px 0' }}>
+              {merchant.username || 'Shop Profile'}
+            </h4>
+            <div style={{ fontSize: '12px', color: '#64748B', fontWeight: 500, display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+              <span>🍴 {effectiveCategory}</span>
+              <span style={{ color: '#CBD5E1' }}>•</span>
+              <span>⚡ Fast food</span>
+            </div>
+            <p style={{ fontSize: '12.5px', color: '#475569', lineHeight: 1.5, margin: '8px 0 0 0' }}>
+              {effectiveBio || 'Authentic flavors, fresh ingredients, and a great dining experience. From traditional favorites to modern dishes, we serve happiness on every plate.'}
+            </p>
+          </div>
+
+          {/* 4. Contact Strip (Call | Email | Website) */}
+          <div style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+            gap: '8px',
+            marginTop: '14px',
+            padding: '12px 0',
+            borderTop: '1px solid #F1F5F9',
+            borderBottom: '1px solid #F1F5F9'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '7px', minWidth: 0 }}>
+              <Phone size={14} color="#2563EB" style={{ marginTop: '2px', flexShrink: 0 }} />
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '11px', fontWeight: 700, color: '#0F172A', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={merchant.phoneNumber || '+44 20 7123 4567'}>
+                  {merchant.phoneNumber || '+44 20 7123 4567'}
+                </div>
+                <div style={{ fontSize: '10.5px', color: '#94A3B8', fontWeight: 500 }}>Call</div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '7px', minWidth: 0 }}>
+              <Mail size={14} color="#2563EB" style={{ marginTop: '2px', flexShrink: 0 }} />
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '11px', fontWeight: 700, color: '#0F172A', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={effectiveEmail || 'info@mydd.app'}>
+                  {effectiveEmail || 'info@mydd.app'}
+                </div>
+                <div style={{ fontSize: '10.5px', color: '#94A3B8', fontWeight: 500 }}>Email</div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '7px', minWidth: 0 }}>
+              <Globe size={14} color="#2563EB" style={{ marginTop: '2px', flexShrink: 0 }} />
+              <div style={{ minWidth: 0 }}>
+                {effectiveWebsite ? (
+                  <a
+                    href={effectiveWebsite.startsWith('http') ? effectiveWebsite : `https://${effectiveWebsite}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ fontSize: '11px', fontWeight: 700, color: '#0F172A', textDecoration: 'none', display: 'block', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                    title={effectiveWebsite}
+                  >
+                    {effectiveWebsite.replace(/^https?:\/\//, '')}
+                  </a>
+                ) : (
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: '#0F172A', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    www.mydd.app
                   </div>
                 )}
+                <div style={{ fontSize: '10.5px', color: '#94A3B8', fontWeight: 500 }}>Website</div>
               </div>
+            </div>
+          </div>
 
-              <button 
-                type="submit" 
-                disabled={isGeocoding}
-                className="btn-saas btn-saas-primary btn-saas-rect"
-                style={{ height: '42px' }}
-              >
-                {isGeocoding ? 'Searching...' : 'Search'}
-              </button>
-            </form>
+          {/* 5. 3 Info Boxes Row (Shop ID | Account ID | Joined) */}
+          <div style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+            gap: '7px',
+            marginTop: '12px'
+          }}>
+            <div style={{
+              backgroundColor: '#F8FAFC',
+              border: '1px solid #E2E8F0',
+              borderRadius: '10px',
+              padding: '8px 8px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px'
+            }}>
+              <div style={{
+                width: '24px',
+                height: '24px',
+                borderRadius: '7px',
+                backgroundColor: '#DBEAFE',
+                color: '#2563EB',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0
+              }}>
+                <Store size={12} />
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '9.5px', color: '#64748B', fontWeight: 600, whiteSpace: 'nowrap' }}>Shop ID</div>
+                <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#0F172A', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  #{merchant.shopId || merchant.id}
+                </div>
+              </div>
+            </div>
 
-            {searchResults.length > 0 && (
-              <div style={{ marginBottom: '14px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <div style={{ fontSize: '12px', fontWeight: 700, color: '#F05123' }}>SEARCH RESULTS</div>
-                {searchResults.map((res, idx) => (
-                  <div 
-                    key={idx}
-                    onClick={() => {
-                      setEditLocation(res.name);
-                      setEditAddress(res.address);
-                      setEditLatitude(res.lat);
-                      setEditLongitude(res.lng);
-                    }}
+            <div style={{
+              backgroundColor: '#F8FAFC',
+              border: '1px solid #E2E8F0',
+              borderRadius: '10px',
+              padding: '8px 8px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px'
+            }}>
+              <div style={{
+                width: '24px',
+                height: '24px',
+                borderRadius: '7px',
+                backgroundColor: '#DBEAFE',
+                color: '#2563EB',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0
+              }}>
+                <Users size={12} />
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '9.5px', color: '#64748B', fontWeight: 600, whiteSpace: 'nowrap' }}>Account ID</div>
+                <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#0F172A', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  #{merchant.id.toString().padStart(4, '0')}
+                </div>
+              </div>
+            </div>
+
+            <div style={{
+              backgroundColor: '#F8FAFC',
+              border: '1px solid #E2E8F0',
+              borderRadius: '10px',
+              padding: '8px 8px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px'
+            }}>
+              <div style={{
+                width: '24px',
+                height: '24px',
+                borderRadius: '7px',
+                backgroundColor: '#DBEAFE',
+                color: '#2563EB',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0
+              }}>
+                <Calendar size={12} />
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '9.5px', color: '#64748B', fontWeight: 600, whiteSpace: 'nowrap' }}>Joined</div>
+                <div style={{ fontSize: '11px', fontWeight: 800, color: '#0F172A', whiteSpace: 'nowrap' }}>
+                  {new Date(merchant.created_at || Date.now()).toLocaleDateString('en-GB')}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 6. 3 Mini-Tabs (Location | Working Hours | Social Media) */}
+          <div style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+            borderBottom: '1px solid #E2E8F0',
+            marginTop: '14px'
+          }}>
+            {[
+              { id: 'location', label: 'Location', icon: MapPin },
+              { id: 'hours', label: 'Working Hours', icon: Clock },
+              { id: 'social', label: 'Social Media', icon: Globe }
+            ].map((mt) => {
+              const IconComp = mt.icon;
+              const isAct = shopDetailsMiniTab === mt.id;
+              return (
+                <button
+                  key={mt.id}
+                  type="button"
+                  onClick={() => setShopDetailsMiniTab(mt.id as any)}
+                  style={{
+                    padding: '9px 4px',
+                    background: 'transparent',
+                    border: 'none',
+                    borderBottom: isAct ? '2px solid #2563EB' : '2px solid transparent',
+                    color: isAct ? '#2563EB' : '#64748B',
+                    fontWeight: isAct ? 700 : 600,
+                    fontSize: '11.5px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '4px',
+                    cursor: 'pointer'
+                  }}
+                >
+                  <IconComp size={12} />
+                  {mt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Mini-Tab Content */}
+          <div style={{ marginTop: '12px' }}>
+            {shopDetailsMiniTab === 'location' && (
+              <div style={{
+                display: 'grid',
+                gridTemplateColumns: '120px minmax(0, 1fr)',
+                gap: '12px',
+                padding: '10px',
+                backgroundColor: '#F8FAFC',
+                borderRadius: '12px',
+                border: '1px solid #E2E8F0',
+                alignItems: 'center'
+              }}>
+                {/* Stylised Map Thumbnail with Red Pin */}
+                <div style={{
+                  height: '92px',
+                  borderRadius: '8px',
+                  backgroundColor: '#E2E8F0',
+                  backgroundImage: 'radial-gradient(#CBD5E1 1px, transparent 1px), linear-gradient(135deg, #F1F5F9 0%, #E2E8F0 100%)',
+                  backgroundSize: '12px 12px, 100% 100%',
+                  position: 'relative',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  overflow: 'hidden',
+                  border: '1px solid #CBD5E1'
+                }}>
+                  <div style={{
+                    position: 'absolute',
+                    width: '140%',
+                    height: '10px',
+                    backgroundColor: '#FFFFFF',
+                    transform: 'rotate(-28deg)',
+                    opacity: 0.85
+                  }} />
+                  <div style={{
+                    position: 'absolute',
+                    width: '140%',
+                    height: '8px',
+                    backgroundColor: '#FFFFFF',
+                    transform: 'rotate(42deg)',
+                    opacity: 0.85
+                  }} />
+                  <div style={{
+                    width: '30px',
+                    height: '30px',
+                    borderRadius: '50%',
+                    backgroundColor: 'rgba(239, 68, 68, 0.18)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    zIndex: 2
+                  }}>
+                    <MapPin size={18} color="#EF4444" fill="#EF4444" />
+                  </div>
+                </div>
+
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: '12px', fontWeight: 700, color: '#0F172A', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                    <MapPin size={12} color="#2563EB" /> Shop Location
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: '#475569', lineHeight: 1.4, marginTop: '4px', marginBottom: '8px' }}>
+                    {merchant.address || merchant.location || '274, Mitcham Rd, London, SW17 9NT'}
+                  </div>
+                  <a
+                    href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(merchant.address || merchant.location || 'London')}`}
+                    target="_blank"
+                    rel="noreferrer"
                     style={{
-                      padding: '10px 12px',
-                      borderRadius: '8px',
-                      border: editLocation === res.name ? '2px solid #F05123' : '1px solid #E2E8F0',
-                      backgroundColor: editLocation === res.name ? '#FFF7ED' : '#F8FAFC',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center'
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      padding: '5px 10px',
+                      borderRadius: '7px',
+                      border: '1px solid #CBD5E1',
+                      backgroundColor: '#FFFFFF',
+                      color: '#2563EB',
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      textDecoration: 'none'
                     }}
                   >
-                    <div>
-                      <div style={{ fontWeight: 700, fontSize: '14px', color: '#0F172A' }}>📍 {res.name}</div>
-                      <div style={{ fontSize: '12px', color: '#64748B' }}>{res.address}</div>
-                    </div>
-                    <span style={{ fontSize: '11px', padding: '2px 6px', borderRadius: '4px', backgroundColor: '#FFEDD5', color: '#C2410C', fontWeight: 700 }}>
-                      {res.tag}
+                    <ExternalLink size={11} /> View on Map
+                  </a>
+                </div>
+              </div>
+            )}
+
+            {shopDetailsMiniTab === 'hours' && (
+              <div style={{
+                padding: '12px',
+                backgroundColor: '#F8FAFC',
+                borderRadius: '12px',
+                border: '1px solid #E2E8F0',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '5px'
+              }}>
+                {orderedSchedule.map((item, idx) => (
+                  <div
+                    key={item.day}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      fontSize: '11.5px',
+                      fontWeight: idx === 0 ? 700 : 500,
+                      color: idx === 0 ? '#0F172A' : '#475569'
+                    }}
+                  >
+                    <span>{item.day} {idx === 0 ? '(Today)' : ''}</span>
+                    <span style={{ color: item.isOpen ? (idx === 0 ? '#16A34A' : '#475569') : '#EF4444' }}>
+                      {item.isOpen ? `${item.openTime} - ${item.closeTime}` : 'Closed'}
                     </span>
                   </div>
                 ))}
               </div>
             )}
 
-            <div style={{ position: 'relative', width: '100%', height: '260px', borderRadius: '12px', overflow: 'hidden', marginBottom: '16px', border: '1px solid #CBD5E1', backgroundColor: '#F1F5F9' }}>
-              <iframe
-                title="Interactive Shop Map"
-                width="100%"
-                height="100%"
-                style={{ border: 0 }}
-                src={`https://www.openstreetmap.org/export/embed.html?bbox=${editLongitude - 0.03}%2C${editLatitude - 0.03}%2C${editLongitude + 0.03}%2C${editLatitude + 0.03}&layer=mapnik&marker=${editLatitude}%2C${editLongitude}`}
-              />
-              <div style={{ position: 'absolute', bottom: '10px', left: '10px', padding: '6px 12px', borderRadius: '20px', backgroundColor: 'rgba(15, 23, 42, 0.88)', color: 'white', fontSize: '12px', fontWeight: 700 }}>
-                📍 {editLocation || 'Selected Location'} ({editLatitude.toFixed(4)}, {editLongitude.toFixed(4)})
-              </div>
-            </div>
-
-            <h4 style={{ margin: '0 0 10px 0', fontSize: '12px', color: '#475569', fontWeight: 700 }}>POPULAR PRESET STORE LOCATIONS</h4>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '20px' }}>
-              {presetLocations.map((item, idx) => (
-                <div 
-                  key={idx}
-                  onClick={() => {
-                    setEditLocation(item.name);
-                    setEditAddress(item.address);
-                    setEditLatitude(item.lat);
-                    setEditLongitude(item.lng);
-                  }}
-                  style={{
-                    padding: '10px 14px',
-                    borderRadius: '10px',
-                    border: editLocation === item.name ? '2px solid #F05123' : '1px solid #E2E8F0',
-                    backgroundColor: editLocation === item.name ? '#FFF7ED' : 'white',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center'
-                  }}
-                >
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: '14px', color: '#0F172A' }}>📍 {item.name}</div>
-                    <div style={{ fontSize: '12px', color: '#64748B' }}>{item.address}</div>
-                  </div>
-                  <span style={{ fontSize: '11px', padding: '2px 8px', borderRadius: '6px', backgroundColor: '#F1F5F9', color: '#64748B', fontWeight: 700 }}>
-                    {item.tag}
-                  </span>
-                </div>
-              ))}
-            </div>
-
-            <button 
-              type="button" 
-              onClick={() => setShowMapModal(false)}
-              className="btn-saas btn-saas-dark btn-saas-rect"
-              style={{ width: '100%', padding: '12px', fontSize: '14px' }}
-            >
-              Confirm Shop Location 📍
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* --- MODAL 4: DEDICATED CONTENT DETAILS (POST / REEL) --- */}
-      {showContentDetailsModal && selectedContent && (
-        <div style={{
-          position: 'fixed',
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: 0,
-          backgroundColor: 'rgba(15, 23, 42, 0.65)',
-          backdropFilter: 'blur(4px)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 1100,
-          padding: '20px'
-        }}>
-          <div style={{
-            backgroundColor: 'white',
-            borderRadius: '18px',
-            width: '100%',
-            maxWidth: '960px',
-            maxHeight: '92vh',
-            display: 'flex',
-            flexDirection: 'column',
-            overflow: 'hidden',
-            boxShadow: '0 25px 50px -12px rgba(15, 23, 42, 0.3)'
-          }}>
-            <div style={{
-              padding: '18px 24px',
-              borderBottom: '1px solid #E2E8F0',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              backgroundColor: '#F8FAFC'
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                <span style={{
-                  padding: '4px 10px',
-                  borderRadius: '6px',
-                  fontSize: '11px',
-                  fontWeight: 800,
-                  backgroundColor: selectedContent.type === 'REEL' ? '#FFEDD5' : '#D1FAE5',
-                  color: selectedContent.type === 'REEL' ? '#C2410C' : '#047857'
-                }}>
-                  {selectedContent.type === 'REEL' ? 'REEL' : 'POST'}
-                </span>
-
-                <h2 style={{ fontSize: '18px', fontWeight: 800, color: '#0F172A', margin: 0 }}>
-                  {selectedContent.type === 'REEL' ? 'Reel Details' : 'Post Details'}
-                  <span style={{ fontSize: '14px', color: '#64748B', fontWeight: 500, marginLeft: '8px' }}>
-                    #{selectedContent.id}
-                  </span>
-                </h2>
-
-                {(() => {
-                  const isAdminUnpub = selectedContent.adminPublished === false || selectedContent.status === 'unpublished_by_admin';
-                  const isShopUnpub = !isAdminUnpub && (selectedContent.shopPublished === false || selectedContent.status === 'unpublished_by_shop');
-                  return (
-                    <span style={{
-                      padding: '4px 10px',
-                      borderRadius: '20px',
-                      fontSize: '11px',
-                      fontWeight: 700,
-                      backgroundColor: isAdminUnpub ? '#FEE2E2' : isShopUnpub ? '#FEF3C7' : '#DCFCE7',
-                      color: isAdminUnpub ? '#991B1B' : isShopUnpub ? '#92400E' : '#166534'
-                    }}>
-                      {isAdminUnpub ? 'Unpublished by Admin' : isShopUnpub ? 'Unpublished by Shop' : 'Published'}
-                    </span>
-                  );
-                })()}
-              </div>
-
-              <button
-                onClick={() => {
-                  setShowContentDetailsModal(false);
-                  setSelectedContent(null);
-                }}
-                style={{ background: 'none', border: 'none', color: '#64748B', padding: '4px' }}
-              >
-                <X size={20} />
-              </button>
-            </div>
-
-            <div style={{ display: 'flex', flex: 1, overflow: 'hidden', flexWrap: 'wrap' }}>
+            {shopDetailsMiniTab === 'social' && (
               <div style={{
-                width: '360px',
-                borderRight: '1px solid #E2E8F0',
-                padding: '20px',
-                overflowY: 'auto',
+                padding: '12px',
+                backgroundColor: '#F8FAFC',
+                borderRadius: '12px',
+                border: '1px solid #E2E8F0',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '16px',
-                backgroundColor: '#F8FAFC'
+                gap: '8px'
               }}>
-                <div style={{ borderRadius: '12px', overflow: 'hidden', backgroundColor: '#0F172A', position: 'relative' }}>
-                  {selectedContent.type === 'REEL' ? (
-                    selectedContent.videoUrl ? (
-                      <video
-                        controls
-                        src={selectedContent.videoUrl}
-                        poster={selectedContent.imageUrl}
-                        style={{ width: '100%', maxHeight: '260px', display: 'block', backgroundColor: 'black' }}
-                      />
-                    ) : (
-                      <div style={{ height: '200px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#94A3B8' }}>
-                        <Video size={42} />
-                        <span style={{ fontSize: '12px', marginTop: '8px' }}>No video URL found</span>
-                      </div>
-                    )
-                  ) : (
-                    <img
-                      src={selectedContent.imageUrl || selectedContent.videoUrl || DEFAULT_PLACEHOLDER}
-                      alt={selectedContent.caption}
-                      style={{ width: '100%', maxHeight: '260px', objectFit: 'contain', display: 'block', backgroundColor: '#F1F5F9' }}
-                      onError={(e: any) => { e.target.src = DEFAULT_PLACEHOLDER; }}
-                    />
-                  )}
-                </div>
-
-                <div style={{ backgroundColor: 'white', padding: '14px', borderRadius: '10px', border: '1px solid #E2E8F0' }}>
-                  <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase', marginBottom: '6px' }}>
-                    Caption &amp; Hashtags
-                  </div>
-                  <div style={{ fontSize: '13px', color: '#1E293B', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
-                    {selectedContent.caption || '(No caption provided)'}
-                  </div>
-                </div>
-
-                <div style={{ backgroundColor: 'white', padding: '14px', borderRadius: '10px', border: '1px solid #E2E8F0', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
-                    <span style={{ color: '#64748B' }}>Published Date:</span>
-                    <strong style={{ color: '#0F172A' }}>{new Date(selectedContent.created_at || Date.now()).toLocaleString()}</strong>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
-                    <span style={{ color: '#64748B' }}>Total Shares:</span>
-                    <strong style={{ color: '#0F172A' }}>{selectedContent.sharesCount ?? selectedContent.shares ?? 0}</strong>
-                  </div>
-                  {selectedContent.type === 'REEL' && selectedContent.musicName && (
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
-                      <span style={{ color: '#64748B' }}>Audio Track:</span>
-                      <strong style={{ color: '#0F172A' }}>{selectedContent.musicName}</strong>
-                    </div>
-                  )}
-                </div>
-
-                <div style={{ display: 'flex', gap: '8px', marginTop: 'auto' }}>
-                  {(() => {
-                    const isAdminUnpub = selectedContent.adminPublished === false || selectedContent.status === 'unpublished_by_admin';
-                    return (
-                      <button
-                        onClick={() => handleTogglePublish(selectedContent)}
-                        style={{
-                          flex: 1,
-                          padding: '9px',
-                          backgroundColor: isAdminUnpub ? '#DCFCE7' : '#FEF3C7',
-                          color: isAdminUnpub ? '#166534' : '#92400E',
-                          border: 'none',
-                          borderRadius: '8px',
-                          fontSize: '12px',
-                          fontWeight: 700,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          gap: '4px'
-                        }}
-                      >
-                        {isAdminUnpub ? <><Eye size={13} /> Publish</> : <><EyeOff size={13} /> Unpublish</>}
-                      </button>
-                    );
-                  })()}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#1E3A8A' }}>Shop Login Credentials</span>
                   <button
-                    onClick={() => handleDeleteContent(selectedContent.id)}
+                    type="button"
+                    onClick={() => setShowLoginDetails(!showLoginDetails)}
                     style={{
-                      padding: '9px 14px',
-                      backgroundColor: '#FEE2E2',
-                      color: '#DC2626',
-                      border: 'none',
-                      borderRadius: '8px',
-                      fontSize: '12px',
-                      fontWeight: 700,
-                      display: 'flex',
+                      padding: '3px 8px',
+                      borderRadius: '6px',
+                      fontSize: '11px',
+                      fontWeight: 600,
+                      backgroundColor: '#FFFFFF',
+                      color: '#334155',
+                      border: '1px solid #CBD5E1',
+                      display: 'inline-flex',
                       alignItems: 'center',
                       gap: '4px'
                     }}
                   >
-                    <Trash2 size={13} /> Delete
+                    {showLoginDetails ? <EyeOff size={11} /> : <Eye size={11} />}
+                    {showLoginDetails ? 'Hide' : 'Show'}
                   </button>
                 </div>
-              </div>
-
-              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', backgroundColor: 'white', minWidth: '300px' }}>
-                <div style={{ display: 'flex', borderBottom: '1px solid #E2E8F0', padding: '0 20px', backgroundColor: '#F8FAFC' }}>
-                  <button
-                    onClick={() => setContentDetailsTab('likes')}
-                    style={{
-                      padding: '14px 20px',
-                      backgroundColor: 'transparent',
-                      border: 'none',
-                      borderBottom: contentDetailsTab === 'likes' ? '2.5px solid #EF4444' : '2.5px solid transparent',
-                      color: contentDetailsTab === 'likes' ? '#EF4444' : '#64748B',
-                      fontWeight: 700,
-                      fontSize: '13.5px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px'
-                    }}
-                  >
-                    <Heart size={15} fill={contentDetailsTab === 'likes' ? '#EF4444' : 'none'} color="#EF4444" />
-                    Likes ({contentLikesTotal})
-                  </button>
-
-                  <button
-                    onClick={() => setContentDetailsTab('comments')}
-                    style={{
-                      padding: '14px 20px',
-                      backgroundColor: 'transparent',
-                      border: 'none',
-                      borderBottom: contentDetailsTab === 'comments' ? '2.5px solid #2563EB' : '2.5px solid transparent',
-                      color: contentDetailsTab === 'comments' ? '#2563EB' : '#64748B',
-                      fontWeight: 700,
-                      fontSize: '13.5px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px'
-                    }}
-                  >
-                    <MessageSquare size={15} color="#2563EB" />
-                    Comments ({contentCommentsTotal})
-                  </button>
+                <div style={{ fontSize: '12px', color: '#475569' }}>
+                  Email: <strong style={{ color: '#0F172A' }}>{showLoginDetails ? (effectiveEmail || 'N/A') : (effectiveEmail.includes('@') ? `${effectiveEmail.slice(0, 2)}••••@${effectiveEmail.split('@')[1]}` : '••••••••')}</strong>
                 </div>
-
-                {contentDetailsTab === 'likes' && (
-                  <div style={{ flex: 1, padding: '20px', overflowY: 'auto' }}>
-                    {contentLikesLoading ? (
-                      <div style={{ textAlign: 'center', padding: '40px 0', color: '#64748B' }}>
-                        <RefreshCw size={24} color="#F05123" className="animate-spin" style={{ margin: '0 auto 8px auto' }} />
-                        <p style={{ margin: 0, fontSize: '13px' }}>Loading likes...</p>
-                      </div>
-                    ) : contentLikes.length === 0 ? (
-                      <div style={{ textAlign: 'center', padding: '56px 0', color: '#64748B' }}>
-                        <Heart size={38} color="#CBD5E1" style={{ margin: '0 auto 10px auto' }} />
-                        <p style={{ fontWeight: 600, color: '#334155', margin: '0 0 4px 0' }}>No likes yet</p>
-                        <p style={{ fontSize: '13px', margin: 0 }}>Mobile users haven't liked this item yet.</p>
-                      </div>
-                    ) : (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                        {contentLikes.map((like: any) => (
-                          <div key={like.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', border: '1px solid #F1F5F9', borderRadius: '10px', backgroundColor: '#F8FAFC' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                              <img src={like.userPhoto || DEFAULT_PLACEHOLDER} alt="" onError={(e) => { e.currentTarget.src = DEFAULT_PLACEHOLDER; }} style={{ width: '36px', height: '36px', borderRadius: '50%', objectFit: 'cover' }} />
-                              <div>
-                                <div style={{ fontSize: '13px', fontWeight: 700, color: '#0F172A' }}>{like.name || like.username || 'User'}</div>
-                                <div style={{ fontSize: '11px', color: '#64748B' }}>@{like.username || 'user'}</div>
-                              </div>
-                            </div>
-                            <div style={{ fontSize: '11px', color: '#94A3B8' }}>
-                              {like.created_at ? new Date(like.created_at).toLocaleString() : 'Liked'}
-                            </div>
-                          </div>
-                        ))}
-                        {contentLikesTotalPages > 1 && (
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '12px', paddingTop: '10px', borderTop: '1px solid #F1F5F9' }}>
-                            <span style={{ fontSize: '12px', color: '#64748B' }}>Page {contentLikesPage} of {contentLikesTotalPages}</span>
-                            <div style={{ display: 'flex', gap: '6px' }}>
-                              <button disabled={contentLikesPage <= 1} onClick={() => fetchContentLikes(selectedContent.id, contentLikesPage - 1)} className="btn-saas btn-saas-secondary btn-saas-rect" style={{ padding: '4px 10px', fontSize: '11px' }}>Previous</button>
-                              <button disabled={contentLikesPage >= contentLikesTotalPages} onClick={() => fetchContentLikes(selectedContent.id, contentLikesPage + 1)} className="btn-saas btn-saas-secondary btn-saas-rect" style={{ padding: '4px 10px', fontSize: '11px' }}>Next</button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {contentDetailsTab === 'comments' && (
-                  <div style={{ flex: 1, padding: '20px', overflowY: 'auto' }}>
-                    {contentCommentsLoading ? (
-                      <div style={{ textAlign: 'center', padding: '40px 0', color: '#64748B' }}>
-                        <RefreshCw size={24} color="#F05123" className="animate-spin" style={{ margin: '0 auto 8px auto' }} />
-                        <p style={{ margin: 0, fontSize: '13px' }}>Loading comments...</p>
-                      </div>
-                    ) : contentComments.length === 0 ? (
-                      <div style={{ textAlign: 'center', padding: '56px 0', color: '#64748B' }}>
-                        <MessageSquare size={38} color="#CBD5E1" style={{ margin: '0 auto 10px auto' }} />
-                        <p style={{ fontWeight: 600, color: '#334155', margin: '0 0 4px 0' }}>No comments yet</p>
-                        <p style={{ fontSize: '13px', margin: 0 }}>User discussions will appear here when they comment.</p>
-                      </div>
-                    ) : (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                        {contentComments.map((comment: any) => (
-                          <div key={comment.id} style={{ padding: '12px 14px', border: '1px solid #F1F5F9', borderRadius: '10px', backgroundColor: '#F8FAFC', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px' }}>
-                            <div style={{ display: 'flex', gap: '10px', flex: 1 }}>
-                              <img src={comment.userPhoto || DEFAULT_PLACEHOLDER} alt="" onError={(e) => { e.currentTarget.src = DEFAULT_PLACEHOLDER; }} style={{ width: '34px', height: '34px', borderRadius: '50%', objectFit: 'cover' }} />
-                              <div style={{ flex: 1 }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-                                  <span style={{ fontSize: '13px', fontWeight: 700, color: '#0F172A' }}>{comment.name || comment.username || 'User'}</span>
-                                  <span style={{ fontSize: '11px', color: '#94A3B8' }}>• {comment.created_at ? new Date(comment.created_at).toLocaleString() : 'Recent'}</span>
-                                </div>
-                                <div style={{ fontSize: '13px', color: '#334155' }}>{comment.commentText}</div>
-                              </div>
-                            </div>
-                            <button
-                              onClick={() => handleDeleteComment(comment.id, selectedContent.id)}
-                              className="btn-saas btn-saas-danger-soft btn-saas-rect"
-                              style={{ padding: '5px 10px', fontSize: '11px' }}
-                            >
-                              <Trash2 size={12} /> Delete
-                            </button>
-                          </div>
-                        ))}
-                        {contentCommentsTotalPages > 1 && (
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '12px', paddingTop: '10px', borderTop: '1px solid #F1F5F9' }}>
-                            <span style={{ fontSize: '12px', color: '#64748B' }}>Page {contentCommentsPage} of {contentCommentsTotalPages}</span>
-                            <div style={{ display: 'flex', gap: '6px' }}>
-                              <button disabled={contentCommentsPage <= 1} onClick={() => fetchContentComments(selectedContent.id, contentCommentsPage - 1)} className="btn-saas btn-saas-secondary btn-saas-rect" style={{ padding: '4px 10px', fontSize: '11px' }}>Previous</button>
-                              <button disabled={contentCommentsPage >= contentCommentsTotalPages} onClick={() => fetchContentComments(selectedContent.id, contentCommentsPage + 1)} className="btn-saas btn-saas-secondary btn-saas-rect" style={{ padding: '4px 10px', fontSize: '11px' }}>Next</button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
+                <div style={{ fontSize: '12px', color: '#475569' }}>
+                  Password: <strong style={{ color: '#0F172A' }}>{showLoginDetails ? (merchant.password || 'Not set') : '••••••••'}</strong>
+                </div>
               </div>
-            </div>
+            )}
           </div>
-        </div>
-      )}
 
-      {/* --- MODAL 5: DELETE SHOP CONFIRMATION --- */}
-      {showDeleteShopModal && (
-        <div style={{
-          position: 'fixed',
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: 0,
-          backgroundColor: 'rgba(15, 23, 42, 0.72)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 1200,
-          padding: '20px',
-          backdropFilter: 'blur(4px)'
-        }}>
-          <div style={{
-            backgroundColor: 'white',
-            borderRadius: '18px',
-            width: '100%',
-            maxWidth: '460px',
-            padding: '28px',
-            boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.35)',
-            border: '1px solid #FEE2E2',
-            position: 'relative'
-          }}>
-            <button
-              onClick={() => setShowDeleteShopModal(false)}
-              disabled={isDeletingShop}
-              style={{ position: 'absolute', top: '18px', right: '18px', background: 'none', border: 'none', color: '#64748B' }}
-            >
-              <X size={20} />
-            </button>
-
-            <div style={{ width: '56px', height: '56px', borderRadius: '50%', backgroundColor: '#FEE2E2', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px auto', color: '#DC2626' }}>
-              <AlertTriangle size={28} />
+          {/* 7. Features Section + 8. Bottom 2 Action Buttons (Pinned to bottom of card) */}
+          <div style={{ marginTop: 'auto', paddingTop: '16px' }}>
+            <div style={{ fontSize: '13px', fontWeight: 700, color: '#0F172A', marginBottom: '8px' }}>
+              Features
             </div>
-
-            <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#0F172A', textAlign: 'center', margin: '0 0 8px 0' }}>
-              Delete Merchant Shop?
-            </h3>
-
-            <p style={{ fontSize: '14px', color: '#64748B', textAlign: 'center', lineHeight: 1.5, margin: '0 0 18px 0' }}>
-              Are you sure you want to permanently delete <strong style={{ color: '#0F172A' }}>{merchant?.username || 'this merchant'}</strong> (ID #{merchantId})?
-            </p>
-
-            <div style={{ backgroundColor: '#FEF2F2', border: '1px solid #FCA5A5', borderRadius: '10px', padding: '12px 14px', fontSize: '12.5px', color: '#991B1B', lineHeight: 1.5, marginBottom: '22px' }}>
-              ⚠️ <strong>Warning:</strong> This action cannot be undone. All <strong>{reels?.length || 0} reels</strong>, <strong>{posts?.length || 0} posts</strong>, likes, comments, and follower connections will be permanently deleted.
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+              gap: '6px'
+            }}>
+              {[
+                { label: 'Dine-In', icon: '🍴' },
+                { label: 'Takeaway', icon: '🛍️' },
+                { label: 'Delivery', icon: '🚚' },
+                { label: 'Free WiFi', icon: '📶' }
+              ].map((feat) => (
+                <div
+                  key={feat.label}
+                  style={{
+                    backgroundColor: '#F8FAFC',
+                    border: '1px solid #E2E8F0',
+                    borderRadius: '8px',
+                    padding: '6px 4px',
+                    fontSize: '11px',
+                    fontWeight: 600,
+                    color: '#334155',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '4px',
+                    whiteSpace: 'nowrap'
+                  }}
+                >
+                  <span>{feat.icon}</span>
+                  <span>{feat.label}</span>
+                </div>
+              ))}
             </div>
-
-            <div style={{ display: 'flex', gap: '12px' }}>
-              <button
-                type="button"
-                disabled={isDeletingShop}
-                onClick={() => setShowDeleteShopModal(false)}
-                style={{ flex: 1, padding: '11px', backgroundColor: '#F1F5F9', color: '#475569', border: 'none', borderRadius: '10px', fontWeight: 700, fontSize: '14px' }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={isDeletingShop}
-                onClick={handleDeleteShop}
-                style={{ flex: 1.2, padding: '11px', backgroundColor: '#DC2626', color: 'white', border: 'none', borderRadius: '10px', fontWeight: 700, fontSize: '14px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
-              >
-                {isDeletingShop ? <><RefreshCw size={15} className="animate-spin" /> Deleting...</> : <><Trash2 size={15} /> Yes, Delete Shop</>}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* --- MODAL 6: SUSPEND / DEACTIVATE SHOP ACCOUNT MODAL --- */}
-      {showStatusModal && (
-        <div style={{
-          position: 'fixed',
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: 0,
-          backgroundColor: 'rgba(15, 23, 42, 0.72)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 1200,
-          padding: '20px',
-          backdropFilter: 'blur(4px)'
-        }}>
-          <div style={{
-            backgroundColor: 'white',
-            borderRadius: '18px',
-            width: '100%',
-            maxWidth: '480px',
-            padding: '28px',
-            boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.35)',
-            position: 'relative'
-          }}>
-            <button
-              onClick={() => setShowStatusModal(false)}
-              disabled={isUpdatingStatus}
-              style={{ position: 'absolute', top: '18px', right: '18px', background: 'none', border: 'none', color: '#64748B' }}
-            >
-              <X size={20} />
-            </button>
 
             <div style={{
-              width: '56px',
-              height: '56px',
-              borderRadius: '50%',
-              backgroundColor: targetStatus === 'suspended' ? '#FEF3C7' : '#FEE2E2',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              margin: '0 auto 16px auto',
-              color: targetStatus === 'suspended' ? '#D97706' : '#DC2626'
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: '10px',
+              marginTop: '14px'
             }}>
-              <AlertTriangle size={28} />
-            </div>
-
-            <h3 style={{ fontSize: '20px', fontWeight: 800, color: '#0F172A', textAlign: 'center', margin: '0 0 8px 0' }}>
-              {targetStatus === 'suspended' ? 'Suspend Shop Account' : 'Deactivate Shop Account'}
-            </h3>
-
-            <p style={{ fontSize: '13.5px', color: '#64748B', textAlign: 'center', margin: '0 0 16px 0' }}>
-              Update account status for <strong style={{ color: '#0F172A' }}>{merchant?.username}</strong> (ID #{merchantId}).
-            </p>
-
-            <div style={{ marginBottom: '18px' }}>
-              <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>
-                Reason for {targetStatus === 'suspended' ? 'Suspension' : 'Deactivation'} (optional)
-              </label>
-              <textarea
-                value={statusReasonInput}
-                onChange={(e) => setStatusReasonInput(e.target.value)}
-                placeholder="Enter a reason to display to the shop owner..."
-                rows={3}
-                style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13px' }}
-              />
-            </div>
-
-            <div style={{ display: 'flex', gap: '12px' }}>
               <button
                 type="button"
-                disabled={isUpdatingStatus}
-                onClick={() => setShowStatusModal(false)}
-                style={{ flex: 1, padding: '11px', backgroundColor: '#F1F5F9', color: '#475569', border: 'none', borderRadius: '10px', fontWeight: 700 }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={isUpdatingStatus}
-                onClick={handleConfirmStatusChange}
+                onClick={openEditProfileModal}
                 style={{
-                  flex: 1.3,
-                  padding: '11px',
-                  backgroundColor: targetStatus === 'suspended' ? '#D97706' : '#DC2626',
-                  color: 'white',
-                  border: 'none',
+                  padding: '9px 12px',
                   borderRadius: '10px',
-                  fontWeight: 700
+                  backgroundColor: '#F8FAFC',
+                  color: '#2563EB',
+                  border: '1px solid #BFDBFE',
+                  fontSize: '12.5px',
+                  fontWeight: 700,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '6px'
                 }}
               >
-                {isUpdatingStatus ? 'Saving...' : (targetStatus === 'suspended' ? 'Confirm Suspension' : 'Confirm Deactivation')}
+                <Pencil size={13} /> Edit Shop
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleStatusChange(statusNormalized === 'deactivated' ? 'active' : 'deactivated')}
+                style={{
+                  padding: '9px 12px',
+                  borderRadius: '10px',
+                  backgroundColor: '#FFF1F2',
+                  color: '#E11D48',
+                  border: '1px solid #FECDD3',
+                  fontSize: '12.5px',
+                  fontWeight: 700,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '6px'
+                }}
+              >
+                <Trash2 size={13} /> {statusNormalized === 'deactivated' ? 'Activate Shop' : 'Deactivate Shop'}
               </button>
             </div>
           </div>
         </div>
-      )}
+      </div>
+
+      <MerchantDetailsModals
+        {...{
+          merchantId, merchant, reels, posts, DEFAULT_PLACEHOLDER,
+          showAddContentModal, setShowAddContentModal, handleCreateContent,
+          contentType, setContentType, contentVideoUrl, setContentVideoUrl,
+          contentImageUrl, setContentImageUrl, contentCaption, setContentCaption,
+          contentMusicName, setContentMusicName, contentIsPublished, setContentIsPublished,
+          isUploadingMedia, handleFileUpload,
+          showEditContentModal, setShowEditContentModal, editingContent, setEditingContent, handleSaveEditContent,
+          showEditProfileModal, setShowEditProfileModal, handleSaveProfile,
+          editIsRewardEnabled, setEditIsRewardEnabled, editShopId, setEditShopId,
+          editUsername, setEditUsername, editCategory, setEditCategory,
+          editEmail, setEditEmail, editPhone, setEditPhone,
+          editPassword, setEditPassword, editWebsite, setEditWebsite,
+          editBio, setEditBio, editLocation, setEditLocation,
+          editAddress, setEditAddress, editStatus, setEditStatus,
+          editStatusReason, setEditStatusReason, editOpeningHours, setEditOpeningHours,
+          isUploadingCover, editCoverImage, setEditCoverImage, modalCoverFileRef,
+          isUploadingAvatar, editUserPhoto, setEditUserPhoto, modalAvatarFileRef,
+          setShowMapModal, editLatitude, setEditLatitude, editLongitude, setEditLongitude,
+          savingProfile, showMapModal, handleMapSearch, mapSearchQuery, setMapSearchQuery,
+          handleSearchInputChange, suggestions, showSuggestions, setShowSuggestions,
+          isGeocoding, searchResults, presetLocations,
+          showContentDetailsModal, setShowContentDetailsModal, selectedContent, setSelectedContent,
+          contentSwipesTotal, contentSwipes, handleTogglePublish, handleDeleteContent,
+          contentDetailsTab, setContentDetailsTab, contentLikesTotal, contentCommentsTotal,
+          contentDealSwipesTotal, contentSwipesLoading,
+          contentLikesLoading, contentLikes, contentLikesTotalPages, contentLikesPage, fetchContentLikes,
+          contentCommentsLoading, contentComments, handleDeleteComment, contentCommentsTotalPages, contentCommentsPage, fetchContentComments,
+          showDeleteShopModal, setShowDeleteShopModal, isDeletingShop, handleDeleteShop,
+          showStatusModal, setShowStatusModal, isUpdatingStatus, targetStatus,
+          statusReasonInput, setStatusReasonInput, handleConfirmStatusChange
+        }}
+      />
     </div>
   );
 }

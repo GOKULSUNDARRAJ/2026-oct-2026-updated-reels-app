@@ -38,17 +38,17 @@ const User = sequelize.define('User', {
   bio: {
     type: DataTypes.TEXT,
     allowNull: true,
-    defaultValue: 'Welcome to our restaurant profile!'
+    defaultValue: ''
   },
   category: {
     type: DataTypes.STRING(100),
     allowNull: true,
-    defaultValue: 'American - Chicken Burger'
+    defaultValue: ''
   },
   website: {
     type: DataTypes.STRING(255),
     allowNull: true,
-    defaultValue: 'www.mcdonalds.com'
+    defaultValue: ''
   },
   userPhoto: {
     type: DataTypes.TEXT,
@@ -110,6 +110,16 @@ const User = sequelize.define('User', {
   fcmToken: {
     type: DataTypes.STRING(512),
     allowNull: true
+  },
+  shopId: {
+    type: DataTypes.STRING(100),
+    allowNull: true,
+    defaultValue: null
+  },
+  isRewardEnabled: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: true
   }
 }, {
   tableName: 'reels_users',

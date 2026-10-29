@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../audio_cache_manager.dart';
+import '../services/reels_recommendation_service.dart';
 import 'home_feed_utils.dart';
 import 'reel_player.dart';
 import 'reel_text_overlay.dart';
@@ -49,6 +52,481 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
   bool _isLoadingVideo = false;
   bool _hasInitError = false;
   DateTime? _bufferingStartTime;
+  DateTime? _visibleStartTime;
+  bool _hasRecordedCompletionInSession = false;
+  int _initRequestToken = 0;
+
+  void _flushWatchSession() {
+    final start = _visibleStartTime;
+    final post = widget.post;
+    _visibleStartTime = null;
+    if (start == null || post == null) return;
+    final elapsedMs = DateTime.now().difference(start).inMilliseconds;
+    if (_hasRecordedCompletionInSession) return;
+    if (elapsedMs >= 2000) {
+      ReelsRecommendationService.instance.recordReelWatch(
+        post,
+        watchTimeMs: elapsedMs,
+      );
+    } else if (elapsedMs >= 300 && elapsedMs < 2000) {
+      ReelsRecommendationService.instance.recordReelSkip(
+        post,
+        watchTimeMs: elapsedMs,
+      );
+    }
+  }
+
+  static final Map<String, Size> _postImageDimensionCache = <String, Size>{};
+  static final Map<String, Size> _postImageFullDimensionCache = <String, Size>{};
+  static final Map<String, Rect> _postImageContentRectCache = <String, Rect>{};
+  static final Set<String> _inspectingLetterboxPaths = <String>{};
+  Size? _resolvedImageSize;
+  ImageStream? _activeImageStream;
+  ImageStreamListener? _activeImageStreamListener;
+  final Set<String> _resolvingPaths = <String>{};
+
+  void _removeImageStreamListener() {
+    if (_activeImageStream != null && _activeImageStreamListener != null) {
+      try {
+        _activeImageStream!.removeListener(_activeImageStreamListener!);
+      } catch (_) {}
+    }
+    _activeImageStream = null;
+    _activeImageStreamListener = null;
+  }
+
+  Future<void> _detectLetterboxCropRect(String cleanPath, ui.Image sourceImage) async {
+    if (_postImageContentRectCache.containsKey(cleanPath) ||
+        _inspectingLetterboxPaths.contains(cleanPath)) {
+      return;
+    }
+    _inspectingLetterboxPaths.add(cleanPath);
+    ui.Image? cloned;
+    try {
+      cloned = sourceImage.clone();
+      final int w = cloned.width;
+      final int h = cloned.height;
+      final ByteData? bd = await cloned.toByteData(format: ui.ImageByteFormat.rawRgba);
+      if (bd != null && w > 0 && h > 0) {
+        final Uint8List bytes = bd.buffer.asUint8List();
+        final int stepX = (w ~/ 48).clamp(4, 16);
+        int top = 0;
+        for (int y = 0; y < h; y++) {
+          int nonBlackCount = 0;
+          final int rowOffset = y * w * 4;
+          for (int x = 0; x < w; x += stepX) {
+            final int idx = rowOffset + (x * 4);
+            if (idx + 2 < bytes.length) {
+              if (bytes[idx] > 10 || bytes[idx + 1] > 10 || bytes[idx + 2] > 10) {
+                nonBlackCount++;
+                if (nonBlackCount >= 2) break;
+              }
+            }
+          }
+          if (nonBlackCount >= 2) {
+            top = y;
+            break;
+          }
+        }
+        int bottom = h - 1;
+        for (int y = h - 1; y >= 0; y--) {
+          int nonBlackCount = 0;
+          final int rowOffset = y * w * 4;
+          for (int x = 0; x < w; x += stepX) {
+            final int idx = rowOffset + (x * 4);
+            if (idx + 2 < bytes.length) {
+              if (bytes[idx] > 10 || bytes[idx + 1] > 10 || bytes[idx + 2] > 10) {
+                nonBlackCount++;
+                if (nonBlackCount >= 2) break;
+              }
+            }
+          }
+          if (nonBlackCount >= 2) {
+            bottom = y;
+            break;
+          }
+        }
+        final int contentH = bottom - top + 1;
+        if (top > 24 && (h - 1 - bottom) > 24 && contentH >= 60 && contentH < h - 48) {
+          final Rect rect = Rect.fromLTWH(0, top.toDouble(), w.toDouble(), contentH.toDouble());
+          final Size croppedSize = Size(w.toDouble(), contentH.toDouble());
+          _postImageContentRectCache[cleanPath] = rect;
+          _postImageDimensionCache[cleanPath] = croppedSize;
+          if (mounted && !_isDisposed) {
+            setState(() {
+              _resolvedImageSize = croppedSize;
+            });
+          }
+        } else {
+          _postImageContentRectCache[cleanPath] = Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble());
+        }
+      }
+    } catch (_) {
+    } finally {
+      try {
+        cloned?.dispose();
+      } catch (_) {}
+      _inspectingLetterboxPaths.remove(cleanPath);
+    }
+  }
+
+  void _ensureImageDimensionResolved(String rawPath) {
+    final String cleanPath = rawPath.startsWith('file://')
+        ? rawPath.replaceFirst('file://', '')
+        : rawPath.trim();
+    if (cleanPath.isEmpty) return;
+
+    if (_postImageDimensionCache.containsKey(cleanPath)) {
+      _resolvedImageSize ??= _postImageDimensionCache[cleanPath];
+      return;
+    }
+    if (_resolvingPaths.contains(cleanPath)) return;
+    _resolvingPaths.add(cleanPath);
+
+    ImageProvider? provider;
+    if (cleanPath.startsWith('http')) {
+      provider = CachedNetworkImageProvider(cleanPath);
+    } else if (File(cleanPath).existsSync()) {
+      provider = FileImage(File(cleanPath));
+    }
+    if (provider == null) {
+      _resolvingPaths.remove(cleanPath);
+      return;
+    }
+
+    final ImageStream stream = provider.resolve(const ImageConfiguration());
+    late final ImageStreamListener listener;
+    listener = ImageStreamListener(
+      (ImageInfo info, bool synchronousCall) {
+        _resolvingPaths.remove(cleanPath);
+        final double w = info.image.width.toDouble();
+        final double h = info.image.height.toDouble();
+        if (w > 0 && h > 0) {
+          final fullSize = Size(w, h);
+          _postImageFullDimensionCache[cleanPath] = fullSize;
+          final Size effectiveSize = _postImageDimensionCache[cleanPath] ?? fullSize;
+          _postImageDimensionCache[cleanPath] = effectiveSize;
+          if (synchronousCall) {
+            _resolvedImageSize = effectiveSize;
+          } else if (mounted && !_isDisposed) {
+            setState(() {
+              _resolvedImageSize = effectiveSize;
+            });
+          }
+          if (!_postImageContentRectCache.containsKey(cleanPath) &&
+              (cleanPath.contains('transform_img_') || (info.image.width == 720 && info.image.height == 1280))) {
+            _detectLetterboxCropRect(cleanPath, info.image);
+          }
+        }
+        try {
+          stream.removeListener(listener);
+        } catch (_) {}
+      },
+      onError: (dynamic _, StackTrace? __) {
+        _resolvingPaths.remove(cleanPath);
+        try {
+          stream.removeListener(listener);
+        } catch (_) {}
+      },
+    );
+    stream.addListener(listener);
+  }
+
+  void _resolvePostImageDimensions() {
+    final post = widget.post ?? {};
+    final bool isPost = SwipeTrackerService.isPostItem(post) ||
+        checkIsImageMedia(post, videoUrl: widget.videoUrl);
+    if (!isPost) return;
+
+    final List<String> postImages = resolvePostImageUrls(post);
+    for (final p in postImages) {
+      _ensureImageDimensionResolved(p);
+    }
+
+    String imgPath = resolveImagePath(post);
+    if (imgPath.isEmpty && widget.imageUrl != null && widget.imageUrl!.isNotEmpty) {
+      imgPath = widget.imageUrl!;
+    }
+    if (imgPath.isNotEmpty) {
+      _ensureImageDimensionResolved(imgPath);
+    }
+  }
+
+  Widget _buildPostSizedImage({
+    required BuildContext context,
+    required String cleanPath,
+    required bool hasLocal,
+    required bool hasHttp,
+  }) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final double screenWidth = (constraints.maxWidth.isFinite && constraints.maxWidth > 0)
+            ? constraints.maxWidth
+            : MediaQuery.of(context).size.width;
+        final Size? cachedSize = _postImageDimensionCache[cleanPath] ?? _resolvedImageSize;
+        final Size? fullSize = _postImageFullDimensionCache[cleanPath];
+        final Rect? contentRect = _postImageContentRectCache[cleanPath];
+        final bool hasLetterboxCrop = fullSize != null &&
+            contentRect != null &&
+            fullSize.width > 0 &&
+            fullSize.height > 0 &&
+            (contentRect.top > 1.0 || contentRect.height < fullSize.height - 2.0);
+
+        double? displayHeight;
+        if (cachedSize != null && cachedSize.width > 0 && cachedSize.height > 0) {
+          final double aspectRatio = cachedSize.width / cachedSize.height;
+          displayHeight = screenWidth / aspectRatio;
+        }
+
+        final double renderImageHeight = hasLetterboxCrop
+            ? (screenWidth * (fullSize.height / fullSize.width))
+            : (displayHeight ?? screenWidth);
+
+        Widget img;
+        if (hasLocal) {
+          img = Image.file(
+            File(cleanPath),
+            width: screenWidth,
+            height: hasLetterboxCrop ? renderImageHeight : displayHeight,
+            fit: hasLetterboxCrop ? BoxFit.fill : BoxFit.fitWidth,
+            errorBuilder: (_, __, ___) => SizedBox(
+              width: screenWidth,
+              height: screenWidth,
+              child: Container(color: Colors.black),
+            ),
+          );
+        } else if (hasHttp) {
+          img = CachedNetworkImage(
+            imageUrl: cleanPath,
+            width: screenWidth,
+            height: hasLetterboxCrop ? renderImageHeight : displayHeight,
+            fit: hasLetterboxCrop ? BoxFit.fill : BoxFit.fitWidth,
+            memCacheWidth: 1080,
+            placeholder: (context, url) => SizedBox(
+              width: screenWidth,
+              height: displayHeight ?? screenWidth,
+              child: Container(
+                color: Colors.black,
+                alignment: Alignment.center,
+                child: const SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: CircularProgressIndicator(
+                    color: Color(0xFFFFD60A),
+                    strokeWidth: 2,
+                  ),
+                ),
+              ),
+            ),
+            errorWidget: (context, url, error) => SizedBox(
+              width: screenWidth,
+              height: displayHeight ?? screenWidth,
+              child: Container(color: Colors.black),
+            ),
+          );
+        } else {
+          img = SizedBox(
+            width: screenWidth,
+            height: screenWidth,
+            child: Container(color: Colors.black),
+          );
+        }
+
+        if (hasLetterboxCrop && displayHeight != null) {
+          final double topOffset = screenWidth * (contentRect.top / fullSize.width);
+          return SizedBox(
+            width: screenWidth,
+            height: displayHeight,
+            child: ClipRect(
+              child: OverflowBox(
+                alignment: Alignment.topLeft,
+                minWidth: screenWidth,
+                maxWidth: screenWidth,
+                minHeight: renderImageHeight,
+                maxHeight: renderImageHeight,
+                child: Transform.translate(
+                  offset: Offset(0, -topOffset),
+                  child: img,
+                ),
+              ),
+            ),
+          );
+        }
+
+        if (displayHeight != null) {
+          return SizedBox(
+            width: screenWidth,
+            height: displayHeight,
+            child: img,
+          );
+        }
+        return img;
+      },
+    );
+  }
+
+  int _currentPostImageIndex = 0;
+
+  Widget _buildSingleCarouselPage(String rawPath, double width, double height) {
+    final String cleanPath =
+        rawPath.startsWith('file://') ? rawPath.replaceFirst('file://', '') : rawPath.trim();
+    final bool hasLocal = cleanPath.isNotEmpty && !cleanPath.startsWith('http') && File(cleanPath).existsSync();
+    final bool hasHttp = cleanPath.startsWith('http');
+
+    if (hasLocal) {
+      return Image.file(
+        File(cleanPath),
+        width: width,
+        height: height,
+        fit: BoxFit.fitWidth,
+        errorBuilder: (_, __, ___) => Container(color: Colors.black),
+      );
+    } else if (hasHttp) {
+      return CachedNetworkImage(
+        imageUrl: cleanPath,
+        width: width,
+        height: height,
+        fit: BoxFit.fitWidth,
+        memCacheWidth: 1080,
+        placeholder: (context, url) => Container(
+          color: Colors.black,
+          alignment: Alignment.center,
+          child: const SizedBox(
+            width: 24,
+            height: 24,
+            child: CircularProgressIndicator(
+              color: Color(0xFFFFD60A),
+              strokeWidth: 2,
+            ),
+          ),
+        ),
+        errorWidget: (context, url, error) => Container(color: Colors.black),
+      );
+    }
+    return Container(color: Colors.black);
+  }
+
+  Widget _buildPostMediaContent(BuildContext context, Map<String, dynamic> post) {
+    final List<String> postImages = resolvePostImageUrls(post);
+    if (postImages.length <= 1) {
+      final String imgUrl = postImages.isNotEmpty ? postImages.first : resolveImagePath(post);
+      final String cleanPath =
+          imgUrl.startsWith('file://') ? imgUrl.replaceFirst('file://', '') : imgUrl;
+      _ensureImageDimensionResolved(cleanPath);
+      final bool hasLocal = cleanPath.isNotEmpty && !cleanPath.startsWith('http') && File(cleanPath).existsSync();
+      final bool hasHttp = cleanPath.startsWith('http');
+      return _buildPostSizedImage(
+        context: context,
+        cleanPath: cleanPath,
+        hasLocal: hasLocal,
+        hasHttp: hasHttp,
+      );
+    }
+
+    for (final p in postImages) {
+      _ensureImageDimensionResolved(p);
+    }
+
+    final int safeIndex = _currentPostImageIndex.clamp(0, postImages.length - 1);
+    final String firstClean = postImages.first.startsWith('file://')
+        ? postImages.first.replaceFirst('file://', '')
+        : postImages.first.trim();
+    final String currentClean = postImages[safeIndex].startsWith('file://')
+        ? postImages[safeIndex].replaceFirst('file://', '')
+        : postImages[safeIndex].trim();
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final double screenWidth = (constraints.maxWidth.isFinite && constraints.maxWidth > 0)
+            ? constraints.maxWidth
+            : MediaQuery.of(context).size.width;
+        final Size? cachedSize = _postImageDimensionCache[currentClean] ??
+            _postImageDimensionCache[firstClean] ??
+            _resolvedImageSize;
+        double displayHeight = screenWidth;
+        if (cachedSize != null && cachedSize.width > 0 && cachedSize.height > 0) {
+          final double aspectRatio = cachedSize.width / cachedSize.height;
+          displayHeight = screenWidth / aspectRatio;
+        }
+
+        return SizedBox(
+          width: screenWidth,
+          height: displayHeight,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              PageView.builder(
+                itemCount: postImages.length,
+                onPageChanged: (index) {
+                  if (mounted && _currentPostImageIndex != index) {
+                    setState(() {
+                      _currentPostImageIndex = index;
+                    });
+                  }
+                },
+                itemBuilder: (context, index) {
+                  return _buildSingleCarouselPage(
+                    postImages[index],
+                    screenWidth,
+                    displayHeight,
+                  );
+                },
+              ),
+              Positioned(
+                top: 12,
+                right: 12,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.72),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Text(
+                    '${safeIndex + 1}/${postImages.length}',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                bottom: 12,
+                left: 0,
+                right: 0,
+                child: IgnorePointer(
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: List.generate(postImages.length, (i) {
+                      final bool isActive = i == safeIndex;
+                      return Container(
+                        margin: const EdgeInsets.symmetric(horizontal: 3),
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: isActive
+                              ? const Color(0xFF0095F6)
+                              : Colors.white.withOpacity(0.6),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withOpacity(0.35),
+                              blurRadius: 3,
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
 
   void _releaseControllerOffscreen() {
     if (_controller != null) {
@@ -67,11 +545,45 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
   @override
   void initState() {
     super.initState();
+    FeedVideoManager.isMutedNotifier.addListener(_onGlobalMuteChanged);
     final rawClips = widget.post?['videoClips'] as List<dynamic>?;
     if (rawClips != null && rawClips.isNotEmpty) {
       _videoClipsData = List<Map<String, dynamic>>.from(rawClips);
     }
+    _resolvePostImageDimensions();
     _initController();
+  }
+
+  void _onGlobalMuteChanged() {
+    _applyGlobalMuteState();
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  void _applyGlobalMuteState() {
+    final bool muted = FeedVideoManager.isMuted;
+    final post = widget.post ?? {};
+    final bool isFinalComposited = checkIsFinalComposited(post, videoUrl: widget.videoUrl);
+    final double videoVol = resolveVideoVolume(post);
+    final double musicVol = resolveMusicVolume(post);
+
+    if (_controller != null) {
+      final double effectiveControllerVol = muted
+          ? 0.0
+          : (isFinalComposited ? 1.0 : (videoVol > 0 ? videoVol : 1.0));
+      _controller!.setVolume(effectiveControllerVol).catchError((_) {});
+    }
+    if (_bgAudioPlayer != null) {
+      final double effectiveBgVol = muted ? 0.0 : (musicVol > 0 ? musicVol : 1.0);
+      _bgAudioPlayer!.setVolume(effectiveBgVol).catchError((_) {});
+    }
+    for (int i = 0; i < _multiAudioPlayers.length; i++) {
+      final p = _multiAudioPlayers[i];
+      final ac = i < _multiAudioClipsData.length ? _multiAudioClipsData[i] : const <String, dynamic>{};
+      final double clipVol = (ac['volume'] as num?)?.toDouble() ?? (musicVol > 0 ? musicVol : 1.0);
+      p.setVolume(muted ? 0.0 : clipVol).catchError((_) {});
+    }
   }
 
   @override
@@ -113,6 +625,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     }
 
     if (oldWidget.videoUrl != widget.videoUrl || oldWidget.post?['id'] != widget.post?['id']) {
+      _flushWatchSession();
       _audioPosSub?.cancel();
       _audioPosSub = null;
       _isPlayingWithExternalAudio = false;
@@ -139,6 +652,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     }
 
     if (!widget.isTabActive) {
+      _flushWatchSession();
       _controller?.pause();
       _bgAudioPlayer?.pause();
       for (final p in _multiAudioPlayers) {
@@ -296,23 +810,8 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     debugPrint('[MusicTrim] localVideoPath = $localVid');
     debugPrint('[MusicTrim] resolvedVideoPath = $path');
 
-    if (_videoClipsData.length > 1 && !isFinalComposited) {
-      if (hasSelected) {
-        _isPlayingWithExternalAudio = true;
-        _initExternalAudio(post, trimStartMs);
-      } else {
-        _isPlayingWithExternalAudio = false;
-        _bgAudioPlayer?.stop();
-        _bgAudioPlayer?.dispose();
-        _bgAudioPlayer = null;
-      }
-      await _loadClipAtIndex(_currentClipIndex);
-      return;
-    }
-
     // Priority 1: Image media (Pending or Final, with or without music)
     if (isImage) {
-      final imagePath = resolveImagePath(post);
       if (hasSelected && !isFinalComposited) {
         _isPlayingWithExternalAudio = true;
         _initExternalAudio(post, trimStartMs);
@@ -333,6 +832,20 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
           _bgAudioPlayer?.resume();
         }
       }
+      return;
+    }
+
+    if (_videoClipsData.length > 1 && !isFinalComposited) {
+      if (hasSelected) {
+        _isPlayingWithExternalAudio = true;
+        _initExternalAudio(post, trimStartMs);
+      } else {
+        _isPlayingWithExternalAudio = false;
+        _bgAudioPlayer?.stop();
+        _bgAudioPlayer?.dispose();
+        _bgAudioPlayer = null;
+      }
+      await _loadClipAtIndex(_currentClipIndex);
       return;
     }
 
@@ -426,12 +939,16 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
 
   Future<void> _loadVideoFromPath(String path, Map<String, dynamic>? clipData) async {
     if (path.isEmpty || _isDisposed) return;
-    if (_isLoadingVideo) return;
+    final int initToken = ++_initRequestToken;
+    final int initStartMs = DateTime.now().millisecondsSinceEpoch;
     _isLoadingVideo = true;
 
     String cleanPath = path.trim();
     if (cleanPath.startsWith('file://')) {
       cleanPath = cleanPath.replaceFirst('file://', '');
+    }
+    if (cleanPath.startsWith('http') || cleanPath.startsWith('/uploads')) {
+      cleanPath = optimizeMediaUrlForCdn(cleanPath, isVideo: true);
     }
     final post = widget.post ?? {};
     final localVid = post['localVideoPath']?.toString() ?? '';
@@ -453,13 +970,32 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     VideoPlayerController? newCtrl;
     bool success = false;
 
-    // 1. Try pre-cached disk file if it exists and is sufficiently large (> 50KB)
-    if (cleanPath.startsWith('http')) {
+    // 0. Reuse prepared controller from adjacent pool if available
+    final pooledCtrl = FeedVideoManager.takePreparedController(cleanPath) ??
+        FeedVideoManager.takePreparedController(widget.videoUrl) ??
+        FeedVideoManager.takePreparedController((post['videoUrl'] ?? '').toString());
+    if (pooledCtrl != null && pooledCtrl.value.isInitialized) {
+      newCtrl = pooledCtrl;
+      success = true;
+      debugPrint("[FeedVideo] Reused prepared controller from pool: $cleanPath");
+    }
+
+    // 1. Try pre-cached disk file if it exists and is verified (> 1KB)
+    if (!success && cleanPath.startsWith('http')) {
       try {
         final cachedInfo = await ReelsCacheManager.instance.getFileFromCache(cleanPath);
-        if (cachedInfo != null && cachedInfo.file.existsSync() && cachedInfo.file.lengthSync() > 50000) {
+        if (_isDisposed || initToken != _initRequestToken) {
+          oldController?.dispose();
+          return;
+        }
+        if (cachedInfo != null && cachedInfo.file.existsSync() && cachedInfo.file.lengthSync() >= 1024) {
           final testCtrl = VideoPlayerController.file(cachedInfo.file);
           await testCtrl.initialize().timeout(const Duration(seconds: 4));
+          if (_isDisposed || initToken != _initRequestToken) {
+            await testCtrl.dispose();
+            oldController?.dispose();
+            return;
+          }
           newCtrl = testCtrl;
           success = true;
           debugPrint("[FeedVideo] Initialized from cache: ${cachedInfo.file.path}");
@@ -477,6 +1013,11 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
         try {
           final testCtrl = VideoPlayerController.file(localFile);
           await testCtrl.initialize().timeout(const Duration(seconds: 5));
+          if (_isDisposed || initToken != _initRequestToken) {
+            await testCtrl.dispose();
+            oldController?.dispose();
+            return;
+          }
           newCtrl = testCtrl;
           success = true;
           debugPrint("[FeedVideo] Initialized from local file: $cleanPath");
@@ -484,7 +1025,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
           debugPrint("[FeedVideo] Local file initialization failed: $localErr");
           final fallbackUrl = (post['videoUrl'] ?? widget.videoUrl).toString();
           if (fallbackUrl.startsWith('http')) {
-            cleanPath = fallbackUrl;
+            cleanPath = optimizeMediaUrlForCdn(fallbackUrl, isVideo: true);
           }
         }
       }
@@ -495,6 +1036,11 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       try {
         final testCtrl = VideoPlayerController.networkUrl(Uri.parse(cleanPath));
         await testCtrl.initialize().timeout(const Duration(seconds: 8));
+        if (_isDisposed || initToken != _initRequestToken) {
+          await testCtrl.dispose();
+          oldController?.dispose();
+          return;
+        }
         newCtrl = testCtrl;
         success = true;
         debugPrint("[FeedVideo] Initialized via network streaming: $cleanPath");
@@ -505,12 +1051,17 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     }
 
     // 4. One retry for network streaming if first attempt timed out
-    if (!success && cleanPath.startsWith('http') && !_isDisposed) {
+    if (!success && cleanPath.startsWith('http') && !_isDisposed && initToken == _initRequestToken) {
       try {
         await Future.delayed(const Duration(milliseconds: 800));
-        if (!_isDisposed && mounted) {
+        if (!_isDisposed && mounted && initToken == _initRequestToken) {
           final testCtrl = VideoPlayerController.networkUrl(Uri.parse(cleanPath));
           await testCtrl.initialize().timeout(const Duration(seconds: 10));
+          if (_isDisposed || initToken != _initRequestToken) {
+            await testCtrl.dispose();
+            oldController?.dispose();
+            return;
+          }
           newCtrl = testCtrl;
           success = true;
           debugPrint("[FeedVideo] Network streaming succeeded on retry: $cleanPath");
@@ -521,8 +1072,13 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     }
 
     _isLoadingVideo = false;
+    if (_isDisposed || initToken != _initRequestToken) {
+      newCtrl?.dispose();
+      oldController?.dispose();
+      return;
+    }
 
-    if (!success || newCtrl == null || _isDisposed) {
+    if (!success || newCtrl == null) {
       debugPrint('[FeedVideo] Video failed to initialize after all fallbacks: $cleanPath');
       if (mounted) {
         setState(() {
@@ -533,6 +1089,10 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       oldController?.dispose();
       return;
     }
+
+    ReelsRecommendationService.instance.metrics.recordTimeToFirstFrame(
+      DateTime.now().millisecondsSinceEpoch - initStartMs,
+    );
 
     try {
       _controller = newCtrl;
@@ -545,7 +1105,9 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
         await _controller!.setPlaybackSpeed(speed);
       }
 
-      final double effectiveControllerVol = isFinalComposited ? 1.0 : videoVol;
+      final double effectiveControllerVol = FeedVideoManager.isMuted
+          ? 0.0
+          : (isFinalComposited ? 1.0 : (videoVol > 0 ? videoVol : 1.0));
       await _controller!.setVolume(effectiveControllerVol);
 
       final int videoTrimStartMs = (clipData?['trimStartMs'] as num?)?.toInt() ?? 0;
@@ -642,7 +1204,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
 
           await player.setSource(source);
           final double vol = (ac['volume'] as num?)?.toDouble() ?? musicVol;
-          await player.setVolume(vol);
+          await player.setVolume(FeedVideoManager.isMuted ? 0.0 : vol);
           await player.setReleaseMode(ReleaseMode.stop);
           final int clipTrimStart = (ac['trimStartMs'] as num?)?.toInt() ?? 0;
           final int startTime = (ac['startTimeMs'] as num?)?.toInt() ?? 0;
@@ -721,7 +1283,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
         }
 
         await player.setSource(source);
-        await player.setVolume(musicVol);
+        await player.setVolume(FeedVideoManager.isMuted ? 0.0 : musicVol);
         await player.setReleaseMode(ReleaseMode.stop);
 
         if (trimStartMs > 0) {
@@ -752,13 +1314,19 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       if (_controller!.value.isBuffering) {
         _bufferingStartTime ??= DateTime.now();
         if (DateTime.now().difference(_bufferingStartTime!).inSeconds >= 4) {
+          ReelsRecommendationService.instance.metrics.recordBufferingEvent(
+            DateTime.now().difference(_bufferingStartTime!).inMilliseconds,
+          );
           _bufferingStartTime = null;
           debugPrint("[FeedVideo] Buffering watchdog: attempting auto-resume");
           if (widget.isTabActive && _isVisible) {
             _controller!.play();
           }
         }
-      } else {
+      } else if (_bufferingStartTime != null) {
+        ReelsRecommendationService.instance.metrics.recordBufferingEvent(
+          DateTime.now().difference(_bufferingStartTime!).inMilliseconds,
+        );
         _bufferingStartTime = null;
       }
 
@@ -797,6 +1365,13 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
           (durMs > 0 && (posMs >= durMs - 120 || (!_controller!.value.isPlaying && posMs >= durMs - 400)));
 
       if (isAtEnd) {
+        if (!_hasRecordedCompletionInSession && widget.post != null) {
+          _hasRecordedCompletionInSession = true;
+          ReelsRecommendationService.instance.recordVideoCompleted(
+            widget.post!,
+            watchTimeMs: durMs > 0 ? durMs : 5000,
+          );
+        }
         if (_videoClipsData.length > 1 && !isFinal) {
           _currentClipIndex = (_currentClipIndex + 1) % _videoClipsData.length;
           debugPrint('[MusicTrim] SCREEN = HOME | Advanced to clip #$_currentClipIndex of ${_videoClipsData.length}');
@@ -874,7 +1449,11 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
 
   @override
   void dispose() {
+    _initRequestToken++;
+    _flushWatchSession();
     _isDisposed = true;
+    _removeImageStreamListener();
+    FeedVideoManager.isMutedNotifier.removeListener(_onGlobalMuteChanged);
     if (FeedVideoManager.isActive(widget.videoUrl)) {
       FeedVideoManager.stopAll();
     }
@@ -931,8 +1510,11 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     final post = widget.post ?? {};
     final bool isFinalComposited = checkIsFinalComposited(post, videoUrl: widget.videoUrl);
     final bool isImage = checkIsImageMedia(post, videoUrl: widget.videoUrl);
+    final bool isPost = SwipeTrackerService.isPostItem(post) || isImage;
+    if (isPost) {
+      _resolvePostImageDimensions();
+    }
     final textClips = (post['textClips'] as List<dynamic>? ?? widget.post?['textClips'] as List<dynamic>?);
-    final bool isPendingImageWithMusic = isImage && checkHasSelectedMusic(post) && !isFinalComposited;
 
     final bool isMultiClipPending = _videoClipsData.isNotEmpty && !isFinalComposited;
     final currentClipData = isMultiClipPending && _currentClipIndex < _videoClipsData.length
@@ -956,37 +1538,89 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
 
     Widget innerContent;
 
-    if (!_isInitialized || (_controller == null && !isImage && !isCurrentClipImage)) {
-      final imgUrl = resolveImagePath(post);
-      Widget imageWidget;
-      if (imgUrl.isNotEmpty) {
-        if (imgUrl.startsWith('/') || imgUrl.startsWith('file:')) {
-          final filePath = imgUrl.startsWith('file:') ? imgUrl.replaceFirst('file://', '') : imgUrl;
-          imageWidget = File(filePath).existsSync()
-              ? Image.file(File(filePath), fit: BoxFit.contain, errorBuilder: (_, __, ___) => Container(color: Colors.black))
-              : Container(color: Colors.black);
-        } else {
-          imageWidget = CachedNetworkImage(
-            imageUrl: imgUrl,
-            fit: BoxFit.contain,
-            memCacheWidth: 1080,
-            placeholder: (context, url) => Container(color: Colors.black),
-            errorWidget: (context, url, error) => Container(color: Colors.black),
-          );
-        }
-      } else {
-        imageWidget = Container(color: Colors.black);
-      }
-
+    if (isPost) {
+      final Widget postMediaWidget = _buildPostMediaContent(context, post);
       innerContent = Container(
+        width: double.infinity,
         color: Colors.black,
         child: Stack(
           alignment: Alignment.center,
           children: [
-            Positioned.fill(child: imageWidget),
-            if (_hasInitError)
-              Center(
+            postMediaWidget,
+            if (textClips != null && textClips.isNotEmpty && post['hasBurnedInText'] != true)
+              Positioned.fill(
+                child: _buildTextOverlays(textClips),
+              ),
+            if (_isPlayingWithExternalAudio && (_bgAudioPlayer != null || _multiAudioPlayers.isNotEmpty))
+              Positioned(
+                bottom: 12,
+                right: 12,
                 child: GestureDetector(
+                  onTap: () {
+                    FeedVideoManager.toggleMute();
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withOpacity(0.6),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      FeedVideoManager.isMuted ? Icons.volume_off : Icons.volume_up,
+                      color: Colors.white,
+                      size: 20,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+    } else if (!_isInitialized || (_controller == null && !isImage && !isCurrentClipImage)) {
+      final localThumb = (post['localThumbnailPath'] ?? '').toString().trim();
+      final imgUrl = (localThumb.isNotEmpty && File(localThumb).existsSync())
+          ? localThumb
+          : resolveImagePath(post);
+      final cleanPath = imgUrl.startsWith('file://') ? imgUrl.replaceFirst('file://', '') : imgUrl;
+      final bool hasLocal = cleanPath.isNotEmpty && !cleanPath.startsWith('http') && File(cleanPath).existsSync();
+      final bool hasHttp = cleanPath.startsWith('http');
+
+      if (isPost) {
+        innerContent = Container(
+          width: double.infinity,
+          color: Colors.black,
+          child: _buildPostSizedImage(
+            context: context,
+            cleanPath: cleanPath,
+            hasLocal: hasLocal,
+            hasHttp: hasHttp,
+          ),
+        );
+      } else {
+        innerContent = Container(
+          width: double.infinity,
+          color: Colors.black,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              if (imgUrl.isNotEmpty)
+                Positioned.fill(
+                  child: hasLocal
+                      ? Image.file(
+                          File(cleanPath),
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => Container(color: Colors.black),
+                        )
+                      : CachedNetworkImage(
+                          imageUrl: cleanPath,
+                          fit: BoxFit.cover,
+                          memCacheWidth: 720,
+                          placeholder: (context, url) => Container(color: const Color(0xFF14181F)),
+                          errorWidget: (context, url, error) => Container(color: const Color(0xFF14181F)),
+                        ),
+                ),
+              if (_hasInitError)
+                GestureDetector(
                   onTap: () {
                     setState(() {
                       _isInitialized = false;
@@ -1010,29 +1644,37 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
                       ],
                     ),
                   ),
+                )
+              else if (_isLoadingVideo)
+                const SizedBox(
+                  width: 30,
+                  height: 30,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.5,
+                    color: Colors.white70,
+                  ),
                 ),
-              )
-            else if (_isVisible && widget.isTabActive)
-              const Center(
-                child: SizedBox(
-                  width: 24,
-                  height: 24,
-                  child: CircularProgressIndicator(color: Color(0xFFFFD60A), strokeWidth: 2),
-                ),
-              ),
-          ],
-        ),
-      );
+            ],
+          ),
+        );
+      }
     } else if (isCurrentClipImage) {
       final cleanPath = currentClipPath.startsWith('file://') ? currentClipPath.replaceFirst('file://', '') : currentClipPath;
       final bool hasLocal = cleanPath.isNotEmpty && File(cleanPath).existsSync();
       final bool hasHttp = cleanPath.startsWith('http');
 
       Widget imageWidget;
-      if (hasLocal) {
+      if (isPost) {
+        imageWidget = _buildPostSizedImage(
+          context: context,
+          cleanPath: cleanPath,
+          hasLocal: hasLocal,
+          hasHttp: hasHttp,
+        );
+      } else if (hasLocal) {
         imageWidget = Image.file(
           File(cleanPath),
-          fit: BoxFit.contain,
+          fit: BoxFit.cover,
           width: double.infinity,
           height: double.infinity,
           errorBuilder: (_, __, ___) => Container(color: Colors.black),
@@ -1040,10 +1682,10 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       } else if (hasHttp) {
         imageWidget = CachedNetworkImage(
           imageUrl: cleanPath,
-          fit: BoxFit.contain,
+          fit: BoxFit.cover,
           width: double.infinity,
           height: double.infinity,
-          memCacheWidth: 1080,
+          memCacheWidth: 720,
           placeholder: (context, url) => Container(color: Colors.black),
           errorWidget: (context, url, error) => Container(color: Colors.black),
         );
@@ -1071,27 +1713,20 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       }
 
       innerContent = Stack(
-        fit: StackFit.expand,
         alignment: Alignment.center,
         children: [
-          imageWidget,
+          isPost ? imageWidget : Positioned.fill(child: imageWidget),
           if (textClips != null && textClips.isNotEmpty && post['hasBurnedInText'] != true)
-            _buildTextOverlays(textClips),
-          if (_isPlayingWithExternalAudio && _bgAudioPlayer != null)
+            Positioned.fill(
+              child: _buildTextOverlays(textClips),
+            ),
+          if (_isPlayingWithExternalAudio && (_bgAudioPlayer != null || _multiAudioPlayers.isNotEmpty))
             Positioned(
               bottom: 12,
               right: 12,
               child: GestureDetector(
                 onTap: () {
-                  setState(() {
-                    final currentVol = _bgAudioPlayer!.volume;
-                    if (currentVol > 0.0) {
-                      _bgAudioPlayer!.setVolume(0.0);
-                    } else {
-                      final savedVol = resolveMusicVolume(post);
-                      _bgAudioPlayer!.setVolume(savedVol > 0 ? savedVol : 1.0);
-                    }
-                  });
+                  FeedVideoManager.toggleMute();
                 },
                 child: Container(
                   padding: const EdgeInsets.all(8),
@@ -1100,7 +1735,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
                     shape: BoxShape.circle,
                   ),
                   child: Icon(
-                    (_bgAudioPlayer?.volume ?? 1.0) > 0.0 ? Icons.volume_up : Icons.volume_off,
+                    FeedVideoManager.isMuted ? Icons.volume_off : Icons.volume_up,
                     color: Colors.white,
                     size: 20,
                   ),
@@ -1115,28 +1750,12 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       final bool hasLocal = cleanPath.isNotEmpty && File(cleanPath).existsSync();
       final bool hasHttp = cleanPath.startsWith('http');
 
-      Widget imageWidget;
-      if (hasLocal) {
-        imageWidget = Image.file(
-          File(cleanPath),
-          fit: BoxFit.contain,
-          width: double.infinity,
-          height: double.infinity,
-          errorBuilder: (_, __, ___) => Container(color: Colors.black),
-        );
-      } else if (hasHttp) {
-        imageWidget = CachedNetworkImage(
-          imageUrl: cleanPath,
-          fit: BoxFit.contain,
-          width: double.infinity,
-          height: double.infinity,
-          memCacheWidth: 1080,
-          placeholder: (context, url) => Container(color: Colors.black),
-          errorWidget: (context, url, error) => Container(color: Colors.black),
-        );
-      } else {
-        imageWidget = Container(color: Colors.black);
-      }
+      Widget imageWidget = _buildPostSizedImage(
+        context: context,
+        cleanPath: cleanPath,
+        hasLocal: hasLocal,
+        hasHttp: hasHttp,
+      );
 
       final activeClipData = _videoClipsData.isNotEmpty && _currentClipIndex < _videoClipsData.length
           ? _videoClipsData[_currentClipIndex]
@@ -1158,27 +1777,20 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       }
 
       innerContent = Stack(
-        fit: StackFit.expand,
         alignment: Alignment.center,
         children: [
           imageWidget,
           if (textClips != null && textClips.isNotEmpty && post['hasBurnedInText'] != true)
-            _buildTextOverlays(textClips),
-          if (_isPlayingWithExternalAudio && _bgAudioPlayer != null)
+            Positioned.fill(
+              child: _buildTextOverlays(textClips),
+            ),
+          if (_isPlayingWithExternalAudio && (_bgAudioPlayer != null || _multiAudioPlayers.isNotEmpty))
             Positioned(
               bottom: 12,
               right: 12,
               child: GestureDetector(
                 onTap: () {
-                  setState(() {
-                    final currentVol = _bgAudioPlayer!.volume;
-                    if (currentVol > 0.0) {
-                      _bgAudioPlayer!.setVolume(0.0);
-                    } else {
-                      final savedVol = resolveMusicVolume(post);
-                      _bgAudioPlayer!.setVolume(savedVol > 0 ? savedVol : 1.0);
-                    }
-                  });
+                  FeedVideoManager.toggleMute();
                 },
                 child: Container(
                   padding: const EdgeInsets.all(8),
@@ -1187,7 +1799,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
                     shape: BoxShape.circle,
                   ),
                   child: Icon(
-                    (_bgAudioPlayer?.volume ?? 1.0) > 0.0 ? Icons.volume_up : Icons.volume_off,
+                    FeedVideoManager.isMuted ? Icons.volume_off : Icons.volume_up,
                     color: Colors.white,
                     size: 20,
                   ),
@@ -1225,11 +1837,13 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
                 );
               }
 
-              return Center(child: videoWidget);
+              return videoWidget;
             },
           ),
           if (textClips != null && textClips.isNotEmpty && post['hasBurnedInText'] != true)
-            _buildTextOverlays(textClips),
+            Positioned.fill(
+              child: _buildTextOverlays(textClips),
+            ),
           if (!_controller!.value.isPlaying)
             Container(
               width: 50,
@@ -1246,28 +1860,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
             right: 12,
             child: GestureDetector(
               onTap: () {
-                final post = widget.post ?? {};
-                if (_isPlayingWithExternalAudio && _bgAudioPlayer != null) {
-                  setState(() {
-                    final currentVol = _bgAudioPlayer!.volume;
-                    if (currentVol > 0.0) {
-                      _bgAudioPlayer!.setVolume(0.0);
-                    } else {
-                      final savedVol = resolveMusicVolume(post);
-                      _bgAudioPlayer!.setVolume(savedVol > 0 ? savedVol : 1.0);
-                    }
-                  });
-                } else if (_controller != null) {
-                  setState(() {
-                    final currentVol = _controller!.value.volume;
-                    if (currentVol > 0.0) {
-                      _controller!.setVolume(0.0);
-                    } else {
-                      final savedVol = resolveVideoVolume(post);
-                      _controller!.setVolume(savedVol > 0 ? savedVol : 1.0);
-                    }
-                  });
-                }
+                FeedVideoManager.toggleMute();
               },
               child: Container(
                 padding: const EdgeInsets.all(8),
@@ -1276,9 +1869,9 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
                   shape: BoxShape.circle,
                 ),
                 child: Icon(
-                  (_isPlayingWithExternalAudio ? (_bgAudioPlayer?.volume ?? 1.0) : (_controller?.value.volume ?? 1.0)) > 0.0
-                      ? Icons.volume_up
-                      : Icons.volume_off,
+                  FeedVideoManager.isMuted
+                      ? Icons.volume_off
+                      : Icons.volume_up,
                   color: Colors.white,
                   size: 20,
                 ),
@@ -1294,6 +1887,13 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       onVisibilityChanged: (visibilityInfo) {
         final visiblePercentage = visibilityInfo.visibleFraction * 100;
         if (visiblePercentage >= 35 && widget.isTabActive) {
+          if (!_isVisible) {
+            _visibleStartTime = DateTime.now();
+            _hasRecordedCompletionInSession = false;
+            if (widget.post != null) {
+              ReelsRecommendationService.instance.markReelSeen(widget.post!);
+            }
+          }
           _isVisible = true;
           if (_controller == null && !_isLoadingVideo && !isImage && !isCurrentClipImage) {
             _initController();
@@ -1309,6 +1909,9 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
             _bgAudioPlayer?.resume();
           }
         } else if (visiblePercentage < 20 || !widget.isTabActive) {
+          if (_isVisible) {
+            _flushWatchSession();
+          }
           _isVisible = false;
           if (_isInitialized && _controller != null && _controller!.value.isPlaying) {
             _controller!.pause();

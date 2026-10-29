@@ -365,7 +365,7 @@ Future<void> _togglePostSetting(
   bool newValue,
   VoidCallback? onSettingsChanged,
 ) async {
-  final id = post['id'] ?? post['serverId'] ?? post['feedItemId'];
+  final id = post['serverId'] ?? post['id'] ?? post['feedItemId'];
   final idStr = id?.toString().trim() ?? '';
   if (idStr.isEmpty) return;
 
@@ -452,6 +452,10 @@ Future<void> _togglePostSetting(
     // 5. Broadcast globally
     HomeScreen.globalPostSettingsNotifier.value = {
       'id': idStr,
+      'serverId': post['serverId']?.toString(),
+      'feedItemId': post['feedItemId']?.toString(),
+      'videoUrl': post['videoUrl']?.toString(),
+      'imageUrl': post['imageUrl']?.toString(),
       'setting': setting,
       'value': newValue,
     };
@@ -465,6 +469,10 @@ Future<void> _togglePostSetting(
     final body = jsonEncode({
       'setting': setting,
       'value': newValue,
+      'serverId': post['serverId']?.toString(),
+      'videoUrl': post['videoUrl']?.toString(),
+      'imageUrl': post['imageUrl']?.toString(),
+      'username': (post['username'] ?? post['userName'])?.toString(),
       if (setting == 'comments') 'comments_disabled': newValue,
       if (setting == 'likes') 'likes_disabled': newValue,
       if (setting == 'shares') 'shares_disabled': newValue,

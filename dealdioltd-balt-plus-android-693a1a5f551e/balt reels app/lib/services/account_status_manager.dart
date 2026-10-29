@@ -3,19 +3,12 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import '../api_config.dart';
 import '../login_screen.dart';
 import '../widgets/reel_player.dart';
 
 /// Centralized Global Account Status & Real-Time Event Manager.
-///
-/// Features:
-/// 1. Real-time Server-Sent Events (SSE) listener connecting to backend.
-/// 2. FCM real-time push receiver for foreground and background notifications.
-/// 3. App lifecycle watchdog (revalidates status on resume from background).
-/// 4. Background heartbeat verification (fallback every 3.5 seconds).
-/// 5. Global blocking alert popup and automatic session termination across ALL screens.
-/// 6. Global broadcaster notifying User App screens to remove inactive shops/content in real-time.
 class AccountStatusManager with WidgetsBindingObserver {
   static final AccountStatusManager instance = AccountStatusManager._internal();
   AccountStatusManager._internal();
@@ -56,12 +49,18 @@ class AccountStatusManager with WidgetsBindingObserver {
     }
   }
 
-  /// Extract identity from SharedPreferences and decoded JWT token fallback
+  /// Extract identity from SharedPreferences, FirebaseAuth, and decoded JWT token fallback
   Map<String, String> _resolveIdentity(SharedPreferences prefs) {
     String myUserId = prefs.getInt('userId')?.toString() ?? prefs.getString('user_id')?.toString() ?? '';
     String myUsername = (prefs.getString('userName') ?? prefs.getString('username') ?? '').trim();
     String myEmail = (prefs.getString('userEmail') ?? prefs.getString('email') ?? '').trim();
     String myRole = (prefs.getString('userRole') ?? prefs.getString('role') ?? '').trim();
+
+    if (myEmail.isEmpty) {
+      try {
+        myEmail = (FirebaseAuth.instance.currentUser?.email ?? '').trim();
+      } catch (_) {}
+    }
 
     final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token') ?? prefs.getString('access_token') ?? prefs.getString('token');
     if (token != null && token.contains('.')) {
@@ -211,7 +210,7 @@ class AccountStatusManager with WidgetsBindingObserver {
         triggerImmediateLogoutDialog(status: status, reason: reason);
       }
     } else {
-      // It affects another shop: broadcast to all active screens in User App to immediately purge content
+      // Broadcast to all active screens in User App to immediately purge content
       debugPrint("LOGCAT_DEBUG: [AccountStatusManager] Broadcasting shop status change for '$targetUsername' (status=$status)");
       shopStatusNotifier.value = {
         'shopId': targetUserId,
@@ -219,13 +218,16 @@ class AccountStatusManager with WidgetsBindingObserver {
         'status': status,
         'timestamp': DateTime.now().millisecondsSinceEpoch,
       };
+      if (status == 'suspended' || status == 'deactivated') {
+        verifyCurrentSessionStatus();
+      }
     }
   }
 
   /// High-frequency watchdog periodically verifying live account status via /verify-session
   void startWatchdog() {
     _watchdogTimer?.cancel();
-    _watchdogTimer = Timer.periodic(const Duration(milliseconds: 3500), (_) {
+    _watchdogTimer = Timer.periodic(const Duration(milliseconds: 2000), (_) {
       verifyCurrentSessionStatus();
     });
   }
@@ -280,6 +282,8 @@ class AccountStatusManager with WidgetsBindingObserver {
             reason = data['reason'] != null && data['reason'].toString().trim().isNotEmpty ? data['reason'].toString().trim() : null;
           } catch (_) {}
           triggerImmediateLogoutDialog(status: 'deactivated', reason: reason);
+        } else if (bodyStr.contains('account_deleted') || bodyStr.contains('"deleted":true')) {
+          triggerImmediateLogoutDialog(status: 'deleted');
         }
       }
     } catch (_) {}
@@ -296,22 +300,11 @@ class AccountStatusManager with WidgetsBindingObserver {
       FeedVideoManager.stopAll();
     } catch (_) {}
 
-    // 2. Securely wipe local authentication session & tokens
+    // 2. Securely wipe local authentication session & tokens & Firebase session
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.remove('jwtToken');
-      await prefs.remove('auth_token');
-      await prefs.remove('access_token');
-      await prefs.remove('token');
-      await prefs.remove('userId');
-      await prefs.remove('user_id');
-      await prefs.remove('userName');
-      await prefs.remove('username');
-      await prefs.remove('userEmail');
-      await prefs.remove('email');
-      await prefs.remove('userRole');
-      await prefs.remove('role');
-      await prefs.remove('isLoggedIn');
+      await prefs.clear();
+      await FirebaseAuth.instance.signOut();
     } catch (e) {
       debugPrint("Error clearing preferences on logout: $e");
     }
@@ -325,15 +318,18 @@ class AccountStatusManager with WidgetsBindingObserver {
     // 4. Cancel watchdog timer
     _watchdogTimer?.cancel();
 
-    final isSuspended = status.toLowerCase() == 'suspended';
-    final dialogTitle = isSuspended ? 'Account Suspended' : 'Account Deactivated';
+    final statusLower = status.toLowerCase();
+    final isSuspended = statusLower == 'suspended';
+    final isDeleted = statusLower == 'deleted';
+    final dialogTitle = isSuspended
+        ? 'Account Suspended'
+        : (isDeleted ? 'Account Deleted' : 'Account Deactivated');
 
-    // Exact phrasing required:
-    // Suspended: "Your shop account has been suspended by the administrator. You have been logged out. Please contact support for assistance."
-    // Deactivated: "Your shop account has been deactivated. You have been logged out."
     final String baseMessage = isSuspended
-        ? 'Your shop account has been suspended by the administrator. You have been logged out. Please contact support for assistance.'
-        : 'Your shop account has been deactivated. You have been logged out.';
+        ? 'Your account has been suspended by the administrator. You have been logged out. Please contact support for assistance.'
+        : (isDeleted
+            ? 'Your account has been deleted by the administrator. You have been logged out.'
+            : 'Your account has been deactivated. You have been logged out.');
 
     final String finalMessage = (reason != null && reason.isNotEmpty)
         ? '$baseMessage\n\nReason: $reason'
@@ -353,7 +349,7 @@ class AccountStatusManager with WidgetsBindingObserver {
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(20),
                 side: BorderSide(
-                  color: isSuspended ? Colors.redAccent.withOpacity(0.5) : Colors.orangeAccent.withOpacity(0.5),
+                  color: (isSuspended || isDeleted) ? Colors.redAccent.withOpacity(0.5) : Colors.orangeAccent.withOpacity(0.5),
                   width: 1.5,
                 ),
               ),
@@ -362,12 +358,12 @@ class AccountStatusManager with WidgetsBindingObserver {
                   Container(
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: (isSuspended ? Colors.redAccent : Colors.orangeAccent).withOpacity(0.15),
+                      color: ((isSuspended || isDeleted) ? Colors.redAccent : Colors.orangeAccent).withOpacity(0.15),
                       shape: BoxShape.circle,
                     ),
                     child: Icon(
-                      isSuspended ? Icons.block_rounded : Icons.power_settings_new_rounded,
-                      color: isSuspended ? Colors.redAccent : Colors.orangeAccent,
+                      (isSuspended || isDeleted) ? Icons.block_rounded : Icons.power_settings_new_rounded,
+                      color: (isSuspended || isDeleted) ? Colors.redAccent : Colors.orangeAccent,
                       size: 28,
                     ),
                   ),
@@ -406,7 +402,7 @@ class AccountStatusManager with WidgetsBindingObserver {
                       );
                     },
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: isSuspended ? Colors.redAccent : const Color(0xFFFFB800),
+                      backgroundColor: (isSuspended || isDeleted) ? Colors.redAccent : const Color(0xFFFFB800),
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),

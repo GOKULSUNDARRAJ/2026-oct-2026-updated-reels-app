@@ -2,14 +2,14 @@ import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { 
   Users, Video, AlertCircle, Trash2, CheckCircle, Store, LogOut, Tag, Plus, 
-  Utensils, Search, Pencil, Eye, EyeOff, Upload, RefreshCw, AlertTriangle, X,
+  Utensils, Search, Pencil, Upload, RefreshCw, AlertTriangle, X,
   LayoutDashboard, Bell, Settings as SettingsIcon, ChevronDown, ChevronLeft,
-  ChevronRight, Menu, ShieldCheck, Image as ImageIcon, Globe,
-  MapPin, Sparkles, ArrowUpRight, Play, Clock, Check
+  ChevronRight, Menu, ShieldCheck, Image as ImageIcon,
+  Sparkles, ArrowUpRight, Play, Check
 } from 'lucide-react';
 import './App.css';
 import { MerchantDetailsView } from './MerchantDetails';
-import { WeeklyHoursEditor, parseOpeningHoursToSchedule } from './WeeklyHoursEditor';
+import { WeeklyHoursEditor } from './WeeklyHoursEditor';
 
 const API_BASE = window.location.origin.includes('localhost:5173') 
   ? 'http://localhost:3001/api' 
@@ -17,466 +17,7 @@ const API_BASE = window.location.origin.includes('localhost:5173')
 
 const DEFAULT_PLACEHOLDER = '/placeholder.png';
 
-function parseBioMetadata(rawBio: string) {
-  if (!rawBio) return { bio: '', category: '', website: '', email: '', coverImage: '' };
-  let bio = rawBio;
-  let category = '';
-  let website = '';
-  let email = '';
-  let coverImage = '';
-
-  const extractMarkerVal = (text: string, markers: string[]) => {
-    for (const m of markers) {
-      const idx = text.indexOf(m);
-      if (idx >= 0) {
-        const start = idx + m.length;
-        let end = text.indexOf('\n', start);
-        if (end < 0) end = text.length;
-        const val = text.substring(start, end).trim();
-        if (val) return val;
-      }
-    }
-    return '';
-  };
-
-  const catMarkers = ['[CAT]', '§CAT§', '||CAT||', ' CAT '];
-  const webMarkers = ['[WEB]', '§WEB§', '||WEB||', ' WEB '];
-  const emaMarkers = ['[EMA]', '§EMA§', '||EMA||', ' EMA '];
-  const covMarkers = ['[COV]', '§COV§', '||COV||', ' COV '];
-
-  let firstDelimIdx = rawBio.length;
-  for (const markers of [catMarkers, webMarkers, emaMarkers, covMarkers]) {
-    for (const m of markers) {
-      const idx = rawBio.indexOf(m);
-      if (idx >= 0 && idx < firstDelimIdx) {
-        firstDelimIdx = idx;
-      }
-    }
-  }
-
-  bio = rawBio.substring(0, firstDelimIdx).trim();
-  category = extractMarkerVal(rawBio, catMarkers);
-  website = extractMarkerVal(rawBio, webMarkers);
-  email = extractMarkerVal(rawBio, emaMarkers);
-  coverImage = extractMarkerVal(rawBio, covMarkers);
-
-  return { bio, category, website, email, coverImage };
-}
-
-// =========================================================
-// LOGIN SCREEN (MODERN SAAS LOGIN)
-// =========================================================
-function Login({ onLogin }: { onLogin: (token: string) => void }) {
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('');
-  const [showPass, setShowPass] = useState(false);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setLoading(true);
-    try {
-      const res = await axios.post(`${API_BASE}/auth/admin-login`, {
-        username: username.trim(),
-        password: password.trim()
-      });
-      if (res.data && res.data.token) {
-        onLogin(res.data.token);
-      } else {
-        setError('Invalid admin credentials');
-      }
-    } catch (err: any) {
-      setError(err.response?.data?.message || err.response?.data?.error || 'Invalid admin credentials');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <div style={{
-      minHeight: '100vh',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      background: 'radial-gradient(circle at top left, #1E293B 0%, #0B1120 60%, #090D16 100%)',
-      padding: '24px'
-    }}>
-      <div style={{
-        width: '100%',
-        maxWidth: '430px',
-        backgroundColor: '#FFFFFF',
-        borderRadius: '20px',
-        padding: '38px 34px',
-        boxShadow: '0 25px 60px rgba(0, 0, 0, 0.45)',
-        border: '1px solid rgba(255,255,255,0.1)'
-      }}>
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginBottom: '28px' }}>
-          <div className="saas-brand-logo" style={{ width: '52px', height: '52px', borderRadius: '14px', marginBottom: '14px' }}>
-            <Play size={24} fill="white" color="white" style={{ marginLeft: '2px' }} />
-          </div>
-          <h1 style={{ fontSize: '23px', fontWeight: 800, color: '#0F172A', margin: '0 0 4px 0', letterSpacing: '-0.02em' }}>
-            B/alt Reels Admin
-          </h1>
-          <p style={{ fontSize: '13px', color: '#64748B', margin: 0, fontWeight: 500 }}>
-            Sign in to manage merchants, reels, deals &amp; moderation
-          </p>
-        </div>
-
-        {error && (
-          <div style={{
-            padding: '11px 14px',
-            borderRadius: '10px',
-            backgroundColor: '#FFF1F2',
-            border: '1px solid #FECDD3',
-            color: '#E11D48',
-            fontSize: '13px',
-            fontWeight: 600,
-            marginBottom: '18px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px'
-          }}>
-            <AlertCircle size={16} />
-            <span>{error}</span>
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit}>
-          <div style={{ marginBottom: '16px' }}>
-            <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>
-              Admin Username / Email
-            </label>
-            <input
-              type="text"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="admin"
-              required
-              style={{
-                width: '100%',
-                padding: '11px 14px',
-                borderRadius: '10px',
-                border: '1px solid #CBD5E1',
-                fontSize: '14px',
-                color: '#0F172A',
-                backgroundColor: '#F8FAFC'
-              }}
-            />
-          </div>
-
-          <div style={{ marginBottom: '22px' }}>
-            <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>
-              Password
-            </label>
-            <div style={{ position: 'relative' }}>
-              <input
-                type={showPass ? 'text' : 'password'}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                required
-                style={{
-                  width: '100%',
-                  padding: '11px 40px 11px 14px',
-                  borderRadius: '10px',
-                  border: '1px solid #CBD5E1',
-                  fontSize: '14px',
-                  color: '#0F172A',
-                  backgroundColor: '#F8FAFC'
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => setShowPass(!showPass)}
-                style={{
-                  position: 'absolute',
-                  right: '10px',
-                  top: '50%',
-                  transform: 'translateY(-50%)',
-                  background: 'none',
-                  border: 'none',
-                  color: '#64748B',
-                  padding: '4px',
-                  display: 'flex',
-                  alignItems: 'center'
-                }}
-              >
-                {showPass ? <EyeOff size={16} /> : <Eye size={16} />}
-              </button>
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="btn-saas btn-saas-primary btn-saas-rect"
-            style={{ width: '100%', padding: '12px', fontSize: '14px', fontWeight: 700 }}
-          >
-            {loading ? 'Signing in...' : 'Sign In to Dashboard'}
-          </button>
-        </form>
-      </div>
-    </div>
-  );
-}
-
-// =========================================================
-// REDESIGNED SHOP CARD FOR MERCHANT LIST
-// =========================================================
-function ShopCard({
-  shop,
-  onSelect,
-  onEdit,
-  onDelete
-}: {
-  shop: any;
-  onSelect: () => void;
-  onEdit: () => void;
-  onDelete: () => void;
-}) {
-  const [showCredentials, setShowCredentials] = useState(false);
-  const [showAllHours, setShowAllHours] = useState(false);
-  const parsedBio = parseBioMetadata(shop.bio || '');
-  const effectiveCover = shop.coverImage || shop.cover || parsedBio.coverImage || DEFAULT_PLACEHOLDER;
-  const effectiveCategory = shop.category || parsedBio.category || 'Restaurant & Cafe';
-  const effectiveBio = parsedBio.bio || shop.bio || '';
-  const effectiveWebsite = shop.website || parsedBio.website || '';
-  const effectiveEmail = shop.email || parsedBio.email || '';
-
-  const fullSchedule = parseOpeningHoursToSchedule(shop.openingHours);
-  const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  const todayName = dayNames[new Date().getDay()];
-  const todayIdx = fullSchedule.findIndex((d) => d.day.toLowerCase() === todayName.toLowerCase());
-  const orderedSchedule = todayIdx >= 0 ? [...fullSchedule.slice(todayIdx), ...fullSchedule.slice(0, todayIdx)] : fullSchedule;
-  const todayItem = orderedSchedule[0] || { day: todayName, isOpen: true, openTime: '10:00 AM', closeTime: '10:00 PM' };
-
-  const statusNormalized = (shop.status || 'active').toLowerCase();
-
-  return (
-    <div
-      onClick={onSelect}
-      className="saas-card saas-card-hover"
-      style={{
-        overflow: 'hidden',
-        display: 'flex',
-        flexDirection: 'column',
-        cursor: 'pointer',
-        position: 'relative'
-      }}
-    >
-      {/* Top Cover Banner */}
-      <div style={{ height: '128px', width: '100%', backgroundColor: '#0F172A', position: 'relative', overflow: 'hidden' }}>
-        <img
-          src={effectiveCover}
-          alt={shop.username}
-          onError={(e) => { e.currentTarget.src = DEFAULT_PLACEHOLDER; }}
-          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-        />
-        <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(to top, rgba(15,23,42,0.55), rgba(15,23,42,0.05))' }} />
-
-        {/* Top-Left Category Badge */}
-        <span style={{
-          position: 'absolute',
-          top: '12px',
-          left: '12px',
-          padding: '4px 10px',
-          borderRadius: '999px',
-          fontSize: '11px',
-          fontWeight: 700,
-          backgroundColor: 'rgba(15, 23, 42, 0.78)',
-          color: '#FFFFFF',
-          backdropFilter: 'blur(4px)'
-        }}>
-          🍔 {effectiveCategory}
-        </span>
-
-        {/* Top-Right Status Pill */}
-        <span
-          className={`status-pill ${statusNormalized}`}
-          style={{ position: 'absolute', top: '12px', right: '12px', boxShadow: '0 2px 6px rgba(0,0,0,0.15)' }}
-        >
-          {statusNormalized === 'suspended' ? 'Suspended' : statusNormalized === 'deactivated' ? 'Deactivated' : 'Active'}
-        </span>
-      </div>
-
-      {/* Card Body */}
-      <div style={{ padding: '0 18px 18px 18px', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-        <div>
-          {/* Overlapping Avatar + Quick Actions */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: '-30px', marginBottom: '12px', position: 'relative', zIndex: 2 }}>
-            <div style={{
-              width: '62px',
-              height: '62px',
-              borderRadius: '50%',
-              border: '3px solid #FFFFFF',
-              backgroundColor: '#F05123',
-              overflow: 'hidden',
-              boxShadow: '0 4px 10px rgba(15, 23, 42, 0.12)',
-              flexShrink: 0
-            }}>
-              <img
-                src={shop.userPhoto || DEFAULT_PLACEHOLDER}
-                alt={shop.username}
-                onError={(e) => { e.currentTarget.src = DEFAULT_PLACEHOLDER; }}
-                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-              />
-            </div>
-
-            <div style={{ display: 'flex', gap: '6px' }} onClick={(e) => e.stopPropagation()}>
-              <button
-                type="button"
-                onClick={onEdit}
-                className="btn-saas btn-saas-secondary btn-saas-rect"
-                style={{ padding: '6px 10px', fontSize: '12px' }}
-                title="Edit Shop Profile"
-              >
-                <Pencil size={13} /> Edit
-              </button>
-              <button
-                type="button"
-                onClick={onDelete}
-                className="btn-saas btn-saas-danger-soft btn-saas-rect"
-                style={{ padding: '6px 9px', fontSize: '12px' }}
-                title="Delete Shop"
-              >
-                <Trash2 size={13} />
-              </button>
-            </div>
-          </div>
-
-          {/* Shop Name & ID */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '4px' }}>
-            <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800, color: '#0F172A', display: 'flex', alignItems: 'center', gap: '6px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {shop.username}
-              {shop.isVerified && <ShieldCheck size={16} color="#2563EB" />}
-            </h3>
-            <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#64748B', flexShrink: 0 }}>
-              #{String(shop.id).padStart(4, '0')}
-            </span>
-          </div>
-
-          <p style={{ margin: '0 0 12px 0', fontSize: '12.5px', color: '#64748B', lineHeight: 1.4, minHeight: '34px', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-            {effectiveBio || 'Manage reels, posts, followers, and opening hours for this merchant.'}
-          </p>
-
-          {/* Compact Location & Hours Summary */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', padding: '10px 12px', backgroundColor: '#F8FAFC', borderRadius: '10px', border: '1px solid #E2E8F0', marginBottom: '12px', fontSize: '12px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#334155' }}>
-              <MapPin size={13} color="#E11D48" style={{ flexShrink: 0 }} />
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {shop.address || shop.location || 'London / Chennai'}
-              </span>
-            </div>
-
-            <div
-              onClick={(e) => {
-                e.stopPropagation();
-                setShowAllHours(!showAllHours);
-              }}
-              style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#334155', cursor: 'pointer' }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <Clock size={13} color="#1E3A8A" style={{ flexShrink: 0 }} />
-                <span style={{ fontWeight: 700, color: todayItem.isOpen ? '#16A34A' : '#EF4444' }}>
-                  {todayItem.isOpen ? 'Open:' : 'Closed:'}
-                </span>
-                <span style={{ fontWeight: 600, color: '#0F172A' }}>
-                  {todayItem.isOpen ? `${todayItem.openTime} - ${todayItem.closeTime}` : 'Closed Today'}
-                </span>
-              </div>
-              <span style={{ fontSize: '10px', color: '#64748B' }}>{showAllHours ? '▲' : '▼'}</span>
-            </div>
-
-            {showAllHours && (
-              <div
-                onClick={(e) => e.stopPropagation()}
-                style={{ marginTop: '6px', paddingTop: '6px', borderTop: '1px solid #E2E8F0', display: 'flex', flexDirection: 'column', gap: '3px' }}
-              >
-                {orderedSchedule.map((d, idx) => (
-                  <div key={d.day} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11.5px', fontWeight: idx === 0 ? 700 : 500, color: idx === 0 ? '#0F172A' : '#64748B' }}>
-                    <span>{d.day}</span>
-                    <span>{d.isOpen ? `${d.openTime} - ${d.closeTime}` : 'Closed'}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {effectiveWebsite && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }} onClick={(e) => e.stopPropagation()}>
-                <Globe size={13} color="#2563EB" />
-                <a
-                  href={effectiveWebsite.startsWith('http') ? effectiveWebsite : `https://${effectiveWebsite}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  style={{ color: '#2563EB', fontWeight: 600, textDecoration: 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                >
-                  {effectiveWebsite}
-                </a>
-              </div>
-            )}
-          </div>
-
-          {/* Masked Credentials Bar */}
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              padding: '8px 12px',
-              backgroundColor: '#FFFFFF',
-              borderRadius: '10px',
-              border: '1px solid #E2E8F0',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '8px',
-              marginBottom: '12px',
-              fontSize: '11.5px'
-            }}
-          >
-            <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#475569' }}>
-              <strong style={{ color: '#0F172A' }}>Login:</strong>{' '}
-              {showCredentials
-                ? `${effectiveEmail || 'N/A'} / ${shop.password || '••••'}`
-                : (effectiveEmail.includes('@') ? `${effectiveEmail.slice(0, 2)}••••@${effectiveEmail.split('@')[1]}` : '••••••••')}
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowCredentials(!showCredentials)}
-              style={{
-                padding: '3px 8px',
-                borderRadius: '6px',
-                border: '1px solid #CBD5E1',
-                backgroundColor: '#F8FAFC',
-                fontSize: '11px',
-                fontWeight: 600,
-                color: '#334155',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px',
-                flexShrink: 0
-              }}
-            >
-              {showCredentials ? <EyeOff size={11} /> : <Eye size={11} />}
-              {showCredentials ? 'Hide' : 'Show'}
-            </button>
-          </div>
-        </div>
-
-        {/* Footer CTA */}
-        <button
-          type="button"
-          onClick={onSelect}
-          className="btn-saas btn-saas-dark btn-saas-rect"
-          style={{ width: '100%', padding: '9px 14px', fontSize: '12.5px', justifyContent: 'space-between' }}
-        >
-          <span>Manage Shop, Reels &amp; Posts</span>
-          <ArrowUpRight size={15} />
-        </button>
-      </div>
-    </div>
-  );
-}
+import { parseBioMetadata, Login, ShopCard } from './AppComponents';
 
 // =========================================================
 // MAIN SAAS DASHBOARD SHELL & ALL ADMIN PAGES
@@ -521,6 +62,12 @@ function Dashboard({ token, onLogout }: { token: string; onLogout: () => void })
   // Add / Edit Shop Modal State
   const [showShopModal, setShowShopModal] = useState(false);
   const [editingShopId, setEditingShopId] = useState<number | null>(null);
+  const [shopId, setShopId] = useState('');
+  const [myddBranches, setMyddBranches] = useState<any[]>([]);
+  const [loadingBranches, setLoadingBranches] = useState(false);
+  const [branchSearch, setBranchSearch] = useState('');
+  const [showBranchDropdown, setShowBranchDropdown] = useState(false);
+  const [shopIsRewardEnabled, setShopIsRewardEnabled] = useState(true);
   const [shopUsername, setShopUsername] = useState('');
   const [shopEmail, setShopEmail] = useState('');
   const [shopPassword, setShopPassword] = useState('');
@@ -531,7 +78,7 @@ function Dashboard({ token, onLogout }: { token: string; onLogout: () => void })
   const [shopLatitude, setShopLatitude] = useState(51.5074);
   const [shopLongitude, setShopLongitude] = useState(-0.1278);
   const [shopOpeningHours, setShopOpeningHours] = useState('Mon - Sun: 10:00 AM - 10:00 PM');
-  const [shopCategory, setShopCategory] = useState('Chicken Burger');
+  const [shopCategory, setShopCategory] = useState('Restaurant & Food');
   const [shopWebsite, setShopWebsite] = useState('');
   const [shopCoverImage, setShopCoverImage] = useState('');
   const [shopPhoto, setShopPhoto] = useState('');
@@ -634,6 +181,17 @@ function Dashboard({ token, onLogout }: { token: string; onLogout: () => void })
       if (menuRes.status === 'fulfilled' && Array.isArray(menuRes.value.data)) {
         setMenuItems(menuRes.value.data);
       }
+
+      // Fetch MyDD branches from API
+      axios.get(`${API_BASE}/admin/mydd-branches`, config)
+        .then((res) => {
+          if (res.data && Array.isArray(res.data.branches)) {
+            setMyddBranches(res.data.branches);
+          }
+        })
+        .catch((err) => {
+          console.warn('Failed to fetch MyDD branches:', err?.message);
+        });
     } catch (err) {
       console.error('Failed to fetch dashboard data:', err);
     } finally {
@@ -769,9 +327,26 @@ function Dashboard({ token, onLogout }: { token: string; onLogout: () => void })
     }
   };
 
+  // Quick toggle rewards enabled/disabled for a shop
+  const handleToggleRewards = async (shop: any) => {
+    try {
+      const config = { headers: { Authorization: `Bearer ${token}` } };
+      const res = await axios.put(`${API_BASE}/admin/merchants/${shop.id}/toggle-rewards`, {}, config);
+      const newStatus = res.data?.isRewardEnabled;
+      setUsers((prev) => prev.map((u) => u.id === shop.id ? { ...u, isRewardEnabled: newStatus } : u));
+      showToast(`Rewards ${newStatus ? 'enabled' : 'disabled'} for ${shop.username}!`, 'success');
+    } catch (err: any) {
+      showToast(err.response?.data?.error || 'Failed to toggle rewards', 'error');
+    }
+  };
+
   // Open Create Shop Modal
   const openCreateShopModal = () => {
     setEditingShopId(null);
+    setShopId('');
+    setShopIsRewardEnabled(true);
+    setBranchSearch('');
+    setShowBranchDropdown(false);
     setShopUsername('');
     setShopEmail('');
     setShopPassword('');
@@ -782,7 +357,7 @@ function Dashboard({ token, onLogout }: { token: string; onLogout: () => void })
     setShopLatitude(51.5074);
     setShopLongitude(-0.1278);
     setShopOpeningHours('Mon - Sun: 10:00 AM - 10:00 PM');
-    setShopCategory('Chicken Burger');
+    setShopCategory('Restaurant & Food');
     setShopWebsite('');
     setShopCoverImage('');
     setShopPhoto('');
@@ -795,6 +370,10 @@ function Dashboard({ token, onLogout }: { token: string; onLogout: () => void })
   const openEditShopModal = (shop: any) => {
     const pb = parseBioMetadata(shop.bio || '');
     setEditingShopId(shop.id);
+    setShopId(shop.shopId ? String(shop.shopId) : '');
+    setShopIsRewardEnabled(shop.isRewardEnabled !== false);
+    setBranchSearch('');
+    setShowBranchDropdown(false);
     setShopUsername(shop.username || '');
     setShopEmail(shop.email || pb.email || '');
     setShopPassword('');
@@ -819,6 +398,8 @@ function Dashboard({ token, onLogout }: { token: string; onLogout: () => void })
     try {
       const config = { headers: { Authorization: `Bearer ${token}` } };
       const payload: any = {
+        shopId: shopId.trim() ? shopId.trim() : null,
+        isRewardEnabled: shopIsRewardEnabled,
         username: shopUsername,
         email: shopEmail,
         phoneNumber: shopPhone,
@@ -951,6 +532,7 @@ function Dashboard({ token, onLogout }: { token: string; onLogout: () => void })
       (s.email || '').toLowerCase().includes(q) ||
       (s.category || '').toLowerCase().includes(q) ||
       (s.location || '').toLowerCase().includes(q) ||
+      (s.shopId && String(s.shopId).toLowerCase().includes(q)) ||
       String(s.id).includes(q);
     const statusNorm = (s.status || 'active').toLowerCase();
     const matchesStatus = merchantStatusFilter === 'all' || statusNorm === merchantStatusFilter;
@@ -1861,7 +1443,7 @@ function Dashboard({ token, onLogout }: { token: string; onLogout: () => void })
                         </button>
                       </div>
                     ) : merchantViewMode === 'grid' ? (
-                      <div className="reels-grid">
+                      <div className="merchant-cards-grid">
                         {filteredShops.map((shop) => (
                           <ShopCard
                             key={shop.id}
@@ -1869,6 +1451,7 @@ function Dashboard({ token, onLogout }: { token: string; onLogout: () => void })
                             onSelect={() => setSelectedMerchantId(shop.id)}
                             onEdit={() => openEditShopModal(shop)}
                             onDelete={() => setShopToDelete(shop)}
+                            onToggleRewards={handleToggleRewards}
                           />
                         ))}
                       </div>
@@ -1878,6 +1461,8 @@ function Dashboard({ token, onLogout }: { token: string; onLogout: () => void })
                           <thead>
                             <tr>
                               <th>ID</th>
+                              <th>Shop ID</th>
+                              <th>Rewards</th>
                               <th>Shop Profile</th>
                               <th>Category</th>
                               <th>Email &amp; Credentials</th>
@@ -1894,6 +1479,33 @@ function Dashboard({ token, onLogout }: { token: string; onLogout: () => void })
                               return (
                                 <tr key={shop.id} onClick={() => setSelectedMerchantId(shop.id)} style={{ cursor: 'pointer' }}>
                                   <td style={{ fontWeight: 700, color: '#64748B' }}>#{String(shop.id).padStart(4, '0')}</td>
+                                  <td>
+                                    {shop.shopId ? (
+                                      <span style={{ fontWeight: 700, color: '#0F766E', backgroundColor: '#CCFBF1', padding: '3px 8px', borderRadius: '6px', fontSize: '12px' }}>
+                                        #{shop.shopId}
+                                      </span>
+                                    ) : (
+                                      <span style={{ color: '#94A3B8', fontSize: '12px' }}>—</span>
+                                    )}
+                                  </td>
+                                  <td onClick={(e) => e.stopPropagation()}>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleRewards(shop)}
+                                      style={{
+                                        padding: '3px 8px',
+                                        borderRadius: '999px',
+                                        border: 'none',
+                                        fontSize: '11px',
+                                        fontWeight: 700,
+                                        cursor: 'pointer',
+                                        backgroundColor: shop.isRewardEnabled !== false ? '#DCFCE7' : '#FEE2E2',
+                                        color: shop.isRewardEnabled !== false ? '#15803D' : '#B91C1C'
+                                      }}
+                                    >
+                                      {shop.isRewardEnabled !== false ? '● Enabled' : '○ Disabled'}
+                                    </button>
+                                  </td>
                                   <td>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                                       <img
@@ -2418,14 +2030,223 @@ function Dashboard({ token, onLogout }: { token: string; onLogout: () => void })
             </div>
 
             <form onSubmit={handleSaveShop}>
+              {/* MyDD Point Branch Selection & Shop ID */}
+              <div style={{
+                backgroundColor: '#F0FDFA',
+                border: '1.5px solid #99F6E4',
+                borderRadius: '12px',
+                padding: '16px',
+                marginBottom: '18px',
+                position: 'relative'
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <Store size={18} color="#0D9488" />
+                    <strong style={{ fontSize: '14px', color: '#0F766E' }}>MyDD Point Shop ID &amp; Branch Link</strong>
+                    <span style={{ fontSize: '11px', fontWeight: 700, backgroundColor: '#CCFBF1', color: '#0F766E', padding: '2px 8px', borderRadius: '999px' }}>
+                      {myddBranches.length} Branches Available
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setLoadingBranches(true);
+                      try {
+                        const res = await axios.get(`${API_BASE}/admin/mydd-branches`, { headers: { Authorization: `Bearer ${token}` } });
+                        if (res.data?.branches) setMyddBranches(res.data.branches);
+                        showToast(`Refreshed ${res.data?.branches?.length || 0} MyDD branches!`, 'success');
+                      } catch (_) {
+                        showToast('Failed to refresh MyDD branches', 'error');
+                      } finally {
+                        setLoadingBranches(false);
+                      }
+                    }}
+                    style={{ background: 'none', border: 'none', color: '#0D9488', fontSize: '12px', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
+                  >
+                    <RefreshCw size={12} className={loadingBranches ? 'animate-spin' : ''} />
+                    {loadingBranches ? 'Fetching...' : 'Sync Branches'}
+                  </button>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr 1fr', gap: '12px', alignItems: 'flex-start' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#134E4A', marginBottom: '5px' }}>
+                      Shop ID (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={shopId}
+                      onChange={(e) => setShopId(e.target.value)}
+                      placeholder="e.g. 12983, 36807"
+                      style={{
+                        width: '100%',
+                        padding: '10px 12px',
+                        borderRadius: '8px',
+                        border: '1.5px solid #5EEAD4',
+                        backgroundColor: '#FFFFFF',
+                        fontSize: '13.5px',
+                        fontWeight: 700,
+                        color: '#0F172A'
+                      }}
+                    />
+                    <span style={{ fontSize: '11px', color: '#0F766E', marginTop: '3px', display: 'block' }}>
+                      Enter MyDD shop ID (optional)
+                    </span>
+                  </div>
+
+                  <div style={{ position: 'relative' }}>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#134E4A', marginBottom: '5px' }}>
+                      Pick Shop ID from Branches
+                    </label>
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                      <div style={{ position: 'relative', flex: 1 }}>
+                        <input
+                          type="text"
+                          value={branchSearch}
+                          onChange={(e) => {
+                            setBranchSearch(e.target.value);
+                            setShowBranchDropdown(true);
+                          }}
+                          onFocus={() => setShowBranchDropdown(true)}
+                          placeholder="Search branch ID or name..."
+                          style={{
+                            width: '100%',
+                            padding: '10px 12px 10px 32px',
+                            borderRadius: '8px',
+                            border: '1.5px solid #5EEAD4',
+                            backgroundColor: '#FFFFFF',
+                            fontSize: '13px'
+                          }}
+                        />
+                        <Search size={14} color="#0D9488" style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)' }} />
+                      </div>
+                      {branchSearch && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBranchSearch('');
+                            setShowBranchDropdown(false);
+                          }}
+                          style={{ padding: '0 10px', borderRadius: '8px', border: '1px solid #CBD5E1', backgroundColor: '#FFFFFF', color: '#64748B', cursor: 'pointer' }}
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </div>
+
+                    {showBranchDropdown && (
+                      <div style={{
+                        position: 'absolute',
+                        top: '100%',
+                        left: 0,
+                        right: 0,
+                        maxHeight: '230px',
+                        overflowY: 'auto',
+                        backgroundColor: '#FFFFFF',
+                        borderRadius: '8px',
+                        border: '1px solid #CBD5E1',
+                        marginTop: '4px',
+                        boxShadow: '0 10px 25px -5px rgba(0,0,0,0.15)',
+                        zIndex: 999
+                      }}>
+                        {myddBranches
+                          .filter((b) => {
+                            if (!branchSearch.trim()) return true;
+                            const q = branchSearch.toLowerCase();
+                            return (
+                              String(b.shopId).includes(q) ||
+                              (b.shopName || '').toLowerCase().includes(q) ||
+                              (b.address || '').toLowerCase().includes(q) ||
+                              (b.location || '').toLowerCase().includes(q)
+                            );
+                          })
+                          .slice(0, 40)
+                          .map((b) => (
+                            <div
+                              key={b.shopId}
+                              onClick={() => {
+                                setShopId(String(b.shopId));
+                                setBranchSearch(`${b.shopName} (#${b.shopId})`);
+                                setShowBranchDropdown(false);
+                                showToast(`Shop ID #${b.shopId} set! (Shop profile kept unchanged)`, 'success');
+                              }}
+                              style={{
+                                padding: '9px 12px',
+                                borderBottom: '1px solid #F1F5F9',
+                                cursor: 'pointer',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                fontSize: '12.5px',
+                                backgroundColor: '#FFFFFF'
+                              }}
+                              onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#F0FDFA')}
+                              onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = '#FFFFFF')}
+                            >
+                              <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginRight: '8px' }}>
+                                <strong style={{ color: '#0F172A' }}>{b.shopName}</strong>
+                                <span style={{ color: '#64748B', marginLeft: '6px', fontSize: '11.5px' }}>{b.address || b.location}</span>
+                              </div>
+                              <span style={{ fontSize: '11px', fontWeight: 800, color: '#0D9488', backgroundColor: '#CCFBF1', padding: '2px 7px', borderRadius: '4px', flexShrink: 0 }}>
+                                #{b.shopId}
+                              </span>
+                            </div>
+                          ))}
+                        {myddBranches.length === 0 && (
+                          <div style={{ padding: '12px', textAlign: 'center', color: '#94A3B8', fontSize: '12px' }}>
+                            {loadingBranches ? 'Loading branches from MyDD...' : 'No branches returned.'}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Reward Enable / Disable Button */}
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#134E4A', marginBottom: '5px' }}>
+                      Loyalty Rewards
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShopIsRewardEnabled(!shopIsRewardEnabled)}
+                      style={{
+                        width: '100%',
+                        padding: '10px 12px',
+                        borderRadius: '8px',
+                        border: `1.5px solid ${shopIsRewardEnabled ? '#86EFAC' : '#FCA5A5'}`,
+                        backgroundColor: shopIsRewardEnabled ? '#F0FDF4' : '#FEF2F2',
+                        color: shopIsRewardEnabled ? '#15803D' : '#B91C1C',
+                        fontSize: '13px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '7px'
+                      }}
+                    >
+                      <span style={{
+                        width: '8px',
+                        height: '8px',
+                        borderRadius: '50%',
+                        backgroundColor: shopIsRewardEnabled ? '#22C55E' : '#EF4444'
+                      }} />
+                      {shopIsRewardEnabled ? 'Rewards: Enabled' : 'Rewards: Disabled'}
+                    </button>
+                    <span style={{ fontSize: '11px', color: '#0F766E', marginTop: '3px', display: 'block' }}>
+                      {shopIsRewardEnabled ? 'Active for customer rewards' : 'Rewards turned off for this shop'}
+                    </span>
+                  </div>
+                </div>
+              </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px', marginBottom: '14px' }}>
                 <div>
                   <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Shop Name *</label>
-                  <input type="text" value={shopUsername} onChange={(e) => setShopUsername(e.target.value)} required placeholder="e.g. Mcdonalds" style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13.5px' }} />
+                  <input type="text" value={shopUsername} onChange={(e) => setShopUsername(e.target.value)} required placeholder="e.g. KFC, Subway" style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13.5px' }} />
                 </div>
                 <div>
                   <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Business Category</label>
-                  <input type="text" value={shopCategory} onChange={(e) => setShopCategory(e.target.value)} placeholder="e.g. Chicken Burger" style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13.5px' }} />
+                  <input type="text" value={shopCategory} onChange={(e) => setShopCategory(e.target.value)} placeholder="e.g. Restaurant & Food" style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13.5px' }} />
                 </div>
               </div>
 
@@ -2449,7 +2270,7 @@ function Dashboard({ token, onLogout }: { token: string; onLogout: () => void })
                 </div>
                 <div>
                   <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>Website URL</label>
-                  <input type="text" value={shopWebsite} onChange={(e) => setShopWebsite(e.target.value)} placeholder="www.mcdonalds.com" style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13.5px' }} />
+                  <input type="text" value={shopWebsite} onChange={(e) => setShopWebsite(e.target.value)} placeholder="e.g. https://myshop.com" style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '13.5px' }} />
                 </div>
               </div>
 

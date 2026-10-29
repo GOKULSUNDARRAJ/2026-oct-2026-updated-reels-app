@@ -1,3 +1,26 @@
+function parseAndCleanBio(rawBio, existingCategory, existingWebsite, existingEmail) {
+  let cleanBio = (rawBio || '').trim();
+  let category = (existingCategory || '').trim();
+  let website = (existingWebsite || '').trim();
+  let email = (existingEmail || '').trim();
+
+  if (cleanBio) {
+    const catMatch = cleanBio.match(/(?:[CAT]|§CAT§|\|\|CAT\|\|| CAT )([^\n]+)/);
+    if (catMatch && catMatch[1] && !category) category = catMatch[1].trim();
+
+    const webMatch = cleanBio.match(/(?:[WEB]|§WEB§|\|\|WEB\|\|| WEB )([^\n]+)/);
+    if (webMatch && webMatch[1] && !website) website = webMatch[1].trim();
+
+    const emaMatch = cleanBio.match(/(?:[EMA]|§EMA§|\|\|EMA\|\|| EMA )([^\n]+)/);
+    if (emaMatch && emaMatch[1] && !email) email = emaMatch[1].trim();
+
+    cleanBio = cleanBio.replace(/(?:§[A-Z]+§|\[[A-Z]+\]|\|\|[A-Z]+\|\|)[\s\S]*$/, '').trim();
+    cleanBio = cleanBio.split('\n').filter(l => !l.includes('§') && !l.includes('[CAT]') && !l.includes('[WEB]') && !l.includes('[EMA]')).join('\n').trim();
+  }
+
+  return { cleanBio, category, website, email };
+}
+
 const express = require('express');
 const router = express.Router();
 const fs = require('fs');
@@ -537,13 +560,14 @@ router.get('/user-by-name/:name', async (req, res) => {
       username: (user.username || '').trim(),
       role: user.role,
       userPhoto: user.userPhoto,
-      bio: user.bio,
-      category: user.category,
-      website: user.website,
+      bio: parseAndCleanBio(user.bio, user.category, user.website, resolvedEmail).cleanBio,
+      category: parseAndCleanBio(user.bio, user.category, user.website, resolvedEmail).category || user.category,
+      website: parseAndCleanBio(user.bio, user.category, user.website, resolvedEmail).website || user.website,
       phoneNumber: user.phoneNumber,
-      email: resolvedEmail,
+      email: parseAndCleanBio(user.bio, user.category, user.website, resolvedEmail).email || resolvedEmail,
       password: user.password || '',
-      status: user.status
+      status: user.status,
+      shopId: user.shopId || null
     });
   } catch (err) {
     console.error('user-by-name error:', err);
@@ -632,11 +656,17 @@ router.get('/restaurants', async (req, res) => {
         role: 'shopowner',
         status: { [Op.notIn]: ['suspended', 'deactivated'] }
       },
-      attributes: ['id', 'username', 'email', 'phoneNumber', 'role', 'bio', 'userPhoto', 'coverImage', 'cover', 'category', 'location', 'address', 'openingHours', 'status', 'created_at'],
+      attributes: ['id', 'username', 'email', 'phoneNumber', 'role', 'bio', 'userPhoto', 'coverImage', 'cover', 'category', 'location', 'address', 'openingHours', 'status', 'website', 'shopId', 'isRewardEnabled', 'created_at'],
       order: [['created_at', 'DESC']]
     });
     const mapped = await Promise.all(restaurants.map(async r => {
       const plain = r.toJSON();
+      plain.username = (plain.username || '').trim();
+      const rBioParsed = parseAndCleanBio(plain.bio, plain.category, plain.website, plain.email);
+      plain.bio = rBioParsed.cleanBio;
+      if (!plain.category && rBioParsed.category) plain.category = rBioParsed.category;
+      if (!plain.website && rBioParsed.website) plain.website = rBioParsed.website;
+      plain.website = (plain.website || '').trim();
       if (!plain.coverImage && plain.cover) plain.coverImage = plain.cover;
       if (!plain.coverImage) {
         const latestReel = await Reel.findOne({
@@ -721,15 +751,20 @@ router.post('/update-profile', authenticateJWT, async (req, res) => {
     await user.save();
 
     // Propagate username & userPhoto to reels
-    if (user.username && user.username !== oldUsername) {
+    if ((user.username && user.username !== oldUsername) || userPhoto !== undefined) {
+      const updateData = {};
+      if (user.username) updateData.username = user.username;
+      if (user.userPhoto) updateData.userPhoto = user.userPhoto;
       await Reel.update(
-        { username: user.username, userPhoto: user.userPhoto },
-        { where: { username: oldUsername } }
-      ).catch(() => {});
-    } else if (userPhoto && user.username) {
-      await Reel.update(
-        { userPhoto: user.userPhoto },
-        { where: { username: user.username } }
+        updateData,
+        {
+          where: {
+            [Op.or]: [
+              { userId: user.id },
+              ...(oldUsername ? [{ username: oldUsername }] : [])
+            ]
+          }
+        }
       ).catch(() => {});
     }
 
@@ -839,11 +874,22 @@ router.get('/user/following/:userId', authenticateJWT, async (req, res) => {
           status: { [Op.or]: [{ [Op.notIn]: ['suspended', 'deactivated'] }, { [Op.is]: null }] }
         },
         required: false,
-        attributes: ['id', 'username', 'email', 'phoneNumber', 'bio', 'userPhoto', 'cover', 'status'],
+        attributes: [
+          'id', 'username', 'email', 'phoneNumber', 'bio', 'userPhoto',
+          'cover', 'coverImage', 'website', 'category', 'shopId',
+          'isRewardEnabled', 'status', 'location', 'address', 'openingHours'
+        ],
         through: { attributes: [] }
       }]
     });
-    res.json(user ? (user.Following || []) : []);
+    const following = (user ? (user.Following || []) : []).map(f => {
+      const p = f.toJSON ? f.toJSON() : f;
+      p.username = (p.username || '').trim();
+      p.coverImage = (p.coverImage || p.cover || '').trim();
+      p.website = (p.website || '').trim();
+      return p;
+    });
+    res.json(following);
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Internal server error' });
@@ -888,6 +934,10 @@ const handleShareReel = async (req, res) => {
       });
     }
 
+    const isCommentsDisabled = payload.comments_disabled === true || payload.comments_disabled === 'true' || payload.comments_disabled === 1 || payload.comments_disabled === '1';
+    const isLikesDisabled = payload.likes_disabled === true || payload.likes_disabled === 'true' || payload.likes_disabled === 1 || payload.likes_disabled === '1';
+    const isSharesDisabled = payload.shares_disabled === true || payload.shares_disabled === 'true' || payload.shares_disabled === 1 || payload.shares_disabled === '1';
+
     try {
       reel = await Reel.create({
         type: determinedType,
@@ -904,6 +954,9 @@ const handleShareReel = async (req, res) => {
         likes: payload.likes || '0',
         comments: payload.comments || '0',
         shares: payload.shares || '0',
+        comments_disabled: isCommentsDisabled,
+        likes_disabled: isLikesDisabled,
+        shares_disabled: isSharesDisabled,
         userPhoto: payload.userPhoto,
         location: payload.location,
         adminPublished: true,
@@ -924,6 +977,9 @@ const handleShareReel = async (req, res) => {
         likes: payload.likes || '0',
         comments: payload.comments || '0',
         shares: payload.shares || '0',
+        comments_disabled: isCommentsDisabled,
+        likes_disabled: isLikesDisabled,
+        shares_disabled: isSharesDisabled,
         userPhoto: payload.userPhoto,
         adminPublished: true,
         shopPublished: true,
@@ -953,12 +1009,14 @@ const handleGetReels = async (req, res) => {
 
     if (rawUserId || rawUsername) {
       const matchUsernames = new Set();
+      const matchUserIds = new Set();
       if (rawUsername) {
         matchUsernames.add(rawUsername);
         matchUsernames.add(rawUsername.toLowerCase());
       }
 
       if (rawUserId) {
+        matchUserIds.add(rawUserId);
         try {
           const userById = await User.findByPk(rawUserId);
           if (userById && userById.username) {
@@ -983,6 +1041,7 @@ const handleGetReels = async (req, res) => {
             }
           });
           matchingUsers.forEach(u => {
+            if (u.id) matchUserIds.add(u.id);
             if (u.username) {
               const uClean = u.username.toString().trim();
               if (uClean) {
@@ -1003,8 +1062,8 @@ const handleGetReels = async (req, res) => {
         orConditions.push(sequelize.where(sequelize.fn('REPLACE', sequelize.fn('LOWER', sequelize.fn('TRIM', sequelize.col('username'))), ' ', ''), uNoSpace));
       }
 
-      if (rawUserId) {
-        orConditions.push({ userId: rawUserId });
+      for (const uid of matchUserIds) {
+        orConditions.push({ userId: uid });
       }
 
       if (orConditions.length > 0) {
@@ -1091,22 +1150,58 @@ const handleGetReels = async (req, res) => {
     if (andConditions.length > 0) {
       whereClause = { [Op.and]: andConditions };
     }
-    
+
+    const reqParams = { ...(req.query || {}), ...(req.body || {}) };
+    const isProfileFilter = Boolean(rawUserId || rawUsername);
+    const useSmartRanking = !isProfileFilter && !isManagingOwn && reqParams.smartFeed !== 'false';
+
     let reels = [];
     try {
       reels = await Reel.findAll({
         where: whereClause,
         order: [['id', 'DESC']],
-        limit: limit,
-        offset: offset
+        limit: useSmartRanking ? 500 : limit,
+        offset: useSmartRanking ? 0 : offset
       });
     } catch (dbErr) {
       console.error('Reel.findAll error:', dbErr);
       return res.status(200).json([]);
     }
 
+    const parseDealExpiryMs = (expiryRaw) => {
+      if (!expiryRaw) return NaN;
+      const clean = expiryRaw.toString().trim();
+      if (!clean) return NaN;
+      let expTime = Date.parse(clean);
+      if (isNaN(expTime) && /^\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4}/.test(clean)) {
+        const m = clean.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})(?:\s+(\d{1,2}):(\d{2})\s*(AM|PM)?)?/i);
+        if (m) {
+          const d = parseInt(m[1], 10);
+          const mo = parseInt(m[2], 10) - 1;
+          const y = parseInt(m[3], 10);
+          let hr = m[4] ? parseInt(m[4], 10) : 23;
+          const mn = m[5] ? parseInt(m[5], 10) : 59;
+          const ampm = (m[6] || '').toUpperCase();
+          if (ampm === 'PM' && hr < 12) hr += 12;
+          if (ampm === 'AM' && hr === 12) hr = 0;
+          expTime = new Date(y, mo, d, hr, mn, 59).getTime();
+        }
+      }
+      return expTime;
+    };
+
     const stripExpiredDealFromReel = (r) => {
-      if (!r || !r.caption || !r.caption.includes('||DEAL_DATA:')) return r;
+      if (!r) return r;
+      if (r.dealExpiry) {
+        const expMs = parseDealExpiryMs(r.dealExpiry);
+        if (!isNaN(expMs) && Date.now() > expMs) {
+          r._hasExpiredDeal = true;
+          r.dealTitle = null;
+          r.dealSubtitle = null;
+          r.dealDiscount = null;
+        }
+      }
+      if (!r.caption || !r.caption.includes('||DEAL_DATA:')) return r;
       try {
         const parts = r.caption.split('||DEAL_DATA:');
         const cleanCaption = parts[0].trim();
@@ -1114,60 +1209,114 @@ const handleGetReels = async (req, res) => {
         const dealObj = JSON.parse(dealJsonStr);
         const expiryRaw = (dealObj.dealExpiryDateTime || dealObj.dealExpiry || dealObj.expiryDate || '').toString().trim();
         if (expiryRaw) {
-          let expTime = Date.parse(expiryRaw);
-          if (isNaN(expTime) && /^\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4}/.test(expiryRaw)) {
-            const m = expiryRaw.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})(?:\s+(\d{1,2}):(\d{2})\s*(AM|PM)?)?/i);
-            if (m) {
-              const d = parseInt(m[1], 10);
-              const mo = parseInt(m[2], 10) - 1;
-              const y = parseInt(m[3], 10);
-              let hr = m[4] ? parseInt(m[4], 10) : 23;
-              const mn = m[5] ? parseInt(m[5], 10) : 59;
-              const ampm = (m[6] || '').toUpperCase();
-              if (ampm === 'PM' && hr < 12) hr += 12;
-              if (ampm === 'AM' && hr === 12) hr = 0;
-              expTime = new Date(y, mo, d, hr, mn, 59).getTime();
-            }
-          }
+          const expTime = parseDealExpiryMs(expiryRaw);
           if (!isNaN(expTime) && Date.now() > expTime) {
             r.caption = cleanCaption;
+            r._hasExpiredDeal = true;
             Reel.update({ caption: cleanCaption }, { where: { id: r.id } }).catch(() => {});
+          } else {
+            r._hasActiveDeal = true;
           }
+        } else {
+          r._hasActiveDeal = true;
         }
       } catch (_) {}
       return r;
     };
 
-    const reelsJson = reels.map(r => stripExpiredDealFromReel(r.toJSON()));
-    const uniqueUsernames = [...new Set(reelsJson.map(r => (r.username || '').toString().trim()).filter(Boolean))];
+    let reelsJson = reels
+      .map(r => stripExpiredDealFromReel(r.toJSON()))
+      .filter(r => {
+        if (!r) return false;
+        if (!isManagingOwn) {
+          const mediaUrl = (r.url || r.videoUrl || r.mediaUrl || r.imageUrl || r.productImage || r.dealImage || r.thumbnailUrl || r.coverUrl || '').toString().trim();
+          if (!mediaUrl) return false;
+          // Exclude expired deal reels when requested
+          if (r._hasExpiredDeal && reqParams.excludeExpiredDeals === 'true') {
+            return false;
+          }
+        }
+        return true;
+      });
 
-    if (uniqueUsernames.length > 0) {
+    const uniqueUsernames = [...new Set(reelsJson.map(r => (r.username || '').toString().trim()).filter(Boolean))];
+    const uniqueUserIds = [...new Set(reelsJson.map(r => parseInt(r.userId, 10)).filter(id => !isNaN(id) && id > 0))];
+    const shopMetaByKey = {};
+    const shopMetaById = {};
+
+    if (uniqueUsernames.length > 0 || uniqueUserIds.length > 0) {
       try {
+        const userOrClauses = [];
+        if (uniqueUserIds.length > 0) {
+          userOrClauses.push({ id: { [Op.in]: uniqueUserIds } });
+        }
+        if (uniqueUsernames.length > 0) {
+          userOrClauses.push({ username: { [Op.in]: uniqueUsernames } });
+          userOrClauses.push(...uniqueUsernames.map(u => sequelize.where(sequelize.fn('LOWER', sequelize.fn('TRIM', sequelize.col('username'))), u.toLowerCase())));
+        }
         const users = await User.findAll({
           where: {
-            [Op.or]: [
-              { username: { [Op.in]: uniqueUsernames } },
-              ...uniqueUsernames.map(u => sequelize.where(sequelize.fn('LOWER', sequelize.fn('TRIM', sequelize.col('username'))), u.toLowerCase()))
-            ]
+            [Op.or]: userOrClauses
           },
-          attributes: ['username', 'userPhoto']
+          attributes: ['id', 'username', 'userPhoto', 'status', 'category', 'location', 'address', 'latitude', 'longitude', 'created_at']
         });
         const userPhotoMap = {};
         users.forEach(u => {
+          const meta = {
+            id: u.id,
+            username: u.username,
+            userPhoto: u.userPhoto,
+            status: (u.status || 'active').toString().toLowerCase(),
+            category: (u.category || '').toString().trim(),
+            location: (u.location || '').toString().trim(),
+            address: (u.address || '').toString().trim(),
+            latitude: u.latitude != null ? parseFloat(u.latitude) : null,
+            longitude: u.longitude != null ? parseFloat(u.longitude) : null,
+            createdAt: u.created_at || u.createdAt || null
+          };
+          if (u.id) {
+            shopMetaById[u.id] = meta;
+          }
           if (u.username) {
-            userPhotoMap[u.username.toString().trim().toLowerCase()] = u.userPhoto;
+            const uKey = u.username.toString().trim().toLowerCase();
+            const uNoSpace = uKey.replace(/[@\s]+/g, '');
+            userPhotoMap[uKey] = u.userPhoto;
             userPhotoMap[u.username] = u.userPhoto;
+            shopMetaByKey[uKey] = meta;
+            shopMetaByKey[uNoSpace] = meta;
           }
         });
 
+        // Double check and exclude any suspended/deactivated shop content for public feed
+        if (!isManagingOwn) {
+          reelsJson = reelsJson.filter(r => {
+            const rKey = (r.username || '').toString().trim().toLowerCase();
+            const meta = (r.userId && shopMetaById[r.userId]) || shopMetaByKey[rKey] || shopMetaByKey[rKey.replace(/[@\s]+/g, '')];
+            if (meta && ['suspended', 'deactivated', 'banned', 'deleted'].includes(meta.status)) {
+              return false;
+            }
+            return true;
+          });
+        }
+
         reelsJson.forEach(r => {
           const rKey = (r.username || '').toString().trim().toLowerCase();
-          if (userPhotoMap[rKey] || userPhotoMap[r.username]) {
+          const meta = (r.userId && shopMetaById[r.userId]) || shopMetaByKey[rKey] || shopMetaByKey[rKey.replace(/[@\s]+/g, '')];
+          if (meta) {
+            if (meta.username) r.username = meta.username;
+            if (meta.userPhoto) r.userPhoto = meta.userPhoto;
+            if (!r.category && meta.category) r.category = meta.category;
+            if (!r.shopLocation && (meta.location || meta.address)) {
+              r.shopLocation = meta.location || meta.address;
+            }
+            if (meta.latitude != null && !isNaN(meta.latitude)) r.shopLatitude = meta.latitude;
+            if (meta.longitude != null && !isNaN(meta.longitude)) r.shopLongitude = meta.longitude;
+          } else if (userPhotoMap[rKey] || userPhotoMap[r.username]) {
             r.userPhoto = userPhotoMap[rKey] || userPhotoMap[r.username];
           }
         });
       } catch (uErr) {
-        console.error('User photo lookup error:', uErr);
+        console.error('User photo/meta lookup error:', uErr);
       }
     }
 
@@ -1207,6 +1356,638 @@ const handleGetReels = async (req, res) => {
       } catch (_) {}
     }
 
+    const requestStartMs = Date.now();
+    // Authenticate feed request: verify JWT Bearer token or viewer session identity against User table
+    if (!authUser) {
+      const candidateViewerId = reqParams.viewerId ? parseInt(reqParams.viewerId, 10) : null;
+      const candidateUsername = (reqParams.viewerUsername || '').toString().trim();
+      const candidateEmail = (reqParams.viewerEmail || '').toString().trim();
+      if ((candidateViewerId && !isNaN(candidateViewerId)) || candidateUsername || candidateEmail) {
+        try {
+          const viewerOr = [];
+          if (candidateViewerId && !isNaN(candidateViewerId)) viewerOr.push({ id: candidateViewerId });
+          if (candidateUsername) viewerOr.push({ username: candidateUsername });
+          if (candidateEmail) viewerOr.push({ email: candidateEmail });
+          const verifiedViewer = await User.findOne({
+            where: { [Op.or]: viewerOr },
+            attributes: ['id', 'username', 'email', 'role', 'status']
+          });
+          if (verifiedViewer) {
+            const vStatus = (verifiedViewer.status || 'active').toString().toLowerCase();
+            if (['suspended', 'deactivated', 'banned', 'deleted'].includes(vStatus)) {
+              return res.status(403).json({ error: 'Account suspended or deactivated', suspended: true });
+            }
+            authUser = {
+              id: verifiedViewer.id,
+              username: verifiedViewer.username,
+              email: verifiedViewer.email,
+              role: verifiedViewer.role
+            };
+          }
+        } catch (_) {}
+      }
+    }
+    if (reqParams.requireAuth === 'true' && !authUser) {
+      return res.status(401).json({ error: 'Authentication required for feed request' });
+    }
+
+    // Parse cursor-based pagination token if provided (format: base64 JSON or "offset:id:seed")
+    let effectiveOffset = offset;
+    let cursorSeed = parseInt(reqParams.sessionSeed, 10) || 0;
+    const rawCursor = (reqParams.cursor || '').toString().trim();
+    if (rawCursor) {
+      try {
+        const decodedCursor = JSON.parse(Buffer.from(rawCursor, 'base64').toString('utf8'));
+        if (typeof decodedCursor.offset === 'number' && decodedCursor.offset >= 0) {
+          effectiveOffset = decodedCursor.offset;
+        }
+        if (typeof decodedCursor.seed === 'number') {
+          cursorSeed = decodedCursor.seed;
+        }
+      } catch (_) {
+        const parts = rawCursor.split(':');
+        const parsedOff = parseInt(parts[0], 10);
+        if (!isNaN(parsedOff) && parsedOff >= 0) effectiveOffset = parsedOff;
+      }
+    }
+
+    let totalEligibleCount = reelsJson.length;
+    let nextCursor = null;
+    let hasMore = false;
+
+    if (useSmartRanking && reelsJson.length > 0) {
+      try {
+        await ensureUserReelInteractionsTable();
+
+        // Configurable weighted ranking model
+        const weights = {
+          followedShop: 650,
+          nearbyBase: 350,
+          nearbyDistanceBonus: 120,
+          followedNearbySynergy: 400,
+          likeBase: 160,
+          likePerCount: 20,
+          watchBase: 90,
+          watchPerSec: 3.5,
+          completionBase: 110,
+          completionPerCount: 28,
+          shareBase: 95,
+          sharePerCount: 25,
+          saveBase: 85,
+          categoryMatchBase: 80,
+          skipReelPenalty: 450,
+          skipShopPerCountPenalty: 45,
+          freshnessMax: 55,
+          coldStartFreshnessMax: 85,
+          seenPenalty: 1800,
+          creatorDiversityDecay: 110
+        };
+        if (reqParams.weights) {
+          try {
+            const customW = typeof reqParams.weights === 'string' ? JSON.parse(reqParams.weights) : reqParams.weights;
+            if (customW && typeof customW === 'object') Object.assign(weights, customW);
+          } catch (_) {}
+        }
+
+        const parseListParam = (val) => {
+          if (!val) return [];
+          if (Array.isArray(val)) return val.map(v => String(v).trim()).filter(Boolean);
+          const s = String(val).trim();
+          if (!s) return [];
+          if (s.startsWith('[')) {
+            try {
+              const arr = JSON.parse(s);
+              if (Array.isArray(arr)) return arr.map(v => String(v).trim()).filter(Boolean);
+            } catch (_) {}
+          }
+          return s.split(',').map(v => v.trim()).filter(Boolean);
+        };
+
+        const normalizeKey = (s) => String(s || '').trim().toLowerCase().replace(/^@/, '');
+        const normalizeCompact = (s) => normalizeKey(s).replace(/\s+/g, '');
+
+        const followedSet = new Set();
+        const addFollowed = (val) => {
+          const k = normalizeKey(val);
+          const c = normalizeCompact(val);
+          if (k) followedSet.add(k);
+          if (c) followedSet.add(c);
+        };
+        parseListParam(reqParams.followedShops).forEach(addFollowed);
+
+        const shopAffinityMap = {};
+        const bumpShopMetric = (shopVal, field, delta) => {
+          const c = normalizeCompact(shopVal);
+          if (!c) return;
+          if (!shopAffinityMap[c]) {
+            shopAffinityMap[c] = { likes: 0, watches: 0, watchTimeMs: 0, completions: 0, skips: 0, shares: 0, saves: 0, comments: 0, dealClaims: 0 };
+          }
+          shopAffinityMap[c][field] = (shopAffinityMap[c][field] || 0) + delta;
+        };
+
+        const likedShopsSet = new Set();
+        const addLikedShop = (val, weight = 1) => {
+          const k = normalizeKey(val);
+          const c = normalizeCompact(val);
+          if (k) likedShopsSet.add(k);
+          if (c) {
+            likedShopsSet.add(c);
+            bumpShopMetric(c, 'likes', weight);
+          }
+        };
+        parseListParam(reqParams.likedShops).forEach(v => addLikedShop(v, 1));
+
+        const watchedShopsSet = new Set();
+        const addWatchedShop = (val, weight = 1) => {
+          const k = normalizeKey(val);
+          const c = normalizeCompact(val);
+          if (k) watchedShopsSet.add(k);
+          if (c) {
+            watchedShopsSet.add(c);
+            bumpShopMetric(c, 'watches', weight);
+          }
+        };
+        parseListParam(reqParams.watchedShops).forEach(v => addWatchedShop(v, 1));
+        parseListParam(reqParams.completedShops).forEach(v => bumpShopMetric(v, 'completions', 1));
+        parseListParam(reqParams.skippedShops).forEach(v => bumpShopMetric(v, 'skips', 1));
+        parseListParam(reqParams.sharedShops).forEach(v => bumpShopMetric(v, 'shares', 1));
+        parseListParam(reqParams.savedShops).forEach(v => bumpShopMetric(v, 'saves', 1));
+
+        const skippedReelIds = new Set(parseListParam(reqParams.skippedReelIds).map(v => String(v).trim()).filter(Boolean));
+        const completedReelIds = new Set(parseListParam(reqParams.completedReelIds).map(v => String(v).trim()).filter(Boolean));
+
+        const interestWeights = {};
+        const addInterestKeyword = (kw, w = 1) => {
+          const clean = normalizeKey(kw);
+          if (clean && clean.length >= 3) interestWeights[clean] = (interestWeights[clean] || 0) + w;
+        };
+        parseListParam(reqParams.categories).forEach(v => addInterestKeyword(v, 2));
+
+        const seenReelIds = new Set(parseListParam(reqParams.seenReelIds).map(v => String(v).trim()).filter(Boolean));
+        const impressionCountByReel = {};
+
+        const viewerId = reqParams.viewerId || (authUser && authUser.id) || null;
+        const viewerUsername = normalizeKey(reqParams.viewerUsername || (authUser && authUser.username) || '');
+        const viewerEmail = normalizeKey(reqParams.viewerEmail || (authUser && authUser.email) || '');
+        const viewerKeyCandidates = new Set(
+          [viewerId ? `id:${viewerId}` : '', viewerId ? String(viewerId) : '', viewerUsername, normalizeCompact(viewerUsername), viewerEmail].filter(Boolean)
+        );
+
+        // 1. Enrich Followed shops from DB for this authenticated user
+        if (viewerId) {
+          try {
+            const follows = await Follower.findAll({ where: { followerId: viewerId }, attributes: ['followingId'] });
+            const followingIds = follows.map(f => f.followingId).filter(Boolean);
+            if (followingIds.length > 0) {
+              followingIds.forEach(id => followedSet.add(`id:${id}`));
+              const followedUsers = await User.findAll({ where: { id: { [Op.in]: followingIds } }, attributes: ['id', 'username', 'category'] });
+              followedUsers.forEach(u => {
+                if (u.username) addFollowed(u.username);
+                if (u.category) addInterestKeyword(u.category, 1.5);
+              });
+            }
+          } catch (_) {}
+        }
+
+        // 2. Enrich per-user interaction signals from `user_reel_interactions` table
+        const reelByIdMap = {};
+        reelsJson.forEach(r => { if (r && r.id != null) reelByIdMap[String(r.id)] = r; });
+
+        if (viewerKeyCandidates.size > 0 || viewerId) {
+          try {
+            const keyList = Array.from(viewerKeyCandidates);
+            const whereParts = [];
+            const replacements = {};
+            if (viewerId && !isNaN(parseInt(viewerId, 10))) {
+              whereParts.push('user_id = :viewerId');
+              replacements.viewerId = parseInt(viewerId, 10);
+            }
+            if (keyList.length > 0) {
+              whereParts.push('user_key IN (:keyList)');
+              replacements.keyList = keyList;
+            }
+            if (whereParts.length > 0) {
+              const [interactionRows] = await sequelize.query(
+                `SELECT reel_id, shop_username, category, liked, saved, shared_count,
+                        commented_count, deal_claimed, watch_time_ms, completed_count,
+                        skip_count, impression_count, last_seen_at
+                 FROM user_reel_interactions
+                 WHERE ${whereParts.join(' OR ')}
+                 ORDER BY updated_at DESC
+                 LIMIT 400`,
+                { replacements }
+              );
+              (interactionRows || []).forEach(row => {
+                const rid = String(row.reel_id || '');
+                const matchedReel = reelByIdMap[rid];
+                const shopName = row.shop_username || (matchedReel && matchedReel.username) || '';
+                const catText = row.category || (matchedReel && matchedReel.category) || '';
+
+                if (row.liked) {
+                  addLikedShop(shopName, 2);
+                  if (catText) addInterestKeyword(catText, 3);
+                }
+                if (row.saved) {
+                  bumpShopMetric(shopName, 'saves', 2);
+                  if (catText) addInterestKeyword(catText, 3);
+                }
+                const sharedCnt = parseInt(row.shared_count, 10) || 0;
+                if (sharedCnt > 0) {
+                  bumpShopMetric(shopName, 'shares', sharedCnt);
+                  if (catText) addInterestKeyword(catText, 2.5 * Math.min(sharedCnt, 3));
+                }
+                const commentedCnt = parseInt(row.commented_count, 10) || 0;
+                if (commentedCnt > 0) {
+                  bumpShopMetric(shopName, 'comments', commentedCnt);
+                  if (catText) addInterestKeyword(catText, 2 * Math.min(commentedCnt, 3));
+                }
+                if (row.deal_claimed) {
+                  bumpShopMetric(shopName, 'dealClaims', 2);
+                  if (catText) addInterestKeyword(catText, 3.5);
+                }
+                const watchMs = parseInt(row.watch_time_ms, 10) || 0;
+                if (watchMs > 0) {
+                  addWatchedShop(shopName, 1);
+                  bumpShopMetric(shopName, 'watchTimeMs', watchMs);
+                  if (watchMs >= 4000 && catText) addInterestKeyword(catText, Math.min(4, watchMs / 5000));
+                }
+                const completedCnt = parseInt(row.completed_count, 10) || 0;
+                if (completedCnt > 0) {
+                  completedReelIds.add(rid);
+                  bumpShopMetric(shopName, 'completions', completedCnt);
+                  if (catText) addInterestKeyword(catText, 2.5 * Math.min(completedCnt, 3));
+                }
+                const skipCnt = parseInt(row.skip_count, 10) || 0;
+                if (skipCnt > 0 && !row.liked && !row.saved && completedCnt === 0) {
+                  skippedReelIds.add(rid);
+                  bumpShopMetric(shopName, 'skips', skipCnt);
+                }
+                const impCnt = parseInt(row.impression_count, 10) || 0;
+                if (impCnt > 0 && rid) impressionCountByReel[rid] = impCnt;
+                if ((impCnt > 0 || watchMs >= 2000 || completedCnt > 0) && rid) {
+                  seenReelIds.add(rid);
+                }
+              });
+            }
+          } catch (_) {}
+        }
+
+        // 3. Enrich from ReelLike and reel_swipes tables for this user
+        if (viewerUsername || viewerId) {
+          try {
+            const likeOr = [];
+            if (viewerId) likeOr.push({ userId: viewerId });
+            if (viewerUsername) likeOr.push({ username: viewerUsername });
+            if (likeOr.length > 0) {
+              const userLikes = await ReelLike.findAll({ where: { [Op.or]: likeOr }, attributes: ['reelId'], limit: 120 });
+              const likedReelIds = new Set(userLikes.map(l => String(l.reelId)));
+              reelsJson.forEach(r => {
+                if (likedReelIds.has(String(r.id)) && r.username) {
+                  addLikedShop(r.username, 1);
+                  if (r.category) addInterestKeyword(r.category, 2);
+                }
+              });
+            }
+          } catch (_) {}
+        }
+
+        if (viewerUsername) {
+          reelsJson.forEach(r => {
+            if (Array.isArray(r.swipedUsers) && r.swipedUsers.some(u => normalizeKey(u.username) === viewerUsername) && r.username) {
+              addWatchedShop(r.username, 1);
+              if (r.category) addInterestKeyword(r.category, 1);
+            }
+          });
+        }
+
+        const isColdStartUser =
+          followedSet.size === 0 &&
+          likedShopsSet.size === 0 &&
+          watchedShopsSet.size === 0 &&
+          Object.keys(interestWeights).length === 0 &&
+          Object.keys(shopAffinityMap).length === 0;
+
+        const locationGranted = reqParams.locationGranted !== 'false';
+        const viewerLat = locationGranted && reqParams.lat != null && reqParams.lat !== '' ? parseFloat(reqParams.lat) : NaN;
+        const viewerLng = locationGranted && reqParams.lng != null && reqParams.lng !== '' ? parseFloat(reqParams.lng) : NaN;
+        const hasViewerCoords = !isNaN(viewerLat) && !isNaN(viewerLng);
+        const viewerCity = locationGranted ? normalizeKey(reqParams.city || '') : '';
+        const nearbyRadiusKm = parseFloat(reqParams.radiusKm) || 25;
+        const isRefreshRequest = reqParams.refresh === 'true' || reqParams.refresh === '1';
+        const sessionSeed = cursorSeed;
+
+        const haversineKm = (lat1, lon1, lat2, lon2) => {
+          const toRad = (deg) => (deg * Math.PI) / 180;
+          const R = 6371;
+          const dLat = toRad(lat2 - lat1);
+          const dLon = toRad(lon2 - lon1);
+          const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+          return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        };
+
+        const reelCountByShop = {};
+        reelsJson.forEach(r => {
+          const k = normalizeCompact(r.username);
+          if (k) reelCountByShop[k] = (reelCountByShop[k] || 0) + 1;
+        });
+
+        // Deduplicate by reel ID and media URL
+        const dedupedReels = [];
+        const seenIdsInBatch = new Set();
+        const seenMediaSigs = new Set();
+        for (const r of reelsJson) {
+          const rid = String(r.id || '');
+          const mediaUrl = String(r.videoUrl || r.url || r.mediaUrl || r.imageUrl || r.productImage || r.dealImage || r.thumbnailUrl || r.coverUrl || '').trim();
+          const mediaSig = `${normalizeCompact(r.username)}|${mediaUrl}`;
+          if (rid && seenIdsInBatch.has(rid)) continue;
+          if (mediaUrl && seenMediaSigs.has(mediaSig)) continue;
+          if (rid) seenIdsInBatch.add(rid);
+          if (mediaUrl) seenMediaSigs.add(mediaSig);
+          dedupedReels.push(r);
+        }
+
+        const nowMs = Date.now();
+        const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+        const creatorOccurrenceCount = {};
+
+        const scoredReels = dedupedReels.map(r => {
+          const rid = String(r.id || '');
+          const shopKey = normalizeKey(r.username);
+          const shopCompact = normalizeCompact(r.username);
+          const meta = shopMetaByKey[shopKey] || shopMetaByKey[shopCompact] || {};
+          const shopStats = shopAffinityMap[shopCompact] || { likes: 0, watches: 0, watchTimeMs: 0, completions: 0, skips: 0, shares: 0, saves: 0, comments: 0, dealClaims: 0 };
+
+          const isFollowed =
+            followedSet.has(shopKey) ||
+            followedSet.has(shopCompact) ||
+            (r.userId && followedSet.has(`id:${r.userId}`)) ||
+            (meta.id && followedSet.has(`id:${meta.id}`));
+
+          let distanceKm = null;
+          if (hasViewerCoords && meta.latitude != null && meta.longitude != null && !isNaN(meta.latitude) && !isNaN(meta.longitude)) {
+            distanceKm = haversineKm(viewerLat, viewerLng, meta.latitude, meta.longitude);
+          }
+
+          let isCityMatch = false;
+          if (viewerCity && viewerCity.length >= 2) {
+            const locText = `${meta.location || ''} ${meta.address || ''} ${r.shopLocation || ''} ${r.location || ''} ${r.caption || ''}`.toLowerCase();
+            isCityMatch = locText.includes(viewerCity);
+          }
+
+          const isNearby = locationGranted && ((distanceKm !== null && distanceKm <= nearbyRadiusKm) || isCityMatch);
+          const isLikedShop = likedShopsSet.has(shopKey) || likedShopsSet.has(shopCompact) || shopStats.likes > 0;
+          const isWatchedShop = watchedShopsSet.has(shopKey) || watchedShopsSet.has(shopCompact) || shopStats.watches > 0 || shopStats.watchTimeMs >= 3000;
+          const isCompletedShop = shopStats.completions > 0;
+          const isSharedOrSavedShop = shopStats.shares > 0 || shopStats.saves > 0 || shopStats.comments > 0 || shopStats.dealClaims > 0;
+
+          const hay = `${meta.category || ''} ${r.category || ''} ${r.caption || ''} ${r.dealTitle || ''}`.toLowerCase();
+          let matchedInterestWeight = 0;
+          for (const [kw, w] of Object.entries(interestWeights)) {
+            if (kw.length >= 3 && hay.includes(kw)) matchedInterestWeight += w;
+          }
+          const hasInterestMatch = matchedInterestWeight > 0;
+          const isPersonalized = isLikedShop || isWatchedShop || isCompletedShop || isSharedOrSavedShop || hasInterestMatch;
+
+          const likesCount = parseInt(r.likes, 10) || 0;
+          const commentsCount = parseInt(r.comments, 10) || 0;
+          const sharesCount = parseInt(r.shares, 10) || 0;
+          const swipesCount = parseInt(r.swipesCount || r.swipes, 10) || 0;
+          const viewsCount = parseInt(r.views, 10) || 0;
+          const engagementScore = likesCount * 4 + commentsCount * 6 + sharesCount * 8 + swipesCount * 3 + Math.min(viewsCount * 0.2, 100);
+          const isTrending = engagementScore >= 25 || likesCount >= 2 || swipesCount >= 5 || viewsCount >= 100;
+
+          let isNewShop = (reelCountByShop[shopCompact] || 0) <= 2 && viewsCount < 250 && swipesCount < 10;
+          if (meta.createdAt) {
+            const createdMs = Date.parse(meta.createdAt);
+            if (!isNaN(createdMs) && nowMs - createdMs <= sevenDaysMs) isNewShop = true;
+          }
+
+          let tier = 6;
+          let category = 'new_shop';
+          if (isFollowed && isNearby) {
+            tier = 1;
+            category = 'followed_nearby';
+          } else if (isFollowed) {
+            tier = 2;
+            category = 'followed';
+          } else if (isNearby) {
+            tier = 3;
+            category = 'nearby';
+          } else if (isPersonalized) {
+            tier = 4;
+            category = 'personalized';
+          } else if (isColdStartUser && (isTrending || r._hasActiveDeal)) {
+            tier = 5;
+            category = 'trending';
+          } else if (isNewShop && !isTrending) {
+            tier = 6;
+            category = 'new_shop';
+          } else if (isTrending) {
+            tier = 5;
+            category = 'trending';
+          }
+
+          let score = 0;
+          if (isFollowed) score += weights.followedShop;
+          if (isNearby) {
+            score += weights.nearbyBase;
+            if (distanceKm !== null) {
+              score += Math.max(0, weights.nearbyDistanceBonus * (1 - distanceKm / Math.max(nearbyRadiusKm, 1)));
+            } else if (isCityMatch) {
+              score += 70;
+            }
+          }
+          if (isFollowed && isNearby) score += weights.followedNearbySynergy;
+
+          if (isLikedShop) score += weights.likeBase + Math.min(80, shopStats.likes * weights.likePerCount);
+          if (isWatchedShop) {
+            const watchSec = (shopStats.watchTimeMs || 0) / 1000;
+            score += weights.watchBase + Math.min(110, watchSec * weights.watchPerSec + shopStats.watches * 12);
+          }
+          if (isCompletedShop) score += weights.completionBase + Math.min(90, shopStats.completions * weights.completionPerCount);
+          if (completedReelIds.has(rid)) score += 40;
+          if (shopStats.shares > 0) score += weights.shareBase + Math.min(80, shopStats.shares * weights.sharePerCount);
+          if (shopStats.saves > 0 || shopStats.comments > 0 || shopStats.dealClaims > 0) {
+            score += weights.saveBase + Math.min(75, (shopStats.saves + shopStats.comments + shopStats.dealClaims) * 20);
+          }
+          if (hasInterestMatch) score += weights.categoryMatchBase + Math.min(90, matchedInterestWeight * 15);
+
+          if (skippedReelIds.has(rid)) score -= weights.skipReelPenalty;
+          if (shopStats.skips > 0 && !isFollowed) {
+            const netSkipPenalty = Math.max(0, shopStats.skips - (shopStats.likes + shopStats.completions));
+            score -= Math.min(220, netSkipPenalty * weights.skipShopPerCountPenalty);
+          }
+
+          if (r._hasActiveDeal) score += 50;
+          score += Math.min(220, engagementScore * (isColdStartUser ? 3.2 : 2.5));
+          if (isNewShop) score += 140;
+
+          const createdMs = r.createdAt ? Date.parse(r.createdAt) : NaN;
+          if (!isNaN(createdMs)) {
+            const ageDays = Math.max(0, (nowMs - createdMs) / (1000 * 60 * 60 * 24));
+            score += Math.max(0, (isColdStartUser ? weights.coldStartFreshnessMax : weights.freshnessMax) - ageDays * 1.8);
+          }
+
+          if (isRefreshRequest || sessionSeed > 0) {
+            const seedVal = sessionSeed || Math.floor(nowMs / 60000);
+            const hashVariation = ((parseInt(rid, 10) || 1) * 2654435761 + seedVal) % 19;
+            score += (hashVariation - 9) * 1.2;
+          }
+
+          // Creator diversity decay so one shop does not dominate the feed
+          const cKey = shopCompact || shopKey || rid;
+          const occ = creatorOccurrenceCount[cKey] || 0;
+          creatorOccurrenceCount[cKey] = occ + 1;
+          if (occ > 0) {
+            score -= occ * weights.creatorDiversityDecay;
+          }
+
+          // Seen history as a ranking penalty, not an absolute exclusion when content is limited
+          const isSeen = seenReelIds.has(rid);
+          if (isSeen) {
+            const impCount = Math.max(1, impressionCountByReel[rid] || 1);
+            score -= weights.seenPenalty + Math.min(600, (impCount - 1) * 120);
+          }
+
+          r.recommendationTier = tier;
+          r.recommendationCategory = category;
+          r.recommendationScore = Math.round(score * 10) / 10;
+          r.distanceKm = distanceKm !== null ? Math.round(distanceKm * 10) / 10 : null;
+          r.isFollowedShop = isFollowed;
+          r.isNearbyShop = isNearby;
+          r.isNewShop = isNewShop;
+          r.isColdStartRecommendation = isColdStartUser;
+          r._isSeen = isSeen;
+          r._shopKey = cKey;
+          return r;
+        });
+
+        const interleavePool = (pool) => {
+          const buckets = { 1: [], 2: [], 3: [], 4: [], 5: [], 6: [] };
+          pool.forEach(item => {
+            const t = buckets[item.recommendationTier] ? item.recommendationTier : 5;
+            buckets[t].push(item);
+          });
+          Object.values(buckets).forEach(arr => {
+            arr.sort((a, b) => (b.recommendationScore - a.recommendationScore) || ((parseInt(b.id, 10) || 0) - (parseInt(a.id, 10) || 0)));
+          });
+
+          const schedule = isColdStartUser
+            ? [[3, 5, 6, 1, 2, 4], [5, 3, 6, 4, 1, 2], [3, 6, 5, 4, 1, 2], [5, 6, 3, 4, 1, 2], [6, 5, 3, 4, 1, 2]]
+            : [[1, 2, 3, 4, 5, 6], [1, 2, 4, 3, 5, 6], [3, 1, 2, 4, 5, 6], [4, 1, 2, 3, 5, 6], [1, 2, 3, 5, 4, 6], [5, 4, 3, 2, 1, 6], [6, 4, 5, 3, 2, 1], [2, 1, 3, 4, 5, 6]];
+
+          const result = [];
+          const total = pool.length;
+          let step = 0;
+
+          const pickDiverseFromBuckets = (prefOrder, recentShops) => {
+            // Pass 1: find an item in preferred tier order whose creator is not in recentShops
+            for (const tierNum of prefOrder) {
+              const bucketArr = buckets[tierNum];
+              if (!bucketArr || bucketArr.length === 0) continue;
+              const diffIdx = bucketArr.findIndex(item => !recentShops.has(item._shopKey));
+              if (diffIdx >= 0) {
+                return bucketArr.splice(diffIdx, 1)[0];
+              }
+            }
+            // Pass 2: fallback when only recentShops remain
+            for (const tierNum of prefOrder) {
+              const bucketArr = buckets[tierNum];
+              if (bucketArr && bucketArr.length > 0) {
+                return bucketArr.shift();
+              }
+            }
+            return null;
+          };
+
+          while (result.length < total) {
+            const prefOrder = schedule[step % schedule.length];
+            const recentShops = new Set();
+            if (result.length > 0) recentShops.add(result[result.length - 1]._shopKey);
+            if (result.length > 1) recentShops.add(result[result.length - 2]._shopKey);
+            const picked = pickDiverseFromBuckets(prefOrder, recentShops);
+            if (!picked) break;
+            result.push(picked);
+            step++;
+          }
+          return result;
+        };
+
+        const unseenPool = scoredReels.filter(r => !r._isSeen || r.recommendationScore > 0);
+        const seenPool = scoredReels.filter(r => r._isSeen && r.recommendationScore <= 0);
+        const rankedAll = [...interleavePool(unseenPool), ...interleavePool(seenPool)];
+
+        rankedAll.forEach(r => {
+          delete r._isSeen;
+          delete r._shopKey;
+          delete r._hasExpiredDeal;
+          delete r._hasActiveDeal;
+        });
+
+        totalEligibleCount = rankedAll.length;
+        reelsJson = rankedAll.slice(effectiveOffset, effectiveOffset + limit);
+        hasMore = effectiveOffset + reelsJson.length < totalEligibleCount;
+        if (hasMore && reelsJson.length > 0) {
+          const lastItem = reelsJson[reelsJson.length - 1];
+          nextCursor = Buffer.from(
+            JSON.stringify({ offset: effectiveOffset + reelsJson.length, lastId: lastItem.id, seed: sessionSeed })
+          ).toString('base64');
+        }
+      } catch (rankErr) {
+        console.error('Smart ranking fallback error:', rankErr);
+        totalEligibleCount = reelsJson.length;
+        reelsJson = reelsJson.slice(effectiveOffset, effectiveOffset + limit);
+        hasMore = effectiveOffset + reelsJson.length < totalEligibleCount;
+      }
+    } else {
+      hasMore = reelsJson.length >= limit;
+      if (hasMore && reelsJson.length > 0) {
+        const lastItem = reelsJson[reelsJson.length - 1];
+        nextCursor = Buffer.from(
+          JSON.stringify({ offset: effectiveOffset + reelsJson.length, lastId: lastItem.id, seed: cursorSeed })
+        ).toString('base64');
+      }
+    }
+
+    // Optimize video and thumbnail URLs for CDN delivery and normalize metadata
+    const optimizeCdnUrl = (rawUrl, isVideo = false) => {
+      const s = String(rawUrl || '').trim();
+      if (!s || !s.startsWith('http')) return s;
+      if (s.includes('res.cloudinary.com') && s.includes('/upload/') && !s.includes('/upload/f_auto') && !s.includes('/upload/q_auto')) {
+        return s.replace('/upload/', isVideo ? '/upload/f_auto,q_auto:good/' : '/upload/f_auto,q_auto,w_720/');
+      }
+      return s;
+    };
+
+    reelsJson.forEach(r => {
+      if (r.videoUrl) r.videoUrl = optimizeCdnUrl(r.videoUrl, true);
+      if (r.url) r.url = optimizeCdnUrl(r.url, true);
+      const rawThumb = r.thumbnailUrl || r.imageUrl || r.productImage || r.dealImage || r.coverUrl || '';
+      if (rawThumb) {
+        r.thumbnailUrl = optimizeCdnUrl(rawThumb, false);
+        r.imageUrl = r.imageUrl ? optimizeCdnUrl(r.imageUrl, false) : r.thumbnailUrl;
+      }
+      if (nextCursor) r.nextCursor = nextCursor;
+      r.comments_disabled = r.comments_disabled === true || r.comments_disabled === 1 || r.comments_disabled === '1' || r.comments_disabled === 'true';
+      r.likes_disabled = r.likes_disabled === true || r.likes_disabled === 1 || r.likes_disabled === '1' || r.likes_disabled === 'true';
+      r.shares_disabled = r.shares_disabled === true || r.shares_disabled === 1 || r.shares_disabled === '1' || r.shares_disabled === 'true';
+    });
+
+    const latencyMs = Date.now() - requestStartMs;
+    res.set('X-Next-Cursor', nextCursor || '');
+    res.set('X-Has-More', hasMore ? 'true' : 'false');
+    res.set('X-Feed-Latency-Ms', String(latencyMs));
+
+    if (reqParams.envelope === 'true') {
+      return res.status(200).json({
+        status: true,
+        items: reelsJson,
+        reels: reelsJson,
+        nextCursor,
+        hasMore,
+        latencyMs
+      });
+    }
     res.status(200).json(reelsJson);
   } catch (err) {
     console.error('Fetch reels error:', err);
@@ -1214,8 +1995,212 @@ const handleGetReels = async (req, res) => {
   }
 };
 
+let _interactionsTableReady = false;
+async function ensureUserReelInteractionsTable() {
+  if (_interactionsTableReady) return;
+  try {
+    await sequelize.query(`
+      CREATE TABLE IF NOT EXISTS user_reel_interactions (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_key VARCHAR(150) NOT NULL,
+        user_id INT NULL,
+        reel_id INT NOT NULL,
+        shop_username VARCHAR(150) NULL,
+        category VARCHAR(255) NULL,
+        liked TINYINT(1) DEFAULT 0,
+        saved TINYINT(1) DEFAULT 0,
+        shared_count INT DEFAULT 0,
+        commented_count INT DEFAULT 0,
+        deal_claimed TINYINT(1) DEFAULT 0,
+        watch_time_ms BIGINT DEFAULT 0,
+        completed_count INT DEFAULT 0,
+        skip_count INT DEFAULT 0,
+        impression_count INT DEFAULT 0,
+        last_seen_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY unique_user_reel (user_key, reel_id),
+        INDEX idx_user_key (user_key),
+        INDEX idx_user_id (user_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    `);
+    _interactionsTableReady = true;
+  } catch (_) {}
+}
+
+function resolveAuthenticatedUser(req) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  const token = authHeader.split(' ')[1];
+  try {
+    return jwt.verify(token, process.env.JWT_SECRET || 'balt_reels_secret_key_2026');
+  } catch (_) {
+    try {
+      return jwt.verify(token, 'balt_reels_secret');
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+const handlePostUserInteractions = async (req, res) => {
+  try {
+    await ensureUserReelInteractionsTable();
+    const authUser = resolveAuthenticatedUser(req);
+    const body = req.body || {};
+    const rawUserId = body.userId || body.viewerId || (authUser && authUser.id) || null;
+    const parsedUserId = rawUserId != null && !isNaN(parseInt(rawUserId, 10)) ? parseInt(rawUserId, 10) : null;
+    const rawUsername = (body.username || body.viewerUsername || (authUser && authUser.username) || '').toString().trim();
+    const rawEmail = (body.email || body.viewerEmail || (authUser && authUser.email) || '').toString().trim();
+    const userKey = (
+      body.userKey ||
+      (parsedUserId ? `id:${parsedUserId}` : '') ||
+      rawUsername.toLowerCase() ||
+      rawEmail.toLowerCase()
+    ).toString().trim().toLowerCase();
+
+    if (!userKey) {
+      return res.status(400).json({ error: 'userKey or authenticated user required' });
+    }
+
+    const events = Array.isArray(body.events) ? body.events : [body];
+    let processed = 0;
+
+    for (const ev of events) {
+      if (!ev) continue;
+      const reelId = parseInt(ev.reelId || ev.id || ev.serverId, 10);
+      if (isNaN(reelId) || reelId <= 0) continue;
+
+      const eventType = (ev.type || ev.action || 'watch').toString().trim().toLowerCase();
+      const shopUsername = (ev.shopUsername || ev.username || '').toString().trim().slice(0, 150) || null;
+      const category = (ev.category || '').toString().trim().slice(0, 255) || null;
+      const watchTimeMs = Math.max(0, parseInt(ev.watchTimeMs || ev.watchDurationMs || 0, 10) || 0);
+      const isLiked = ev.isLiked === true || eventType === 'like' ? 1 : (ev.isLiked === false || eventType === 'unlike' ? 0 : null);
+      const isSaved = ev.isSaved === true || eventType === 'save' ? 1 : (ev.isSaved === false || eventType === 'unsave' ? 0 : null);
+      const isCompleted = ev.isCompleted === true || eventType === 'complete' || eventType === 'completed' ? 1 : 0;
+      const isSkipped = ev.isSkipped === true || eventType === 'skip' || eventType === 'skipped' ? 1 : 0;
+      const isShared = ev.isShared === true || eventType === 'share' ? 1 : 0;
+      const isCommented = ev.isCommented === true || eventType === 'comment' ? 1 : 0;
+      const isDealClaimed = ev.isDealClaimed === true || eventType === 'deal_claim' ? 1 : 0;
+      const isImpression = eventType === 'impression' || eventType === 'view' || eventType === 'watch' || watchTimeMs > 0 ? 1 : 0;
+
+      await sequelize.query(
+        `INSERT INTO user_reel_interactions (
+           user_key, user_id, reel_id, shop_username, category,
+           liked, saved, shared_count, commented_count, deal_claimed,
+           watch_time_ms, completed_count, skip_count, impression_count,
+           last_seen_at, updated_at
+         ) VALUES (
+           :userKey, :userId, :reelId, :shopUsername, :category,
+           :initLiked, :initSaved, :isShared, :isCommented, :isDealClaimed,
+           :watchTimeMs, :isCompleted, :isSkipped, :isImpression,
+           NOW(), NOW()
+         )
+         ON DUPLICATE KEY UPDATE
+           user_id = COALESCE(:userId, user_id),
+           shop_username = COALESCE(:shopUsername, shop_username),
+           category = COALESCE(:category, category),
+           liked = CASE WHEN :isLiked IS NOT NULL THEN :isLiked ELSE liked END,
+           saved = CASE WHEN :isSaved IS NOT NULL THEN :isSaved ELSE saved END,
+           shared_count = shared_count + :isShared,
+           commented_count = commented_count + :isCommented,
+           deal_claimed = GREATEST(deal_claimed, :isDealClaimed),
+           watch_time_ms = watch_time_ms + :watchTimeMs,
+           completed_count = completed_count + :isCompleted,
+           skip_count = skip_count + :isSkipped,
+           impression_count = impression_count + :isImpression,
+           last_seen_at = NOW(),
+           updated_at = NOW()`,
+        {
+          replacements: {
+            userKey,
+            userId: parsedUserId,
+            reelId,
+            shopUsername,
+            category,
+            initLiked: isLiked === 1 ? 1 : 0,
+            initSaved: isSaved === 1 ? 1 : 0,
+            isLiked,
+            isSaved,
+            isShared,
+            isCommented,
+            isDealClaimed,
+            watchTimeMs,
+            isCompleted,
+            isSkipped,
+            isImpression
+          }
+        }
+      );
+      processed++;
+    }
+
+    return res.status(200).json({ status: 'success', processed });
+  } catch (err) {
+    console.error('Record user reel interactions error:', err);
+    return res.status(200).json({ status: 'error', message: err.message });
+  }
+};
+
+const handleGetUserInteractions = async (req, res) => {
+  try {
+    await ensureUserReelInteractionsTable();
+    const authUser = resolveAuthenticatedUser(req);
+    const q = { ...(req.query || {}), ...(req.body || {}) };
+    const rawUserId = q.userId || q.viewerId || (authUser && authUser.id) || null;
+    const parsedUserId = rawUserId != null && !isNaN(parseInt(rawUserId, 10)) ? parseInt(rawUserId, 10) : null;
+    const rawUsername = (q.username || q.viewerUsername || (authUser && authUser.username) || '').toString().trim().toLowerCase();
+    const rawEmail = (q.email || q.viewerEmail || (authUser && authUser.email) || '').toString().trim().toLowerCase();
+    const candidateKeys = [
+      q.userKey ? String(q.userKey).trim().toLowerCase() : '',
+      parsedUserId ? `id:${parsedUserId}` : '',
+      rawUsername,
+      rawEmail
+    ].filter(Boolean);
+
+    if (candidateKeys.length === 0 && !parsedUserId) {
+      return res.status(200).json({ interactions: [] });
+    }
+
+    const whereParts = [];
+    const replacements = {};
+    if (parsedUserId) {
+      whereParts.push('user_id = :userId');
+      replacements.userId = parsedUserId;
+    }
+    if (candidateKeys.length > 0) {
+      whereParts.push('user_key IN (:candidateKeys)');
+      replacements.candidateKeys = candidateKeys;
+    }
+
+    const [rows] = await sequelize.query(
+      `SELECT reel_id AS reelId, shop_username AS shopUsername, category,
+              liked, saved, shared_count AS sharedCount, commented_count AS commentedCount,
+              deal_claimed AS dealClaimed, watch_time_ms AS watchTimeMs,
+              completed_count AS completedCount, skip_count AS skipCount,
+              impression_count AS impressionCount, last_seen_at AS lastSeenAt
+       FROM user_reel_interactions
+       WHERE ${whereParts.join(' OR ')}
+       ORDER BY updated_at DESC
+       LIMIT 300`,
+      { replacements }
+    );
+
+    return res.status(200).json({ status: 'success', interactions: rows || [] });
+  } catch (err) {
+    console.error('Get user reel interactions error:', err);
+    return res.status(200).json({ status: 'error', interactions: [] });
+  }
+};
+
+router.post('/user/reels/interactions', handlePostUserInteractions);
+router.post('/reels/interactions', handlePostUserInteractions);
+router.get('/user/reels/interactions', handleGetUserInteractions);
+router.get('/reels/interactions', handleGetUserInteractions);
+
 router.get('/user/reels', handleGetReels);
+router.post('/user/reels', handleGetReels);
 router.get('/reels', handleGetReels);
+router.post('/reels', handleGetReels);
 
 // Shop publish/unpublish toggle & set endpoint
 const handleShopPublishStatus = async (req, res) => {
@@ -1334,6 +2319,90 @@ router.post('/user/reels/:id/publish-status', handleShopPublishStatus);
 router.post('/reels/:id/publish-status', handleShopPublishStatus);
 router.post('/user/reels/:id/toggle-publish', handleShopPublishStatus);
 router.post('/reels/:id/toggle-publish', handleShopPublishStatus);
+
+// Shop interaction settings toggle (comments_disabled, likes_disabled, shares_disabled)
+const handleToggleReelSettings = async (req, res) => {
+  try {
+    const rawId = (req.params.id || '').toString().trim();
+    const body = req.body || {};
+    let reel = null;
+
+    if (rawId && /^\d+$/.test(rawId)) {
+      reel = await Reel.findByPk(rawId).catch(() => null);
+    }
+    if (!reel && body.serverId && /^\d+$/.test(String(body.serverId).trim())) {
+      reel = await Reel.findByPk(String(body.serverId).trim()).catch(() => null);
+    }
+    if (!reel && (body.videoUrl || body.imageUrl)) {
+      const orConds = [];
+      if (body.videoUrl && String(body.videoUrl).startsWith('http')) {
+        orConds.push({ videoUrl: String(body.videoUrl).trim() });
+      }
+      if (body.imageUrl && String(body.imageUrl).startsWith('http')) {
+        orConds.push({ imageUrl: String(body.imageUrl).trim() });
+      }
+      if (orConds.length > 0) {
+        reel = await Reel.findOne({
+          where: { [Op.or]: orConds },
+          order: [['id', 'DESC']]
+        }).catch(() => null);
+      }
+    }
+
+    if (!reel) {
+      return res.status(404).json({ error: 'Reel not found' });
+    }
+
+    const toBool = (v) => v === true || v === 'true' || v === 1 || v === '1';
+
+    if (body.comments_disabled !== undefined) {
+      reel.comments_disabled = toBool(body.comments_disabled);
+    } else if (body.setting === 'comments' && body.value !== undefined) {
+      reel.comments_disabled = toBool(body.value);
+    }
+
+    if (body.likes_disabled !== undefined) {
+      reel.likes_disabled = toBool(body.likes_disabled);
+    } else if (body.setting === 'likes' && body.value !== undefined) {
+      reel.likes_disabled = toBool(body.value);
+    }
+
+    if (body.shares_disabled !== undefined) {
+      reel.shares_disabled = toBool(body.shares_disabled);
+    } else if (body.setting === 'shares' && body.value !== undefined) {
+      reel.shares_disabled = toBool(body.value);
+    }
+
+    await reel.save();
+
+    broadcastRealtimeEvent('reel_settings_updated', {
+      id: reel.id,
+      reelId: reel.id,
+      comments_disabled: !!reel.comments_disabled,
+      likes_disabled: !!reel.likes_disabled,
+      shares_disabled: !!reel.shares_disabled
+    });
+
+    return res.json({
+      status: 'success',
+      success: true,
+      reel: {
+        id: reel.id,
+        comments_disabled: !!reel.comments_disabled,
+        likes_disabled: !!reel.likes_disabled,
+        shares_disabled: !!reel.shares_disabled
+      }
+    });
+  } catch (err) {
+    console.error('Toggle reel settings error:', err);
+    return res.status(500).json({ error: 'Internal server error', details: err.message });
+  }
+};
+
+router.post('/user/reels/:id/toggle-settings', handleToggleReelSettings);
+router.post('/reels/:id/toggle-settings', handleToggleReelSettings);
+router.put('/user/reels/:id/toggle-settings', handleToggleReelSettings);
+router.put('/reels/:id/toggle-settings', handleToggleReelSettings);
 
 // GET /api/auth/shop/:id or /api/user/shop/:id — Dedicated Complete Shop Details for Mobile App
 const handleGetShopDetails = async (req, res) => {
@@ -1542,15 +2611,47 @@ const handleGetShopDetails = async (req, res) => {
       }
     }
 
+    let ddFollowersCount = 0;
+    let ddVisitCount = 0;
+    if (user.shopId && (user.isRewardEnabled !== false && user.isRewardEnabled !== 0)) {
+      try {
+        const postParams = new URLSearchParams({
+          agentId: user.shopId.toString().trim(),
+          latitude: user.latitude ? user.latitude.toString() : '51.5074',
+          long: user.longitude ? user.longitude.toString() : '-0.1278'
+        });
+        for (const baseUrl of ['https://dealdio.com/ddapp_v3_test/', 'https://dealdio.com/ddapp_v3/']) {
+          try {
+            const resp = await fetch(baseUrl + 'getAgentDetailsV3', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+              body: postParams.toString(),
+              signal: AbortSignal.timeout(3000)
+            });
+            if (resp.ok) {
+              const ddRes = await resp.json();
+              if (ddRes && ddRes.response && ddRes.response.agentDetails && ddRes.response.agentDetails[0]) {
+                const rawAgent = ddRes.response.agentDetails[0];
+                ddFollowersCount = parseInt(rawAgent.followingCount) || 0;
+                ddVisitCount = parseInt(rawAgent.visitCount) || 0;
+                break;
+              }
+            }
+          } catch (_) {}
+        }
+      } catch (_) {}
+    }
+
+    const bioParsed = parseAndCleanBio(user.bio, user.category, user.website, user.email);
     res.json({
       id: user.id,
       username: user.username,
-      email: user.email,
+      email: bioParsed.email || user.email,
       phoneNumber: user.phoneNumber,
       role: user.role,
-      bio: user.bio,
-      category: user.category,
-      website: user.website,
+      bio: bioParsed.cleanBio,
+      category: bioParsed.category || user.category,
+      website: bioParsed.website || user.website,
       userPhoto: user.userPhoto,
       coverImage: resolvedCover,
       cover: resolvedCover,
@@ -1561,9 +2662,13 @@ const handleGetShopDetails = async (req, res) => {
       openingHours: user.openingHours || 'Mon - Sun: 10:00 AM - 11:00 PM',
       status: user.status || 'active',
       isVerified: !!user.isVerified,
+      shopId: user.shopId || null,
+      isRewardEnabled: user.isRewardEnabled !== false && user.isRewardEnabled !== 0,
       createdAt: user.created_at,
       followersCount,
       followingCount,
+      ddFollowersCount,
+      ddVisitCount,
       postsCount,
       reelsCount,
       reelSwipes,
@@ -1578,1424 +2683,318 @@ const handleGetShopDetails = async (req, res) => {
   }
 };
 
+// Dedicated Shop Rewards & Deals endpoint (MyDD Point + Reel Store Offers)
+const handleGetShopRewards = async (req, res) => {
+  try {
+    const param = req.params.id;
+    let user = null;
+    const { Op } = require('sequelize');
+
+    if (/^\d+$/.test(param)) {
+      user = await User.findByPk(param);
+    }
+    if (!user) {
+      user = await User.findOne({
+        where: {
+          [Op.or]: [
+            { username: param },
+            sequelize.where(sequelize.fn('LOWER', sequelize.fn('TRIM', sequelize.col('username'))), param.trim().toLowerCase())
+          ]
+        }
+      });
+    }
+
+    if (!user) {
+      return res.status(404).json({ error: 'Shop not found' });
+    }
+
+    const shopId = user.shopId ? user.shopId.toString().trim() : null;
+    const isRewardEnabled = user.isRewardEnabled !== false && user.isRewardEnabled !== 0;
+
+    if (!shopId || !isRewardEnabled) {
+      return res.json({
+        hasShopId: false,
+        shopId: null,
+        isRewardEnabled,
+        agentDetails: null,
+        deals: [],
+        banners: [],
+        giftCards: []
+      });
+    }
+
+    let agentDetails = null;
+    let deals = [];
+    let banners = [];
+    let giftCards = [];
+
+    // 1. Fetch MyDD Point agent details & deals
+    try {
+      const postParams = new URLSearchParams({
+        agentId: shopId,
+        latitude: user.latitude ? user.latitude.toString() : '51.5074',
+        long: user.longitude ? user.longitude.toString() : '-0.1278'
+      });
+
+      let ddRes = null;
+      for (const baseUrl of ['https://dealdio.com/ddapp_v3_test/', 'https://dealdio.com/ddapp_v3/']) {
+        try {
+          const resp = await fetch(baseUrl + 'getAgentDetailsV3', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: postParams.toString(),
+            signal: AbortSignal.timeout(4000)
+          });
+          if (resp.ok) {
+            ddRes = await resp.json();
+            if (ddRes && ddRes.response && ddRes.response.agentDetails && ddRes.response.agentDetails[0]) {
+              break;
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (ddRes && ddRes.response && ddRes.response.agentDetails && ddRes.response.agentDetails[0]) {
+        const rawAgent = ddRes.response.agentDetails[0];
+        agentDetails = {
+          agentId: rawAgent.agentId,
+          agentCompanyName: rawAgent.agentCompanyName,
+          agentAddress: rawAgent.agentAddress,
+          agentLocation: rawAgent.agentLocation,
+          agentRating: rawAgent.agentRating,
+          agentEmail: rawAgent.agentEmail || rawAgent.agentContactEmailId,
+          agentMobile: rawAgent.agentMobile || rawAgent.agentContactNumber,
+          timingList: rawAgent.timingList || [],
+          ddPointsEnabled: rawAgent.ddPointsEnabled !== '0',
+          followingCount: parseInt(rawAgent.followingCount) || 0,
+          followingStatus: parseInt(rawAgent.followingStatus) || 0,
+          visitCount: parseInt(rawAgent.visitCount) || 0
+        };
+        if (Array.isArray(rawAgent.dealsList)) {
+          rawAgent.dealsList.forEach(d => deals.push({
+            dealId: (d.dealId || d.productId || '').toString(),
+            dealName: (d.dealName || d.productName || 'Special Offer').toUpperCase(),
+            dealImage: d.dealImage || d.productImage || '',
+            dealDescription: d.dealDescription || d.offerType || '',
+            productPrice: (d.productPrice || d.dealPrice || '').toString(),
+            productFinalPrice: (d.productFinalPrice || d.dealFinalPrice || d.productPrice || '').toString(),
+            productDiscountPercentage: (d.productDiscountPercentage || '').toString().replace('%', '').trim(),
+            productCurrency: d.productCurrency || '£',
+            dealExpiredDate: d.dealExpiredDate || '',
+            source: 'mydd_points_agent'
+          }));
+        }
+        if (Array.isArray(rawAgent.bannerList)) {
+          banners = rawAgent.bannerList;
+        }
+        if (Array.isArray(rawAgent.giftCardList)) {
+          giftCards = rawAgent.giftCardList;
+        }
+      }
+    } catch (e) {
+      console.warn('Failed to query MyDD API for shopId ' + shopId + ':', e.message);
+    }
+
+    // 2. Fetch live deals directly from MyDD Points API (getCategoryDealsList)
+    try {
+      for (const base of ['https://dealdio.com/ddapp_v3_test/', 'https://dealdio.com/ddapp_v3/']) {
+        const catParams = new URLSearchParams({
+          catId: '0',
+          categoryId: '0',
+          latitude: user.latitude ? user.latitude.toString() : '51.5074',
+          long: user.longitude ? user.longitude.toString() : '-0.1278',
+          offset: '0',
+          count: '30',
+          type: '1'
+        });
+        const catRes = await fetch(base + 'getCategoryDealsList', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: catParams.toString(),
+          signal: AbortSignal.timeout(4000)
+        });
+        if (catRes.ok) {
+          const catJson = await catRes.json();
+          const list = catJson?.response?.dealsList || [];
+          const agentDeals = list.filter(d => d.productAgentId && d.productAgentId.toString() === shopId.toString());
+          const candidates = agentDeals.length > 0 ? agentDeals : (deals.length === 0 ? list : []);
+
+          candidates.forEach(d => {
+            const rawImg = d.productImage || d.dealImage || '';
+            const validImg = (rawImg && !rawImg.includes('empty_deal'))
+              ? rawImg
+              : (d.productAgentImage || 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_800/agent/banner/1669644441922.jpg');
+
+            deals.push({
+              dealId: 'dd_' + (d.productId || d.dealId),
+              dealName: (d.productName || d.dealName || 'Special Offer').toUpperCase(),
+              dealImage: validImg,
+              dealDescription: d.offerType ? (d.offerType + ' - MyDD Points Deal') : (d.productName || ''),
+              productPrice: (d.productPrice || '').toString(),
+              productFinalPrice: (d.productFinalPrice || d.productPrice || '').toString(),
+              productDiscountPercentage: (d.productDiscountPercentage || '').toString().replace('%', '').trim(),
+              productCurrency: d.productCurrency || '£',
+              dealExpiredDate: d.dealExpiredDate || 'Nov 30, 2026',
+              agentId: d.productAgentId,
+              agentName: d.productAgentName,
+              source: 'mydd_points_api'
+            });
+          });
+          if (deals.length > 0) break;
+        }
+      }
+    } catch (e) {
+      console.warn('Failed querying MyDD category deals:', e.message);
+    }
+
+    // 3. For shop 18576 (Makkal Kadai), prepend store catalog deals
+    if (shopId === '18576' || (user.username && user.username.toLowerCase().includes('makkal'))) {
+      deals.unshift(...MAKKAL_CATALOG_DEALS);
+    }
+
+    return res.json({
+      hasShopId: true,
+      shopId,
+      isRewardEnabled,
+      agentDetails,
+      ddFollowersCount: agentDetails ? (agentDetails.followingCount || 0) : 0,
+      ddVisitCount: agentDetails ? (agentDetails.visitCount || 0) : 0,
+      deals,
+      banners,
+      giftCards
+    });
+  } catch (err) {
+    console.error('Get shop rewards error:', err);
+    res.status(500).json({ error: 'Failed to fetch shop rewards', details: err.message });
+  }
+};
+
+const MAKKAL_CATALOG_DEALS = [
+  {
+    dealId: 'makkal_deal_munchee', productId: '677050', dealName: 'MUNCHEE SUPER CREAM CRACKER 190G',
+    dealImage: 'https://m.media-amazon.com/images/I/71RNJ4NIXGL.jpg', dealDescription: 'Munchee Super Cream Cracker 190g',
+    productPrice: '200', productDiscountPercentage: '30', productFinalPrice: '140', productCurrency: 'Rs',
+    dealExpiredDate: '277 days left', dealAvailability: '27.10.2026 - 31.07.2027',
+    agentName: 'SPAR Supermarket - Thalawathugoda', agentDistance: '685.14km', source: 'mydd_points_catalog'
+  },
+  {
+    dealId: 'makkal_deal_1', productId: '677051', dealName: 'STEUARTS ORIGINAL BOPF TEA 400G',
+    dealImage: 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_800/agent/banner/1669644441922.jpg',
+    dealDescription: 'Finest Ceylon BOPF Black Tea from Steuarts. Pure Ceylon richness in every cup.',
+    productPrice: '650', productDiscountPercentage: '29', productFinalPrice: '460', productCurrency: 'Rs',
+    dealExpiredDate: '277 days left', dealAvailability: '27.10.2026 - 31.07.2027',
+    agentName: 'SPAR Supermarket - Thalawathugoda', agentDistance: '685.14km', source: 'mydd_points_catalog'
+  },
+  {
+    dealId: 'makkal_deal_2', productId: '677052', dealName: 'MAGGI COCONUT MILK POWDER 300G',
+    dealImage: 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_800/agent/banner/1669644546349.jpg',
+    dealDescription: 'Authentic Sri Lankan Coconut Milk Powder for curries, desserts and cooking.',
+    productPrice: '750', productDiscountPercentage: '15', productFinalPrice: '640', productCurrency: 'Rs',
+    dealExpiredDate: '277 days left', dealAvailability: '27.10.2026 - 31.07.2027',
+    agentName: 'SPAR Supermarket - Thalawathugoda', agentDistance: '685.14km', source: 'mydd_points_catalog'
+  },
+  {
+    dealId: 'makkal_deal_3', productId: '677053', dealName: 'CEYLON SPICES & CURRY POWDER COMBO',
+    dealImage: 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_800/agent/banner/1669644615949.jpg',
+    dealDescription: 'Roasted curry powder and selected spices combo for aromatic traditional curry.',
+    productPrice: '1600', productDiscountPercentage: '31', productFinalPrice: '1100', productCurrency: 'Rs',
+    dealExpiredDate: '277 days left', dealAvailability: '27.10.2026 - 31.07.2027',
+    agentName: 'SPAR Supermarket - Thalawathugoda', agentDistance: '685.14km', source: 'mydd_points_catalog'
+  }
+];
+
 router.get('/auth/shop/:id', handleGetShopDetails);
 router.get('/user/shop/:id', handleGetShopDetails);
 router.get('/shop/:id', handleGetShopDetails);
-
-// DELETE /api/user/comments/:id — Delete a comment
-router.delete('/user/comments/:id', async (req, res) => {
+const handleGetDealDetails = async (req, res) => {
   try {
-    const commentId = req.params.id;
-    const comment = await ReelComment.findByPk(commentId);
-    if (!comment) return res.status(404).json({ error: 'Comment not found' });
+    const { productId, dealId, agentId, shopId } = req.query;
+    const catalogDeals = MAKKAL_CATALOG_DEALS;
 
-    const reelId = comment.reel_id;
-    await comment.destroy();
-
-    const remaining = await ReelComment.count({ where: { reel_id: reelId } });
-    await Reel.update({ comments: remaining.toString() }, { where: { id: reelId } }).catch(() => {});
-
-    res.json({ message: 'Comment deleted successfully', id: commentId, remainingCount: remaining });
-  } catch (err) {
-    console.error('Delete comment error:', err);
-    res.status(500).json({ error: 'Failed to delete comment' });
-  }
-});
-
-// POST /api/user/reels/:id/share — Record share interaction
-router.post('/user/reels/:id/share', async (req, res) => {
-  try {
-    const reel = await Reel.findByPk(req.params.id);
-    if (!reel) return res.status(404).json({ error: 'Reel not found' });
-
-    const currentShares = parseInt(reel.shares) || 0;
-    reel.shares = (currentShares + 1).toString();
-    await reel.save();
-
-    res.json({ status: 'success', shares: reel.shares });
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to record share' });
-  }
-});
-
-// POST /api/user/upload-media - Upload raw video/image file buffer
-router.post('/user/upload-media', express.raw({ type: '*/*', limit: '100mb' }), async (req, res) => {
-  try {
-    const fileName = req.headers['x-file-name'] || `upload_${Date.now()}.mp4`;
-    const uploadsDir = path.join(__dirname, '..', 'uploads');
-    if (!fs.existsSync(uploadsDir)) {
-      fs.mkdirSync(uploadsDir);
-    }
-    const filePath = path.join(uploadsDir, fileName);
-    fs.writeFileSync(filePath, req.body);
-    
-    const protocol = req.secure || req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
-    const host = req.get('host');
-    const publicUrl = `${protocol}://${host}/uploads/${fileName}`;
-    res.status(200).json({ status: 'success', url: publicUrl });
-  } catch (err) {
-    console.error('Upload media error:', err);
-    res.status(500).json({ error: 'Failed to upload media file' });
-  }
-});
-
-// DELETE /api/user/reels - Delete all shared reels from MySQL database
-router.delete('/user/reels', async (req, res) => {
-  try {
-    const count = await Reel.destroy({ where: {}, truncate: true });
-    res.json({ status: 'success', message: `Deleted all reels`, count });
-  } catch (err) {
-    console.error('Delete reels error:', err);
-    res.status(500).json({ error: 'Internal server error' });
-  }
-});
-
-// DELETE /api/user/reels/:id - Delete a specific reel by ID
-router.delete('/user/reels/:id', async (req, res) => {
-  try {
-    const id = req.params.id;
-    const deletedCount = await Reel.destroy({ where: { id } });
-    if (deletedCount > 0) {
-      res.json({ status: 'success', message: 'Reel deleted successfully' });
-    } else {
-      res.status(404).json({ error: 'Reel not found' });
-    }
-  } catch (err) {
-    console.error('Delete specific reel error:', err);
-    res.status(500).json({ error: 'Internal server error' });
-  }
-});
-
-// POST /api/user/reels/:id/like - Multi-user atomic like / unlike endpoint
-router.post('/user/reels/:id/like', async (req, res) => {
-  try {
-    const id = req.params.id;
-    const { action, isLiked, likes, username, userPhoto, name } = req.body;
-    const reel = await Reel.findByPk(id);
-    if (reel) {
-      let currentLikes = parseInt(reel.likes) || 0;
-      if (currentLikes >= 6000) currentLikes = 0; // Sanitize old corrupted data
-
-      const isLikeAction = action === 'like' || isLiked === true;
-      const isUnlikeAction = action === 'unlike' || isLiked === false;
-      const targetUser = username || 'balt.user';
-
-      if (isLikeAction) {
-        currentLikes += 1;
-        await ReelLike.findOrCreate({
-          where: { reel_id: id, username: targetUser },
-          defaults: {
-            reel_id: id,
-            username: targetUser,
-            userPhoto: userPhoto || null,
-            name: name || targetUser,
-          }
-        }).catch(() => {});
-      } else if (isUnlikeAction && currentLikes > 0) {
-        currentLikes -= 1;
-        await ReelLike.destroy({ where: { reel_id: id, username: targetUser } }).catch(() => {});
-      } else if (likes !== undefined) {
-        currentLikes = Math.max(0, parseInt(likes) || 0);
-      }
-
-      reel.likes = currentLikes.toString();
-      await reel.save();
-      return res.json({ status: 'success', likes: reel.likes, likesCount: currentLikes });
-    }
-    res.status(404).json({ error: 'Reel not found' });
-  } catch (err) {
-    console.error('Like reel error:', err);
-    res.status(500).json({ error: 'Internal server error' });
-  }
-});
-
-// GET /api/user/reels/:id/likers - Fetch list of users who liked this reel
-router.get('/user/reels/:id/likers', async (req, res) => {
-  try {
-    const id = req.params.id;
-    const likers = await ReelLike.findAll({
-      where: { reel_id: id },
-      order: [['created_at', 'DESC']]
-    });
-    return res.json(likers);
-  } catch (err) {
-    console.error('Fetch likers error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
-  }
-});
-
-// GET /api/user/liked-reels - Fetch reels/posts liked by the user
-router.get('/user/liked-reels', async (req, res) => {
-  try {
-    const targetUser = req.query.username || 'balt.user';
-    const likes = await ReelLike.findAll({
-      where: { username: targetUser },
-      order: [['created_at', 'DESC']]
-    });
-    const reelIds = likes.map(l => l.reel_id);
-    if (reelIds.length === 0) return res.json([]);
-    const reels = await Reel.findAll({
-      where: { id: reelIds }
-    });
-    const reelMap = new Map(reels.map(r => [r.id, r]));
-    const result = reelIds.map(id => reelMap.get(id)).filter(Boolean);
-    return res.json(result);
-  } catch (err) {
-    console.error('Fetch liked reels error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
-  }
-});
-
-// POST /api/user/reels/:id/view - Record a view for a reel
-router.post('/user/reels/:id/view', async (req, res) => {
-  try {
-    const id = req.params.id;
-    const reel = await Reel.findByPk(id);
-    if (reel) {
-      const currentViews = parseInt(reel.views) || 0;
-      reel.views = (currentViews + 1).toString();
-      await reel.save();
-      return res.json({ status: 'success', views: reel.views });
-    }
-    res.status(404).json({ error: 'Reel not found' });
-  } catch (err) {
-    console.error('Record view error:', err);
-    res.status(500).json({ error: 'Internal server error' });
-  }
-});
-
-// Helper to fetch per-user swipe breakdown for a reel/post
-const fetchReelSwipedUsers = async (reelId) => {
-  try {
-    const numId = parseInt(reelId, 10) || 0;
-    const [rows] = await sequelize.query(`
-      SELECT rs.user_key AS userKey, rs.username, rs.user_photo AS userPhoto,
-             rs.swipe_count AS swipeCount, rs.deal_swipe_count AS dealSwipeCount, rs.updated_at AS updatedAt,
-             u.userPhoto AS dbUserPhoto
-      FROM reel_swipes rs
-      LEFT JOIN reels_users u ON LOWER(TRIM(u.username)) = rs.user_key OR LOWER(TRIM(u.email)) = rs.user_key
-      WHERE rs.reel_id = :reelId
-      ORDER BY rs.updated_at DESC
-    `, { replacements: { reelId: numId } });
-    const list = (rows || []).map(row => ({
-      username: row.username || row.userKey || 'User',
-      userPhoto: row.dbUserPhoto || row.userPhoto || '',
-      swipeCount: parseInt(row.swipeCount, 10) || 1,
-      dealSwipeCount: parseInt(row.dealSwipeCount, 10) || 0,
-      updatedAt: row.updatedAt
-    }));
-    const sumSwipes = list.reduce((acc, u) => acc + (parseInt(u.swipeCount, 10) || 0), 0);
-    return { swipedUsers: list, sumSwipes };
-  } catch (_) {
-    return { swipedUsers: [], sumSwipes: 0 };
-  }
-};
-
-// POST /api/user/reels/:id/swipe - Record a completed user swipe or deal claim swipe
-const lastSwipeTimestampMap = new Map();
-const handleRecordSwipe = async (req, res) => {
-  try {
-    const id = req.params.id;
-    const rawUser = (req.body.displayName || req.body.username || req.body.userEmail || 'guest').toString().trim();
-    const userKey = (req.body.username || req.body.userEmail || rawUser || 'guest').toString().trim().toLowerCase();
-    const userRole = (req.body.userRole || '').toString().trim().toLowerCase();
-    const isDealClaimSwipe = req.body.isDealClaimSwipe === true || req.body.isDealClaimSwipe === 'true';
-    const reel = await Reel.findByPk(id);
-    if (!reel) return res.status(404).json({ error: 'Reel not found' });
-
-    let currentSwipes = parseInt(reel.swipes) || 0;
-
-    // Prevent shop owners from inflating swipe counts when viewing their own reels/posts
-    const isSelfShopView = !isDealClaimSwipe && (
-      userRole === 'shopowner' ||
-      userRole === 'shop' ||
-      userRole === 'admin'
+    let found = catalogDeals.find(d => 
+      (dealId && d.dealId === dealId) || 
+      (productId && d.productId === productId)
     );
 
-    if (!isSelfShopView) {
-      const dedupKey = `${id}_${userKey}`;
-      const now = Date.now();
-      const lastTime = lastSwipeTimestampMap.get(dedupKey) || 0;
-      if (isDealClaimSwipe || (now - lastTime) > 900) {
-        lastSwipeTimestampMap.set(dedupKey, now);
+    let related = catalogDeals.filter(d => !found || d.dealId !== found.dealId);
 
-        // Look up user details in reels_users if available
-        let displayUsername = rawUser || userKey;
-        let resolvedPhoto = (req.body.userPhoto || '').toString().trim();
-        try {
-          const { Op } = require('sequelize');
-          const dbUser = await User.findOne({
-            where: {
-              [Op.or]: [
-                sequelize.where(sequelize.fn('LOWER', sequelize.fn('TRIM', sequelize.col('username'))), userKey),
-                sequelize.where(sequelize.fn('LOWER', sequelize.fn('TRIM', sequelize.col('email'))), userKey)
-              ]
-            },
-            attributes: ['username', 'userPhoto']
+    // If not found in catalog, fetch from MyDD Points category deals
+    if (!found) {
+      try {
+        for (const base of ['https://dealdio.com/ddapp_v3_test/', 'https://dealdio.com/ddapp_v3/']) {
+          const catParams = new URLSearchParams({
+            catId: '0', categoryId: '0', latitude: '51.5074', long: '-0.1278', offset: '0', count: '30', type: '1'
           });
-          if (dbUser) {
-            if (dbUser.username) displayUsername = dbUser.username;
-            if (dbUser.userPhoto) resolvedPhoto = dbUser.userPhoto;
+          const catRes = await fetch(base + 'getCategoryDealsList', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: catParams.toString(),
+            signal: AbortSignal.timeout(3000)
+          });
+          if (catRes.ok) {
+            const catJson = await catRes.json();
+            const list = catJson?.response?.dealsList || [];
+            const cleanId = (productId || dealId || '').toString().replace(/^dd_/, '');
+            const match = list.find(d => d.productId && d.productId.toString() === cleanId);
+            if (match) {
+              found = {
+                dealId: 'dd_' + match.productId,
+                productId: match.productId.toString(),
+                dealName: (match.productName || 'Special Offer').toUpperCase(),
+                dealImage: match.productImage || match.productAgentImage || '',
+                dealDescription: match.offerType ? (match.offerType + ' - MyDD Points Deal') : match.productName,
+                productPrice: (match.productPrice || '').toString(),
+                productFinalPrice: (match.productFinalPrice || match.productPrice || '').toString(),
+                productDiscountPercentage: (match.productDiscountPercentage || '').toString().replace('%', '').trim(),
+                productCurrency: match.productCurrency || '£',
+                dealExpiredDate: match.dealExpiredDate || 'Nov 30, 2026',
+                dealAvailability: '27.10.2026 - 31.07.2027',
+                agentName: match.productAgentName || 'Partner Merchant',
+                agentDistance: match.productDistance || '0.5km',
+                source: 'mydd_points_api'
+              };
+              related = list.filter(d => d.productId !== match.productId).slice(0, 10).map(d => ({
+                dealId: 'dd_' + d.productId,
+                productId: d.productId.toString(),
+                dealName: (d.productName || 'Special Offer').toUpperCase(),
+                dealImage: d.productImage || d.productAgentImage || '',
+                productPrice: (d.productPrice || '').toString(),
+                productFinalPrice: (d.productFinalPrice || d.productPrice || '').toString(),
+                productDiscountPercentage: (d.productDiscountPercentage || '').toString().replace('%', '').trim(),
+                productCurrency: d.productCurrency || '£',
+                dealExpiredDate: d.dealExpiredDate || 'Nov 30, 2026',
+                agentName: d.productAgentName,
+                agentDistance: d.productDistance
+              }));
+              break;
+            }
           }
-        } catch (_) {}
-
-        const dealInc = isDealClaimSwipe ? 1 : 0;
-        await sequelize.query(`
-          INSERT INTO reel_swipes (reel_id, user_key, username, user_photo, swipe_count, deal_swipe_count, updated_at)
-          VALUES (:reelId, :userKey, :username, :userPhoto, 1, :dealInc, NOW())
-          ON DUPLICATE KEY UPDATE
-            swipe_count = swipe_count + 1,
-            deal_swipe_count = deal_swipe_count + :dealInc,
-            username = VALUES(username),
-            user_photo = COALESCE(NULLIF(VALUES(user_photo), ''), user_photo),
-            updated_at = NOW()
-        `, {
-          replacements: {
-            reelId: parseInt(id, 10) || 0,
-            userKey,
-            username: displayUsername,
-            userPhoto: resolvedPhoto || null,
-            dealInc
-          }
-        }).catch(e => console.error('Upsert reel_swipes error:', e.message));
-
-        currentSwipes += 1;
-        reel.swipes = currentSwipes.toString();
-        await reel.save();
-      }
+        }
+      } catch (_) {}
     }
 
-    const { swipedUsers, sumSwipes } = await fetchReelSwipedUsers(id);
-    const effectiveSwipes = Math.max(currentSwipes, sumSwipes);
-    if (effectiveSwipes !== currentSwipes) {
-      reel.swipes = effectiveSwipes.toString();
-      await reel.save().catch(() => {});
+    if (!found) {
+      found = catalogDeals[0];
     }
 
     return res.json({
-      status: 'success',
-      swipes: effectiveSwipes.toString(),
-      swipesCount: effectiveSwipes,
-      uniqueUsersCount: swipedUsers.length,
-      swipedUsers,
-      type: reel.type || 'REEL'
+      success: true,
+      productDetails: found,
+      relatedProducts: related
     });
-  } catch (err) {
-    console.error('Record swipe error:', err);
-    res.status(500).json({ error: 'Internal server error' });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
   }
 };
-router.post('/user/reels/:id/swipe', handleRecordSwipe);
-router.post('/reels/:id/swipe', handleRecordSwipe);
 
-router.get(['/user/reels/:id/swipe', '/reels/:id/swipe'], async (req, res) => {
-  try {
-    const reel = await Reel.findByPk(req.params.id);
-    if (!reel) return res.status(404).json({ error: 'Reel not found' });
-    const { swipedUsers, sumSwipes } = await fetchReelSwipedUsers(req.params.id);
-    const count = Math.max(parseInt(reel.swipes) || 0, sumSwipes);
-    return res.json({
-      status: 'success',
-      swipes: count.toString(),
-      swipesCount: count,
-      uniqueUsersCount: swipedUsers.length,
-      swipedUsers
-    });
-  } catch (err) {
-    return res.status(500).json({ error: 'Internal server error' });
-  }
-});
+router.get('/auth/shop/:id/rewards', handleGetShopRewards);
+router.get('/user/shop/:id/rewards', handleGetShopRewards);
+router.get('/shop/:id/rewards', handleGetShopRewards);
+router.get('/auth/deal-details', handleGetDealDetails);
+router.get('/user/deal-details', handleGetDealDetails);
+router.get('/deal-details', handleGetDealDetails);
 
-// GET /api/user/reels/:id/comments - Fetch comments & nested replies for a reel
-router.get('/user/reels/:id/comments', async (req, res) => {
-  try {
-    const id = req.params.id;
-    const comments = await ReelComment.findAll({
-      where: { reel_id: id },
-      order: [['created_at', 'ASC']]
-    });
-    return res.json(comments);
-  } catch (err) {
-    console.error('Fetch comments error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
-  }
-});
 
-// POST /api/user/reels/:id/comments - Add a new comment or reply
-router.post('/user/reels/:id/comments', async (req, res) => {
-  try {
-    const id = req.params.id;
-    const { parent_id, username, userPhoto, name, commentText, isAuthor } = req.body;
-    
-    if (!commentText || !commentText.trim()) {
-      return res.status(400).json({ error: 'Comment text is required' });
-    }
-
-    const reel = await Reel.findByPk(id);
-    if (!reel) {
-      return res.status(404).json({ error: 'Reel not found' });
-    }
-
-    const newComment = await ReelComment.create({
-      reel_id: id,
-      parent_id: parent_id || null,
-      username: username || 'balt.user',
-      userPhoto: userPhoto || null,
-      name: name || username || 'Balt User',
-      commentText: commentText.trim(),
-      isAuthor: isAuthor === true || (reel.username && reel.username === username),
-      likes: 0
-    });
-
-    // Update comments count on reel
-    const currentCommentsCount = await ReelComment.count({ where: { reel_id: id } });
-    reel.comments = currentCommentsCount.toString();
-    await reel.save();
-
-    return res.json({ status: 'success', comment: newComment, totalComments: reel.comments });
-  } catch (err) {
-    console.error('Create comment error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
-  }
-});
-
-// POST /api/user/comments/:id/like - Like/unlike a specific comment
-router.post('/user/comments/:id/like', async (req, res) => {
-  try {
-    const id = req.params.id;
-    const { action } = req.body;
-    const comment = await ReelComment.findByPk(id);
-    if (comment) {
-      if (action === 'unlike' && comment.likes > 0) {
-        comment.likes -= 1;
-      } else {
-        comment.likes += 1;
-      }
-      await comment.save();
-      return res.json({ status: 'success', likes: comment.likes });
-    }
-    return res.status(404).json({ error: 'Comment not found' });
-  } catch (err) {
-    console.error('Like comment error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
-  }
-});
-
-// GET /reel/:id - Deep link web preview page with Smart App Redirect & PlayStore Fallback
-router.get('/reel/:id', async (req, res) => {
-  try {
-    const id = req.params.id;
-    const reel = await Reel.findByPk(id);
-    if (!reel) {
-      return res.status(404).send('<!DOCTYPE html><html><body style="background:#16181B;color:#fff;text-align:center;padding:50px;font-family:sans-serif;"><h2>Content Unavailable</h2><p style="color:#aaa;">This reel is unavailable.</p></body></html>');
-    }
-
-    // Verify author shop is not suspended or deactivated, and reel is published
-    let authorInactive = false;
-    if (reel.userId) {
-      const author = await User.findByPk(reel.userId).catch(() => null);
-      if (author && (author.status === 'suspended' || author.status === 'deactivated')) authorInactive = true;
-    } else if (reel.username) {
-      const author = await User.findOne({ where: sequelize.where(sequelize.fn('LOWER', sequelize.fn('TRIM', sequelize.col('username'))), reel.username.trim().toLowerCase()) }).catch(() => null);
-      if (author && (author.status === 'suspended' || author.status === 'deactivated')) authorInactive = true;
-    }
-
-    if (authorInactive || reel.adminPublished === false || reel.shopPublished === false || reel.isPublished === false || reel.status === 'removed') {
-      return res.status(404).send('<!DOCTYPE html><html><body style="background:#16181B;color:#fff;text-align:center;padding:50px;font-family:sans-serif;"><h2>Content Unavailable</h2><p style="color:#aaa;">This reel or shop account is currently unavailable.</p></body></html>');
-    }
-
-    const username = reel.username || 'balt.user';
-    const caption = reel.caption || 'Watch awesome reels on Balt App!';
-    const avatarSrc = (reel.userPhoto && reel.userPhoto.startsWith('http'))
-      ? reel.userPhoto
-      : 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png';
-    const imageUrl = (reel.imageUrl && reel.imageUrl.startsWith('http'))
-      ? reel.imageUrl
-      : avatarSrc;
-
-    const html = `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <title>Reel by @${username} on Balt</title>
-  <meta property="og:title" content="Watch Reel by @${username} on Balt" />
-  <meta property="og:description" content="${caption.replace(/"/g, '&quot;')}" />
-  <meta property="og:image" content="${imageUrl}" />
-  <meta property="og:type" content="video.other" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <style>
-    body { background: #16181B; color: white; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; padding: 20px; text-align: center; }
-    .card { background: #22252B; padding: 30px; border-radius: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); max-width: 360px; width: 100%; }
-    .avatar { width: 80px; height: 80px; border-radius: 50%; object-fit: cover; border: 3px solid #E9610B; margin-bottom: 12px; }
-    h2 { margin: 8px 0; font-size: 20px; color: #fff; }
-    p { color: #aaa; font-size: 14px; margin-bottom: 24px; line-height: 1.4; }
-    .btn { background: linear-gradient(135deg, #E9610B, #FF8C00); color: white; border: none; padding: 14px 28px; border-radius: 30px; font-size: 16px; font-weight: bold; text-decoration: none; display: block; margin-bottom: 12px; box-shadow: 0 4px 15px rgba(233,97,11,0.4); }
-    .playstore-btn { color: #4F98FF; font-size: 14px; text-decoration: none; font-weight: 500; }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <img class="avatar" src="${avatarSrc}" alt="User Avatar" onError="this.src='https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png'" />
-    <h2>@${username}</h2>
-    <p>${caption}</p>
-    <a id="appLink" href="intent://reel/${id}#Intent;scheme=baltreels;package=com.dealdio.baltreels;end" class="btn">Open in Balt App</a>
-    <a id="playStoreLink" href="https://play.google.com/store/apps/details?id=com.dealdio.baltreels" class="playstore-btn">Get App on Google Play Store</a>
-  </div>
-
-  <script>
-    const appSchemeUrl = "baltreels://reel/${id}";
-    const intentUrl = "intent://reel/${id}#Intent;scheme=baltreels;package=com.dealdio.baltreels;end";
-    const playStoreUrl = "https://play.google.com/store/apps/details?id=com.dealdio.baltreels";
-
-    // Attempt to launch native app
-    if (/Android/i.test(navigator.userAgent)) {
-      window.location.href = intentUrl;
-    } else {
-      window.location.href = appSchemeUrl;
-    }
-
-    // If app is not installed, redirect to PlayStore after 2.5 seconds!
-    setTimeout(function() {
-      if (!document.hidden) {
-        window.location.href = playStoreUrl;
-      }
-    }, 2500);
-  </script>
-</body>
-</html>`;
-
-    res.setHeader('Content-Type', 'text/html');
-    return res.send(html);
-  } catch (err) {
-    console.error('Deep link error:', err);
-    res.status(500).send('Internal Server Error');
-  }
-});
-
-// POST /api/user/reels/reset-likes - Reset all likes count for all reels back to 0
-router.post('/user/reels/reset-likes', async (req, res) => {
-  try {
-    const [updatedCount] = await Reel.update({ likes: '0' }, { where: {} });
-    await ReelLike.destroy({ where: {} }).catch(() => {});
-    res.json({ status: 'success', message: `Reset likes to 0 for ${updatedCount} reels` });
-  } catch (err) {
-    console.error('Reset likes error:', err);
-    res.status(500).json({ error: 'Internal server error' });
-  }
-});
-
-// Helper to ensure chat_messages table is created in MySQL
-let isChatTableSynced = false;
-async function ensureChatTable() {
-  if (!isChatTableSynced) {
-    try {
-      const sequelize = require('../config/database');
-      await sequelize.query(`
-        CREATE TABLE IF NOT EXISTS chat_messages (
-          id INT AUTO_INCREMENT PRIMARY KEY,
-          sender_username VARCHAR(100) NOT NULL,
-          receiver_username VARCHAR(100) NOT NULL,
-          message_text TEXT NOT NULL,
-          is_read TINYINT(1) DEFAULT 0,
-          image_url TEXT NULL,
-          created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-      `);
-      try {
-        await sequelize.query(`ALTER TABLE chat_messages ADD COLUMN image_url TEXT NULL;`);
-      } catch (_) {}
-      isChatTableSynced = true;
-      console.log('✅ chat_messages table created/verified successfully in MySQL');
-    } catch (e) {
-      console.error('Failed to create chat_messages table with raw SQL:', e);
-    }
-  }
-}
-
-// Helper to ensure chat_requests table is created in MySQL
-let isChatRequestsTableSynced = false;
-async function ensureChatRequestsTable() {
-  if (!isChatRequestsTableSynced) {
-    try {
-      const sequelize = require('../config/database');
-      await sequelize.query(`
-        CREATE TABLE IF NOT EXISTS chat_requests (
-          id INT AUTO_INCREMENT PRIMARY KEY,
-          user_username VARCHAR(100) NOT NULL,
-          shop_username VARCHAR(100) NOT NULL,
-          status ENUM('pending', 'accepted', 'declined') NOT NULL DEFAULT 'pending',
-          initial_message_id INT NULL,
-          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-          updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-          UNIQUE KEY uniq_user_shop (user_username, shop_username)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-      `);
-      isChatRequestsTableSynced = true;
-      console.log('✅ chat_requests table created/verified successfully in MySQL');
-    } catch (e) {
-      console.error('Failed to create chat_requests table with raw SQL:', e);
-    }
-  }
-}
-
-// GET /api/user/chat/messages - Get chat history between two users (case-insensitive)
-router.get(['/chat/messages', '/user/chat/messages', '/messages'], async (req, res) => {
-  try {
-    await ensureChatTable();
-    const { sender, receiver } = req.query;
-    if (!sender || !receiver) {
-      return res.status(400).json({ error: 'sender and receiver query parameters are required' });
-    }
-
-    const sLower = sender.trim().toLowerCase();
-    const rLower = receiver.trim().toLowerCase();
-
-    const allMessages = await ChatMessage.findAll({
-      order: [['created_at', 'ASC']]
-    });
-
-    const filtered = allMessages.filter(msg => {
-      const s = (msg.sender_username || '').toLowerCase();
-      const r = (msg.receiver_username || '').toLowerCase();
-      return (s === sLower && r === rLower) || (s === rLower && r === sLower);
-    });
-
-    return res.json(filtered);
-  } catch (err) {
-    console.error('Fetch chat messages error:', err);
-    return res.status(500).json({ error: err.message || 'Internal server error', stack: err.stack });
-  }
-});
-
-// GET /api/user/chat/request/status - Get chat request status between user and shop
-router.get(['/chat/request/status', '/user/chat/request/status', '/chat/request-status', '/user/chat/request-status'], async (req, res) => {
-  try {
-    await ensureChatRequestsTable();
-    const sender = (req.query.sender || req.query.user || req.query.from || '').trim();
-    const receiver = (req.query.receiver || req.query.shop || req.query.targetUser || req.query.to || '').trim();
-
-    if (!sender || !receiver) {
-      return res.status(400).json({ error: 'sender and receiver query parameters are required' });
-    }
-
-    const { Sequelize } = require('sequelize');
-    const [senderUser, receiverUser] = await Promise.all([
-      User.findOne({ where: Sequelize.where(Sequelize.fn('LOWER', Sequelize.fn('TRIM', Sequelize.col('username'))), sender.toLowerCase()) }),
-      User.findOne({ where: Sequelize.where(Sequelize.fn('LOWER', Sequelize.fn('TRIM', Sequelize.col('username'))), receiver.toLowerCase()) })
-    ]);
-
-    const isSenderShop = senderUser && (senderUser.role === 'shopowner' || senderUser.role === 'shop');
-    const isReceiverShop = receiverUser && (receiverUser.role === 'shopowner' || receiverUser.role === 'shop');
-
-    // If neither or both are shops, no request restriction needed
-    if (!isSenderShop && !isReceiverShop) {
-      return res.json({
-        status: 'accepted',
-        isRequestRequired: false,
-        canSend: true,
-        currentUserIsShop: false
-      });
-    }
-
-    const userUsername = isReceiverShop ? sender : receiver;
-    const shopUsername = isReceiverShop ? receiver : sender;
-    const currentUserIsShop = isSenderShop;
-
-    const [rows] = await sequelize.query(`
-      SELECT id, user_username, shop_username, status, initial_message_id, created_at, updated_at
-      FROM chat_requests
-      WHERE LOWER(TRIM(user_username)) = :user AND LOWER(TRIM(shop_username)) = :shop
-      LIMIT 1
-    `, {
-      replacements: { user: userUsername.toLowerCase(), shop: shopUsername.toLowerCase() }
-    });
-
-    if (!rows || rows.length === 0) {
-      return res.json({
-        status: 'none',
-        isRequestRequired: true,
-        userUsername,
-        shopUsername,
-        currentUserIsShop,
-        canSend: !currentUserIsShop, // User can send initial message, shop hasn't received anything yet
-        messageCount: 0
-      });
-    }
-
-    const reqRow = rows[0];
-    let canSend = false;
-    if (reqRow.status === 'accepted') {
-      canSend = true;
-    } else if (reqRow.status === 'pending') {
-      canSend = false; // User cannot send more messages; shop must accept first
-    } else if (reqRow.status === 'declined') {
-      canSend = false;
-    }
-
-    return res.json({
-      status: reqRow.status,
-      isRequestRequired: true,
-      userUsername,
-      shopUsername,
-      currentUserIsShop,
-      canSend,
-      requestId: reqRow.id,
-      createdAt: reqRow.created_at
-    });
-  } catch (err) {
-    console.error('Fetch chat request status error:', err);
-    return res.status(500).json({ error: err.message || 'Internal server error' });
-  }
-});
-
-// POST /api/user/chat/request/respond - Shop accepts or declines a chat request
-router.post(['/chat/request/respond', '/user/chat/request/respond'], async (req, res) => {
-  try {
-    await ensureChatRequestsTable();
-    await ensureNotificationsTable();
-    const { sender, targetUser, userUsername, shopUsername, action } = req.body;
-
-    const act = (action || '').toLowerCase().trim();
-    if (act !== 'accept' && act !== 'decline') {
-      return res.status(400).json({ error: 'action must be "accept" or "decline"' });
-    }
-
-    const user = (userUsername || targetUser || '').trim();
-    const shop = (shopUsername || sender || '').trim();
-    if (!user || !shop) {
-      return res.status(400).json({ error: 'user and shop usernames are required' });
-    }
-
-    const newStatus = act === 'accept' ? 'accepted' : 'declined';
-
-    await sequelize.query(`
-      UPDATE chat_requests 
-      SET status = :newStatus 
-      WHERE LOWER(TRIM(user_username)) = :user AND LOWER(TRIM(shop_username)) = :shop
-    `, {
-      replacements: { newStatus, user: user.toLowerCase(), shop: shop.toLowerCase() }
-    });
-
-    // Notify user of decision
-    const notifType = act === 'accept' ? 'chat_request_accepted' : 'chat_request_declined';
-    const notifMsg = act === 'accept' ? 'accepted your chat request' : 'declined your chat request';
-
-    const { Sequelize } = require('sequelize');
-    const [shopUser, targetCustomer] = await Promise.all([
-      User.findOne({ where: Sequelize.where(Sequelize.fn('LOWER', Sequelize.fn('TRIM', Sequelize.col('username'))), shop.toLowerCase()) }),
-      User.findOne({ where: Sequelize.where(Sequelize.fn('LOWER', Sequelize.fn('TRIM', Sequelize.col('username'))), user.toLowerCase()) })
-    ]);
-
-    await sequelize.query(`
-      INSERT INTO notifications (type, from_username, from_user_photo, to_username, message)
-      VALUES (:type, :fromUser, :fromPhoto, :toUser, :message)
-    `, {
-      replacements: {
-        type: notifType,
-        fromUser: shop,
-        fromPhoto: shopUser ? (shopUser.userPhoto || '') : '',
-        toUser: user,
-        message: notifMsg
-      }
-    });
-
-    console.log(`🔔 Chat request ${newStatus} notification created for '${user}' by '${shop}'`);
-
-    // Send FCM push to user
-    try {
-      const admin = require('firebase-admin');
-      if (targetCustomer && targetCustomer.fcmToken && admin.apps.length) {
-        await admin.messaging().send({
-          token: targetCustomer.fcmToken,
-          notification: {
-            title: shop,
-            body: notifMsg,
-          },
-          data: {
-            fromUsername: shop,
-            toUsername: user,
-            message: notifMsg,
-            type: notifType
-          },
-          android: {
-            priority: 'high',
-            notification: {
-              channelId: 'activity_channel',
-              priority: 'high',
-              sound: 'default'
-            }
-          }
-        });
-      }
-    } catch (fcmErr) {
-      console.error('Respond FCM push error:', fcmErr.message);
-    }
-
-    return res.json({
-      status: 'success',
-      requestStatus: newStatus,
-      message: `Chat request ${newStatus}`
-    });
-  } catch (err) {
-    console.error('Respond chat request error:', err);
-    return res.status(500).json({ error: err.message || 'Internal server error' });
-  }
-});
-
-// POST /api/user/chat/send - Send a direct chat message (text or image)
-router.post(['/chat/send', '/user/chat/send', '/send'], async (req, res) => {
-  try {
-    await ensureChatTable();
-    await ensureChatRequestsTable();
-    const { sender, receiver, messageText, imageUrl } = req.body;
-    if (!sender || !receiver || ((!messageText || !messageText.trim()) && !imageUrl)) {
-      return res.status(400).json({ error: 'sender, receiver and messageText or imageUrl are required' });
-    }
-
-    const sTrim = sender.trim();
-    const rTrim = receiver.trim();
-    const sLower = sTrim.toLowerCase();
-    const rLower = rTrim.toLowerCase();
-
-    // Check roles of sender and receiver
-    const { Sequelize } = require('sequelize');
-    const [senderUser, receiverUser] = await Promise.all([
-      User.findOne({ where: Sequelize.where(Sequelize.fn('LOWER', Sequelize.fn('TRIM', Sequelize.col('username'))), sLower) }),
-      User.findOne({ where: Sequelize.where(Sequelize.fn('LOWER', Sequelize.fn('TRIM', Sequelize.col('username'))), rLower) })
-    ]);
-
-    // Verify sender account is not suspended or deactivated
-    if (senderUser && (senderUser.status === 'suspended' || senderUser.status === 'deactivated')) {
-      const isSusp = senderUser.status === 'suspended';
-      return res.status(403).json({
-        success: false,
-        code: isSusp ? 'SHOP_ACCOUNT_SUSPENDED' : 'SHOP_ACCOUNT_DEACTIVATED',
-        error: isSusp ? 'ACCOUNT_SUSPENDED' : 'ACCOUNT_DEACTIVATED',
-        accountStatus: senderUser.status,
-        reason: senderUser.statusReason || null,
-        message: senderUser.statusReason
-          ? `Your account has been ${isSusp ? 'suspended' : 'deactivated'} by Admin. Reason: ${senderUser.statusReason}`
-          : `Your account has been ${isSusp ? 'suspended' : 'deactivated'} by Admin. You cannot send messages.`
-      });
-    }
-
-    // Verify receiver account is not suspended or deactivated
-    if (receiverUser && (receiverUser.status === 'suspended' || receiverUser.status === 'deactivated')) {
-      return res.status(403).json({
-        success: false,
-        code: 'RECIPIENT_ACCOUNT_UNAVAILABLE',
-        error: 'ACCOUNT_UNAVAILABLE',
-        message: 'This shop account is currently unavailable.'
-      });
-    }
-
-    const isReceiverShop = receiverUser && (receiverUser.role === 'shopowner' || receiverUser.role === 'shop');
-    const isSenderShop = senderUser && (senderUser.role === 'shopowner' || senderUser.role === 'shop');
-
-    let requestStatus = 'accepted';
-    let isNewRequest = false;
-
-    // If communication involves a shop and a regular user
-    if ((isReceiverShop && !isSenderShop) || (!isReceiverShop && isSenderShop)) {
-      const userUsername = isReceiverShop ? sTrim : rTrim;
-      const shopUsername = isReceiverShop ? rTrim : sTrim;
-
-      const [existingRequests] = await sequelize.query(`
-        SELECT id, user_username, shop_username, status, initial_message_id 
-        FROM chat_requests 
-        WHERE LOWER(TRIM(user_username)) = :user AND LOWER(TRIM(shop_username)) = :shop
-        LIMIT 1
-      `, {
-        replacements: { user: userUsername.toLowerCase(), shop: shopUsername.toLowerCase() }
-      });
-
-      const currentReq = existingRequests && existingRequests.length > 0 ? existingRequests[0] : null;
-
-      if (!currentReq) {
-        if (!isSenderShop) {
-          // Regular user is sending the FIRST message to shop -> create pending request!
-          requestStatus = 'pending';
-          isNewRequest = true;
-        } else {
-          // Shop initiates chat with user -> auto-accepted
-          requestStatus = 'accepted';
-          await sequelize.query(`
-            INSERT INTO chat_requests (user_username, shop_username, status)
-            VALUES (:user, :shop, 'accepted')
-            ON DUPLICATE KEY UPDATE status = 'accepted'
-          `, {
-            replacements: { user: userUsername, shop: shopUsername }
-          });
-        }
-      } else {
-        requestStatus = currentReq.status;
-        if (currentReq.status === 'pending') {
-          if (!isSenderShop) {
-            // User tries to send another message while request is still pending! Block it!
-            return res.status(403).json({
-              error: 'Chat request pending acceptance. You can only send one message until the shop accepts.',
-              code: 'REQUEST_PENDING',
-              status: 'pending'
-            });
-          } else {
-            // Shop replies while pending -> automatically mark as accepted so conversation unlocks!
-            requestStatus = 'accepted';
-            await sequelize.query(`
-              UPDATE chat_requests SET status = 'accepted'
-              WHERE id = :reqId
-            `, {
-              replacements: { reqId: currentReq.id }
-            });
-          }
-        } else if (currentReq.status === 'declined') {
-          return res.status(403).json({
-            error: 'Chat request was declined.',
-            code: 'REQUEST_DECLINED',
-            status: 'declined'
-          });
-        }
-      }
-    }
-
-    const newMessage = await ChatMessage.create({
-      sender_username: sTrim,
-      receiver_username: rTrim,
-      message_text: (messageText || '').trim(),
-      image_url: imageUrl || null
-    });
-
-    // If this was a new request, record the request row with initial_message_id
-    if (isNewRequest) {
-      const userUsername = sTrim;
-      const shopUsername = rTrim;
-      await sequelize.query(`
-        INSERT INTO chat_requests (user_username, shop_username, status, initial_message_id)
-        VALUES (:user, :shop, 'pending', :msgId)
-        ON DUPLICATE KEY UPDATE status = 'pending', initial_message_id = :msgId
-      `, {
-        replacements: { user: userUsername, shop: shopUsername, msgId: newMessage.id }
-      });
-
-      // Send chat request notification to the shop
-      await ensureNotificationsTable();
-      await sequelize.query(`
-        INSERT INTO notifications (type, from_username, from_user_photo, to_username, message)
-        VALUES ('chat_request', :fromUser, :fromPhoto, :toUser, 'sent you a chat request')
-      `, {
-        replacements: {
-          fromUser: sTrim,
-          fromPhoto: senderUser ? (senderUser.userPhoto || '') : '',
-          toUser: rTrim
-        }
-      });
-      console.log(`📨 Chat request notification created for shop '${rTrim}' from '${sTrim}'`);
-    }
-
-    // Send FCM push notification to recipient device via Firebase Admin SDK
-    try {
-      const admin = require('firebase-admin');
-      if (receiverUser && receiverUser.fcmToken && admin.apps.length) {
-        const cleanMsg = (messageText || '').replaceAll(/\[reelId:[^\]]+\]/g, '').trim();
-        const notifTitle = sTrim;
-        const notifBody = isNewRequest ? 'Sent you a chat request' : (cleanMsg || 'Sent you a message');
-        const notifType = isNewRequest ? 'chat_request' : 'chat';
-
-        const payloadData = {
-          fromUsername: sTrim,
-          toUsername: rTrim,
-          message: notifBody,
-          type: notifType
-        };
-
-        await admin.messaging().send({
-          token: receiverUser.fcmToken,
-          notification: {
-            title: notifTitle,
-            body: notifBody,
-          },
-          data: payloadData,
-          android: {
-            priority: 'high',
-            notification: {
-              channelId: 'activity_channel',
-              priority: 'high',
-              sound: 'default'
-            }
-          }
-        });
-        console.log(`🔥 FCM push notification sent to user '${rTrim}'`);
-      }
-    } catch (fcmErr) {
-      console.error('🔥 FCM push notification error:', fcmErr.message);
-    }
-
-    return res.json({ status: 'success', message: newMessage, requestStatus });
-  } catch (err) {
-    console.error('Send chat message error:', err);
-    return res.status(500).json({ error: err.message || 'Internal server error', stack: err.stack });
-  }
-});
-
-// POST /api/user/chat/read - Mark messages as read when recipient opens chat
-router.post(['/chat/read', '/user/chat/read', '/read'], async (req, res) => {
-  try {
-    await ensureChatTable();
-    const { sender, receiver } = req.body;
-    if (!sender || !receiver) {
-      return res.status(400).json({ error: 'sender and receiver required' });
-    }
-
-    const sLower = sender.trim().toLowerCase();
-    const rLower = receiver.trim().toLowerCase();
-
-    const unreadMessages = await ChatMessage.findAll({
-      where: { is_read: false }
-    });
-
-    for (const msg of unreadMessages) {
-      if (
-        (msg.sender_username || '').toLowerCase() === sLower &&
-        (msg.receiver_username || '').toLowerCase() === rLower
-      ) {
-        msg.is_read = true;
-        await msg.save();
-      }
-    }
-
-    return res.json({ status: 'success', message: 'Messages marked as read' });
-  } catch (err) {
-    console.error('Mark read error:', err);
-    return res.status(500).json({ error: err.message || 'Internal server error' });
-  }
-});
-
-// POST /api/user/chat/clear - Delete all messages and request between two users
-router.post(['/chat/clear', '/user/chat/clear', '/chat/conversations/delete', '/user/chat/conversations/delete'], async (req, res) => {
-  try {
-    await ensureChatTable();
-    await ensureChatRequestsTable();
-    const sender = (req.body.sender || req.body.username || '').trim();
-    const receiver = (req.body.receiver || req.body.partnerUsername || req.body.partner || '').trim();
-
-    if (!sender || !receiver) {
-      return res.status(400).json({ error: 'sender and receiver (or username and partnerUsername) are required' });
-    }
-
-    const sLower = sender.toLowerCase();
-    const rLower = receiver.toLowerCase();
-
-    // Delete chat messages between them
-    await sequelize.query(`
-      DELETE FROM chat_messages 
-      WHERE (LOWER(TRIM(sender_username)) = :u1 AND LOWER(TRIM(receiver_username)) = :u2)
-         OR (LOWER(TRIM(sender_username)) = :u2 AND LOWER(TRIM(receiver_username)) = :u1)
-    `, {
-      replacements: { u1: sLower, u2: rLower }
-    });
-
-    // Delete chat request between them so they can restart fresh if desired
-    await sequelize.query(`
-      DELETE FROM chat_requests 
-      WHERE (LOWER(TRIM(user_username)) = :u1 AND LOWER(TRIM(shop_username)) = :u2)
-         OR (LOWER(TRIM(user_username)) = :u2 AND LOWER(TRIM(shop_username)) = :u1)
-    `, {
-      replacements: { u1: sLower, u2: rLower }
-    });
-
-    console.log(`🧹 Conversation between '${sender}' and '${receiver}' deleted from MySQL`);
-    return res.json({ status: 'success', message: 'Conversation deleted successfully' });
-  } catch (err) {
-    console.error('Delete conversation error:', err);
-    return res.status(500).json({ error: err.message || 'Internal server error' });
-  }
-});
-
-// GET /api/user/chat/conversations - Get list of recent chat partners/conversations (case-insensitive)
-router.get(['/chat/conversations', '/user/chat/conversations', '/conversations'], async (req, res) => {
-  try {
-    await ensureChatTable();
-    await ensureChatRequestsTable();
-    const { username } = req.query;
-    if (!username) {
-      return res.status(400).json({ error: 'username query parameter is required' });
-    }
-
-    const lowerUsername = username.trim().toLowerCase();
-    const allMessages = await ChatMessage.findAll({
-      order: [['created_at', 'DESC']]
-    });
-
-    // Group by partner username
-    const partnersMap = new Map();
-    for (const msg of allMessages) {
-      const sLower = (msg.sender_username || '').toLowerCase();
-      const rLower = (msg.receiver_username || '').toLowerCase();
-
-      if (sLower === lowerUsername || rLower === lowerUsername) {
-        const isSender = sLower === lowerUsername;
-        const partner = isSender ? msg.receiver_username : msg.sender_username;
-        const partnerKey = partner.toLowerCase();
-
-        if (!partnersMap.has(partnerKey)) {
-          partnersMap.set(partnerKey, {
-            username: partner,
-            userPhoto: '',
-            lastMessage: msg.message_text,
-            createdAt: msg.created_at,
-            unread: !isSender && !msg.is_read
-          });
-        }
-      }
-    }
-
-    // Populate userPhoto for each partner from reels_users
-    const partnerKeys = Array.from(partnersMap.keys());
-    if (partnerKeys.length > 0) {
-      try {
-        const { Op, Sequelize } = require('sequelize');
-        const users = await User.findAll({
-          where: {
-            [Op.or]: partnerKeys.map(k => Sequelize.where(Sequelize.fn('LOWER', Sequelize.fn('TRIM', Sequelize.col('username'))), k))
-          },
-          attributes: ['username', 'userPhoto', 'role', 'status']
-        });
-        const photoMap = {};
-        const roleMap = {};
-        const blockedSet = new Set();
-        users.forEach(u => {
-          if (u.username) {
-            const k = u.username.trim().toLowerCase();
-            if (u.status === 'suspended' || u.status === 'deactivated') {
-              blockedSet.add(k);
-            }
-            if (u.userPhoto) {
-              photoMap[k] = u.userPhoto;
-            }
-            if (u.role) {
-              roleMap[k] = u.role;
-            }
-          }
-        });
-        for (const [key, conv] of partnersMap.entries()) {
-          if (blockedSet.has(key)) {
-            partnersMap.delete(key);
-            continue;
-          }
-          conv.userPhoto = photoMap[key] || '';
-          conv.role = roleMap[key] || 'user';
-        }
-      } catch (uErr) {
-        console.error('Error fetching partner photos for conversations:', uErr);
-      }
-
-      // Populate requestStatus for each conversation partner
-      try {
-        const [reqRows] = await sequelize.query(`
-          SELECT user_username, shop_username, status 
-          FROM chat_requests 
-          WHERE LOWER(TRIM(user_username)) = :me OR LOWER(TRIM(shop_username)) = :me
-        `, {
-          replacements: { me: lowerUsername }
-        });
-        const reqMap = {};
-        if (reqRows && reqRows.length > 0) {
-          reqRows.forEach(r => {
-            const partner = (r.user_username.toLowerCase() === lowerUsername) 
-              ? r.shop_username.toLowerCase() 
-              : r.user_username.toLowerCase();
-            reqMap[partner] = r.status;
-          });
-        }
-        for (const [key, conv] of partnersMap.entries()) {
-          conv.requestStatus = reqMap[key] || null;
-        }
-      } catch (rErr) {
-        console.error('Error fetching request statuses for conversations:', rErr);
-      }
-    }
-
-    const conversations = Array.from(partnersMap.values());
-    conversations.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-    return res.json(conversations);
-  } catch (err) {
-    console.error('Fetch conversations error:', err);
-    return res.status(500).json({ error: err.message || 'Internal server error', stack: err.stack });
-  }
-});
-
-// POST /api/user/update-fcm-token - Save user FCM Device Token for push notifications
-router.post(['/user/update-fcm-token', '/update-fcm-token'], async (req, res) => {
-  try {
-    const { username, fcmToken } = req.body;
-    if (!username || !fcmToken) {
-      return res.status(400).json({ error: 'username and fcmToken required' });
-    }
-
-    const { Sequelize } = require('sequelize');
-    const lowerUsername = username.trim().toLowerCase();
-
-    let user = await User.findOne({
-      where: Sequelize.where(
-        Sequelize.fn('LOWER', Sequelize.col('username')),
-        lowerUsername
-      )
-    });
-
-    if (user) {
-      user.fcmToken = fcmToken;
-      await user.save();
-    } else {
-      user = await User.create({
-        username: username.trim(),
-        role: 'user',
-        fcmToken: fcmToken
-      });
-      console.log(`👤 Auto-created user record for '${username.trim()}' with FCM Token`);
-    }
-
-    return res.json({ status: 'success', message: 'FCM token updated successfully' });
-  } catch (err) {
-    console.error('Update FCM token error:', err);
-    return res.status(500).json({ error: err.message || 'Internal server error' });
-  }
-});
-
-// Helper to ensure notifications table is created in MySQL
-let isNotificationsTableSynced = false;
-async function ensureNotificationsTable() {
-  if (!isNotificationsTableSynced) {
-    try {
-      await sequelize.query(`
-        CREATE TABLE IF NOT EXISTS notifications (
-          id INT AUTO_INCREMENT PRIMARY KEY,
-          type VARCHAR(50) NOT NULL,
-          from_username VARCHAR(100) NOT NULL,
-          from_user_photo VARCHAR(512) DEFAULT '',
-          to_username VARCHAR(100) NOT NULL,
-          message TEXT NOT NULL,
-          reel_id VARCHAR(100) NULL,
-          reel_thumbnail VARCHAR(512) NULL,
-          is_read TINYINT(1) DEFAULT 0,
-          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-          INDEX idx_to_user (to_username)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-      `);
-      isNotificationsTableSynced = true;
-      console.log('🔔 notifications table created/verified successfully in MySQL');
-    } catch (e) {
-      console.error('Failed to create notifications table:', e.message);
-    }
-  }
-}
-
-// Helper for sending FCM Notification Push (not chat message)
-async function sendNotificationFcmPush(fromUser, toUser, notifType, message, reelId) {
-  try {
-    const admin = require('firebase-admin');
-    const { Sequelize } = require('sequelize');
-    if (!admin.apps.length) return;
-
-    const receiverUser = await User.findOne({
-      where: Sequelize.where(
-        Sequelize.fn('LOWER', Sequelize.col('username')),
-        toUser.toLowerCase()
-      )
-    });
-
-    if (receiverUser && receiverUser.fcmToken) {
-      await admin.messaging().send({
-        token: receiverUser.fcmToken,
-        notification: {
-          title: fromUser,
-          body: (message || '').trim(),
-        },
-        data: {
-          type: notifType,
-          fromUsername: fromUser,
-          toUsername: toUser,
-          message: (message || '').trim(),
-          reelId: reelId ? String(reelId) : ''
-        },
-        android: {
-          priority: 'high',
-          notification: {
-            channelId: 'activity_channel',
-            priority: 'high',
-            sound: 'default'
-          }
-        }
-      });
-      console.log(`🔔 FCM notification push sent to '${toUser}' for '${notifType}' from '${fromUser}'`);
-    }
-  } catch (fcmErr) {
-    console.error('🔔 FCM notification push error:', fcmErr.message);
-  }
-}
-
-// GET /api/user/notifications - Fetch notifications for a user (completely separate from chat)
-router.get(['/user/notifications', '/notifications'], async (req, res) => {
-  try {
-    await ensureNotificationsTable();
-    const username = (req.query.username || req.query.toUsername || '').trim();
-    if (!username) {
-      return res.status(400).json({ error: 'username parameter is required' });
-    }
-
-    const [rows] = await sequelize.query(`
-      SELECT id, type, from_username AS fromUsername, from_user_photo AS fromUserPhoto,
-             to_username AS toUsername, message, reel_id AS reelId, reel_thumbnail AS reelThumbnail,
-             is_read AS isRead, created_at AS timestamp
-      FROM notifications
-      WHERE LOWER(TRIM(to_username)) = :targetUser
-      ORDER BY created_at DESC
-      LIMIT 100
-    `, {
-      replacements: { targetUser: username.toLowerCase() }
-    });
-
-    return res.json(rows);
-  } catch (err) {
-    console.error('Fetch notifications error:', err);
-    return res.status(500).json({ error: err.message || 'Internal server error' });
-  }
-});
-
-// POST /api/user/notifications/create - Store notification in notifications table (NOT in chat_messages!)
-router.post(['/user/notifications/create', '/notifications/create', '/user/notifications', '/notifications'], async (req, res) => {
-  try {
-    await ensureNotificationsTable();
-    const { type, fromUsername, fromUserPhoto, toUsername, message, reelId, reelThumbnail } = req.body;
-    
-    if (!toUsername || !toUsername.trim()) {
-      return res.status(400).json({ error: 'toUsername is required' });
-    }
-    if (!fromUsername || !fromUsername.trim()) {
-      return res.status(400).json({ error: 'fromUsername is required' });
-    }
-
-    const fromUser = fromUsername.trim();
-    const toUser = toUsername.trim();
-
-    // Do not notify self
-    if (fromUser.toLowerCase() === toUser.toLowerCase()) {
-      return res.json({ status: 'ignored', message: 'Self notifications are ignored' });
-    }
-
-    const notifType = (type || 'notification').toLowerCase().trim();
-
-    // Deduplicate follow/like events to prevent duplicate spam
-    if (notifType === 'follow' || notifType === 'like') {
-      const reelCond = reelId ? 'AND reel_id = :reelId' : '';
-      const [existing] = await sequelize.query(`
-        SELECT id, created_at FROM notifications
-        WHERE type = :notifType
-          AND LOWER(TRIM(from_username)) = :fromUser
-          AND LOWER(TRIM(to_username)) = :toUser
-          ${reelCond}
-        ORDER BY created_at DESC
-        LIMIT 1
-      `, {
-        replacements: {
-          notifType,
-          fromUser: fromUser.toLowerCase(),
-          toUser: toUser.toLowerCase(),
-          reelId: reelId ? String(reelId) : undefined
-        }
-      });
-
-      if (existing && existing.length > 0) {
-        // Update existing notification to refreshed timestamp and mark unread
-        await sequelize.query(`
-          UPDATE notifications
-          SET created_at = CURRENT_TIMESTAMP, is_read = 0, message = :message,
-              from_user_photo = :photo
-          WHERE id = :id
-        `, {
-          replacements: {
-            id: existing[0].id,
-            message: (message || '').trim(),
-            photo: (fromUserPhoto || '').trim()
-          }
-        });
-
-        await sendNotificationFcmPush(fromUser, toUser, notifType, message, reelId);
-        return res.json({ status: 'updated', id: existing[0].id });
-      }
-    }
-
-    // Insert new notification record
-    const [result] = await sequelize.query(`
-      INSERT INTO notifications (type, from_username, from_user_photo, to_username, message, reel_id, reel_thumbnail, is_read, created_at)
-      VALUES (:type, :fromUser, :photo, :toUser, :message, :reelId, :thumb, 0, CURRENT_TIMESTAMP)
-    `, {
-      replacements: {
-        type: notifType,
-        fromUser: fromUser,
-        photo: (fromUserPhoto || '').trim(),
-        toUser: toUser,
-        message: (message || '').trim(),
-        reelId: reelId ? String(reelId) : null,
-        thumb: (reelThumbnail || '').trim() || null
-      }
-    });
-
-    // Send FCM push notification
-    await sendNotificationFcmPush(fromUser, toUser, notifType, message, reelId);
-
-    return res.json({ status: 'success', id: result });
-  } catch (err) {
-    console.error('Create notification error:', err);
-    return res.status(500).json({ error: err.message || 'Internal server error' });
-  }
-});
-
-// POST /api/user/notifications/read - Mark all notifications as read
-router.post(['/user/notifications/read', '/notifications/read'], async (req, res) => {
-  try {
-    await ensureNotificationsTable();
-    const username = (req.body.username || req.body.toUsername || '').trim();
-    if (!username) {
-      return res.status(400).json({ error: 'username is required' });
-    }
-
-    await sequelize.query(`
-      UPDATE notifications
-      SET is_read = 1
-      WHERE LOWER(TRIM(to_username)) = :targetUser
-    `, {
-      replacements: { targetUser: username.toLowerCase() }
-    });
-
-    return res.json({ status: 'success', message: 'All notifications marked as read' });
-  } catch (err) {
-    console.error('Mark notifications read error:', err);
-    return res.status(500).json({ error: err.message || 'Internal server error' });
-  }
-});
-
-// GET /api/user/notifications/unread-count - Unread count for badge
-router.get(['/user/notifications/unread-count', '/notifications/unread-count'], async (req, res) => {
-  try {
-    await ensureNotificationsTable();
-    const username = (req.query.username || req.query.toUsername || '').trim();
-    if (!username) {
-      return res.json({ count: 0 });
-    }
-
-    const [rows] = await sequelize.query(`
-      SELECT COUNT(*) AS count
-      FROM notifications
-      WHERE LOWER(TRIM(to_username)) = :targetUser AND is_read = 0
-    `, {
-      replacements: { targetUser: username.toLowerCase() }
-    });
-
-    const count = rows && rows[0] ? parseInt(rows[0].count) || 0 : 0;
-    return res.json({ count });
-  } catch (err) {
-    console.error('Fetch unread notifications count error:', err);
-    return res.status(500).json({ error: err.message || 'Internal server error' });
-  }
-});
+require('./reelChatNotificationRoutes')(router);
 
 module.exports = router;

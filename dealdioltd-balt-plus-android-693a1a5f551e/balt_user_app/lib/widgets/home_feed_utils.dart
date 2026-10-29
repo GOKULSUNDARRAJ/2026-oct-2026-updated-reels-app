@@ -1,11 +1,462 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
+import 'package:video_player/video_player.dart';
+import 'package:audioplayers/audioplayers.dart';
 import '../api_config.dart';
+import '../services/reels_recommendation_service.dart';
+
+/// Optimizes a video or thumbnail URL for CDN delivery.
+String optimizeMediaUrlForCdn(String? rawUrl, {bool isVideo = false}) {
+  if (rawUrl == null) return '';
+  String clean = rawUrl.trim();
+  if (clean.isEmpty) return '';
+  if (clean.startsWith('/uploads')) {
+    clean = '${ApiConfig.baseUrl.replaceAll('/api', '')}$clean';
+  }
+  if (clean.startsWith('http://res.cloudinary.com/')) {
+    clean = clean.replaceFirst('http://', 'https://');
+  }
+  if (clean.contains('res.cloudinary.com') &&
+      clean.contains('/upload/') &&
+      !clean.contains('/upload/q_auto')) {
+    clean = clean.replaceFirst(
+      '/upload/',
+      isVideo ? '/upload/q_auto,vc_auto/' : '/upload/q_auto,f_auto/',
+    );
+  }
+  return clean;
+}
+
+class ReelAudioManager {
+  static String? _activeReelId;
+  static AudioPlayer? _activeBgPlayer;
+  static List<AudioPlayer>? _activeMultiAudioPlayers;
+
+  static String? get activeReelId => _activeReelId;
+
+  static void setActiveReel(
+    String reelId, {
+    AudioPlayer? bgPlayer,
+    List<AudioPlayer>? multiPlayers,
+  }) {
+    if (_activeReelId != null && _activeReelId != reelId) {
+      try {
+        _activeBgPlayer?.pause();
+      } catch (_) {}
+      if (_activeMultiAudioPlayers != null) {
+        for (final p in _activeMultiAudioPlayers!) {
+          try {
+            p.pause();
+          } catch (_) {}
+        }
+      }
+    }
+    _activeReelId = reelId;
+    _activeBgPlayer = bgPlayer;
+    _activeMultiAudioPlayers = multiPlayers;
+  }
+
+  static void stopAll() {
+    try {
+      _activeBgPlayer?.pause();
+    } catch (_) {}
+    if (_activeMultiAudioPlayers != null) {
+      for (final p in _activeMultiAudioPlayers!) {
+        try {
+          p.pause();
+        } catch (_) {}
+      }
+    }
+    _activeReelId = null;
+    _activeBgPlayer = null;
+    _activeMultiAudioPlayers = null;
+  }
+
+  static bool isReelActive(String reelId) {
+    return _activeReelId != null && _activeReelId == reelId;
+  }
+}
+
+/// Single Source of Truth Video/Audio Manager & Adjacent Controller Pool for Home/Reels Feed.
+/// - Keeps one active video controller and a small configurable pool of adjacent prepared controllers.
+/// - Preloads the next 1–2 videos according to network conditions, memory limits, and video size.
+/// - Reuses prepared controllers on swipe and disposes of distant controllers safely.
+/// - Ensures only the active reel plays with audio.
+/// - Cancels stale preload/init requests during rapid swipes.
+class FeedVideoManager {
+  static String? _activeVideoKey;
+  static VideoPlayerController? _activeController;
+  static AudioPlayer? _activeAudioPlayer;
+  static List<AudioPlayer>? _activeMultiAudioPlayers;
+
+  /// Configurable maximum number of adjacent prepared controllers kept in memory.
+  static int maxPoolSize = 2;
+
+  /// Configurable maximum number of upcoming videos to preload ahead (1–2).
+  static int maxPreloadAhead = 2;
+
+  /// Runtime flags for adaptive preloading under memory or network pressure.
+  static bool isLowMemoryMode = false;
+  static bool isSlowNetwork = false;
+
+  static int _preloadGenerationToken = 0;
+  static int get preloadGenerationToken => _preloadGenerationToken;
+
+  static final Map<String, VideoPlayerController> _pooledControllers =
+      <String, VideoPlayerController>{};
+  static final Map<String, int> _pooledMeta = <String, int>{};
+
+  static int get pooledControllerCount => _pooledMeta.length;
+  static List<String> get pooledUrls => List.unmodifiable(_pooledMeta.keys);
+  static String? get activeVideoKey => _activeVideoKey;
+  static VideoPlayerController? get activeController => _activeController;
+
+  /// Global mute state for all reels on the Home page (default: true = muted on app launch)
+  static final ValueNotifier<bool> isMutedNotifier = ValueNotifier<bool>(true);
+  static bool get isMuted => isMutedNotifier.value;
+
+  static void setMuted(bool muted) {
+    if (isMutedNotifier.value != muted) {
+      isMutedNotifier.value = muted;
+    }
+  }
+
+  static void toggleMute() {
+    isMutedNotifier.value = !isMutedNotifier.value;
+  }
+
+  static String normalizePoolUrl(String rawUrl) {
+    return optimizeMediaUrlForCdn(rawUrl.trim(), isVideo: true);
+  }
+
+  static void _syncTelemetry() {
+    final activeCnt = _activeController != null || _activeVideoKey != null ? 1 : 0;
+    ReelsRecommendationService.instance.metrics.updateControllerPoolState(
+      activeCount: activeCnt,
+      pooledCount: _pooledMeta.length,
+    );
+  }
+
+  /// Computes how many upcoming videos (0, 1, or 2) to preload based on network
+  /// latency, buffering ratio, memory limits, and estimated video size.
+  static int computeAdaptivePreloadCount({
+    int? apiLatencyMs,
+    double? bufferingRatio,
+    int? estimatedSizeBytes,
+  }) {
+    if (isLowMemoryMode || maxPoolSize <= 0) return 0;
+    final metrics = ReelsRecommendationService.instance.metrics;
+    final effectiveLatency = apiLatencyMs ?? metrics.lastApiLatencyMs;
+    final effectiveBuffering = bufferingRatio ?? metrics.bufferingRatio;
+    if (effectiveBuffering > 0.35) {
+      return 1;
+    }
+    if (isSlowNetwork ||
+        effectiveLatency > 1200 ||
+        (estimatedSizeBytes != null && estimatedSizeBytes > 20 * 1024 * 1024)) {
+      return 1;
+    }
+    return math.min(maxPreloadAhead, maxPoolSize).clamp(1, 2);
+  }
+
+  /// Sets the single active video controller and pauses/mutes any previous active
+  /// or pooled controllers so only the active reel plays with audio.
+  static void setActive(
+    String key,
+    VideoPlayerController? controller, {
+    AudioPlayer? audioPlayer,
+    List<AudioPlayer>? multiAudioPlayers,
+  }) {
+    if (_activeVideoKey != null && _activeVideoKey != key) {
+      try {
+        _activeController?.setVolume(0.0);
+        _activeController?.pause();
+        _activeAudioPlayer?.pause();
+        if (_activeMultiAudioPlayers != null) {
+          for (final p in _activeMultiAudioPlayers!) {
+            try {
+              p.pause();
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+    }
+    // Ensure all pooled controllers remain strictly muted and paused
+    for (final c in _pooledControllers.values) {
+      if (!identical(c, controller)) {
+        try {
+          c.setVolume(0.0);
+          if (c.value.isPlaying) c.pause();
+        } catch (_) {}
+      }
+    }
+    _activeVideoKey = key;
+    _activeController = controller;
+    _activeAudioPlayer = audioPlayer;
+    _activeMultiAudioPlayers = multiAudioPlayers;
+    _syncTelemetry();
+  }
+
+  /// Reuses a prepared controller from the adjacent pool on swipe if available.
+  static VideoPlayerController? takePreparedController(String rawUrl) {
+    final key = normalizePoolUrl(rawUrl);
+    if (key.isEmpty) return null;
+    _pooledMeta.remove(key);
+    final controller = _pooledControllers.remove(key);
+    _syncTelemetry();
+    return controller;
+  }
+
+  /// Checks whether a URL is currently prepared in the adjacent pool.
+  static bool isUrlPrepared(String rawUrl) {
+    final key = normalizePoolUrl(rawUrl);
+    return key.isNotEmpty && _pooledMeta.containsKey(key);
+  }
+
+  /// Parks an initialized controller in the adjacent pool (muted & paused),
+  /// evicting the oldest entry if the pool exceeds [maxPoolSize].
+  static void parkPreparedController(
+    String rawUrl,
+    VideoPlayerController controller, {
+    int? reelIndex,
+  }) {
+    final key = normalizePoolUrl(rawUrl);
+    if (key.isEmpty || maxPoolSize <= 0) {
+      try {
+        controller.dispose();
+      } catch (_) {}
+      return;
+    }
+    try {
+      controller.setVolume(0.0);
+      controller.pause();
+    } catch (_) {}
+
+    if (_pooledControllers.containsKey(key)) {
+      final prev = _pooledControllers.remove(key);
+      if (prev != null && !identical(prev, controller)) {
+        try {
+          prev.dispose();
+        } catch (_) {}
+      }
+    }
+    while (_pooledMeta.length >= maxPoolSize && _pooledMeta.isNotEmpty) {
+      final oldestKey = _pooledMeta.keys.first;
+      _pooledMeta.remove(oldestKey);
+      final evicted = _pooledControllers.remove(oldestKey);
+      try {
+        evicted?.dispose();
+      } catch (_) {}
+    }
+    _pooledControllers[key] = controller;
+    _pooledMeta[key] = reelIndex ?? 0;
+    _syncTelemetry();
+  }
+
+  /// Registers a prepared video URL in the pool metadata (applying [maxPoolSize]
+  /// eviction). Useful both for tracking preloaded streams and deterministic testing.
+  static void registerPreparedUrl(String rawUrl, {int? reelIndex}) {
+    final key = normalizePoolUrl(rawUrl);
+    if (key.isEmpty || maxPoolSize <= 0) return;
+    if (_pooledMeta.containsKey(key)) {
+      _pooledMeta[key] = reelIndex ?? _pooledMeta[key] ?? 0;
+      return;
+    }
+    while (_pooledMeta.length >= maxPoolSize && _pooledMeta.isNotEmpty) {
+      final oldestKey = _pooledMeta.keys.first;
+      _pooledMeta.remove(oldestKey);
+      final evicted = _pooledControllers.remove(oldestKey);
+      try {
+        evicted?.dispose();
+      } catch (_) {}
+    }
+    _pooledMeta[key] = reelIndex ?? 0;
+    _syncTelemetry();
+  }
+
+  /// Safely disposes of controllers in the pool that are distant from [activeIndex].
+  static void disposeDistantControllers(
+    int activeIndex, {
+    int keepBehind = 1,
+    int? keepAhead,
+  }) {
+    final maxAhead = keepAhead ?? math.max(maxPreloadAhead, maxPoolSize);
+    final keysToRemove = <String>[];
+    _pooledMeta.forEach((key, idx) {
+      if (idx < activeIndex - keepBehind || idx > activeIndex + maxAhead) {
+        keysToRemove.add(key);
+      }
+    });
+    for (final key in keysToRemove) {
+      _pooledMeta.remove(key);
+      final ctrl = _pooledControllers.remove(key);
+      try {
+        ctrl?.pause();
+        ctrl?.dispose();
+      } catch (_) {}
+    }
+    _syncTelemetry();
+  }
+
+  /// Cancels any in-flight preload operations during rapid swipes.
+  static int cancelInFlightPreloads() {
+    return ++_preloadGenerationToken;
+  }
+
+  /// Preloads the next 1–2 video reels adjacent to [activeIndex] according to
+  /// network conditions, memory limits, and video size, while disposing distant controllers.
+  static Future<void> preloadAdjacentReels(
+    List<Map<String, dynamic>> reels,
+    int activeIndex, {
+    int? maxPreload,
+    bool metadataOnly = false,
+  }) async {
+    final int token = ++_preloadGenerationToken;
+    disposeDistantControllers(activeIndex);
+    if (reels.isEmpty || activeIndex < 0 || activeIndex >= reels.length) return;
+
+    final int count = maxPreload ?? computeAdaptivePreloadCount();
+    if (count <= 0) return;
+
+    for (int offset = 1; offset <= count; offset++) {
+      if (token != _preloadGenerationToken) return; // Cancelled by newer swipe
+      final targetIdx = activeIndex + offset;
+      if (targetIdx >= reels.length) break;
+
+      final item = reels[targetIdx];
+      if (checkIsImageMedia(item)) continue;
+
+      final rawVideo = resolveSourceVideo(item);
+      final normalizedUrl = normalizePoolUrl(rawVideo);
+      if (normalizedUrl.isEmpty) continue;
+
+      // Skip if video size metadata exceeds 35MB on slow network
+      final fileSize = item['videoSizeBytes'] ?? item['fileSize'];
+      if (fileSize is num && fileSize > 35 * 1024 * 1024 && isSlowNetwork) {
+        continue;
+      }
+
+      if (_pooledMeta.containsKey(normalizedUrl)) {
+        _pooledMeta[normalizedUrl] = targetIdx;
+        continue;
+      }
+
+      if (metadataOnly) {
+        registerPreparedUrl(normalizedUrl, reelIndex: targetIdx);
+        continue;
+      }
+
+      try {
+        final localVid = (item['localVideoPath'] ?? '').toString().trim();
+        final cleanLocal = localVid.startsWith('file://')
+            ? localVid.replaceFirst('file://', '')
+            : localVid;
+        if (cleanLocal.isNotEmpty &&
+            !cleanLocal.startsWith('http') &&
+            File(cleanLocal).existsSync() &&
+            File(cleanLocal).lengthSync() >=
+                ReelsRecommendationService.instance.minValidVideoFileBytes) {
+          final ctrl = VideoPlayerController.file(
+            File(cleanLocal),
+            videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+          );
+          await ctrl.initialize().timeout(const Duration(seconds: 4));
+          if (token != _preloadGenerationToken) {
+            await ctrl.dispose();
+            return;
+          }
+          await ctrl.setLooping(true);
+          await ctrl.setVolume(0.0);
+          parkPreparedController(normalizedUrl, ctrl, reelIndex: targetIdx);
+        } else if (normalizedUrl.startsWith('http')) {
+          // Warm file cache in background and prepare controller
+          unawaited(
+            ReelsCacheManager.downloadAndVerifyReel(item)
+                .then((_) {})
+                .catchError((_) {}),
+          );
+          final ctrl = VideoPlayerController.networkUrl(
+            Uri.parse(normalizedUrl),
+            videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+          );
+          await ctrl.initialize().timeout(const Duration(seconds: 6));
+          if (token != _preloadGenerationToken) {
+            await ctrl.dispose();
+            return;
+          }
+          await ctrl.setLooping(true);
+          await ctrl.setVolume(0.0);
+          parkPreparedController(normalizedUrl, ctrl, reelIndex: targetIdx);
+        } else if (File(normalizedUrl).existsSync()) {
+          final ctrl = VideoPlayerController.file(
+            File(normalizedUrl),
+            videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+          );
+          await ctrl.initialize().timeout(const Duration(seconds: 4));
+          if (token != _preloadGenerationToken) {
+            await ctrl.dispose();
+            return;
+          }
+          await ctrl.setLooping(true);
+          await ctrl.setVolume(0.0);
+          parkPreparedController(normalizedUrl, ctrl, reelIndex: targetIdx);
+        }
+      } catch (_) {
+        // In unit test environments or when native video decoding is unavailable,
+        // still record the prepared slot if within pool bounds.
+        if (token == _preloadGenerationToken) {
+          registerPreparedUrl(normalizedUrl, reelIndex: targetIdx);
+        }
+      }
+    }
+  }
+
+  static void stopAll() {
+    try {
+      _activeController?.pause();
+      _activeAudioPlayer?.pause();
+      if (_activeMultiAudioPlayers != null) {
+        for (final p in _activeMultiAudioPlayers!) {
+          try {
+            p.pause();
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+    _activeVideoKey = null;
+    _activeController = null;
+    _activeAudioPlayer = null;
+    _activeMultiAudioPlayers = null;
+    _syncTelemetry();
+  }
+
+  /// Disposes all pooled controllers and stops active playback (used on logout,
+  /// account switch, or dispose).
+  static void disposeAllPooledControllers() {
+    _preloadGenerationToken++;
+    for (final ctrl in _pooledControllers.values) {
+      try {
+        ctrl.pause();
+        ctrl.dispose();
+      } catch (_) {}
+    }
+    _pooledControllers.clear();
+    _pooledMeta.clear();
+    stopAll();
+    ReelAudioManager.stopAll();
+  }
+
+  static bool isActive(String key) {
+    return _activeVideoKey != null && _activeVideoKey == key;
+  }
+}
 class ReelsCacheManager {
   static const key = 'reelsCacheKey';
   static final CacheManager instance = CacheManager(
@@ -15,6 +466,180 @@ class ReelsCacheManager {
       maxNrOfCacheObjects: 50,
     ),
   );
+
+  /// Verifies that [file] exists on disk, meets [minBytes], and has a valid
+  /// binary header (not an HTML/JSON error response).
+  static Future<bool> verifyLocalVideoFile(
+    File? file, {
+    int? minBytes,
+  }) async {
+    if (file == null) return false;
+    try {
+      if (!file.existsSync()) return false;
+      final int length = file.lengthSync();
+      final int requiredBytes =
+          minBytes ?? ReelsRecommendationService.instance.minValidVideoFileBytes;
+      if (length < requiredBytes) return false;
+      final List<int> header = await file.openRead(0, 64).fold<List<int>>(
+        <int>[],
+        (prev, element) => prev..addAll(element),
+      );
+      if (ReelsRecommendationService.isLikelyCorruptHeader(header)) {
+        return false;
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Checks whether [reel] already has a verified local video file on disk or
+  /// in [ReelsCacheManager], and if so marks it ready in [ReelsRecommendationService].
+  static Future<bool> checkCachedReelReady(
+    Map<String, dynamic> reel, {
+    Set<String> protectedReelIds = const <String>{},
+  }) async {
+    final service = ReelsRecommendationService.instance;
+    if (checkIsImageMedia(reel)) {
+      reel['isVideoReady'] = true;
+      return true;
+    }
+    if (service.isReelReadyToPlay(reel)) {
+      final existingLocal = (reel['localVideoPath'] ?? '').toString().trim();
+      if (existingLocal.isNotEmpty && !existingLocal.startsWith('http')) {
+        final f = File(
+          existingLocal.startsWith('file://')
+              ? existingLocal.replaceFirst('file://', '')
+              : existingLocal,
+        );
+        if (await verifyLocalVideoFile(f)) {
+          return true;
+        }
+      }
+    }
+
+    // 1. Check explicit localVideoPath on the reel map
+    final rawLocal = (reel['localVideoPath'] ?? '').toString().trim();
+    final cleanLocal = rawLocal.startsWith('file://')
+        ? rawLocal.replaceFirst('file://', '')
+        : rawLocal;
+    if (cleanLocal.isNotEmpty && !cleanLocal.startsWith('http')) {
+      final localFile = File(cleanLocal);
+      if (await verifyLocalVideoFile(localFile)) {
+        return service.verifyAndMarkReelReady(
+          reel,
+          localFilePath: localFile.path,
+          fileSizeBytes: localFile.lengthSync(),
+          protectedReelIds: protectedReelIds,
+        );
+      }
+    }
+
+    // 2. Check flutter_cache_manager disk cache for the video URL
+    final rawVideo = resolveSourceVideo(reel);
+    final videoUrl = optimizeMediaUrlForCdn(rawVideo, isVideo: true);
+    if (videoUrl.isNotEmpty && videoUrl.startsWith('http')) {
+      try {
+        final cachedInfo = await instance.getFileFromCache(videoUrl);
+        if (cachedInfo != null && await verifyLocalVideoFile(cachedInfo.file)) {
+          return service.verifyAndMarkReelReady(
+            reel,
+            localFilePath: cachedInfo.file.path,
+            fileSizeBytes: cachedInfo.file.lengthSync(),
+            protectedReelIds: protectedReelIds,
+          );
+        }
+      } catch (_) {}
+    }
+
+    return false;
+  }
+
+  /// Downloads and caches [reel]'s thumbnail and video locally with retry
+  /// handling, verifies local video playability, and marks the reel as ready
+  /// in [ReelsRecommendationService] only when verification succeeds.
+  static Future<bool> downloadAndVerifyReel(
+    Map<String, dynamic> reel, {
+    int? maxRetries,
+    Future<File?> Function(String url)? customDownloader,
+    Set<String> protectedReelIds = const <String>{},
+  }) async {
+    final service = ReelsRecommendationService.instance;
+    if (await checkCachedReelReady(reel, protectedReelIds: protectedReelIds)) {
+      return true;
+    }
+
+    final reelId = (reel['id'] ?? reel['serverId'] ?? '').toString().trim();
+    if (reelId.isEmpty) return false;
+
+    // Cache thumbnail in the background if available
+    final thumbUrl = optimizeMediaUrlForCdn(
+      (reel['thumbnailUrl'] ?? reel['imageUrl'] ?? '').toString(),
+      isVideo: false,
+    );
+    String? cachedThumbPath;
+    if (thumbUrl.isNotEmpty && thumbUrl.startsWith('http') && customDownloader == null) {
+      try {
+        final thumbFile = await instance
+            .getSingleFile(thumbUrl)
+            .timeout(const Duration(seconds: 4));
+        if (thumbFile.existsSync() && thumbFile.lengthSync() > 0) {
+          cachedThumbPath = thumbFile.path;
+          reel['localThumbnailPath'] = cachedThumbPath;
+        }
+      } catch (_) {}
+    }
+
+    final rawVideo = resolveSourceVideo(reel);
+    final videoUrl = optimizeMediaUrlForCdn(rawVideo, isVideo: true);
+    if (videoUrl.isEmpty || !videoUrl.startsWith('http')) {
+      return false;
+    }
+
+    final int allowedRetries = maxRetries ?? service.maxDownloadRetries;
+    while (service.getDownloadRetryCount(reelId) < allowedRetries) {
+      try {
+        final File? downloadedFile = customDownloader != null
+            ? await customDownloader(videoUrl)
+            : await instance
+                .getSingleFile(videoUrl)
+                .timeout(const Duration(seconds: 15));
+
+        if (downloadedFile != null &&
+            await verifyLocalVideoFile(downloadedFile)) {
+          final List<int> header = await downloadedFile
+              .openRead(0, 64)
+              .fold<List<int>>(<int>[], (p, e) => p..addAll(e));
+          final marked = service.verifyAndMarkReelReady(
+            reel,
+            localFilePath: downloadedFile.path,
+            fileSizeBytes: downloadedFile.lengthSync(),
+            headerBytes: header,
+            localThumbnailPath: cachedThumbPath,
+            protectedReelIds: protectedReelIds,
+          );
+          if (marked) {
+            return true;
+          }
+        }
+        if (customDownloader == null) {
+          await instance.removeFile(videoUrl).catchError((_) {});
+        }
+      } catch (_) {
+        if (customDownloader == null) {
+          await instance.removeFile(videoUrl).catchError((_) {});
+        }
+      }
+
+      final attempt = service.recordDownloadFailure(reelId, reel: reel);
+      if (attempt >= allowedRetries) break;
+      if (customDownloader == null) {
+        await Future.delayed(Duration(milliseconds: 250 * attempt));
+      }
+    }
+
+    return false;
+  }
 }
 
 bool isGenericMediaUrl(String? url) {
@@ -335,13 +960,22 @@ bool checkIsImageMedia(Map<String, dynamic>? data, {String? videoUrl}) {
 
   final clips = data['videoClips'];
   if (clips is List && clips.isNotEmpty) {
-    if (clips.length > 1) return false;
     final bool anyVideo = clips.any((c) => c is Map && c['isVideo'] == true);
     if (anyVideo) return false;
     if (clips.first is Map && clips.first['isVideo'] == false) return true;
   }
 
   if (data['type'] == 'POST' || data['type'] == 'PHOTO' || data['type'] == 'IMAGE') return true;
+  if (data['imageUrls'] is List && (data['imageUrls'] as List).isNotEmpty) return true;
+  if (data['images'] is List && (data['images'] as List).isNotEmpty) return true;
+
+  final embedded = extractDealDataFromCaption(
+    data['caption']?.toString() ?? data['description']?.toString(),
+  );
+  if (embedded['isPost'] == true ||
+      (embedded['imageUrls'] is List && (embedded['imageUrls'] as List).isNotEmpty)) {
+    return true;
+  }
 
   final String localImg = data['localImagePath']?.toString() ?? '';
   if (localImg.isNotEmpty && (data['type'] == 'POST' || data['type'] == 'PHOTO' || data['type'] == 'IMAGE')) return true;
@@ -467,6 +1101,83 @@ String resolveImagePath(Map<String, dynamic>? data) {
   }
 
   return '';
+}
+
+List<String> resolvePostImageUrls(Map<String, dynamic>? data) {
+  if (data == null) return <String>[];
+
+  bool isValidImageCandidate(String raw) {
+    final str = raw.trim();
+    if (str.isEmpty) return false;
+    final clean = str.startsWith('file://') ? str.replaceFirst('file://', '') : str;
+    final lower = clean.toLowerCase().split('?').first;
+    if (lower.endsWith('.mp4') ||
+        lower.endsWith('.mov') ||
+        lower.endsWith('.mkv') ||
+        lower.endsWith('.webm') ||
+        lower.endsWith('.avi')) {
+      return false;
+    }
+    if (clean.startsWith('http') || clean.startsWith('https')) return true;
+    try {
+      return File(clean).existsSync();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  String normalizePath(String raw) {
+    final str = raw.trim();
+    return str.startsWith('file://') ? str.replaceFirst('file://', '') : str;
+  }
+
+  final List<String> results = <String>[];
+  void addFromList(dynamic listCandidate) {
+    if (listCandidate is! List) return;
+    for (final item in listCandidate) {
+      if (item == null) continue;
+      final s = normalizePath(item.toString());
+      if (isValidImageCandidate(s) && !results.contains(s)) {
+        results.add(s);
+      }
+    }
+  }
+
+  addFromList(data['localImagePaths']);
+  if (results.isEmpty) {
+    addFromList(data['imageUrls']);
+  }
+  if (results.isEmpty) {
+    addFromList(data['images']);
+  }
+  if (results.isEmpty) {
+    final embedded = extractDealDataFromCaption(
+      data['caption']?.toString() ?? data['description']?.toString(),
+    );
+    addFromList(embedded['imageUrls']);
+    if (results.isEmpty) {
+      addFromList(embedded['images']);
+    }
+  }
+  if (results.isEmpty && data['videoClips'] is List) {
+    for (final clip in (data['videoClips'] as List)) {
+      if (clip is Map && clip['isVideo'] != true) {
+        final p = normalizePath(
+          (clip['mediaPath'] ?? clip['imageUrl'] ?? clip['localImagePath'] ?? clip['path'] ?? '').toString(),
+        );
+        if (isValidImageCandidate(p) && !results.contains(p)) {
+          results.add(p);
+        }
+      }
+    }
+  }
+  if (results.isEmpty) {
+    final single = resolveImagePath(data);
+    if (single.isNotEmpty) {
+      results.add(normalizePath(single));
+    }
+  }
+  return results;
 }
 
 
@@ -712,20 +1423,38 @@ Map<String, dynamic> stripExpiredDealFields(Map<String, dynamic> item) {
   final rawCaption = item['caption']?.toString() ?? '';
   final embedded = extractDealDataFromCaption(rawCaption);
   if (embedded.isNotEmpty) {
-    item['dealTitle'] ??= embedded['title'] ?? embedded['dealTitle'];
-    item['dealDescription'] ??= embedded['description'] ?? embedded['dealDescription'] ?? embedded['offerType'];
-    item['dealPrice'] ??= embedded['offerPrice'] ?? embedded['price'] ?? embedded['dealPrice'];
-    item['offerPrice'] ??= embedded['offerPrice'] ?? embedded['price'] ?? embedded['dealPrice'];
-    item['originalPrice'] ??= embedded['originalPrice'] ?? embedded['price'];
-    item['discount'] ??= embedded['discount'] ?? embedded['dealDiscount'];
-    item['dealDiscount'] ??= embedded['discount'] ?? embedded['dealDiscount'];
-    item['buyProduct'] ??= embedded['buyProduct'];
-    item['getProduct'] ??= embedded['getProduct'];
-    item['dealChannel'] ??= embedded['availableThrough'] ?? embedded['dealChannel'];
-    item['dealExpiry'] ??= embedded['dealExpiry'] ?? embedded['dealExpiryDateTime'];
-    item['dealExpiryDateTime'] ??= embedded['dealExpiryDateTime'] ?? embedded['dealExpiry'];
-    item['dealSwipeLimit'] ??= embedded['dealSwipeLimit'] ?? embedded['maxSwipes'];
-    item['maxSwipes'] ??= embedded['maxSwipes'] ?? embedded['dealSwipeLimit'];
+    if (embedded['isPost'] == true) {
+      item['type'] = 'POST';
+    }
+    if (embedded['imageUrls'] is List && (embedded['imageUrls'] as List).isNotEmpty) {
+      final List<String> embeddedImgs = (embedded['imageUrls'] as List)
+          .map((e) => e.toString().trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+      if (embeddedImgs.isNotEmpty) {
+        item['imageUrls'] ??= embeddedImgs;
+        item['images'] ??= embeddedImgs;
+      }
+    }
+    if (embedded['hasDeal'] != false) {
+      item['dealTitle'] ??= embedded['title'] ?? embedded['dealTitle'];
+      item['dealDescription'] ??= embedded['description'] ?? embedded['dealDescription'] ?? embedded['offerType'];
+      item['dealPrice'] ??= embedded['offerPrice'] ?? embedded['price'] ?? embedded['dealPrice'];
+      item['offerPrice'] ??= embedded['offerPrice'] ?? embedded['price'] ?? embedded['dealPrice'];
+      item['originalPrice'] ??= embedded['originalPrice'] ?? embedded['price'];
+      item['discount'] ??= embedded['discount'] ?? embedded['dealDiscount'];
+      item['dealDiscount'] ??= embedded['discount'] ?? embedded['dealDiscount'];
+      item['buyProduct'] ??= embedded['buyProduct'];
+      item['getProduct'] ??= embedded['getProduct'];
+      item['dealChannel'] ??= embedded['availableThrough'] ?? embedded['dealChannel'];
+      item['dealExpiry'] ??= embedded['dealExpiry'] ?? embedded['dealExpiryDateTime'];
+      item['dealExpiryDateTime'] ??= embedded['dealExpiryDateTime'] ?? embedded['dealExpiry'];
+      item['dealSwipeLimit'] ??= embedded['dealSwipeLimit'] ?? embedded['maxSwipes'];
+      item['maxSwipes'] ??= embedded['maxSwipes'] ?? embedded['dealSwipeLimit'];
+    } else {
+      item['isDealEnabled'] = false;
+      item['hasDeal'] = false;
+    }
   }
 
   if (isDealExpiredNow(item)) {

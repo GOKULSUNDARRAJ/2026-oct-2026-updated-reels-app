@@ -218,7 +218,6 @@ class AccountStatusManager with WidgetsBindingObserver {
         'status': status,
         'timestamp': DateTime.now().millisecondsSinceEpoch,
       };
-      // Also revalidate our own session with the backend in case our local username/id differed
       if (status == 'suspended' || status == 'deactivated') {
         verifyCurrentSessionStatus();
       }
@@ -327,10 +326,10 @@ class AccountStatusManager with WidgetsBindingObserver {
         : (isDeleted ? 'Account Deleted' : 'Account Deactivated');
 
     final String baseMessage = isSuspended
-        ? 'Your shop account has been suspended by the administrator. You have been logged out. Please contact support for assistance.'
+        ? 'Your account has been suspended by the administrator. You have been logged out. Please contact support for assistance.'
         : (isDeleted
             ? 'Your account has been deleted by the administrator. You have been logged out.'
-            : 'Your shop account has been deactivated. You have been logged out.');
+            : 'Your account has been deactivated. You have been logged out.');
 
     final String finalMessage = (reason != null && reason.isNotEmpty)
         ? '$baseMessage\n\nReason: $reason'

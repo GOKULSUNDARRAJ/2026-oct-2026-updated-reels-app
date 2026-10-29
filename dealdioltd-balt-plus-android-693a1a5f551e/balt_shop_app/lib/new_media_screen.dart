@@ -7,6 +7,7 @@ import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'edit_reel_screen.dart';
 import 'edit_post_screen.dart';
+import 'publish_post_screen.dart';
 import 'instagram_camera_screen.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:path_provider/path_provider.dart';
@@ -367,17 +368,45 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
                             return GestureDetector(
                               onTap: () {
                                 Navigator.pop(context); // Close bottom sheet
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (context) => EditReelScreen(
-                                      isVideo: draft['isVideo'] ?? true,
-                                      mediaPath: draft['mediaPath'],
-                                      mockUrl: draft['mockUrl'],
-                                      initialDraft: draft,
+                                final bool isPostDraft = draft['isPostMode'] == true;
+                                if (isPostDraft) {
+                                  final List<String> draftImages = (draft['imagePaths'] is List)
+                                      ? (draft['imagePaths'] as List).map((e) => e.toString()).toList()
+                                      : (draft['mediaPath'] != null ? <String>[draft['mediaPath'].toString()] : <String>[]);
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (context) => PublishPostScreen(
+                                        initialImages: draftImages,
+                                        mediaPath: draft['mediaPath']?.toString(),
+                                        initialCaption: draft['caption']?.toString(),
+                                        initialLocation: draft['selectedLocation']?.toString(),
+                                        initialIsDealEnabled: draft['isDealEnabled'] == true,
+                                        initialDeal: draft['selectedDeal'] is Map<String, dynamic>
+                                            ? draft['selectedDeal'] as Map<String, dynamic>
+                                            : (draft['selectedDeal'] is Map
+                                                ? Map<String, dynamic>.from(draft['selectedDeal'] as Map)
+                                                : null),
+                                        musicName: draft['musicName']?.toString(),
+                                        musicUrl: draft['musicUrl']?.toString(),
+                                        filterName: draft['filterName']?.toString(),
+                                        draftId: draft['id']?.toString(),
+                                      ),
                                     ),
-                                  ),
-                                );
+                                  );
+                                } else {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (context) => EditReelScreen(
+                                        isVideo: draft['isVideo'] ?? true,
+                                        mediaPath: draft['mediaPath'],
+                                        mockUrl: draft['mockUrl'],
+                                        initialDraft: draft,
+                                      ),
+                                    ),
+                                  );
+                                }
                               },
                               child: ClipRRect(
                                 borderRadius: BorderRadius.circular(6),

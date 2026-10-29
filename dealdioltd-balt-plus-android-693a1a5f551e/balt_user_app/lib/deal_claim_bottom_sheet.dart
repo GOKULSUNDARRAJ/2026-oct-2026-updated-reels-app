@@ -257,61 +257,84 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final title = widget.dealData['dealTitle']?.toString() ??
-        widget.dealData['title']?.toString() ??
-        'Curry, Rice & Naan Deal';
-    final product = widget.dealData['buyProduct']?.toString() ??
-        widget.dealData['productName']?.toString() ??
-        widget.dealData['buy_product']?.toString() ??
+    final embedded = extractDealDataFromCaption(widget.dealData['caption']?.toString());
+    final mergedDeal = <String, dynamic>{
+      ...embedded,
+      ...widget.dealData,
+    };
+
+    final offerType = (mergedDeal['offerType'] ?? 'Flat off').toString().trim();
+    final offerBadge = (mergedDeal['offerBadge'] ??
+            (offerType.isNotEmpty
+                ? 'LIMITED TIME · ${offerType.toUpperCase()}'
+                : 'LIMITED TIME'))
+        .toString()
+        .trim();
+    final title = mergedDeal['dealTitle']?.toString() ??
+        mergedDeal['title']?.toString() ??
+        'Flat off · Chicken Tikka Masala';
+    final product = mergedDeal['buyProduct']?.toString() ??
+        mergedDeal['productName']?.toString() ??
+        mergedDeal['buy_product']?.toString() ??
         'Chicken Tikka Masala';
-    final price = (widget.dealData['offerPrice'] ??
-            widget.dealData['dealPrice'] ??
-            widget.dealData['price'] ??
-            '£13.99')
+    final price = (mergedDeal['offerPrice'] ??
+            mergedDeal['dealPrice'] ??
+            mergedDeal['price'] ??
+            '₹17.00')
         .toString();
-    final originalPrice = (widget.dealData['originalPrice'] ?? '').toString().trim();
-    final discount = (widget.dealData['discount'] ?? '').toString().trim();
-    final description = widget.dealData['dealDescription']?.toString() ??
-        widget.dealData['description']?.toString() ??
+    final originalPrice = (mergedDeal['originalPrice'] ?? '')
+        .toString()
+        .trim()
+        .replaceAll('£', '₹');
+    final discount = (mergedDeal['discount'] ?? '')
+        .toString()
+        .trim()
+        .replaceAll('£', '₹');
+    final extraDetail = (mergedDeal['extraDetail'] ?? '').toString().trim();
+    final availableThrough = (mergedDeal['availableThrough'] ?? '').toString().trim();
+    final description = mergedDeal['dealDescription']?.toString() ??
+        mergedDeal['description']?.toString() ??
         'A feast of favourites, made for sharing. $title on $product. Terms apply.';
 
     // Dynamic Shop Details
-    final rawShop = widget.dealData['username']?.toString() ??
-        widget.dealData['userName']?.toString() ??
-        widget.dealData['name']?.toString() ??
-        widget.dealData['shopName']?.toString();
+    final rawShop = mergedDeal['username']?.toString() ??
+        mergedDeal['userName']?.toString() ??
+        mergedDeal['name']?.toString() ??
+        mergedDeal['shopName']?.toString();
     final shopName = (rawShop != null && rawShop.trim().isNotEmpty) ? rawShop.trim() : 'Balt Shop';
 
-    final userPhoto = widget.dealData['userPhoto']?.toString() ??
-        widget.dealData['user_photo']?.toString() ??
-        widget.dealData['profilePic']?.toString() ??
-        widget.dealData['user_image']?.toString() ??
+    final userPhoto = mergedDeal['userPhoto']?.toString() ??
+        mergedDeal['user_photo']?.toString() ??
+        mergedDeal['profilePic']?.toString() ??
+        mergedDeal['user_image']?.toString() ??
         '';
 
-    final rawLocation = widget.dealData['location']?.toString() ??
-        widget.dealData['city']?.toString() ??
+    final rawLocation = mergedDeal['location']?.toString() ??
+        mergedDeal['city']?.toString() ??
         '1.2 miles away';
-    final locationSub = rawLocation.contains('Sponsored')
-        ? rawLocation
-        : '$rawLocation · Sponsored deal';
+    final locationSub = availableThrough.isNotEmpty
+        ? '$rawLocation · $availableThrough'
+        : (rawLocation.contains('Sponsored')
+            ? rawLocation
+            : '$rawLocation · Sponsored deal');
 
-    final rawExpiry = (widget.dealData['dealExpiryDateTime'] ??
-            widget.dealData['dealExpiry'] ??
-            widget.dealData['expiryDate'] ??
+    final rawExpiry = (mergedDeal['dealExpiryDateTime'] ??
+            mergedDeal['dealExpiry'] ??
+            mergedDeal['expiryDate'] ??
             '')
         .toString()
         .trim();
     final parsedExpiryDt = parseDealExpiryDateTime(rawExpiry);
     final expiry = parsedExpiryDt != null ? formatDealExpiryDisplay(parsedExpiryDt) : rawExpiry;
 
-    String formattedPrice = price.trim();
+    String formattedPrice = price.trim().replaceAll('£', '₹');
     if (formattedPrice.isNotEmpty &&
-        !formattedPrice.startsWith('£') &&
+        !formattedPrice.startsWith('₹') &&
         !formattedPrice.startsWith(r'$') &&
         RegExp(r'^\d').hasMatch(formattedPrice)) {
-      formattedPrice = '£$formattedPrice';
+      formattedPrice = '₹$formattedPrice';
     }
-    if (formattedPrice.isEmpty) formattedPrice = '£13.99';
+    if (formattedPrice.isEmpty) formattedPrice = '₹17.00';
 
     return Container(
       decoration: const BoxDecoration(
@@ -387,7 +410,9 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           const SizedBox(height: 6),
-                          Row(
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
                             children: [
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -395,9 +420,9 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                                   color: const Color(0xFFFAD055),
                                   borderRadius: BorderRadius.circular(20),
                                 ),
-                                child: const Text(
-                                  'LIMITED TIME',
-                                  style: TextStyle(
+                                child: Text(
+                                  offerBadge,
+                                  style: const TextStyle(
                                     color: Color(0xFF301807),
                                     fontSize: 10,
                                     fontWeight: FontWeight.bold,
@@ -405,8 +430,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                                   ),
                                 ),
                               ),
-                              if (discount.isNotEmpty) ...[
-                                const SizedBox(width: 8),
+                              if (discount.isNotEmpty)
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                                   decoration: BoxDecoration(
@@ -423,8 +447,6 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                                     ),
                                   ),
                                 ),
-                              ],
-                              const SizedBox(width: 8),
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                                 decoration: BoxDecoration(
@@ -484,6 +506,19 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                               ],
                             ],
                           ),
+                          if (extraDetail.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              extraDetail,
+                              style: const TextStyle(
+                                color: Color(0xFFFDE68A),
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
                         ],
                       ),
                     ],

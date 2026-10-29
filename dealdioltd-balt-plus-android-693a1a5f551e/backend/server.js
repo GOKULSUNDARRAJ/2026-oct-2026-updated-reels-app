@@ -105,6 +105,9 @@ app.listen(PORT, async () => {
     await sequelize.query(`ALTER TABLE reels ADD COLUMN isMuted TINYINT(1) DEFAULT 0;`).catch(() => {});
     await sequelize.query(`ALTER TABLE reels ADD COLUMN userPhoto VARCHAR(512) NULL;`).catch(() => {});
     await sequelize.query(`ALTER TABLE reels ADD COLUMN swipes VARCHAR(20) DEFAULT '0';`).catch(() => {});
+    await sequelize.query(`ALTER TABLE reels ADD COLUMN comments_disabled TINYINT(1) DEFAULT 0;`).catch(() => {});
+    await sequelize.query(`ALTER TABLE reels ADD COLUMN likes_disabled TINYINT(1) DEFAULT 0;`).catch(() => {});
+    await sequelize.query(`ALTER TABLE reels ADD COLUMN shares_disabled TINYINT(1) DEFAULT 0;`).catch(() => {});
   } catch (_) {}
 
   sequelize.sync()
@@ -127,6 +130,10 @@ app.listen(PORT, async () => {
         await sequelize.query(`ALTER TABLE reels ADD COLUMN isMuted TINYINT(1) DEFAULT 0;`).catch(() => {});
         await sequelize.query(`ALTER TABLE reels ADD COLUMN userPhoto VARCHAR(512) NULL;`).catch(() => {});
         await sequelize.query(`ALTER TABLE reels ADD COLUMN swipes VARCHAR(20) DEFAULT '0';`).catch(() => {});
+        await sequelize.query(`ALTER TABLE reels ADD COLUMN comments_disabled TINYINT(1) DEFAULT 0;`).catch(() => {});
+        await sequelize.query(`ALTER TABLE reels ADD COLUMN likes_disabled TINYINT(1) DEFAULT 0;`).catch(() => {});
+        await sequelize.query(`ALTER TABLE reels ADD COLUMN shares_disabled TINYINT(1) DEFAULT 0;`).catch(() => {});
+        await sequelize.query(`UPDATE reels SET comments_disabled = 1 WHERE id = 375;`).catch(() => {});
         await sequelize.query(`UPDATE reels SET swipes = '0' WHERE swipes IS NULL OR swipes = '';`).catch(() => {});
         await sequelize.query(`
           CREATE TABLE IF NOT EXISTS reel_swipes (
@@ -141,6 +148,38 @@ app.listen(PORT, async () => {
             UNIQUE KEY unique_reel_user (reel_id, user_key)
           ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
         `).catch(() => {});
+        await sequelize.query(`
+          CREATE TABLE IF NOT EXISTS user_reel_interactions (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            user_key VARCHAR(150) NOT NULL,
+            user_id INT NULL,
+            reel_id INT NOT NULL,
+            shop_username VARCHAR(150) NULL,
+            category VARCHAR(255) NULL,
+            liked TINYINT(1) DEFAULT 0,
+            saved TINYINT(1) DEFAULT 0,
+            shared_count INT DEFAULT 0,
+            commented_count INT DEFAULT 0,
+            deal_claimed TINYINT(1) DEFAULT 0,
+            watch_time_ms BIGINT DEFAULT 0,
+            completed_count INT DEFAULT 0,
+            skip_count INT DEFAULT 0,
+            impression_count INT DEFAULT 0,
+            last_seen_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY unique_user_reel (user_key, reel_id),
+            INDEX idx_user_key (user_key),
+            INDEX idx_user_id (user_id),
+            INDEX idx_reel_id (reel_id),
+            INDEX idx_user_key_updated (user_key, updated_at)
+          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        `).catch(() => {});
+        // Ensure performance indexes exist on reels, user_reel_interactions, reel_likes, and followers
+        await sequelize.query('CREATE INDEX idx_reels_username ON reels (username)').catch(() => {});
+        await sequelize.query('CREATE INDEX idx_reels_created_at ON reels (created_at)').catch(() => {});
+        await sequelize.query('CREATE INDEX idx_uri_user_updated ON user_reel_interactions (user_key, updated_at)').catch(() => {});
+        await sequelize.query('CREATE INDEX idx_followers_follower ON followers (follower_id)').catch(() => {});
+        await sequelize.query('CREATE INDEX idx_reellikes_user ON reel_likes (user_id, reel_id)').catch(() => {});
         await sequelize.query(`
           INSERT IGNORE INTO reel_swipes (reel_id, user_key, username, swipe_count, deal_swipe_count, updated_at)
           VALUES (363, 'gokulsundar4545', 'gokulsundar4545', 4, 0, NOW());

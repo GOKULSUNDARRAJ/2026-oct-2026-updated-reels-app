@@ -1,8 +1,21 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:math';
 import 'brand_profile_screen.dart';
+import 'widgets/home_feed_utils.dart';
 
 void showDealClaimBottomSheet(BuildContext context, Map<String, dynamic> dealData) {
+  if (isDealExpiredNow(dealData)) {
+    stripExpiredDealFields(dealData);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('This deal offer has expired.'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+    return;
+  }
   showModalBottomSheet(
     context: context,
     isScrollControlled: true,
@@ -38,56 +51,290 @@ class DealClaimBottomSheet extends StatefulWidget {
 
 class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
   bool _isClaimed = false;
+  bool _isDragging = false;
   double _dragPosition = 0.0;
+  int _usedSwipes = 0;
   final double _buttonWidth = 70.0;
   final double _containerHeight = 58.0;
 
-  @override
-  Widget build(BuildContext context) {
+  int get _maxSwipes {
+    final embedded = extractDealDataFromCaption(widget.dealData['caption']?.toString());
+    final raw = widget.dealData['dealSwipeLimit'] ??
+        widget.dealData['maxSwipes'] ??
+        embedded['dealSwipeLimit'] ??
+        embedded['maxSwipes'] ??
+        1;
+    final parsed = int.tryParse(raw.toString()) ?? 1;
+    return parsed < 1 ? 1 : parsed;
+  }
+
+  String get _dealUniqueKey {
+    final id = widget.dealData['id']?.toString() ?? widget.dealData['reelId']?.toString() ?? '';
+    final shop = widget.dealData['username']?.toString() ??
+        widget.dealData['shopName']?.toString() ??
+        'shop';
     final title = widget.dealData['dealTitle']?.toString() ??
         widget.dealData['title']?.toString() ??
-        'Curry, Rice & Naan Deal';
-    final product = widget.dealData['buyProduct']?.toString() ??
-        widget.dealData['productName']?.toString() ??
-        widget.dealData['buy_product']?.toString() ??
+        'deal';
+    return id.isNotEmpty ? 'deal_$id' : 'deal_${shop}_$title';
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _checkAlreadyClaimed();
+  }
+
+  Future<void> _checkAlreadyClaimed() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final currentUser = prefs.getString('userName') ?? 'guest';
+      final claimedList = prefs.getStringList('claimed_deals_$currentUser') ?? [];
+      final countKey = 'claimed_count_${currentUser}_$_dealUniqueKey';
+      int used = prefs.getInt(countKey) ?? (claimedList.contains(_dealUniqueKey) ? _maxSwipes : 0);
+      if (used > _maxSwipes) used = _maxSwipes;
+      if (mounted) {
+        setState(() {
+          _usedSwipes = used;
+          _isClaimed = _usedSwipes >= _maxSwipes;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _markDealClaimed() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final currentUser = prefs.getString('userName') ?? 'guest';
+      final countKey = 'claimed_count_${currentUser}_$_dealUniqueKey';
+      final nextUsed = (_usedSwipes + 1).clamp(1, _maxSwipes);
+      await prefs.setInt(countKey, nextUsed);
+      _usedSwipes = nextUsed;
+
+      if (_usedSwipes >= _maxSwipes) {
+        final key = 'claimed_deals_$currentUser';
+        final claimedList = List<String>.from(prefs.getStringList(key) ?? []);
+        if (!claimedList.contains(_dealUniqueKey)) {
+          claimedList.add(_dealUniqueKey);
+          await prefs.setStringList(key, claimedList);
+        }
+      }
+      await SwipeTrackerService.recordCompletedSwipe(
+        widget.dealData,
+        isDealClaimSwipe: true,
+        sourceItem: widget.dealData['sourceItem'] is Map<String, dynamic>
+            ? widget.dealData['sourceItem'] as Map<String, dynamic>
+            : null,
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _confirmAndClaimDeal(BuildContext context, double maxDrag, String shopName) async {
+    HapticFeedback.mediumImpact();
+    final int maxSwipes = _maxSwipes;
+    final int nextSwipeNum = (_usedSwipes + 1).clamp(1, maxSwipes);
+    final int remainingAfterThis = (maxSwipes - nextSwipeNum).clamp(0, maxSwipes);
+
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return Dialog(
+          backgroundColor: Colors.white,
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+            side: const BorderSide(color: Color(0xFFE2E8F0), width: 1),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(22, 24, 22, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF7ED),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: const Color(0xFFFED7AA), width: 1.5),
+                  ),
+                  child: const Icon(
+                    Icons.storefront_rounded,
+                    color: Color(0xFFF05123),
+                    size: 28,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const Text(
+                  'Claim Offer in Front of Shop?',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Color(0xFF0F172A),
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  maxSwipes <= 1
+                      ? 'Please swipe and claim this offer only in front of the $shopName staff at the counter.\n\nYou can only swipe and redeem this deal once!'
+                      : 'Please swipe and claim this offer only in front of the $shopName staff at the counter.\n\nSwipe $nextSwipeNum of $maxSwipes ($remainingAfterThis swipe${remainingAfterThis == 1 ? '' : 's'} remaining after this).',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Color(0xFF475569),
+                    fontSize: 13.5,
+                    height: 1.45,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                const SizedBox(height: 20),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.of(dialogContext).pop(false),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF334155),
+                          side: const BorderSide(color: Color(0xFFCBD5E1)),
+                          padding: const EdgeInsets.symmetric(vertical: 13),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        child: const Text(
+                          'Not Yet',
+                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: ElevatedButton(
+                        onPressed: () => Navigator.of(dialogContext).pop(true),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFFF05123),
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          padding: const EdgeInsets.symmetric(vertical: 13),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        child: const Text(
+                          'Yes, Claim Deal',
+                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+
+    if (!mounted) return;
+    if (confirmed == true) {
+      await _markDealClaimed();
+      if (!mounted) return;
+      final bool fullyClaimed = _usedSwipes >= _maxSwipes;
+      setState(() {
+        _isClaimed = fullyClaimed;
+        _dragPosition = fullyClaimed ? maxDrag : 0.0;
+        _isDragging = false;
+      });
+      _triggerPartyConfettiAnimation(context);
+    } else {
+      setState(() {
+        _dragPosition = 0;
+        _isDragging = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final embedded = extractDealDataFromCaption(widget.dealData['caption']?.toString());
+    final mergedDeal = <String, dynamic>{
+      ...embedded,
+      ...widget.dealData,
+    };
+
+    final offerType = (mergedDeal['offerType'] ?? 'Flat off').toString().trim();
+    final offerBadge = (mergedDeal['offerBadge'] ??
+            (offerType.isNotEmpty
+                ? 'LIMITED TIME · ${offerType.toUpperCase()}'
+                : 'LIMITED TIME'))
+        .toString()
+        .trim();
+    final title = mergedDeal['dealTitle']?.toString() ??
+        mergedDeal['title']?.toString() ??
+        'Flat off · Chicken Tikka Masala';
+    final product = mergedDeal['buyProduct']?.toString() ??
+        mergedDeal['productName']?.toString() ??
+        mergedDeal['buy_product']?.toString() ??
         'Chicken Tikka Masala';
-    final price = widget.dealData['dealPrice']?.toString() ??
-        widget.dealData['price']?.toString() ??
-        '£13.99';
-    final description = widget.dealData['dealDescription']?.toString() ??
-        widget.dealData['description']?.toString() ??
+    final price = (mergedDeal['offerPrice'] ??
+            mergedDeal['dealPrice'] ??
+            mergedDeal['price'] ??
+            '₹17.00')
+        .toString();
+    final originalPrice = (mergedDeal['originalPrice'] ?? '')
+        .toString()
+        .trim()
+        .replaceAll('£', '₹');
+    final discount = (mergedDeal['discount'] ?? '')
+        .toString()
+        .trim()
+        .replaceAll('£', '₹');
+    final extraDetail = (mergedDeal['extraDetail'] ?? '').toString().trim();
+    final availableThrough = (mergedDeal['availableThrough'] ?? '').toString().trim();
+    final description = mergedDeal['dealDescription']?.toString() ??
+        mergedDeal['description']?.toString() ??
         'A feast of favourites, made for sharing. $title on $product. Terms apply.';
 
     // Dynamic Shop Details
-    final rawShop = widget.dealData['username']?.toString() ??
-        widget.dealData['userName']?.toString() ??
-        widget.dealData['name']?.toString() ??
-        widget.dealData['shopName']?.toString();
+    final rawShop = mergedDeal['username']?.toString() ??
+        mergedDeal['userName']?.toString() ??
+        mergedDeal['name']?.toString() ??
+        mergedDeal['shopName']?.toString();
     final shopName = (rawShop != null && rawShop.trim().isNotEmpty) ? rawShop.trim() : 'Balt Shop';
 
-    final userPhoto = widget.dealData['userPhoto']?.toString() ??
-        widget.dealData['user_photo']?.toString() ??
-        widget.dealData['profilePic']?.toString() ??
-        widget.dealData['user_image']?.toString() ??
+    final userPhoto = mergedDeal['userPhoto']?.toString() ??
+        mergedDeal['user_photo']?.toString() ??
+        mergedDeal['profilePic']?.toString() ??
+        mergedDeal['user_image']?.toString() ??
         '';
 
-    final rawLocation = widget.dealData['location']?.toString() ??
-        widget.dealData['city']?.toString() ??
+    final rawLocation = mergedDeal['location']?.toString() ??
+        mergedDeal['city']?.toString() ??
         '1.2 miles away';
-    final locationSub = rawLocation.contains('Sponsored')
-        ? rawLocation
-        : '$rawLocation · Sponsored deal';
+    final locationSub = availableThrough.isNotEmpty
+        ? '$rawLocation · $availableThrough'
+        : (rawLocation.contains('Sponsored')
+            ? rawLocation
+            : '$rawLocation · Sponsored deal');
 
-    final expiry = widget.dealData['dealExpiry']?.toString() ?? '';
+    final rawExpiry = (mergedDeal['dealExpiryDateTime'] ??
+            mergedDeal['dealExpiry'] ??
+            mergedDeal['expiryDate'] ??
+            '')
+        .toString()
+        .trim();
+    final parsedExpiryDt = parseDealExpiryDateTime(rawExpiry);
+    final expiry = parsedExpiryDt != null ? formatDealExpiryDisplay(parsedExpiryDt) : rawExpiry;
 
-    String formattedPrice = price.trim();
+    String formattedPrice = price.trim().replaceAll('£', '₹');
     if (formattedPrice.isNotEmpty &&
-        !formattedPrice.startsWith('£') &&
+        !formattedPrice.startsWith('₹') &&
         !formattedPrice.startsWith(r'$') &&
         RegExp(r'^\d').hasMatch(formattedPrice)) {
-      formattedPrice = '£$formattedPrice';
+      formattedPrice = '₹$formattedPrice';
     }
-    if (formattedPrice.isEmpty) formattedPrice = '£13.99';
+    if (formattedPrice.isEmpty) formattedPrice = '₹17.00';
 
     return Container(
       decoration: const BoxDecoration(
@@ -163,21 +410,61 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           const SizedBox(height: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFFAD055),
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: const Text(
-                              'LIMITED TIME',
-                              style: TextStyle(
-                                color: Color(0xFF301807),
-                                fontSize: 10,
-                                fontWeight: FontWeight.bold,
-                                letterSpacing: 0.4,
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFAD055),
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                                child: Text(
+                                  offerBadge,
+                                  style: const TextStyle(
+                                    color: Color(0xFF301807),
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.bold,
+                                    letterSpacing: 0.4,
+                                  ),
+                                ),
                               ),
-                            ),
+                              if (discount.isNotEmpty)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF10B981),
+                                    borderRadius: BorderRadius.circular(20),
+                                  ),
+                                  child: Text(
+                                    discount,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.bold,
+                                      letterSpacing: 0.3,
+                                    ),
+                                  ),
+                                ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withOpacity(0.18),
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(color: Colors.white30),
+                                ),
+                                child: Text(
+                                  'SWIPES: $_usedSwipes/$_maxSwipes',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.bold,
+                                    letterSpacing: 0.3,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                           const SizedBox(height: 10),
                           Text(
@@ -192,16 +479,46 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                             overflow: TextOverflow.ellipsis,
                           ),
                           const SizedBox(height: 4),
-                          Text(
-                            '$product · $formattedPrice',
-                            style: const TextStyle(
-                              color: Color(0xFFF0D8C8),
-                              fontSize: 13,
-                              fontWeight: FontWeight.w500,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  '$product · $formattedPrice',
+                                  style: const TextStyle(
+                                    color: Color(0xFFF0D8C8),
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              if (originalPrice.isNotEmpty) ...[
+                                const SizedBox(width: 6),
+                                Text(
+                                  originalPrice,
+                                  style: const TextStyle(
+                                    color: Colors.white54,
+                                    fontSize: 12,
+                                    decoration: TextDecoration.lineThrough,
+                                  ),
+                                ),
+                              ],
+                            ],
                           ),
+                          if (extraDetail.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              extraDetail,
+                              style: const TextStyle(
+                                color: Color(0xFFFDE68A),
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
                         ],
                       ),
                     ],
@@ -315,28 +632,56 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                       ],
                       const SizedBox(height: 12),
 
-                      // Coupon Info Action Bar
+                      // In-Store Swipe Instruction Box
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFF2F5F2),
+                          color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFFECFDF5) : const Color(0xFFFFF7ED),
                           borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFFA7F3D0) : const Color(0xFFFED7AA),
+                          ),
                         ),
                         child: Row(
-                          children: const [
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
                             Icon(
-                              Icons.confirmation_number_outlined,
-                              color: Color(0xFF556655),
+                              (_isClaimed || _usedSwipes > 0) ? Icons.verified_rounded : Icons.storefront_rounded,
+                              color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFF059669) : const Color(0xFFEA580C),
                               size: 20,
                             ),
-                            SizedBox(width: 10),
+                            const SizedBox(width: 10),
                             Expanded(
-                              child: Text(
-                                'Tap "Claim deal" and add eligible items to your basket',
-                                style: TextStyle(
-                                  color: Color(0xFF556655),
-                                  fontSize: 12,
-                                ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    _isClaimed
+                                        ? 'Offer Redeemed ($_usedSwipes/$_maxSwipes Swipes Used)'
+                                        : (_usedSwipes > 0
+                                            ? 'Swiped $_usedSwipes/$_maxSwipes · ${_maxSwipes - _usedSwipes} Swipe(s) Left'
+                                            : 'Claim in Front of Shop Only · ${_maxSwipes == 1 ? '1-Time Swipe' : '$_maxSwipes Swipes Allowed'}'),
+                                    style: TextStyle(
+                                      color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFF065F46) : const Color(0xFF9A3412),
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    _isClaimed
+                                        ? 'Show this screen to the shop staff. All $_maxSwipes allowed swipe(s) for this deal have been used.'
+                                        : (_usedSwipes > 0
+                                            ? 'Show this screen to the shop staff! You still have ${_maxSwipes - _usedSwipes} swipe(s) remaining on this deal.'
+                                            : 'Please swipe only in front of the shop staff at the counter. You can swipe to claim this offer up to $_maxSwipes time${_maxSwipes == 1 ? '' : 's'}!'),
+                                    style: TextStyle(
+                                      color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFF047857) : const Color(0xFFC2410C),
+                                      fontSize: 11.5,
+                                      height: 1.35,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ],
@@ -348,20 +693,65 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
               ],
             ),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 14),
+
+          // Live Swipe Warning Banner when user starts dragging the swipe handle
+          AnimatedSize(
+            duration: const Duration(milliseconds: 180),
+            child: (_isDragging && !_isClaimed)
+                ? Container(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEF2F2),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFFECACA)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.info_outline_rounded, color: Color(0xFFDC2626), size: 18),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _maxSwipes <= 1
+                                ? 'Swipe only in front of the shop! You can only swipe this offer once.'
+                                : 'Swipe only in front of the shop! (Swipe ${_usedSwipes + 1} of $_maxSwipes)',
+                            style: const TextStyle(
+                              color: Color(0xFFB91C1C),
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
 
           // Swipe to Claim Action Button
-          _buildSwipeWidget(context),
+          _buildSwipeWidget(context, shopName),
         ],
       ),
     );
   }
 
-  Widget _buildSwipeWidget(BuildContext context) {
+  Widget _buildSwipeWidget(BuildContext context, String shopName) {
+    final int maxSwipes = _maxSwipes;
     if (_isClaimed) {
       return GestureDetector(
         onTap: () {
-          _triggerPartyConfettiAnimation(context);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              backgroundColor: const Color(0xFF1E293B),
+              behavior: SnackBarBehavior.floating,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              content: Text(
+                'All $maxSwipes allowed swipe(s) for this deal have been used! Show this claimed screen at the shop counter.',
+                style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600),
+              ),
+            ),
+          );
         },
         child: Container(
           width: double.infinity,
@@ -372,12 +762,12 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
           ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
-            children: const [
-              Icon(Icons.check_circle_outline, color: Colors.white, size: 26),
-              SizedBox(width: 8),
+            children: [
+              const Icon(Icons.check_circle_outline, color: Colors.white, size: 24),
+              const SizedBox(width: 8),
               Text(
-                "Deal Claimed! 🎉",
-                style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
+                "Deal Claimed! 🎉 (Swiped $_usedSwipes/$maxSwipes)",
+                style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
               ),
             ],
           ),
@@ -388,6 +778,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxDrag = constraints.maxWidth - _buttonWidth - 4;
+        final int remaining = (maxSwipes - _usedSwipes).clamp(1, maxSwipes);
 
         return Container(
           width: double.infinity,
@@ -398,10 +789,24 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
           ),
           child: Stack(
             children: [
-              const Center(
-                child: Text(
-                  "Swipe to claim deal",
-                  style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 56, right: 12),
+                  child: Text(
+                    _isDragging
+                        ? "Swipe in front of shop (${_usedSwipes + 1}/$maxSwipes)"
+                        : (_usedSwipes > 0
+                            ? "Swipe again ($_usedSwipes/$maxSwipes used · $remaining left)"
+                            : (maxSwipes > 1
+                                ? "Swipe to claim deal ($maxSwipes swipes allowed)"
+                                : "Swipe to claim deal")),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
                 ),
               ),
               Positioned(
@@ -409,8 +814,14 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                 top: 2,
                 bottom: 2,
                 child: GestureDetector(
+                  onHorizontalDragStart: (_) {
+                    setState(() {
+                      _isDragging = true;
+                    });
+                  },
                   onHorizontalDragUpdate: (details) {
                     setState(() {
+                      _isDragging = true;
                       _dragPosition += details.delta.dx;
                       if (_dragPosition < 0) _dragPosition = 0;
                       if (_dragPosition > maxDrag) _dragPosition = maxDrag;
@@ -418,14 +829,11 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                   },
                   onHorizontalDragEnd: (details) {
                     if (_dragPosition > maxDrag * 0.75) {
-                      setState(() {
-                        _dragPosition = maxDrag;
-                        _isClaimed = true;
-                      });
-                      _triggerPartyConfettiAnimation(context);
+                      _confirmAndClaimDeal(context, maxDrag, shopName);
                     } else {
                       setState(() {
                         _dragPosition = 0;
+                        _isDragging = false;
                       });
                     }
                   },

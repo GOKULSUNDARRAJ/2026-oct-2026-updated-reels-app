@@ -483,6 +483,7 @@ class ReelUploadManager {
       final bool hasMultipleClips = task.videoClips != null && task.videoClips!.length > 1;
       final bool hasTextOverlays = task.textClips != null && task.textClips!.isNotEmpty;
       final bool hasStickers = task.stickers != null && task.stickers!.isNotEmpty;
+      final bool isPureImagePost = task.isPostMode || !task.isVideo;
       final bool hasTransformOrFilter = task.videoClips != null && task.videoClips!.any((c) {
         final sc = (c['scale'] as num?)?.toDouble() ?? 1.0;
         final rot = (c['rotation'] as num?)?.toDouble() ?? 0.0;
@@ -491,11 +492,10 @@ class ReelUploadManager {
         final filt = c['filterName']?.toString();
         final speed = (c['speed'] as num?)?.toDouble() ?? 1.0;
         final trimStart = (c['trimStartMs'] as num?)?.toInt() ?? 0;
-        final isFit = c['isFitMode'] == true;
+        final isFit = !isPureImagePost && (c['isFitMode'] == true);
         return (sc - 1.0).abs() > 0.01 || rot.abs() > 0.01 || ox.abs() > 0.5 || oy.abs() > 0.5 || (filt != null && filt != 'Normal' && filt != 'No effect') || (speed - 1.0).abs() > 0.01 || trimStart > 0 || isFit;
       });
       final bool hasGlobalFilter = task.filterName != null && task.filterName != 'Normal' && task.filterName != 'No effect';
-      final bool isPureImagePost = task.isPostMode || !task.isVideo;
       final bool needsRenderEngine = !isPureImagePost && (hasMultipleClips || hasTextOverlays || hasStickers || hasTransformOrFilter || hasGlobalFilter);
 
       if (needsRenderEngine) {
@@ -1139,15 +1139,13 @@ class ReelUploadManager {
       final double exportDx = ox * 2.0;
       final double exportDy = oy * 2.0;
 
-      String vFilter = 'scale=720:1280:force_original_aspect_ratio=decrease';
+      String vFilter = 'scale=trunc(iw/2)*2:trunc(ih/2)*2';
       if ((targetSc - 1.0).abs() > 0.01) {
         vFilter += ',scale=w=trunc(iw*${targetSc.toStringAsFixed(3)}/2)*2:h=trunc(ih*${targetSc.toStringAsFixed(3)}/2)*2';
       }
       if (clipRot.abs() > 0.001) {
         vFilter += ',rotate=${clipRot.toStringAsFixed(4)}:c=black:ow=rotw(${clipRot.toStringAsFixed(4)}):oh=roth(${clipRot.toStringAsFixed(4)})';
       }
-      vFilter += ',pad=w=max(720\\,iw):h=max(1280\\,ih):x=(ow-iw)/2+(${exportDx.round()}):y=(oh-ih)/2+(${exportDy.round()}):color=black';
-      vFilter += ',crop=720:1280:(iw-720)/2:(ih-1280)/2';
 
       if (filt != null && filt != 'Normal' && filt != 'No effect') {
         final n = filt.toLowerCase();
@@ -1215,15 +1213,13 @@ class ReelUploadManager {
       final double exportDx = ox * 2.0;
       final double exportDy = oy * 2.0;
 
-      String vFilter = 'scale=720:1280:force_original_aspect_ratio=decrease';
+      String vFilter = 'scale=trunc(iw/2)*2:trunc(ih/2)*2';
       if ((targetSc - 1.0).abs() > 0.01) {
         vFilter += ',scale=w=trunc(iw*${targetSc.toStringAsFixed(3)}/2)*2:h=trunc(ih*${targetSc.toStringAsFixed(3)}/2)*2';
       }
       if (clipRot.abs() > 0.001) {
         vFilter += ',rotate=${clipRot.toStringAsFixed(4)}:c=black:ow=rotw(${clipRot.toStringAsFixed(4)}):oh=roth(${clipRot.toStringAsFixed(4)})';
       }
-      vFilter += ',pad=w=max(720\\,iw):h=max(1280\\,ih):x=(ow-iw)/2+(${exportDx.round()}):y=(oh-ih)/2+(${exportDy.round()}):color=black';
-      vFilter += ',crop=720:1280:(iw-720)/2:(ih-1280)/2';
 
       if (filt != null && filt != 'Normal' && filt != 'No effect') {
         final n = filt.toLowerCase();
