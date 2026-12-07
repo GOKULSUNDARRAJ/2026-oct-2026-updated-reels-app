@@ -77,7 +77,7 @@
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
 			<key>CFBundleURLName</key>
-			<string>com.example.baltReelsApp</string>
+			<string>com.deal.ReelsApp</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>baltreels</string>
