@@ -127,7 +127,7 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: AccountStatusManager.navigatorKey,
-      title: 'Insta User',
+      title: 'Reels User App',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         brightness: Brightness.dark,

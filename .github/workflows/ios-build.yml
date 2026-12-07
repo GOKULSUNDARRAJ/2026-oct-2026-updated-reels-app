@@ -7,7 +7,7 @@ on:
 
 env:
   FLUTTER_DIR: "dealdioltd-balt-plus-android-693a1a5f551e/balt_user_app"
-  APP_NAME: "BaltUserApp"
+  APP_NAME: "Reels-User-App"
 
 jobs:
   build_ios:
