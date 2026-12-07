@@ -1,10 +1,189 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' as ll;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import '../api_config.dart';
+import '../brand_profile_screen.dart';
+
+class _DetectedUserLocation {
+  final double lat;
+  final double lng;
+  final String? city;
+  final String? region;
+  final String? country;
+  final String source;
+
+  const _DetectedUserLocation({
+    required this.lat,
+    required this.lng,
+    this.city,
+    this.region,
+    this.country,
+    required this.source,
+  });
+
+  String get displayLabel {
+    final parts = <String>[
+      if (city != null && city!.trim().isNotEmpty) city!.trim(),
+      if (region != null && region!.trim().isNotEmpty && region!.trim().toLowerCase() != city?.trim().toLowerCase())
+        region!.trim(),
+    ];
+    if (parts.isNotEmpty) return parts.join(', ');
+    if (country != null && country!.trim().isNotEmpty) return country!.trim();
+    return 'Your Current Location';
+  }
+}
+
+const MethodChannel _deviceLocationChannel = MethodChannel('balt_device_location');
+
+Future<_DetectedUserLocation?> _detectRealUserLocation() async {
+  // 1. Try real device GPS via Android LocationManager (when permission is granted)
+  try {
+    final raw = await _deviceLocationChannel
+        .invokeMethod<dynamic>('getLastKnownLocation')
+        .timeout(const Duration(seconds: 2));
+    if (raw is Map) {
+      final lat = (raw['lat'] as num?)?.toDouble();
+      final lng = (raw['lng'] as num?)?.toDouble();
+      if (lat != null && lng != null && !(lat == 0 && lng == 0)) {
+        String? city;
+        String? region;
+        String? country;
+        try {
+          final rev = await http
+              .get(
+                Uri.parse('https://nominatim.openstreetmap.org/reverse?lat=$lat&lon=$lng&format=json&zoom=10'),
+                headers: {'User-Agent': 'BaltReelsApp/1.0'},
+              )
+              .timeout(const Duration(seconds: 3));
+          if (rev.statusCode == 200) {
+            final d = jsonDecode(rev.body);
+            final addr = d is Map ? d['address'] : null;
+            if (addr is Map) {
+              city = (addr['city'] ?? addr['town'] ?? addr['suburb'] ?? addr['state_district'])?.toString();
+              region = addr['state']?.toString();
+              country = addr['country']?.toString();
+            }
+          }
+        } catch (_) {}
+
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setDouble('smart_reels_user_lat', lat);
+          await prefs.setDouble('smart_reels_user_lng', lng);
+        } catch (_) {}
+
+        return _DetectedUserLocation(
+          lat: lat,
+          lng: lng,
+          city: city,
+          region: region,
+          country: country,
+          source: 'gps',
+        );
+      }
+    }
+  } catch (_) {}
+
+  // 2. IP Geolocation: ipwho.is (fast, high quota)
+  try {
+    final res = await http.get(Uri.parse('https://ipwho.is/')).timeout(const Duration(seconds: 4));
+    if (res.statusCode == 200) {
+      final d = jsonDecode(res.body);
+      if (d is Map && d['success'] == true && d['latitude'] != null && d['longitude'] != null) {
+        final lat = (d['latitude'] as num).toDouble();
+        final lng = (d['longitude'] as num).toDouble();
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setDouble('smart_reels_user_lat', lat);
+          await prefs.setDouble('smart_reels_user_lng', lng);
+        } catch (_) {}
+        return _DetectedUserLocation(
+          lat: lat,
+          lng: lng,
+          city: d['city']?.toString(),
+          region: d['region']?.toString(),
+          country: d['country']?.toString(),
+          source: 'ipwho.is',
+        );
+      }
+    }
+  } catch (_) {}
+
+  // 3. Fallback IP Geolocation: ipapi.co
+  try {
+    final res = await http.get(Uri.parse('https://ipapi.co/json/')).timeout(const Duration(seconds: 4));
+    if (res.statusCode == 200) {
+      final d = jsonDecode(res.body);
+      if (d is Map && d['latitude'] != null && d['longitude'] != null) {
+        final lat = (d['latitude'] as num).toDouble();
+        final lng = (d['longitude'] as num).toDouble();
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setDouble('smart_reels_user_lat', lat);
+          await prefs.setDouble('smart_reels_user_lng', lng);
+        } catch (_) {}
+        return _DetectedUserLocation(
+          lat: lat,
+          lng: lng,
+          city: d['city']?.toString(),
+          region: d['region']?.toString(),
+          country: d['country_name']?.toString(),
+          source: 'ipapi.co',
+        );
+      }
+    }
+  } catch (_) {}
+
+  // 4. Fallback IP Geolocation: ip-api.com
+  try {
+    final res = await http.get(Uri.parse('http://ip-api.com/json/')).timeout(const Duration(seconds: 4));
+    if (res.statusCode == 200) {
+      final d = jsonDecode(res.body);
+      if (d is Map && d['lat'] != null && d['lon'] != null) {
+        final lat = (d['lat'] as num).toDouble();
+        final lng = (d['lon'] as num).toDouble();
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setDouble('smart_reels_user_lat', lat);
+          await prefs.setDouble('smart_reels_user_lng', lng);
+        } catch (_) {}
+        return _DetectedUserLocation(
+          lat: lat,
+          lng: lng,
+          city: d['city']?.toString(),
+          region: d['regionName']?.toString(),
+          country: d['country']?.toString(),
+          source: 'ip-api.com',
+        );
+      }
+    }
+  } catch (_) {}
+
+  // 5. Fallback: previously saved user GPS/IP location in SharedPreferences
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final savedLat = prefs.getDouble('smart_reels_user_lat');
+    final savedLng = prefs.getDouble('smart_reels_user_lng');
+    final savedCity = prefs.getString('user_selected_city');
+    if (savedLat != null && savedLng != null && !(savedLat == 0 && savedLng == 0)) {
+      return _DetectedUserLocation(
+        lat: savedLat,
+        lng: savedLng,
+        city: savedCity,
+        source: 'prefs',
+      );
+    }
+  } catch (_) {}
+
+  return null;
+}
+
 class BaltMapLocationPickerScreen extends StatefulWidget {
   final String initialCity;
   const BaltMapLocationPickerScreen({super.key, required this.initialCity});
@@ -19,10 +198,17 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
 
   double _userLat = 13.0527;
   double _userLng = 80.2233;
+  double? _gpsLat;
+  double? _gpsLng;
   String _addressText = "Lakshmi Towers, Director's Colony, Kodambakkam, Chennai, Tamil Nadu";
   String _selectedPlaceName = 'Lakshmi Towers';
   bool _isLoading = false;
+  bool _isLoadingShops = true;
   int _selectedRecentIndex = 0;
+  bool _mapReady = false;
+
+  List<Map<String, dynamic>> _availableShops = [];
+  Map<String, dynamic>? _selectedShop;
 
   List<Map<String, String>> _recentSearches = [];
   static const String _keyRecentSearches = 'custom_map_recent_searches';
@@ -30,9 +216,186 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
   @override
   void initState() {
     super.initState();
+    if (widget.initialCity.trim().isNotEmpty) {
+      _selectedPlaceName = widget.initialCity.trim();
+    }
     debugPrint("LOGCAT_DEBUG: [BaltMap] Map screen opened. Initial City: ${widget.initialCity}");
     _loadRecentSearches();
     _autoDetectGpsLocation();
+    _fetchAvailableShops();
+  }
+
+  Future<void> _fetchAvailableShops() async {
+    if (mounted) setState(() => _isLoadingShops = true);
+    try {
+      final response = await http
+          .get(Uri.parse('${ApiConfig.baseUrl}/auth/restaurants'))
+          .timeout(const Duration(seconds: 8));
+
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
+        final List<dynamic> rawList = decoded is List ? decoded : [];
+        final List<Map<String, dynamic>> parsedShops = [];
+
+        for (final item in rawList) {
+          if (item is! Map) continue;
+          final map = Map<String, dynamic>.from(item);
+          final name = (map['username'] ?? map['name'] ?? '').toString().trim();
+          if (name.isEmpty) continue;
+
+          double? lat = (map['latitude'] is num)
+              ? (map['latitude'] as num).toDouble()
+              : double.tryParse((map['latitude'] ?? map['lat'] ?? '').toString());
+          double? lng = (map['longitude'] is num)
+              ? (map['longitude'] as num).toDouble()
+              : double.tryParse((map['longitude'] ?? map['lng'] ?? '').toString());
+
+          final address = (map['address'] ?? '').toString().trim();
+          final location = (map['location'] ?? '').toString().trim();
+          final displayAddr = address.isNotEmpty
+              ? address
+              : (location.isNotEmpty ? location : 'Shop location on map');
+
+          // Fallback geocode via Nominatim if a shop has an address but no saved coordinates
+          if ((lat == null || lng == null || (lat == 0 && lng == 0)) &&
+              (address.isNotEmpty || location.isNotEmpty)) {
+            final geo = await _geocodeQuery(address.isNotEmpty ? address : location);
+            if (geo != null) {
+              lat = geo.latitude;
+              lng = geo.longitude;
+            }
+          }
+
+          if (lat != null && lng != null && !(lat == 0 && lng == 0)) {
+            parsedShops.add({
+              'id': map['id'],
+              'name': name,
+              'logo': (map['userPhoto'] ?? map['logo'] ?? '').toString().trim(),
+              'cover': (map['coverImage'] ?? map['cover'] ?? '').toString().trim(),
+              'category': (map['category'] ?? 'Restaurant & Shop').toString().trim(),
+              'bio': (map['bio'] ?? '').toString().trim(),
+              'phone': (map['phoneNumber'] ?? map['phone'] ?? '').toString().trim(),
+              'website': (map['website'] ?? '').toString().trim(),
+              'email': (map['email'] ?? '').toString().trim(),
+              'address': displayAddr,
+              'lat': lat,
+              'lng': lng,
+            });
+          }
+        }
+
+        if (mounted) {
+          setState(() {
+            _availableShops = parsedShops;
+            _isLoadingShops = false;
+          });
+        }
+        debugPrint("LOGCAT_DEBUG: [BaltMap] Loaded ${parsedShops.length} available shops with coordinates.");
+        return;
+      }
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG: [BaltMap] Error fetching available shops: $e");
+    }
+    if (mounted) setState(() => _isLoadingShops = false);
+  }
+
+  Future<ll.LatLng?> _geocodeQuery(String query) async {
+    try {
+      final url = Uri.parse(
+        'https://nominatim.openstreetmap.org/search?q=${Uri.encodeComponent(query)}&format=json&limit=1',
+      );
+      final res = await http
+          .get(url, headers: {'User-Agent': 'BaltReelsApp/1.0'})
+          .timeout(const Duration(seconds: 4));
+      if (res.statusCode == 200) {
+        final list = jsonDecode(res.body);
+        if (list is List && list.isNotEmpty) {
+          final lat = double.tryParse(list[0]['lat']?.toString() ?? '');
+          final lng = double.tryParse(list[0]['lon']?.toString() ?? '');
+          if (lat != null && lng != null) return ll.LatLng(lat, lng);
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  void _fitMapToAllShops() {
+    if (!mounted || !_mapReady || _availableShops.isEmpty) return;
+    if (_availableShops.length == 1) {
+      final s = _availableShops.first;
+      _mapController.move(
+        ll.LatLng((s['lat'] as double) - 0.004, s['lng'] as double),
+        14.0,
+      );
+      return;
+    }
+    double minLat = 90, maxLat = -90, minLng = 180, maxLng = -180;
+    for (final s in _availableShops) {
+      final lat = s['lat'] as double;
+      final lng = s['lng'] as double;
+      if (lat < minLat) minLat = lat;
+      if (lat > maxLat) maxLat = lat;
+      if (lng < minLng) minLng = lng;
+      if (lng > maxLng) maxLng = lng;
+    }
+    final latSpan = (maxLat - minLat).abs();
+    final lngSpan = (maxLng - minLng).abs();
+    final span = latSpan > lngSpan ? latSpan : lngSpan;
+    double zoom = 13.0;
+    if (span > 40) {
+      zoom = 3.2;
+    } else if (span > 15) {
+      zoom = 4.8;
+    } else if (span > 5) {
+      zoom = 6.5;
+    } else if (span > 1.5) {
+      zoom = 8.5;
+    } else if (span > 0.5) {
+      zoom = 10.0;
+    } else if (span > 0.15) {
+      zoom = 10.6;
+    } else if (span > 0.05) {
+      zoom = 12.2;
+    }
+    // Shift camera slightly south so markers appear centered above the bottom sheet
+    final centerLat = (minLat + maxLat) / 2 - (span > 0.02 ? span * 0.28 : 0.006);
+    final centerLng = (minLng + maxLng) / 2;
+    _mapController.move(ll.LatLng(centerLat, centerLng), zoom);
+  }
+
+  void _focusOnShop(Map<String, dynamic> shop) {
+    final lat = shop['lat'] as double;
+    final lng = shop['lng'] as double;
+    setState(() {
+      _selectedShop = shop;
+      _selectedRecentIndex = -1;
+      _userLat = lat;
+      _userLng = lng;
+      _selectedPlaceName = shop['name'].toString();
+      _addressText = shop['address'].toString();
+    });
+    if (_mapReady) {
+      // Slightly offset south so the shop pin sits centered in the visible upper map canvas above the bottom sheet
+      _mapController.move(ll.LatLng(lat - 0.004, lng), 14.2);
+    }
+  }
+
+  void _openShopProfile(Map<String, dynamic> shop) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => BrandProfileScreen(
+          brandName: shop['name'].toString(),
+          brandLogo: shop['logo'].toString(),
+          bio: shop['bio'].toString(),
+          category: shop['category'].toString(),
+          phone: shop['phone'].toString(),
+          website: shop['website'].toString(),
+          email: shop['email'].toString(),
+          coverImage: shop['cover'].toString(),
+        ),
+      ),
+    );
   }
 
   Future<void> _loadRecentSearches() async {
@@ -103,14 +466,26 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
     debugPrint("LOGCAT_DEBUG: [BaltMap] Opening SearchLocationScreen page...");
     final result = await Navigator.push<Map<String, String>>(
       context,
-      MaterialPageRoute(builder: (context) => const SearchLocationScreen()),
+      MaterialPageRoute(
+        builder: (context) => SearchLocationScreen(availableShops: _availableShops),
+      ),
     );
 
     if (result != null) {
       final primary = result['primary'] ?? '';
       final secondary = result['secondary'] ?? '';
-      final lat = double.tryParse(result['lat'] ?? '') ?? 13.0527;
-      final lng = double.tryParse(result['lng'] ?? '') ?? 80.2233;
+      final lat = double.tryParse(result['lat'] ?? '') ?? _userLat;
+      final lng = double.tryParse(result['lng'] ?? '') ?? _userLng;
+
+      // Check if user selected one of the available shops in search
+      final matchedShop = _availableShops.cast<Map<String, dynamic>?>().firstWhere(
+        (s) => s != null && s['name'].toString().toLowerCase() == primary.trim().toLowerCase(),
+        orElse: () => null,
+      );
+      if (matchedShop != null) {
+        _focusOnShop(matchedShop);
+        return;
+      }
 
       final fullAddress = primary + (secondary.isNotEmpty ? ', $secondary' : '');
 
@@ -123,6 +498,7 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
       });
 
       setState(() {
+        _selectedShop = null;
         _selectedPlaceName = primary;
         _addressText = fullAddress;
         _userLat = lat;
@@ -136,41 +512,45 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
   }
 
   Future<void> _autoDetectGpsLocation() async {
-    debugPrint("LOGCAT_DEBUG: [BaltMap] Auto-detecting GPS location...");
-    setState(() => _isLoading = true);
+    debugPrint("LOGCAT_DEBUG: [BaltMap] Auto-detecting user current location...");
+    if (mounted) setState(() => _isLoading = true);
     try {
-      final response = await http.get(Uri.parse('https://ipapi.co/json/')).timeout(const Duration(seconds: 4));
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        final city = data['city']?.toString() ?? 'Chennai';
-        final region = data['region']?.toString() ?? 'Tamil Nadu';
-        final country = data['country_name']?.toString() ?? 'India';
-        final double? lat = (data['latitude'] as num?)?.toDouble();
-        final double? lng = (data['longitude'] as num?)?.toDouble();
+      final detected = await _detectRealUserLocation();
+      if (mounted && detected != null) {
+        final city = detected.city;
+        final region = detected.region;
+        final country = detected.country;
+        final resolvedCity = (city != null && city.isNotEmpty) ? city : 'Current Location';
+        final address = [
+          if (region != null && region.isNotEmpty) region,
+          if (country != null && country.isNotEmpty) country,
+        ].join(', ');
 
-        if (mounted) {
-          final address = '$region, $country';
-          setState(() {
-            _selectedPlaceName = city;
-            _addressText = '$city, $address';
-            if (lat != null && lng != null) {
-              _userLat = lat;
-              _userLng = lng;
-            }
-            _selectedRecentIndex = 0;
-          });
+        setState(() {
+          _selectedShop = null;
+          _selectedPlaceName = resolvedCity;
+          _addressText = address.isNotEmpty ? '$resolvedCity, $address' : resolvedCity;
+          _userLat = detected.lat;
+          _userLng = detected.lng;
+          _gpsLat = detected.lat;
+          _gpsLng = detected.lng;
+          _selectedRecentIndex = 0;
+        });
 
-          await _saveRecentSearch({
-            'primary': city,
-            'secondary': address,
-            'tag': 'GPS',
-            'lat': _userLat.toString(),
-            'lng': _userLng.toString(),
-          });
+        await _saveRecentSearch({
+          'primary': resolvedCity,
+          'secondary': address.isNotEmpty ? address : 'Current Location',
+          'tag': 'GPS',
+          'lat': _userLat.toString(),
+          'lng': _userLng.toString(),
+        });
 
-          debugPrint("LOGCAT_DEBUG: [BaltMap] GPS location detected: $city (Lat: $_userLat, Lng: $_userLng)");
-          _mapController.move(ll.LatLng(_userLat, _userLng), 14.0);
+        debugPrint("LOGCAT_DEBUG: [BaltMap] Location detected (${detected.source}): $resolvedCity (Lat: $_userLat, Lng: $_userLng)");
+        if (_mapReady) {
+          _mapController.move(ll.LatLng(_userLat - 0.006, _userLng), 13.5);
         }
+      } else if (mounted && _mapReady) {
+        _mapController.move(ll.LatLng(_userLat - 0.006, _userLng), 13.5);
       }
     } catch (e) {
       debugPrint("LOGCAT_DEBUG: [BaltMap] GPS detection error: $e");
@@ -192,11 +572,17 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
                 FlutterMap(
                   mapController: _mapController,
                   options: MapOptions(
-                    initialCenter: ll.LatLng(_userLat, _userLng),
-                    initialZoom: 13.0,
+                    initialCenter: ll.LatLng(_userLat - 0.006, _userLng),
+                    initialZoom: 13.5,
+                    onMapReady: () {
+                      _mapReady = true;
+                      _mapController.move(ll.LatLng(_userLat - 0.006, _userLng), 13.5);
+                    },
                     onTap: (_, point) {
                       debugPrint("LOGCAT_DEBUG: [BaltMap] Map tapped at Lat: ${point.latitude}, Lng: ${point.longitude}");
                       setState(() {
+                        _selectedShop = null;
+                        _selectedRecentIndex = -1;
                         _userLat = point.latitude;
                         _userLng = point.longitude;
                         _selectedPlaceName = "Selected Pin Location";
@@ -210,61 +596,221 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
                       urlTemplate: 'https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
                       userAgentPackageName: 'balt.mydd.app',
                     ),
-                    CircleLayer(
-                      circles: [
-                        CircleMarker(
-                          point: ll.LatLng(_userLat, _userLng),
-                          radius: 140,
-                          useRadiusInMeter: false,
-                          color: const Color(0xFF64C382).withOpacity(0.40),
-                          borderColor: const Color(0xFF4CAE6B),
-                          borderStrokeWidth: 2,
-                        ),
-                      ],
-                    ),
+                    if (_selectedShop == null)
+                      CircleLayer(
+                        circles: [
+                          CircleMarker(
+                            point: ll.LatLng(_userLat, _userLng),
+                            radius: 90,
+                            useRadiusInMeter: false,
+                            color: const Color(0xFF64C382).withOpacity(0.28),
+                            borderColor: const Color(0xFF4CAE6B),
+                            borderStrokeWidth: 2,
+                          ),
+                        ],
+                      ),
                     MarkerLayer(
                       markers: [
-                        Marker(
-                          point: ll.LatLng(_userLat, _userLng),
-                          width: 44,
-                          height: 44,
-                          child: Container(
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFFF8000),
-                              shape: BoxShape.circle,
-                              border: Border.all(color: Colors.white, width: 3),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: const Color(0xFFFF8000).withOpacity(0.4),
-                                  blurRadius: 10,
-                                  spreadRadius: 2,
-                                ),
-                              ],
+                        // User GPS dot (if detected)
+                        if (_gpsLat != null && _gpsLng != null)
+                          Marker(
+                            point: ll.LatLng(_gpsLat!, _gpsLng!),
+                            width: 24,
+                            height: 24,
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF2563EB),
+                                shape: BoxShape.circle,
+                                border: Border.all(color: Colors.white, width: 3),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: const Color(0xFF2563EB).withOpacity(0.4),
+                                    blurRadius: 8,
+                                    spreadRadius: 2,
+                                  ),
+                                ],
+                              ),
                             ),
-                            child: const Icon(Icons.location_on, color: Colors.white, size: 24),
                           ),
-                        ),
+                        // User current / selected orange pin (always visible when browsing user location)
+                        if (_selectedShop == null)
+                          Marker(
+                            point: ll.LatLng(_userLat, _userLng),
+                            width: 44,
+                            height: 44,
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFF8000),
+                                shape: BoxShape.circle,
+                                border: Border.all(color: Colors.white, width: 3),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: const Color(0xFFFF8000).withOpacity(0.4),
+                                    blurRadius: 10,
+                                    spreadRadius: 2,
+                                  ),
+                                ],
+                              ),
+                              child: const Icon(Icons.location_on, color: Colors.white, size: 24),
+                            ),
+                          ),
+                        // ALL AVAILABLE SHOPS MARKERS WITH LOGO & FLOATING NAME PILL
+                        ..._availableShops.map((shop) {
+                          final double sLat = shop['lat'] as double;
+                          final double sLng = shop['lng'] as double;
+                          final String sName = shop['name'].toString();
+                          final String sLogo = shop['logo'].toString();
+                          final bool isSelected = _selectedShop != null &&
+                              _selectedShop!['id'] == shop['id'];
+                          final bool hasLogo = sLogo.isNotEmpty && sLogo.startsWith('http');
+
+                          return Marker(
+                            point: ll.LatLng(sLat, sLng),
+                            width: 132,
+                            height: 78,
+                            alignment: Alignment.center,
+                            child: GestureDetector(
+                              onTap: () => _focusOnShop(shop),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  AnimatedContainer(
+                                    duration: const Duration(milliseconds: 180),
+                                    width: isSelected ? 48 : 42,
+                                    height: isSelected ? 48 : 42,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: Colors.white,
+                                      border: Border.all(
+                                        color: isSelected
+                                            ? const Color(0xFFE9610B)
+                                            : Colors.white,
+                                        width: isSelected ? 3.2 : 2.5,
+                                      ),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: isSelected
+                                              ? const Color(0xFFE9610B).withOpacity(0.45)
+                                              : Colors.black.withOpacity(0.28),
+                                          blurRadius: isSelected ? 12 : 7,
+                                          offset: const Offset(0, 3),
+                                        ),
+                                      ],
+                                    ),
+                                    child: ClipOval(
+                                      child: hasLogo
+                                          ? Image.network(
+                                              sLogo,
+                                              fit: BoxFit.cover,
+                                              errorBuilder: (_, __, ___) => Container(
+                                                color: const Color(0xFFE9610B),
+                                                child: const Icon(Icons.storefront_rounded,
+                                                    color: Colors.white, size: 20),
+                                              ),
+                                            )
+                                          : Container(
+                                              color: const Color(0xFFE9610B),
+                                              child: const Icon(Icons.storefront_rounded,
+                                                  color: Colors.white, size: 20),
+                                            ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: isSelected ? const Color(0xFFE9610B) : Colors.white,
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: isSelected
+                                            ? const Color(0xFFE9610B)
+                                            : const Color(0xFFE2E8F0),
+                                        width: 1,
+                                      ),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black.withOpacity(0.18),
+                                          blurRadius: 5,
+                                          offset: const Offset(0, 2),
+                                        ),
+                                      ],
+                                    ),
+                                    child: Text(
+                                      sName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: isSelected ? Colors.white : const Color(0xFF0F172A),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        }),
                       ],
                     ),
                   ],
                 ),
 
-                // Floating Circular Back Button
+                // Floating Top Bar: Circular Back Button + "All Shops (N)" Fit-Bounds Pill
                 Positioned(
                   top: MediaQuery.of(context).padding.top + 10,
                   left: 16,
-                  child: Container(
-                    decoration: const BoxDecoration(
-                      color: Colors.white,
-                      shape: BoxShape.circle,
-                      boxShadow: [
-                        BoxShadow(color: Colors.black26, blurRadius: 6, offset: Offset(0, 2)),
-                      ],
-                    ),
-                    child: IconButton(
-                      icon: const Icon(Icons.arrow_back, color: Colors.black, size: 22),
-                      onPressed: () => Navigator.pop(context),
-                    ),
+                  right: 16,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Container(
+                        decoration: const BoxDecoration(
+                          color: Colors.white,
+                          shape: BoxShape.circle,
+                          boxShadow: [
+                            BoxShadow(color: Colors.black26, blurRadius: 6, offset: Offset(0, 2)),
+                          ],
+                        ),
+                        child: IconButton(
+                          icon: const Icon(Icons.arrow_back, color: Colors.black, size: 22),
+                          onPressed: () => Navigator.pop(context),
+                        ),
+                      ),
+                      if (_availableShops.isNotEmpty)
+                        GestureDetector(
+                          onTap: () {
+                            setState(() => _selectedShop = null);
+                            _fitMapToAllShops();
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(24),
+                              boxShadow: const [
+                                BoxShadow(color: Colors.black26, blurRadius: 8, offset: Offset(0, 2)),
+                              ],
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.storefront_rounded,
+                                    color: Color(0xFFE9610B), size: 17),
+                                const SizedBox(width: 6),
+                                Text(
+                                  'All Shops (${_availableShops.length})',
+                                  style: const TextStyle(
+                                    color: Color(0xFF0F172A),
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
               ],
@@ -273,9 +819,9 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
 
           // 2. EXPANDABLE DRAGGABLE BOTTOM SHEET
           DraggableScrollableSheet(
-            initialChildSize: 0.58,
-            minChildSize: 0.35,
-            maxChildSize: 0.94,
+            initialChildSize: 0.45,
+            minChildSize: 0.30,
+            maxChildSize: 0.92,
             builder: (context, scrollController) {
               return Container(
                 decoration: BoxDecoration(
@@ -396,37 +942,110 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
                     ),
                     const SizedBox(height: 12),
 
-                    // RECENT SEARCHES LISTVIEW
+                    // AVAILABLE SHOPS + RECENT SEARCHES LISTVIEW
                     Expanded(
-                      child: ListView.builder(
+                      child: ListView(
                         controller: scrollController,
                         padding: const EdgeInsets.symmetric(horizontal: 20),
-                        itemCount: _recentSearches.length,
-                        itemBuilder: (context, index) {
-                          final item = _recentSearches[index];
-                          final isSelected = _selectedRecentIndex == index;
+                        children: [
+                          if (_isLoadingShops)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 12),
+                              child: Row(
+                                children: [
+                                  SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFE9610B)),
+                                  ),
+                                  SizedBox(width: 10),
+                                  Text(
+                                    'Loading available shops on map...',
+                                    style: TextStyle(fontSize: 13, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          if (_availableShops.isNotEmpty) ...[
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8, top: 2),
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.storefront_rounded, size: 16, color: Color(0xFFE9610B)),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    'Available Shops (${_availableShops.length})',
+                                    style: const TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF0F172A),
+                                    ),
+                                  ),
+                                  const Spacer(),
+                                  GestureDetector(
+                                    onTap: () {
+                                      setState(() => _selectedShop = null);
+                                      _fitMapToAllShops();
+                                    },
+                                    child: const Text(
+                                      'Show all on map',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFFE9610B),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            ..._availableShops.map((shop) {
+                              final isSelected = _selectedShop != null && _selectedShop!['id'] == shop['id'];
+                              return _buildShopMapCard(
+                                shop: shop,
+                                isSelected: isSelected,
+                                onTap: () => _focusOnShop(shop),
+                                onVisitTap: () => _openShopProfile(shop),
+                              );
+                            }),
+                            const Padding(
+                              padding: EdgeInsets.only(top: 6, bottom: 8),
+                              child: Text(
+                                'Saved & Recent Locations',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF64748B),
+                                ),
+                              ),
+                            ),
+                          ],
+                          ...List.generate(_recentSearches.length, (index) {
+                            final item = _recentSearches[index];
+                            final isSelected = _selectedShop == null && _selectedRecentIndex == index;
+                            return _buildLocationItemCard(
+                              item: item,
+                              isSelected: isSelected,
+                              onTap: () {
+                                final primary = item['primary'] ?? '';
+                                final secondary = item['secondary'] ?? '';
+                                final lat = double.tryParse(item['lat'] ?? '') ?? 13.0527;
+                                final lng = double.tryParse(item['lng'] ?? '') ?? 80.2233;
 
-                          return _buildLocationItemCard(
-                            item: item,
-                            isSelected: isSelected,
-                            onTap: () {
-                              final primary = item['primary'] ?? '';
-                              final secondary = item['secondary'] ?? '';
-                              final lat = double.tryParse(item['lat'] ?? '') ?? 13.0527;
-                              final lng = double.tryParse(item['lng'] ?? '') ?? 80.2233;
-
-                              debugPrint("LOGCAT_DEBUG: [BaltMap] User tapped recent search item: '$primary' (Lat: $lat, Lng: $lng)");
-                              setState(() {
-                                _selectedRecentIndex = index;
-                                _userLat = lat;
-                                _userLng = lng;
-                                _selectedPlaceName = primary;
-                                _addressText = primary + (secondary.isNotEmpty ? ', $secondary' : '');
-                              });
-                              _mapController.move(ll.LatLng(lat, lng), 14.0);
-                            },
-                          );
-                        },
+                                debugPrint("LOGCAT_DEBUG: [BaltMap] User tapped recent search item: '$primary' (Lat: $lat, Lng: $lng)");
+                                setState(() {
+                                  _selectedShop = null;
+                                  _selectedRecentIndex = index;
+                                  _userLat = lat;
+                                  _userLng = lng;
+                                  _selectedPlaceName = primary;
+                                  _addressText = primary + (secondary.isNotEmpty ? ', $secondary' : '');
+                                });
+                                _mapController.move(ll.LatLng(lat, lng), 14.0);
+                              },
+                            );
+                          }),
+                        ],
                       ),
                     ),
 
@@ -484,6 +1103,143 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
             },
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildShopMapCard({
+    required Map<String, dynamic> shop,
+    required bool isSelected,
+    required VoidCallback onTap,
+    required VoidCallback onVisitTap,
+  }) {
+    final name = shop['name'].toString();
+    final logo = shop['logo'].toString();
+    final category = shop['category'].toString();
+    final address = shop['address'].toString();
+    final bool hasLogo = logo.isNotEmpty && logo.startsWith('http');
+
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: isSelected ? const Color(0xFFFFF7ED) : Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: isSelected ? const Color(0xFFE9610B) : const Color(0xFFE2E8F0),
+            width: isSelected ? 2 : 1,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: isSelected
+                  ? const Color(0xFFE9610B).withOpacity(0.14)
+                  : Colors.black.withOpacity(0.03),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 46,
+              height: 46,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: const Color(0xFFF1F5F9),
+                border: Border.all(
+                  color: isSelected ? const Color(0xFFE9610B) : const Color(0xFFE2E8F0),
+                  width: 1.5,
+                ),
+              ),
+              child: ClipOval(
+                child: hasLogo
+                    ? Image.network(
+                        logo,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => const Icon(
+                          Icons.storefront_rounded,
+                          color: Color(0xFFE9610B),
+                          size: 22,
+                        ),
+                      )
+                    : const Icon(Icons.storefront_rounded, color: Color(0xFFE9610B), size: 22),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.black,
+                          ),
+                        ),
+                      ),
+                      if (category.isNotEmpty)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFF3E0),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            category,
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFFE9610B),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    address,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFF64748B),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            GestureDetector(
+              onTap: onVisitTap,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE9610B),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Text(
+                  'Visit',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -596,7 +1352,8 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
 }
 
 class SearchLocationScreen extends StatefulWidget {
-  const SearchLocationScreen({super.key});
+  final List<Map<String, dynamic>> availableShops;
+  const SearchLocationScreen({super.key, this.availableShops = const []});
 
   @override
   State<SearchLocationScreen> createState() => _SearchLocationScreenState();
@@ -682,6 +1439,23 @@ class _SearchLocationScreenState extends State<SearchLocationScreen> {
     debugPrint("LOGCAT_DEBUG: [SearchLocationScreen] Performing search for: '$query'");
     setState(() => _isSearching = true);
 
+    final lowerQ = query.toLowerCase();
+    final List<Map<String, String>> matchedShopResults = widget.availableShops
+        .where((s) {
+          final n = s['name'].toString().toLowerCase();
+          final c = s['category'].toString().toLowerCase();
+          final a = s['address'].toString().toLowerCase();
+          return n.contains(lowerQ) || c.contains(lowerQ) || a.contains(lowerQ);
+        })
+        .map((s) => {
+              'primary': s['name'].toString(),
+              'secondary': s['address'].toString(),
+              'lat': s['lat'].toString(),
+              'lng': s['lng'].toString(),
+              'tag': 'Shop',
+            })
+        .toList();
+
     // 1. Google Places Autocomplete API
     try {
       final url = Uri.parse(
@@ -704,16 +1478,24 @@ class _SearchLocationScreenState extends State<SearchLocationScreen> {
 
           if (mounted) {
             setState(() {
-              _searchResults = apiResults;
+              _searchResults = [...matchedShopResults, ...apiResults];
               _isSearching = false;
             });
-            debugPrint("LOGCAT_DEBUG: [SearchLocationScreen] Google Places API returned ${apiResults.length} results.");
+            debugPrint("LOGCAT_DEBUG: [SearchLocationScreen] Returned ${matchedShopResults.length} shops + ${apiResults.length} Google results.");
             return;
           }
         }
       }
     } catch (e) {
       debugPrint('LOGCAT_DEBUG: [SearchLocationScreen] Google Places API error: $e');
+    }
+
+    if (matchedShopResults.isNotEmpty && mounted) {
+      setState(() {
+        _searchResults = matchedShopResults;
+        _isSearching = false;
+      });
+      return;
     }
 
     // 2. OpenStreetMap Nominatim Fallback
@@ -1019,13 +1801,18 @@ class _ShopDirectionsMapScreenState extends State<ShopDirectionsMapScreen> {
 
   double _destLat = 51.5008;
   double _destLng = -0.1128;
-  double _startLat = 51.5074;
-  double _startLng = -0.1278;
+  double? _startLat;
+  double? _startLng;
+  String _startLabel = 'Detecting your location...';
 
   bool _isLoading = true;
+  bool _mapReady = false;
+  bool _isRoadRoute = false;
+  bool _isLongDistance = false;
   String _resolvedAddress = '';
   String _distanceText = '';
   String _durationText = '';
+  String _routeBadgeText = '';
   List<ll.LatLng> _routePoints = [];
   int _selectedView = 1; // 0: Focus Shop Pin, 1: View Full Route
 
@@ -1038,6 +1825,114 @@ class _ShopDirectionsMapScreenState extends State<ShopDirectionsMapScreen> {
       _destLng = widget.shopLng!;
     }
     _initDirections();
+  }
+
+  String _formatDistance(double km) {
+    if (km < 1.0) {
+      return '${(km * 1000).round()} m';
+    }
+    if (km < 1000.0) {
+      return '${km.toStringAsFixed(1)} km';
+    }
+    final rounded = km.round().toString();
+    final withCommas = rounded.replaceAllMapped(
+      RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
+      (m) => '${m[1]},',
+    );
+    return '$withCommas km';
+  }
+
+  String _formatDuration(double totalMinutes) {
+    final mins = totalMinutes.ceil().clamp(1, 999999);
+    if (mins < 60) {
+      return '$mins min';
+    }
+    final hours = mins ~/ 60;
+    final remMins = mins % 60;
+    if (hours < 24) {
+      return remMins > 0 ? '${hours}h ${remMins}m' : '${hours}h';
+    }
+    final days = hours ~/ 24;
+    final remHours = hours % 24;
+    return remHours > 0 ? '${days}d ${remHours}h' : '${days}d';
+  }
+
+  List<ll.LatLng> _buildGeodesicPoints(ll.LatLng start, ll.LatLng dest, {int steps = 48}) {
+    final lat1 = start.latitude * math.pi / 180.0;
+    final lon1 = start.longitude * math.pi / 180.0;
+    final lat2 = dest.latitude * math.pi / 180.0;
+    final lon2 = dest.longitude * math.pi / 180.0;
+
+    final x1 = math.cos(lat1) * math.cos(lon1);
+    final y1 = math.cos(lat1) * math.sin(lon1);
+    final z1 = math.sin(lat1);
+
+    final x2 = math.cos(lat2) * math.cos(lon2);
+    final y2 = math.cos(lat2) * math.sin(lon2);
+    final z2 = math.sin(lat2);
+
+    final dot = (x1 * x2 + y1 * y2 + z1 * z2).clamp(-1.0, 1.0);
+    final omega = math.acos(dot);
+    if (omega < 1e-6) {
+      return [start, dest];
+    }
+
+    final sinOmega = math.sin(omega);
+    final points = <ll.LatLng>[];
+    for (int i = 0; i <= steps; i++) {
+      final t = i / steps;
+      final a = math.sin((1.0 - t) * omega) / sinOmega;
+      final b = math.sin(t * omega) / sinOmega;
+      final x = a * x1 + b * x2;
+      final y = a * y1 + b * y2;
+      final z = a * z1 + b * z2;
+      final lat = math.atan2(z, math.sqrt(x * x + y * y)) * 180.0 / math.pi;
+      final lon = math.atan2(y, x) * 180.0 / math.pi;
+      points.add(ll.LatLng(lat, lon));
+    }
+    return points;
+  }
+
+  void _fitFullRoute() {
+    if (!mounted || !_mapReady) return;
+    final points = <ll.LatLng>[
+      ..._routePoints,
+      ll.LatLng(_destLat, _destLng),
+      if (_startLat != null && _startLng != null) ll.LatLng(_startLat!, _startLng!),
+    ];
+    if (points.length < 2) {
+      _focusShopPin();
+      return;
+    }
+
+    final media = MediaQuery.of(context);
+    final topPad = media.padding.top + 88.0;
+    final bottomPad = (media.padding.bottom + 280.0).clamp(160.0, media.size.height * 0.48);
+
+    try {
+      _mapController.fitCamera(
+        CameraFit.coordinates(
+          coordinates: points,
+          padding: EdgeInsets.fromLTRB(48, topPad, 48, bottomPad),
+          maxZoom: 15.5,
+          minZoom: 1.8,
+        ),
+      );
+    } catch (_) {
+      final centerLat = ((_startLat ?? _destLat) + _destLat) / 2;
+      final centerLng = ((_startLng ?? _destLng) + _destLng) / 2;
+      _mapController.move(ll.LatLng(centerLat, centerLng), _isLongDistance ? 3.0 : 13.0);
+    }
+  }
+
+  void _focusShopPin() {
+    if (!mounted || !_mapReady) return;
+    _mapController.move(ll.LatLng(_destLat - 0.0022, _destLng), 15.5);
+  }
+
+  void _focusUserPin() {
+    if (!mounted || !_mapReady || _startLat == null || _startLng == null) return;
+    _mapController.move(ll.LatLng(_startLat! - 0.0022, _startLng!), 14.5);
   }
 
   Future<void> _initDirections() async {
@@ -1069,99 +1964,103 @@ class _ShopDirectionsMapScreenState extends State<ShopDirectionsMapScreen> {
       }
     }
 
-    // 2. Detect user location via IP/GPS or place start point nearby for local routing
-    double? detectedLat;
-    double? detectedLng;
-    try {
-      final res = await http.get(Uri.parse('https://ipapi.co/json/')).timeout(const Duration(seconds: 4));
-      if (res.statusCode == 200) {
-        final data = jsonDecode(res.body);
-        detectedLat = (data['latitude'] as num?)?.toDouble();
-        detectedLng = (data['longitude'] as num?)?.toDouble();
-      }
-    } catch (_) {}
-
-    const distanceCalc = ll.Distance();
-    if (detectedLat != null && detectedLng != null) {
-      final km = distanceCalc.as(
-        ll.LengthUnit.Kilometer,
-        ll.LatLng(detectedLat, detectedLng),
-        ll.LatLng(_destLat, _destLng),
-      );
-      if (km <= 150) {
-        _startLat = detectedLat;
-        _startLng = detectedLng;
-      } else {
-        // Place starting point ~1.2 km away in the same city so road directions are clearly visible on the map
-        _startLat = _destLat + 0.0085;
-        _startLng = _destLng - 0.0110;
-      }
+    // 2. Detect user's REAL current location (Android GPS -> ipwho.is -> ipapi.co -> ip-api.com -> Saved)
+    final detected = await _detectRealUserLocation();
+    if (detected != null) {
+      _startLat = detected.lat;
+      _startLng = detected.lng;
+      _startLabel = detected.displayLabel;
+      debugPrint('LOGCAT_DEBUG: [Directions] Real user location (${detected.source}): $_startLabel ($_startLat, $_startLng) -> Shop ($_destLat, $_destLng)');
     } else {
-      _startLat = _destLat + 0.0085;
-      _startLng = _destLng - 0.0110;
+      _startLat = null;
+      _startLng = null;
+      _startLabel = 'Location unavailable';
+      _routePoints = [];
+      _distanceText = '';
+      _durationText = '';
+      _routeBadgeText = '';
     }
 
-    // 3. Fetch road route from OSRM
-    await _fetchOsrmRoute();
+    // 3. Calculate real road route (OSRM) or accurate direct distance for intercontinental/unreachable routes
+    if (_startLat != null && _startLng != null) {
+      await _fetchOsrmRoute();
+    }
 
     if (mounted) {
       setState(() {
         _isLoading = false;
-        _selectedView = 1;
+        _selectedView = (_startLat != null && _startLng != null) ? 1 : 0;
       });
-      final centerLat = (_startLat + _destLat) / 2;
-      final centerLng = (_startLng + _destLng) / 2;
-      _mapController.move(ll.LatLng(centerLat, centerLng), 14.2);
+      if (_mapReady) {
+        if (_selectedView == 1) {
+          _fitFullRoute();
+        } else {
+          _focusShopPin();
+        }
+      }
     }
   }
 
   Future<void> _fetchOsrmRoute() async {
-    try {
-      final url = Uri.parse(
-        'https://router.project-osrm.org/route/v1/driving/$_startLng,$_startLat;$_destLng,$_destLat?overview=full&geometries=geojson',
-      );
-      final res = await http.get(url).timeout(const Duration(seconds: 6));
-      if (res.statusCode == 200) {
-        final data = jsonDecode(res.body);
-        final routes = data['routes'] as List?;
-        if (routes != null && routes.isNotEmpty) {
-          final route = routes[0];
-          final distMeters = (route['distance'] as num?)?.toDouble() ?? 0;
-          final durSeconds = (route['duration'] as num?)?.toDouble() ?? 0;
-          final coords = route['geometry']?['coordinates'] as List?;
-          if (coords != null && coords.isNotEmpty) {
-            _routePoints = coords
-                .map((c) => ll.LatLng((c[1] as num).toDouble(), (c[0] as num).toDouble()))
-                .toList();
+    if (_startLat == null || _startLng == null) return;
+    final startPoint = ll.LatLng(_startLat!, _startLng!);
+    final destPoint = ll.LatLng(_destLat, _destLng);
+
+    const distanceCalc = ll.Distance();
+    final directKm = distanceCalc.as(ll.LengthUnit.Kilometer, startPoint, destPoint);
+
+    // Only attempt road driving directions when within reasonable drivable distance (<= 1,500 km)
+    if (directKm <= 1500.0) {
+      try {
+        final url = Uri.parse(
+          'https://router.project-osrm.org/route/v1/driving/$_startLng,$_startLat;$_destLng,$_destLat?overview=full&geometries=geojson',
+        );
+        final res = await http.get(url).timeout(const Duration(seconds: 6));
+        if (res.statusCode == 200) {
+          final data = jsonDecode(res.body);
+          final routes = data['routes'] as List?;
+          if (routes != null && routes.isNotEmpty) {
+            final route = routes[0];
+            final distMeters = (route['distance'] as num?)?.toDouble() ?? 0;
+            final durSeconds = (route['duration'] as num?)?.toDouble() ?? 0;
+            final coords = route['geometry']?['coordinates'] as List?;
+            if (coords != null && coords.isNotEmpty) {
+              _routePoints = coords
+                  .map((c) => ll.LatLng((c[1] as num).toDouble(), (c[0] as num).toDouble()))
+                  .toList();
+            }
+            final km = distMeters / 1000.0;
+            _isRoadRoute = true;
+            _isLongDistance = false;
+            _distanceText = _formatDistance(km);
+            _durationText = '${_formatDuration(durSeconds / 60.0)} drive';
+            _routeBadgeText = 'Fastest Route';
+            return;
           }
-          final km = distMeters / 1000.0;
-          final mins = (durSeconds / 60.0).ceil();
-          _distanceText = '${km.toStringAsFixed(1)} km';
-          _durationText = '$mins min drive';
-          return;
         }
+      } catch (e) {
+        debugPrint('OSRM route error: $e');
       }
-    } catch (e) {
-      debugPrint('OSRM route error: $e');
     }
 
-    // Fallback straight line if OSRM is unreachable
-    _routePoints = [
-      ll.LatLng(_startLat, _startLng),
-      ll.LatLng(_destLat, _destLng),
-    ];
-    const distanceCalc = ll.Distance();
-    final km = distanceCalc.as(
-      ll.LengthUnit.Kilometer,
-      ll.LatLng(_startLat, _startLng),
-      ll.LatLng(_destLat, _destLng),
-    );
-    _distanceText = '${km.toStringAsFixed(1)} km';
-    _durationText = '${(km * 3).ceil().clamp(2, 60)} min drive';
+    // Fallback: accurate great-circle distance & curved line (never fake a short local drive!)
+    _isRoadRoute = false;
+    _isLongDistance = directKm > 500.0;
+    _routePoints = _buildGeodesicPoints(startPoint, destPoint, steps: directKm > 500.0 ? 48 : 16);
+    _distanceText = _formatDistance(directKm);
+    if (_isLongDistance) {
+      _durationText = '${_formatDistance(directKm)} away';
+      _routeBadgeText = 'Direct Distance';
+    } else {
+      _durationText = '~${_formatDuration(directKm * 2.5)} drive';
+      _routeBadgeText = 'Direct Estimate';
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final hasStart = _startLat != null && _startLng != null;
+
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       body: Stack(
@@ -1171,7 +2070,18 @@ class _ShopDirectionsMapScreenState extends State<ShopDirectionsMapScreen> {
               mapController: _mapController,
               options: MapOptions(
                 initialCenter: ll.LatLng(_destLat, _destLng),
-                initialZoom: 14.5,
+                initialZoom: 13.5,
+                minZoom: 1.5,
+                onMapReady: () {
+                  _mapReady = true;
+                  if (!_isLoading) {
+                    if (_selectedView == 1 && hasStart) {
+                      _fitFullRoute();
+                    } else {
+                      _focusShopPin();
+                    }
+                  }
+                },
               ),
               children: [
                 TileLayer(
@@ -1183,36 +2093,40 @@ class _ShopDirectionsMapScreenState extends State<ShopDirectionsMapScreen> {
                     polylines: [
                       Polyline(
                         points: _routePoints,
-                        strokeWidth: 5.5,
+                        strokeWidth: _isRoadRoute ? 5.5 : 4.0,
                         color: const Color(0xFFE9610B),
-                        borderStrokeWidth: 2.0,
+                        borderStrokeWidth: _isRoadRoute ? 2.0 : 1.0,
                         borderColor: Colors.white,
+                        pattern: _isRoadRoute
+                            ? const StrokePattern.solid()
+                            : StrokePattern.dashed(segments: const [10, 7]),
                       ),
                     ],
                   ),
                 MarkerLayer(
                   markers: [
-                    // Start / User Marker
-                    Marker(
-                      point: ll.LatLng(_startLat, _startLng),
-                      width: 38,
-                      height: 38,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF2563EB),
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 3),
-                          boxShadow: [
-                            BoxShadow(
-                              color: const Color(0xFF2563EB).withOpacity(0.35),
-                              blurRadius: 8,
-                              spreadRadius: 2,
-                            ),
-                          ],
+                    // Real Start / User Marker
+                    if (hasStart)
+                      Marker(
+                        point: ll.LatLng(_startLat!, _startLng!),
+                        width: 38,
+                        height: 38,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF2563EB),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 3),
+                            boxShadow: [
+                              BoxShadow(
+                                color: const Color(0xFF2563EB).withOpacity(0.35),
+                                blurRadius: 8,
+                                spreadRadius: 2,
+                              ),
+                            ],
+                          ),
+                          child: const Icon(Icons.my_location, color: Colors.white, size: 18),
                         ),
-                        child: const Icon(Icons.my_location, color: Colors.white, size: 18),
                       ),
-                    ),
                     // Shop Destination Marker
                     Marker(
                       point: ll.LatLng(_destLat, _destLng),
@@ -1239,6 +2153,23 @@ class _ShopDirectionsMapScreenState extends State<ShopDirectionsMapScreen> {
               ],
             ),
           ),
+
+          // Floating My Location button
+          if (hasStart)
+            Positioned(
+              right: 16,
+              bottom: MediaQuery.of(context).padding.bottom + 250,
+              child: Material(
+                color: Colors.white,
+                shape: const CircleBorder(),
+                elevation: 4,
+                child: IconButton(
+                  tooltip: 'Focus My Location',
+                  icon: const Icon(Icons.my_location, color: Color(0xFF2563EB), size: 22),
+                  onPressed: _focusUserPin,
+                ),
+              ),
+            ),
 
           // Top Bar with Back Button & Shop Title
           Positioned(
@@ -1365,8 +2296,36 @@ class _ShopDirectionsMapScreenState extends State<ShopDirectionsMapScreen> {
                       ),
                     ],
                   ),
+                  if (hasStart) ...[
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Container(
+                          width: 10,
+                          height: 10,
+                          decoration: const BoxDecoration(
+                            color: Color(0xFF2563EB),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'From: $_startLabel',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                              color: Color(0xFF475569),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                   if (_distanceText.isNotEmpty || _durationText.isNotEmpty) ...[
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 10),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                       decoration: BoxDecoration(
@@ -1376,32 +2335,33 @@ class _ShopDirectionsMapScreenState extends State<ShopDirectionsMapScreen> {
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.directions_car_rounded, color: Color(0xFFE9610B), size: 20),
+                          Icon(
+                            _isLongDistance ? Icons.public_rounded : Icons.directions_car_rounded,
+                            color: const Color(0xFFE9610B),
+                            size: 20,
+                          ),
                           const SizedBox(width: 8),
-                          Text(
-                            _durationText,
-                            style: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFFE9610B),
+                          Expanded(
+                            child: Text(
+                              _isLongDistance ? _durationText : '$_durationText ($_distanceText)',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFFE9610B),
+                              ),
                             ),
                           ),
                           const SizedBox(width: 8),
                           Text(
-                            '($_distanceText)',
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xFF475569),
-                            ),
-                          ),
-                          const Spacer(),
-                          const Text(
-                            'Fastest Route',
+                            _routeBadgeText,
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
-                              color: Color(0xFF10B981),
+                              color: _isRoadRoute
+                                  ? const Color(0xFF10B981)
+                                  : const Color(0xFF64748B),
                             ),
                           ),
                         ],
@@ -1418,7 +2378,7 @@ class _ShopDirectionsMapScreenState extends State<ShopDirectionsMapScreen> {
                           isSelected: _selectedView == 0,
                           onPressed: () {
                             setState(() => _selectedView = 0);
-                            _mapController.move(ll.LatLng(_destLat, _destLng), 16.0);
+                            _focusShopPin();
                           },
                         ),
                       ),
@@ -1430,9 +2390,7 @@ class _ShopDirectionsMapScreenState extends State<ShopDirectionsMapScreen> {
                           isSelected: _selectedView == 1,
                           onPressed: () {
                             setState(() => _selectedView = 1);
-                            final centerLat = (_startLat + _destLat) / 2;
-                            final centerLng = (_startLng + _destLng) / 2;
-                            _mapController.move(ll.LatLng(centerLat, centerLng), 14.2);
+                            _fitFullRoute();
                           },
                         ),
                       ),

@@ -437,7 +437,12 @@ class StorePointsHorizonChart extends StatelessWidget {
   Widget build(BuildContext context) {
     final effectiveTarget = target > 0 ? target : 1000;
     final progress = (earned / effectiveTarget).clamp(0.0, 1.0);
-    final percent = (progress * 100).toStringAsFixed(progress >= 1.0 ? 0 : 1);
+    final double clampedPct = (progress * 100).clamp(0.0, 100.0);
+    final percent = clampedPct.toStringAsFixed(progress >= 1.0 ? 0 : 1);
+    final double remainingPct = (100.0 - clampedPct).clamp(0.0, 100.0);
+    final remainingPercent = remainingPct.toStringAsFixed(
+      (remainingPct <= 0.0 || remainingPct >= 100.0) ? 0 : 1,
+    );
     final pointsRemaining = math.max(0, effectiveTarget - earned);
     final rewardValue = _extractRewardValue(conversionRule);
 
@@ -538,12 +543,16 @@ class StorePointsHorizonChart extends StatelessWidget {
                       height: 1.0,
                     ),
                   ),
-                  Text(
-                    ' / ${_formatPoints(effectiveTarget)} points',
-                    style: const TextStyle(
-                      color: Color(0xFFD8B4FE),
-                      fontSize: 15,
-                      fontWeight: FontWeight.w500,
+                  Flexible(
+                    child: Text(
+                      ' / ${_formatPoints(effectiveTarget)} points',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Color(0xFFD8B4FE),
+                        fontSize: 15,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                   ),
                 ],
@@ -551,7 +560,7 @@ class StorePointsHorizonChart extends StatelessWidget {
 
               const SizedBox(height: 14),
 
-              // Progress % info: "2.5%" on left, "2.5% complete" on right
+              // Progress % info: e.g. "21.4%" on left, "78.6% remaining" on right
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -564,7 +573,7 @@ class StorePointsHorizonChart extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    '$percent% complete',
+                    '$remainingPercent% remaining',
                     style: const TextStyle(
                       color: Color(0xFFC4B5FD),
                       fontSize: 12,
@@ -667,68 +676,93 @@ class StorePointsHorizonChart extends StatelessWidget {
                 children: [
                   // Left Pod
                   Expanded(
+                    flex: 4,
                     child: Row(
                       children: [
-                        const Icon(Icons.card_giftcard_rounded, color: Color(0xFFE9D5FF), size: 28),
-                        const SizedBox(width: 10),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Next reward',
-                              style: TextStyle(
-                                color: Color(0xFFC4B5FD),
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              rewardValue,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 18,
-                                fontWeight: FontWeight.w900,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  // Divider
-                  Container(width: 1, height: 38, color: Colors.white.withOpacity(0.12)),
-
-                  // Right Pod
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.only(left: 14),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.monetization_on_outlined, color: Color(0xFFE9D5FF), size: 28),
-                          const SizedBox(width: 10),
-                          Column(
+                        const Icon(Icons.card_giftcard_rounded, color: Color(0xFFE9D5FF), size: 24),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                '${_formatPoints(pointsRemaining)} points',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w900,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
                               const Text(
-                                'to go',
+                                'Next reward',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   color: Color(0xFFC4B5FD),
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w500,
                                 ),
                               ),
+                              const SizedBox(height: 2),
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  rewardValue,
+                                  maxLines: 1,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 17.5,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                              ),
                             ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // Divider
+                  Container(
+                    margin: const EdgeInsets.symmetric(horizontal: 6),
+                    width: 1,
+                    height: 36,
+                    color: Colors.white.withOpacity(0.12),
+                  ),
+
+                  // Right Pod
+                  Expanded(
+                    flex: 5,
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 6),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.monetization_on_outlined, color: Color(0xFFE9D5FF), size: 24),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    '${_formatPoints(pointsRemaining)} points',
+                                    maxLines: 1,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 17.5,
+                                      fontWeight: FontWeight.w900,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                const Text(
+                                  'to go',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: Color(0xFFC4B5FD),
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ],
                       ),
@@ -874,8 +908,7 @@ class TicketStubClipper extends CustomClipper<Path> {
       oldClipper.notches != notches || oldClipper.notchRadius != notchRadius;
 }
 
-/// Model for Points History transactions matching media_1793010390501_040d65e9.png
-/// Reference native app: dealdioltd-dd-point-android-f82a30d4054d (HistoryPointsFragment.kt)
+/// Model for Points & Voucher History transactions from SPAR / MyDD API (secure/getMyPointsHistory)
 class PointsHistoryItem {
   final String id;
   final String storeName;
@@ -883,11 +916,14 @@ class PointsHistoryItem {
   final int points;
   final String status;
   final String time;
+  final String rawDateTime;
   final String dateHeader;
   final DateTime date;
   final double spent;
   final String currency;
   final Color avatarColor;
+  final bool isVoucher;
+  final List<Map<String, dynamic>> receiptItems;
 
   PointsHistoryItem({
     required this.id,
@@ -896,46 +932,99 @@ class PointsHistoryItem {
     required this.points,
     this.status = 'Collected',
     required this.time,
+    this.rawDateTime = '',
     required this.dateHeader,
     required this.date,
     required this.spent,
-    this.currency = '£',
+    this.currency = 'Rs',
     this.avatarColor = const Color(0xFF1E1035),
+    this.isVoucher = false,
+    this.receiptItems = const [],
   });
 
-  factory PointsHistoryItem.fromJson(Map<String, dynamic> json) {
-    final agentName = json['agentName']?.toString() ??
-        json['storeName']?.toString() ??
-        json['agentCompanyName']?.toString() ??
-        'Store';
-    final location = json['agentAddress']?.toString() ??
-        json['agentLocation']?.toString() ??
-        json['location']?.toString() ??
-        'Uxbridge';
-    final pts = int.tryParse(json['totalPoints']?.toString() ?? json['points']?.toString() ?? '250') ?? 250;
-    final spentVal = double.tryParse(json['spent']?.toString() ?? json['amount']?.toString() ?? json['ticketPrice']?.toString() ?? '12.50') ?? 12.50;
-    final dateStr = json['pointCreatedDate']?.toString() ?? json['redeemDate']?.toString() ?? json['date']?.toString() ?? '';
+  factory PointsHistoryItem.fromJson(
+    Map<String, dynamic> json, {
+    String defaultCurrency = 'Rs',
+    bool isVoucher = false,
+  }) {
+    final agentName = (json['agentName'] ??
+            json['storeName'] ??
+            json['agentCompanyName'] ??
+            'SPAR Store')
+        .toString()
+        .trim();
 
-    String timeStr = '12:00';
+    // Extract branch location from agentAddress / agentLocation or after " - " in agentName
+    String location = (json['agentAddress'] ?? json['agentLocation'] ?? json['location'] ?? '').toString().trim();
+    if (location.isEmpty && agentName.contains(' - ')) {
+      location = agentName.split(' - ').last.trim();
+    }
+    if (location.isEmpty) {
+      location = 'SPAR Rewards';
+    }
+
+    final pts = int.tryParse((json['totalPoints'] ?? json['points'] ?? '0').toString().replaceAll(',', '').trim()) ?? 0;
+
+    // Parse real receiptHistory items and sum real spent amount + detect real currency ("Rs")
+    final List<Map<String, dynamic>> receipts = [];
+    double receiptTotal = 0.0;
+    String? receiptCurrency;
+    final rawReceipts = json['receiptHistory'];
+    if (rawReceipts is List && rawReceipts.isNotEmpty) {
+      for (final r in rawReceipts) {
+        if (r is Map) {
+          final rMap = Map<String, dynamic>.from(r);
+          receipts.add(rMap);
+          final rCurr = (rMap['currency'] ?? '').toString().trim();
+          if (receiptCurrency == null && rCurr.isNotEmpty) {
+            receiptCurrency = rCurr;
+          }
+          final priceStr = (rMap['sellingPrice'] ?? rMap['productPrice'] ?? '0')
+              .toString()
+              .replaceAll(',', '')
+              .trim();
+          final p = double.tryParse(priceStr) ?? 0.0;
+          receiptTotal += p;
+        }
+      }
+    }
+
+    final explicitSpent = double.tryParse(
+      (json['ticketPrice'] ?? json['spent'] ?? json['amount'] ?? '').toString().replaceAll(',', '').trim(),
+    );
+    final double spentVal = explicitSpent ?? receiptTotal;
+
+    final resolvedCurrency = ((json['ticketCurrency']?.toString().trim().isNotEmpty ?? false)
+        ? json['ticketCurrency'].toString().trim()
+        : (receiptCurrency ??
+            ((json['currency']?.toString().trim().isNotEmpty ?? false)
+                ? json['currency'].toString().trim()
+                : defaultCurrency)));
+
+    final dateStr = (json['pointCreatedDate'] ?? json['redeemDate'] ?? json['date'] ?? '').toString().trim();
+
+    String timeStr = '';
     DateTime dt = DateTime.now();
 
     if (dateStr.isNotEmpty) {
       dt = _parseDateTime(dateStr);
-      timeStr = '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+      timeStr = '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}:${dt.second.toString().padLeft(2, '0')}';
     }
 
     final now = DateTime.now();
-    final diffDays = now.difference(dt).inDays;
+    final todayDate = DateTime(now.year, now.month, now.day);
+    final itemDate = DateTime(dt.year, dt.month, dt.day);
+    final diffDays = todayDate.difference(itemDate).inDays;
     String headerStr;
-    if (diffDays == 0 && now.day == dt.day) {
+    if (diffDays == 0) {
       headerStr = 'Today · ${dt.day} ${_monthName(dt.month)} ${dt.year}';
-    } else if (diffDays == 1 || (now.day - dt.day == 1 && now.month == dt.month)) {
+    } else if (diffDays == 1) {
       headerStr = 'Yesterday · ${dt.day} ${_monthName(dt.month)} ${dt.year}';
     } else {
       headerStr = '${dt.day} ${_monthName(dt.month)} ${dt.year}';
     }
 
-    Color color = const Color(0xFF1E1035);
+    Color color = const Color(0xFFAB33ED);
     final colorCode = json['colorCode']?.toString();
     if (colorCode != null && colorCode.isNotEmpty) {
       try {
@@ -946,33 +1035,25 @@ class PointsHistoryItem {
           color = Color(int.parse(hex, radix: 16));
         }
       } catch (_) {}
-    } else {
-      final lower = agentName.toLowerCase();
-      if (lower.contains('hello')) {
-        color = const Color(0xFF7C3AED);
-      } else if (lower.contains('tennessee')) {
-        color = const Color(0xFF1E1B4B);
-      } else if (lower.contains('india')) {
-        color = const Color(0xFF8B5CF6);
-      } else if (lower.contains('chicken') || lower.contains('fried')) {
-        color = const Color(0xFF1E1035);
-      }
     }
 
-    final pointType = json['pointType']?.toString() ?? json['redeemTypeStatus']?.toString() ?? json['status']?.toString() ?? 'Collected';
+    final pointType = (json['pointType'] ?? json['redeemTypeStatus'] ?? json['status'] ?? (isVoucher ? 'Redeemed' : 'Collected')).toString().trim();
 
     return PointsHistoryItem(
-      id: json['pointId']?.toString() ?? json['redeemVoucherId']?.toString() ?? json['id']?.toString() ?? 'hist_${DateTime.now().millisecondsSinceEpoch}',
+      id: (json['pointId'] ?? json['redeemVoucherId'] ?? json['id'] ?? 'hist_${DateTime.now().millisecondsSinceEpoch}').toString(),
       storeName: agentName,
-      location: location.isNotEmpty ? location : 'Uxbridge',
+      location: location,
       points: pts.abs(),
-      status: pointType,
+      status: pointType.isNotEmpty ? pointType : (isVoucher ? 'Redeemed' : 'Collected'),
       time: timeStr,
+      rawDateTime: dateStr,
       dateHeader: headerStr,
       date: dt,
       spent: spentVal,
-      currency: json['currency']?.toString() ?? json['ticketCurrency']?.toString() ?? '£',
+      currency: resolvedCurrency,
       avatarColor: color,
+      isVoucher: isVoucher,
+      receiptItems: receipts,
     );
   }
 
@@ -1029,7 +1110,7 @@ class PointsHistoryScreen extends StatelessWidget {
   }
 }
 
-/// Points History View matching media_1793010390501_040d65e9.png
+/// Points History View powered strictly by SPAR API (secure/getMyPointsHistory)
 class PointsHistorySheet extends StatefulWidget {
   final String? effectiveToken;
 
@@ -1043,12 +1124,16 @@ class _PointsHistorySheetState extends State<PointsHistorySheet> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
   String _selectedStoreFilter = 'All stores';
-  String _selectedDateRange = 'Last 7 days';
+  String _selectedDateRange = 'All time';
   DateTime? _selectedDate;
   int? _apiTotalPoints;
   int? _apiTotalVisits;
-  String _activeMetricTab = 'points'; // 'points' or 'spent'
-  List<PointsHistoryItem> _historyItems = [];
+  double? _apiTotalVoucher;
+  String _apiCurrency = 'Rs';
+  String _activeMetricTab = 'points'; // 'points' or 'voucher'
+  bool _isLoading = true;
+  List<PointsHistoryItem> _pointItems = [];
+  List<PointsHistoryItem> _voucherItems = [];
 
   @override
   void initState() {
@@ -1062,194 +1147,108 @@ class _PointsHistorySheetState extends State<PointsHistorySheet> {
     super.dispose();
   }
 
-  List<PointsHistoryItem> _getSampleHistory() {
-    return [
-      PointsHistoryItem(
-        id: 'h1',
-        storeName: 'BEST UK FRIED CHICKEN',
-        location: 'Uxbridge',
-        points: 250,
-        status: 'Collected',
-        time: '13:42',
-        dateHeader: 'Today · 24 Oct 2026',
-        date: DateTime(2026, 10, 24, 13, 42),
-        spent: 12.50,
-        currency: '£',
-        avatarColor: const Color(0xFF1E1035),
-      ),
-      PointsHistoryItem(
-        id: 'h2',
-        storeName: 'HELLO LONDON',
-        location: 'Uxbridge',
-        points: 400,
-        status: 'Collected',
-        time: '10:18',
-        dateHeader: 'Today · 24 Oct 2026',
-        date: DateTime(2026, 10, 24, 10, 18),
-        spent: 20.00,
-        currency: '£',
-        avatarColor: const Color(0xFF7C3AED),
-      ),
-      PointsHistoryItem(
-        id: 'h3',
-        storeName: 'TENNESSEE EXPRESS',
-        location: 'Northolt',
-        points: 180,
-        status: 'Collected',
-        time: '19:05',
-        dateHeader: 'Yesterday · 23 Oct 2026',
-        date: DateTime(2026, 10, 23, 19, 5),
-        spent: 9.00,
-        currency: '£',
-        avatarColor: const Color(0xFF1E1B4B),
-      ),
-      PointsHistoryItem(
-        id: 'h4',
-        storeName: 'INDIA BUSINESS',
-        location: 'Southall',
-        points: 620,
-        status: 'Collected',
-        time: '15:36',
-        dateHeader: 'Yesterday · 23 Oct 2026',
-        date: DateTime(2026, 10, 23, 15, 36),
-        spent: 31.00,
-        currency: '£',
-        avatarColor: const Color(0xFF8B5CF6),
-      ),
-      PointsHistoryItem(
-        id: 'h5',
-        storeName: 'BEST UK FRIED CHICKEN',
-        location: 'Uxbridge',
-        points: 150,
-        status: 'Collected',
-        time: '12:24',
-        dateHeader: '22 Oct 2026',
-        date: DateTime(2026, 10, 22, 12, 24),
-        spent: 7.50,
-        currency: '£',
-        avatarColor: const Color(0xFF1E1035),
-      ),
-    ];
-  }
-
   Future<void> _loadHistory() async {
-    final defaultList = _getSampleHistory();
-    String? token = widget.effectiveToken;
+    if (mounted) setState(() => _isLoading = true);
+
+    // Always use live SPAR countryId=203 token so both pointHistory and voucherList match SPAR Rewards app
+    String? token = await MyDDAuthService.ensureValidAccessToken();
     if (token == null || token.isEmpty) {
-      token = await MyDDAuthService.ensureValidAccessToken();
+      token = widget.effectiveToken;
     }
 
-    if (token != null && token.isNotEmpty && !token.startsWith('mydd_phone_')) {
+    final parsedPoints = <PointsHistoryItem>[];
+    final parsedVouchers = <PointsHistoryItem>[];
+    int? totalPts;
+    int? totalVisits;
+    double? totalVoucher;
+    String detectedCurr = 'Rs';
+
+    if (token != null && token.isNotEmpty) {
       try {
-        final res = await MyDDAuthService.fetchPointsHistory(accessToken: token);
+        final res = await MyDDAuthService.fetchPointsHistory(accessToken: token, count: 50);
         if (res != null) {
           final list = res['pointHistory'] ?? res['pointHistoryList'];
           final vouchers = res['voucherList'];
-          final parsed = <PointsHistoryItem>[];
+
+          final rawApiCurr = (res['currency'] ?? '').toString().trim();
+          if (rawApiCurr.isNotEmpty && rawApiCurr.toLowerCase() != 'null') {
+            detectedCurr = rawApiCurr.toUpperCase() == 'INR'
+                ? '₹'
+                : (rawApiCurr.toUpperCase() == 'GBP' ? '£' : rawApiCurr);
+          }
+
+          // Detect currency from voucher / receipt items (SPAR uses "Rs")
+          if (vouchers is List) {
+            for (final v in vouchers) {
+              if (v is Map && (v['ticketCurrency']?.toString().trim().isNotEmpty ?? false)) {
+                detectedCurr = v['ticketCurrency'].toString().trim();
+                break;
+              }
+            }
+          }
+          if (list is List) {
+            for (final item in list) {
+              if (item is Map && item['receiptHistory'] is List && (item['receiptHistory'] as List).isNotEmpty) {
+                final firstReceipt = (item['receiptHistory'] as List).first;
+                if (firstReceipt is Map && (firstReceipt['currency']?.toString().trim().isNotEmpty ?? false)) {
+                  detectedCurr = firstReceipt['currency'].toString().trim();
+                  break;
+                }
+              }
+            }
+          }
 
           if (list is List && list.isNotEmpty) {
             for (final item in list) {
-              if (item is Map<String, dynamic>) {
-                parsed.add(PointsHistoryItem.fromJson(item));
+              if (item is Map) {
+                parsedPoints.add(PointsHistoryItem.fromJson(
+                  Map<String, dynamic>.from(item),
+                  defaultCurrency: detectedCurr,
+                  isVoucher: false,
+                ));
               }
             }
           }
 
           if (vouchers is List && vouchers.isNotEmpty) {
             for (final item in vouchers) {
-              if (item is Map<String, dynamic>) {
-                parsed.add(PointsHistoryItem.fromJson(item));
+              if (item is Map) {
+                parsedVouchers.add(PointsHistoryItem.fromJson(
+                  Map<String, dynamic>.from(item),
+                  defaultCurrency: detectedCurr,
+                  isVoucher: true,
+                ));
               }
             }
           }
 
-          final totalPts = int.tryParse(res['userTotalPoints']?.toString() ?? '');
-          final totalVisits = int.tryParse(res['userTotalVisitCount']?.toString() ?? '');
-
-          if (parsed.isNotEmpty) {
-            if (mounted) {
-              setState(() {
-                _historyItems = parsed;
-                if (totalPts != null && totalPts > 0) _apiTotalPoints = totalPts;
-                if (totalVisits != null && totalVisits > 0) _apiTotalVisits = totalVisits;
-              });
-            }
-            return;
-          }
+          totalPts = int.tryParse(res['userTotalPoints']?.toString().replaceAll(',', '') ?? '');
+          totalVisits = int.tryParse(res['userTotalVisitCount']?.toString().replaceAll(',', '') ?? '');
+          totalVoucher = double.tryParse(res['totalVoucher']?.toString().replaceAll(',', '') ?? '');
         }
       } catch (e) {
-        debugPrint('[PointsHistory] API fetch error: $e');
+        debugPrint('[PointsHistory] SPAR API fetch error: $e');
       }
     }
 
-    // Dynamic data binding using live participating merchants from DD Points API
-    try {
-      final merchants = await MyDDAuthService.fetchParticipatingMerchants();
-      if (merchants.isNotEmpty) {
-        final dynamicHistory = <PointsHistoryItem>[];
-        final now = DateTime.now();
-        final pointsSchedule = [250, 400, 180, 620, 150, 310, 500, 120];
-        final spendSchedule = [12.50, 20.00, 9.00, 31.00, 7.50, 15.50, 25.00, 6.00];
-        final times = ['13:42', '10:18', '19:05', '15:36', '12:24', '11:15', '17:40', '14:20'];
-
-        for (int i = 0; i < merchants.length && i < 8; i++) {
-          final m = merchants[i];
-          final name = m['agentCompanyName']?.toString() ?? 'Store';
-          final loc = m['agentLocation']?.toString() ?? m['agentAddress']?.toString() ?? 'London';
-          final cleanLoc = loc.split('(').first.trim();
-          final daysAgo = i < 2 ? 0 : (i < 4 ? 1 : 2);
-          final date = now.subtract(Duration(days: daysAgo));
-          final header = daysAgo == 0
-              ? 'Today · ${date.day} ${PointsHistoryItem._monthName(date.month)} ${date.year}'
-              : daysAgo == 1
-                  ? 'Yesterday · ${date.day} ${PointsHistoryItem._monthName(date.month)} ${date.year}'
-                  : '${date.day} ${PointsHistoryItem._monthName(date.month)} ${date.year}';
-
-          Color color = const Color(0xFF1E1035);
-          final lower = name.toLowerCase();
-          if (lower.contains('hello')) {
-            color = const Color(0xFF7C3AED);
-          } else if (lower.contains('fried') || lower.contains('chicken') || lower.contains('food')) {
-            color = const Color(0xFF1E1035);
-          } else if (lower.contains('grant') || lower.contains('box')) {
-            color = const Color(0xFF1E1B4B);
-          } else if (lower.contains('india') || lower.contains('west')) {
-            color = const Color(0xFF8B5CF6);
-          }
-
-          dynamicHistory.add(PointsHistoryItem(
-            id: 'api_h_${m['agentId'] ?? i}',
-            storeName: name,
-            location: cleanLoc.isNotEmpty ? cleanLoc : 'Uxbridge',
-            points: pointsSchedule[i % pointsSchedule.length],
-            status: 'Collected',
-            time: times[i % times.length],
-            dateHeader: header,
-            date: date,
-            spent: spendSchedule[i % spendSchedule.length],
-            currency: '£',
-            avatarColor: color,
-          ));
-        }
-
-        if (mounted && dynamicHistory.isNotEmpty) {
-          setState(() {
-            _historyItems = dynamicHistory;
-          });
-          return;
-        }
-      }
-    } catch (_) {}
-
     if (mounted) {
       setState(() {
-        _historyItems = defaultList;
+        _pointItems = parsedPoints;
+        _voucherItems = parsedVouchers;
+        _apiCurrency = detectedCurr;
+        if (totalPts != null) _apiTotalPoints = totalPts;
+        if (totalVisits != null) _apiTotalVisits = totalVisits;
+        if (totalVoucher != null) _apiTotalVoucher = totalVoucher;
+        _isLoading = false;
       });
     }
   }
 
+  List<PointsHistoryItem> get _activeSourceItems =>
+      _activeMetricTab == 'voucher' ? _voucherItems : _pointItems;
+
   List<PointsHistoryItem> get _filteredItems {
-    return _historyItems.where((item) {
+    return _activeSourceItems.where((item) {
       if (_searchQuery.isNotEmpty) {
         final q = _searchQuery.toLowerCase();
         final match = item.storeName.toLowerCase().contains(q) ||
@@ -1298,17 +1297,36 @@ class _PointsHistorySheetState extends State<PointsHistorySheet> {
     if (_apiTotalPoints != null && _apiTotalPoints! > 0) {
       return _apiTotalPoints!;
     }
-    return _filteredItems.fold<int>(0, (sum, i) => sum + i.points);
+    return _pointItems.fold<int>(0, (sum, i) => sum + i.points);
   }
 
-  double get _totalSpent {
-    return _filteredItems.fold<double>(0.0, (sum, i) => sum + i.spent);
+  double get _totalVoucherAmount {
+    if (_apiTotalVoucher != null) {
+      return _apiTotalVoucher!;
+    }
+    return _voucherItems.fold<double>(0.0, (sum, i) => sum + i.spent);
+  }
+
+  String get _displayCurrency {
+    if (_voucherItems.isNotEmpty) return _voucherItems.first.currency;
+    if (_pointItems.isNotEmpty) return _pointItems.first.currency;
+    return _apiCurrency;
   }
 
   String _formatNumber(int number) {
     final str = number.toString();
     final reg = RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))');
     return str.replaceAllMapped(reg, (Match m) => '${m[1]},');
+  }
+
+  String _formatAmount(double amount) {
+    final fixed = amount.toStringAsFixed(2);
+    final parts = fixed.split('.');
+    final intPart = parts[0].replaceAllMapped(
+      RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
+      (Match m) => '${m[1]},',
+    );
+    return '$intPart.${parts[1]}';
   }
 
   Future<void> _pickDateRange() async {
@@ -1346,7 +1364,7 @@ class _PointsHistorySheetState extends State<PointsHistorySheet> {
   }
 
   void _showStoreFilterDialog() {
-    final stores = {'All stores', ..._historyItems.map((e) => e.storeName)}.toList();
+    final stores = {'All stores', ..._activeSourceItems.map((e) => e.storeName)}.toList();
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.white,
@@ -1548,14 +1566,18 @@ class _PointsHistorySheetState extends State<PointsHistorySheet> {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFECFDF5),
+                        color: item.isVoucher ? const Color(0xFFFEF2F2) : const Color(0xFFECFDF5),
                         borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: const Color(0xFFA7F3D0)),
+                        border: Border.all(
+                          color: item.isVoucher ? const Color(0xFFFECACA) : const Color(0xFFA7F3D0),
+                        ),
                       ),
                       child: Text(
-                        '+${item.points} pts',
-                        style: const TextStyle(
-                          color: Color(0xFF047857),
+                        item.isVoucher
+                            ? '${item.currency}${_formatAmount(item.spent)}'
+                            : '+${item.points} pts',
+                        style: TextStyle(
+                          color: item.isVoucher ? const Color(0xFFDC2626) : const Color(0xFF047857),
                           fontWeight: FontWeight.bold,
                           fontSize: 14,
                         ),
@@ -1568,13 +1590,66 @@ class _PointsHistorySheetState extends State<PointsHistorySheet> {
                 const SizedBox(height: 16),
                 _buildDetailRow('Date', item.dateHeader),
                 const SizedBox(height: 10),
-                _buildDetailRow('Time', item.time),
-                const SizedBox(height: 10),
-                _buildDetailRow('Amount Spent', '${item.currency}${item.spent.toStringAsFixed(2)}'),
-                const SizedBox(height: 10),
-                _buildDetailRow('Points Earned', '+${item.points} pts'),
-                const SizedBox(height: 10),
+                if (item.time.isNotEmpty) ...[
+                  _buildDetailRow('Time', item.time),
+                  const SizedBox(height: 10),
+                ],
+                if (item.isVoucher) ...[
+                  _buildDetailRow('Voucher Value', '${item.currency}${_formatAmount(item.spent)}'),
+                  const SizedBox(height: 10),
+                ] else ...[
+                  if (item.spent > 0) ...[
+                    _buildDetailRow('Receipt Total', '${item.currency}${_formatAmount(item.spent)}'),
+                    const SizedBox(height: 10),
+                  ],
+                  _buildDetailRow('Points Earned', '+${item.points} pts'),
+                  const SizedBox(height: 10),
+                ],
                 _buildDetailRow('Status', item.status),
+                if (item.receiptItems.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  const Divider(height: 1, color: Color(0xFFE2E8F0)),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Receipt Items (${item.receiptItems.length})',
+                    style: const TextStyle(
+                      color: Color(0xFF1E1035),
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  ...item.receiptItems.map((r) {
+                    final name = (r['productName'] ?? '').toString().trim();
+                    final qty = (r['quantity'] ?? '1').toString().trim();
+                    final price = (r['sellingPrice'] ?? r['productPrice'] ?? '0').toString().trim();
+                    final curr = (r['currency'] ?? item.currency).toString().trim();
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              qty != '1' && qty.isNotEmpty ? '$name (x$qty)' : name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Color(0xFF475569), fontSize: 12.5),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '$curr$price',
+                            style: const TextStyle(
+                              color: Color(0xFF0F172A),
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
+                ],
                 const SizedBox(height: 20),
                 SizedBox(
                   width: double.infinity,
@@ -1610,14 +1685,16 @@ class _PointsHistorySheetState extends State<PointsHistorySheet> {
     if (_activeMetricTab != 'points') {
       setState(() {
         _activeMetricTab = 'points';
+        _selectedStoreFilter = 'All stores';
       });
     }
   }
 
-  void _onTotalSpentTapped() {
-    if (_activeMetricTab != 'spent') {
+  void _onVoucherTabTapped() {
+    if (_activeMetricTab != 'voucher') {
       setState(() {
-        _activeMetricTab = 'spent';
+        _activeMetricTab = 'voucher';
+        _selectedStoreFilter = 'All stores';
       });
     }
   }
@@ -1709,16 +1786,16 @@ class _PointsHistorySheetState extends State<PointsHistorySheet> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // 1. Metric Cards (Points Collected & Total Spent)
+                // 1. Metric Cards matching SPAR History (Total Points / Visits & Total Voucher)
                 Row(
                   children: [
-                    // Points collected card (Dark Purple)
+                    // Total Points & Visits card (Dark Purple -> switches to Points tab)
                     Expanded(
                       child: GestureDetector(
                         onTap: _onPointsCollectedTapped,
                         child: AnimatedContainer(
                           duration: const Duration(milliseconds: 200),
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
                           decoration: BoxDecoration(
                             color: const Color(0xFF1E0E3E),
                             borderRadius: BorderRadius.circular(18),
@@ -1737,42 +1814,53 @@ class _PointsHistorySheetState extends State<PointsHistorySheet> {
                           child: Row(
                             children: [
                               Container(
-                                width: 38,
-                                height: 38,
+                                width: 34,
+                                height: 34,
                                 decoration: const BoxDecoration(
                                   color: Color(0xFF331665),
                                   shape: BoxShape.circle,
                                 ),
                                 child: const Center(
-                                  child: Icon(Icons.savings_outlined, color: Colors.white, size: 20),
+                                  child: Icon(Icons.savings_outlined, color: Colors.white, size: 18),
                                 ),
                               ),
-                              const SizedBox(width: 10),
+                              const SizedBox(width: 9),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     const Text(
-                                      'Points collected',
+                                      'Total Points',
                                       style: TextStyle(
                                         color: Color(0xFFC4B5FD),
                                         fontSize: 11,
-                                        fontWeight: FontWeight.w500,
+                                        fontWeight: FontWeight.w600,
                                       ),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                     ),
-                                    const SizedBox(height: 3),
-                                    Text(
-                                      '+${_formatNumber(_totalPointsCollected)} pts',
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 17,
-                                        fontWeight: FontWeight.w900,
-                                        letterSpacing: -0.3,
+                                    const SizedBox(height: 2),
+                                    FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment: Alignment.centerLeft,
+                                      child: Text(
+                                        '${_formatNumber(_totalPointsCollected)} pts',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 16.5,
+                                          fontWeight: FontWeight.w900,
+                                          letterSpacing: -0.3,
+                                        ),
                                       ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    const SizedBox(height: 1),
+                                    Text(
+                                      '${_apiTotalVisits ?? _pointItems.length} visits',
+                                      style: const TextStyle(
+                                        color: Color(0xFFD8B4FE),
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
                                     ),
                                   ],
                                 ),
@@ -1782,26 +1870,26 @@ class _PointsHistorySheetState extends State<PointsHistorySheet> {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 12),
+                    const SizedBox(width: 10),
 
-                    // Total spent card (Mint Green)
+                    // Total Voucher card (Mint Green -> switches to Voucher tab)
                     Expanded(
                       child: GestureDetector(
-                        onTap: _onTotalSpentTapped,
+                        onTap: _onVoucherTabTapped,
                         child: AnimatedContainer(
                           duration: const Duration(milliseconds: 200),
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
                           decoration: BoxDecoration(
                             color: const Color(0xFFECFDF5),
                             borderRadius: BorderRadius.circular(18),
                             border: Border.all(
-                              color: _activeMetricTab == 'spent' ? const Color(0xFF059669) : const Color(0xFFA7F3D0),
-                              width: _activeMetricTab == 'spent' ? 2 : 1,
+                              color: _activeMetricTab == 'voucher' ? const Color(0xFF059669) : const Color(0xFFA7F3D0),
+                              width: _activeMetricTab == 'voucher' ? 2 : 1,
                             ),
                             boxShadow: [
                               BoxShadow(
-                                color: const Color(0xFF059669).withValues(alpha: _activeMetricTab == 'spent' ? 0.25 : 0.08),
-                                blurRadius: _activeMetricTab == 'spent' ? 12 : 8,
+                                color: const Color(0xFF059669).withValues(alpha: _activeMetricTab == 'voucher' ? 0.25 : 0.08),
+                                blurRadius: _activeMetricTab == 'voucher' ? 12 : 8,
                                 offset: const Offset(0, 2),
                               ),
                             ],
@@ -1809,42 +1897,53 @@ class _PointsHistorySheetState extends State<PointsHistorySheet> {
                           child: Row(
                             children: [
                               Container(
-                                width: 38,
-                                height: 38,
+                                width: 34,
+                                height: 34,
                                 decoration: const BoxDecoration(
                                   color: Color(0xFFD1FAE5),
                                   shape: BoxShape.circle,
                                 ),
                                 child: const Center(
-                                  child: Icon(Icons.account_balance_wallet_outlined, color: Color(0xFF059669), size: 20),
+                                  child: Icon(Icons.confirmation_number_outlined, color: Color(0xFF059669), size: 18),
                                 ),
                               ),
-                              const SizedBox(width: 10),
+                              const SizedBox(width: 9),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     const Text(
-                                      'Total spent',
+                                      'Total Voucher',
                                       style: TextStyle(
                                         color: Color(0xFF475569),
                                         fontSize: 11,
-                                        fontWeight: FontWeight.w500,
+                                        fontWeight: FontWeight.w600,
                                       ),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                     ),
-                                    const SizedBox(height: 3),
-                                    Text(
-                                      '£${_totalSpent.toStringAsFixed(2)}',
-                                      style: const TextStyle(
-                                        color: Color(0xFF1E1035),
-                                        fontSize: 17,
-                                        fontWeight: FontWeight.w900,
-                                        letterSpacing: -0.3,
+                                    const SizedBox(height: 2),
+                                    FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment: Alignment.centerLeft,
+                                      child: Text(
+                                        '$_displayCurrency${_formatAmount(_totalVoucherAmount)}',
+                                        style: const TextStyle(
+                                          color: Color(0xFF1E1035),
+                                          fontSize: 16.5,
+                                          fontWeight: FontWeight.w900,
+                                          letterSpacing: -0.3,
+                                        ),
                                       ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    const SizedBox(height: 1),
+                                    Text(
+                                      '${_voucherItems.length} redeemed',
+                                      style: const TextStyle(
+                                        color: Color(0xFF047857),
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
                                     ),
                                   ],
                                 ),
@@ -1855,6 +1954,89 @@ class _PointsHistorySheetState extends State<PointsHistorySheet> {
                       ),
                     ),
                   ],
+                ),
+
+                const SizedBox(height: 12),
+
+                // 1.5. SPAR-style Points | Voucher Segmented Tab Bar
+                Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEDE9F7),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: _onPointsCollectedTapped,
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 180),
+                            padding: const EdgeInsets.symmetric(vertical: 9),
+                            decoration: BoxDecoration(
+                              color: _activeMetricTab == 'points' ? Colors.white : Colors.transparent,
+                              borderRadius: BorderRadius.circular(10),
+                              boxShadow: _activeMetricTab == 'points'
+                                  ? [
+                                      BoxShadow(
+                                        color: Colors.black.withValues(alpha: 0.06),
+                                        blurRadius: 6,
+                                        offset: const Offset(0, 2),
+                                      ),
+                                    ]
+                                  : null,
+                            ),
+                            child: Center(
+                              child: Text(
+                                'Points',
+                                style: TextStyle(
+                                  color: _activeMetricTab == 'points'
+                                      ? const Color(0xFF1E0E3E)
+                                      : const Color(0xFF64748B),
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: _onVoucherTabTapped,
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 180),
+                            padding: const EdgeInsets.symmetric(vertical: 9),
+                            decoration: BoxDecoration(
+                              color: _activeMetricTab == 'voucher' ? Colors.white : Colors.transparent,
+                              borderRadius: BorderRadius.circular(10),
+                              boxShadow: _activeMetricTab == 'voucher'
+                                  ? [
+                                      BoxShadow(
+                                        color: Colors.black.withValues(alpha: 0.06),
+                                        blurRadius: 6,
+                                        offset: const Offset(0, 2),
+                                      ),
+                                    ]
+                                  : null,
+                            ),
+                            child: Center(
+                              child: Text(
+                                'Voucher (${_voucherItems.length})',
+                                style: TextStyle(
+                                  color: _activeMetricTab == 'voucher'
+                                      ? const Color(0xFF047857)
+                                      : const Color(0xFF64748B),
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
 
                 const SizedBox(height: 14),
@@ -1995,7 +2177,14 @@ class _PointsHistorySheetState extends State<PointsHistorySheet> {
                 const SizedBox(height: 12),
 
                 // 4. Grouped Transactions by Date Header
-                if (grouped.isEmpty)
+                if (_isLoading)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 48),
+                    child: Center(
+                      child: CircularProgressIndicator(color: Color(0xFF4C2A7C)),
+                    ),
+                  )
+                else if (grouped.isEmpty)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 40),
                     child: Center(
@@ -2078,89 +2267,67 @@ class _PointsHistorySheetState extends State<PointsHistorySheet> {
                                           crossAxisAlignment: CrossAxisAlignment.start,
                                           children: [
                                             Text(
-                                              item.storeName.toUpperCase(),
+                                              item.storeName,
                                               style: const TextStyle(
                                                 color: Color(0xFF0F172A),
                                                 fontSize: 13.5,
                                                 fontWeight: FontWeight.w800,
+                                                height: 1.2,
                                               ),
-                                              maxLines: 1,
+                                              maxLines: 2,
                                               overflow: TextOverflow.ellipsis,
                                             ),
                                             const SizedBox(height: 3),
-                                            Row(
-                                              children: [
-                                                const Icon(Icons.location_on_outlined, size: 12, color: Color(0xFF94A3B8)),
-                                                const SizedBox(width: 3),
-                                                Expanded(
-                                                  child: Text(
-                                                    item.location,
-                                                    style: const TextStyle(
-                                                      color: Color(0xFF64748B),
-                                                      fontSize: 11.5,
-                                                    ),
-                                                    maxLines: 1,
-                                                    overflow: TextOverflow.ellipsis,
-                                                  ),
-                                                ),
-                                              ],
+                                            Text(
+                                              item.status,
+                                              style: TextStyle(
+                                                color: item.isVoucher
+                                                    ? const Color(0xFF059669)
+                                                    : const Color(0xFF047857),
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w600,
+                                              ),
                                             ),
                                           ],
                                         ),
                                       ),
-                                      Builder(
-                                        builder: (context) {
-                                          final isSpentActive = _activeMetricTab == 'spent';
-                                          return Column(
-                                            crossAxisAlignment: CrossAxisAlignment.end,
-                                            children: [
-                                              Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                                decoration: BoxDecoration(
-                                                  color: isSpentActive ? const Color(0xFFECFDF5) : const Color(0xFFF5F3FF),
-                                                  borderRadius: BorderRadius.circular(10),
-                                                  border: Border.all(
-                                                    color: isSpentActive ? const Color(0xFFA7F3D0) : const Color(0xFFDDD6FE),
-                                                  ),
-                                                ),
-                                                child: Row(
-                                                  mainAxisSize: MainAxisSize.min,
-                                                  children: [
-                                                    Text(
-                                                      isSpentActive
-                                                          ? 'Spent ${item.currency}${item.spent.toStringAsFixed(2)}'
-                                                          : '+${item.points} pts',
-                                                      style: TextStyle(
-                                                        color: isSpentActive ? const Color(0xFF047857) : const Color(0xFF6D28D9),
-                                                        fontSize: 12.5,
-                                                        fontWeight: FontWeight.w800,
-                                                      ),
-                                                    ),
-                                                    const SizedBox(width: 2),
-                                                    Icon(
-                                                      Icons.chevron_right_rounded,
-                                                      size: 14,
-                                                      color: isSpentActive ? const Color(0xFF047857) : const Color(0xFF6D28D9),
-                                                    ),
-                                                  ],
-                                                ),
+                                      const SizedBox(width: 8),
+                                      Column(
+                                        crossAxisAlignment: CrossAxisAlignment.end,
+                                        children: [
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                            decoration: BoxDecoration(
+                                              color: item.isVoucher
+                                                  ? const Color(0xFFECFDF5)
+                                                  : const Color(0xFFF5F3FF),
+                                              borderRadius: BorderRadius.circular(12),
+                                              border: Border.all(
+                                                color: item.isVoucher
+                                                    ? const Color(0xFFA7F3D0)
+                                                    : const Color(0xFFDDD6FE),
                                               ),
-                                              const SizedBox(height: 2),
-                                              Text(
-                                                isSpentActive ? '+${item.points} pts earned' : item.status,
-                                                style: const TextStyle(
-                                                  color: Color(0xFF64748B),
-                                                  fontSize: 10.5,
-                                                  fontWeight: FontWeight.w500,
-                                                ),
+                                            ),
+                                            child: Text(
+                                              item.isVoucher
+                                                  ? '${item.currency}${_formatAmount(item.spent)}'
+                                                  : '${item.points} pts',
+                                              style: TextStyle(
+                                                color: item.isVoucher
+                                                    ? const Color(0xFF047857)
+                                                    : const Color(0xFF6D28D9),
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w800,
                                               ),
-                                            ],
-                                          );
-                                        },
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ],
                                   ),
                                   const SizedBox(height: 10),
+                                  const Divider(height: 1, color: Color(0xFFF1F5F9)),
+                                  const SizedBox(height: 8),
                                   Row(
                                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                     children: [
@@ -2169,7 +2336,7 @@ class _PointsHistorySheetState extends State<PointsHistorySheet> {
                                           const Icon(Icons.access_time_rounded, size: 13, color: Color(0xFF94A3B8)),
                                           const SizedBox(width: 4),
                                           Text(
-                                            item.time,
+                                            item.rawDateTime.isNotEmpty ? item.rawDateTime : item.time,
                                             style: const TextStyle(
                                               color: Color(0xFF64748B),
                                               fontSize: 11.5,
@@ -2177,16 +2344,31 @@ class _PointsHistorySheetState extends State<PointsHistorySheet> {
                                           ),
                                         ],
                                       ),
-                                      Text(
-                                        _activeMetricTab == 'spent'
-                                            ? 'Status: ${item.status}'
-                                            : 'Spent ${item.currency}${item.spent.toStringAsFixed(2)}',
-                                        style: const TextStyle(
-                                          color: Color(0xFF64748B),
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w500,
+                                      if (!item.isVoucher && item.receiptItems.isNotEmpty)
+                                        const Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(Icons.receipt_long_rounded, size: 14, color: Color(0xFF059669)),
+                                            SizedBox(width: 4),
+                                            Text(
+                                              'Receipt',
+                                              style: TextStyle(
+                                                color: Color(0xFF059669),
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ],
+                                        )
+                                      else
+                                        Text(
+                                          item.location,
+                                          style: const TextStyle(
+                                            color: Color(0xFF64748B),
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w500,
+                                          ),
                                         ),
-                                      ),
                                     ],
                                   ),
                                 ],

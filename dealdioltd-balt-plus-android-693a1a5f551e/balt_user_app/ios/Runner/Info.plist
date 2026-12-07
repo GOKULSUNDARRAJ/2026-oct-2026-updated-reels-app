@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Balt Reels App</string>
+	<string>Insta User</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -45,5 +45,44 @@
 	<true/>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	<key>FlutterDeepLinkingEnabled</key>
+	<false/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Camera access is used to capture photos and videos for your profile and reels.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Photo library access is used to select photos and videos from your device.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Photo library permission is used to save photos and reels to your device.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Microphone access is used to record audio with videos and reels.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Location access is used to find nearby shops, restaurants, and local deals.</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>https</string>
+		<string>http</string>
+		<string>tel</string>
+		<string>mailto</string>
+		<string>whatsapp</string>
+		<string>comgooglemaps</string>
+	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>com.example.baltReelsApp</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>baltreels</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

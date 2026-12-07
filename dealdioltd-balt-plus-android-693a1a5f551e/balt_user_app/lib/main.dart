@@ -9,6 +9,8 @@ import 'notification_service.dart';
 import 'splash_screen.dart';
 import 'audio_cache_manager.dart';
 import 'services/account_status_manager.dart';
+import 'services/deep_link_service.dart';
+import 'services/monetization_service.dart';
 
 import 'package:visibility_detector/visibility_detector.dart';
 
@@ -98,6 +100,16 @@ void main() async {
   }
 
   AccountStatusManager.instance.init();
+  DeepLinkService.instance.init();
+  // Background safety verification if user returns via baltreels://stripe-return
+  // even after dismissing the subscription sheet.
+  DeepLinkService.instance.stripeReturnStream.listen((event) {
+    if (event.isSuccess && event.sessionId.isNotEmpty) {
+      MonetizationService.instance.verifyStripeSession(event.sessionId);
+    } else if (!event.isSuccess) {
+      MonetizationService.instance.clearPendingStripeSession();
+    }
+  });
 
   // Run background directory cleanup and audio preload asynchronously
   Future.microtask(() {

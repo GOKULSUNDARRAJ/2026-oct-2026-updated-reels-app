@@ -3,11 +3,33 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart' hide Config;
 import 'package:http/http.dart' as http;
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'notification_model.dart';
-import 'brand_profile_screen.dart';
 import 'direct_chat_screen.dart';
 import 'api_config.dart';
 import 'home_screen.dart';
+import 'mydd_auth_service.dart';
+import 'screens/product_detail_screen.dart';
+import 'screens/my_deals_screen.dart';
+
+class _UnifiedNotification {
+  final bool isMydd;
+  final DateTime timestamp;
+  final String? rawDateText;
+  final NotificationItem? reelItem;
+  final Map<String, dynamic>? myddItem;
+  bool isRead;
+
+  _UnifiedNotification({
+    required this.isMydd,
+    required this.timestamp,
+    this.rawDateText,
+    this.reelItem,
+    this.myddItem,
+    this.isRead = false,
+  });
+}
 
 class NotificationScreen extends StatefulWidget {
   final String currentUsername;
@@ -25,41 +47,252 @@ class NotificationScreen extends StatefulWidget {
   State<NotificationScreen> createState() => _NotificationScreenState();
 }
 
-class _NotificationScreenState extends State<NotificationScreen> {
-  List<NotificationItem> _notifications = [];
+class _NotificationScreenState extends State<NotificationScreen>
+    with SingleTickerProviderStateMixin {
+  static const String _myddNotifCacheKey = 'cached_mydd_notifications_v1';
+  static const int _myddPageSize = 20;
+
+  List<NotificationItem> _reelNotifications = [];
+  List<Map<String, dynamic>> _myddNotifications = [];
+  final Set<String> _locallyReadMyddIds = {};
+
   bool _isLoading = true;
+  bool _isLoadingMoreMydd = false;
+  bool _hasMoreMydd = true;
+  int _myddOffset = 0;
+
+  final ScrollController _scrollController = ScrollController();
+  late final AnimationController _shimmerController;
 
   @override
   void initState() {
     super.initState();
-    _loadNotifications();
+    _shimmerController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1200),
+    )..repeat();
+    _scrollController.addListener(_onScroll);
+    _loadCachedThenFetch();
+  }
+
+  @override
+  void dispose() {
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
+    _shimmerController.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (!_scrollController.hasClients) return;
+    if (_isLoadingMoreMydd || !_hasMoreMydd || _isLoading) return;
+    final pos = _scrollController.position;
+    if (pos.pixels >= pos.maxScrollExtent - 220) {
+      _loadMoreMyddNotifications();
+    }
+  }
+
+  Future<void> _loadCachedThenFetch() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cachedMyddStr = prefs.getString(_myddNotifCacheKey);
+      if (cachedMyddStr != null && cachedMyddStr.isNotEmpty) {
+        final decoded = jsonDecode(cachedMyddStr);
+        if (decoded is List && decoded.isNotEmpty && mounted) {
+          setState(() {
+            _myddNotifications = decoded
+                .whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList();
+          });
+        }
+      }
+    } catch (_) {}
+    await _loadNotifications();
   }
 
   Future<void> _loadNotifications() async {
-    debugPrint("LOGCAT_DEBUG: [NotificationScreen] _loadNotifications called for username='${widget.currentUsername}'");
-    final items = await NotificationStorage.getNotifications(widget.currentUsername);
-    debugPrint("LOGCAT_DEBUG: [NotificationScreen] Loaded ${items.length} notifications for '${widget.currentUsername}'");
-    for (final item in items) {
-      debugPrint("LOGCAT_DEBUG: [NotificationScreen] -> type='${item.type}', from='${item.fromUsername}', msg='${item.message}', read=${item.isRead}");
+    debugPrint(
+      "LOGCAT_DEBUG: [NotificationScreen] _loadNotifications called for username='${widget.currentUsername}'",
+    );
+    _myddOffset = 0;
+    _hasMoreMydd = true;
+
+    try {
+      final results = await Future.wait<dynamic>([
+        NotificationStorage.getNotifications(widget.currentUsername),
+        MyDDAuthService.fetchNotifications(
+          offset: 0,
+          count: _myddPageSize,
+        ),
+      ]);
+
+      final reelItems = results[0] as List<NotificationItem>;
+      final myddItems = results[1] as List<Map<String, dynamic>>;
+
+      debugPrint(
+        "LOGCAT_DEBUG: [NotificationScreen] Loaded ${reelItems.length} Reels & ${myddItems.length} MyDD notifications",
+      );
+
+      NotificationStorage.markAllAsRead(widget.currentUsername);
+
+      if (myddItems.isNotEmpty) {
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(_myddNotifCacheKey, jsonEncode(myddItems));
+        } catch (_) {}
+      }
+
+      if (mounted) {
+        setState(() {
+          _reelNotifications = reelItems;
+          if (myddItems.isNotEmpty || _myddNotifications.isEmpty) {
+            _myddNotifications = myddItems;
+          }
+          _hasMoreMydd = myddItems.length >= _myddPageSize;
+          _isLoading = false;
+        });
+      }
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG: [NotificationScreen] Load error: $e");
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
     }
-    await NotificationStorage.markAllAsRead(widget.currentUsername);
-    if (mounted) {
+  }
+
+  Future<void> _loadMoreMyddNotifications() async {
+    if (_isLoadingMoreMydd || !_hasMoreMydd) return;
+    setState(() => _isLoadingMoreMydd = true);
+
+    try {
+      final nextOffset = _myddOffset + 1;
+      final more = await MyDDAuthService.fetchNotifications(
+        offset: nextOffset,
+        count: _myddPageSize,
+      );
+
+      if (!mounted) return;
+      if (more.isEmpty) {
+        setState(() {
+          _hasMoreMydd = false;
+          _isLoadingMoreMydd = false;
+        });
+        return;
+      }
+
+      final existingIds = _myddNotifications
+          .map((e) => (e['notificationId'] ?? '').toString())
+          .where((id) => id.isNotEmpty)
+          .toSet();
+      final fresh = more.where((e) {
+        final id = (e['notificationId'] ?? '').toString();
+        return id.isEmpty || !existingIds.contains(id);
+      }).toList();
+
       setState(() {
-        _notifications = items;
-        _isLoading = false;
+        _myddOffset = nextOffset;
+        _myddNotifications = [..._myddNotifications, ...fresh];
+        _hasMoreMydd = more.length >= _myddPageSize && fresh.isNotEmpty;
+        _isLoadingMoreMydd = false;
       });
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG: [NotificationScreen] Load more MyDD error: $e");
+      if (mounted) {
+        setState(() => _isLoadingMoreMydd = false);
+      }
     }
+  }
+
+  /// Parse SPAR / MyDD `notificationCreatedDate` formats (mirrors NotificationListAdapter.kt)
+  DateTime _parseMyddDate(dynamic raw) {
+    final s = (raw ?? '').toString().trim();
+    if (s.isEmpty) return DateTime.now();
+
+    // 1. Standard ISO / MySQL "yyyy-MM-dd HH:mm:ss"
+    final isoCandidate = s.contains(' ') && !s.contains('T') ? s.replaceFirst(' ', 'T') : s;
+    final direct = DateTime.tryParse(isoCandidate);
+    if (direct != null) return direct.isUtc ? direct.toLocal() : direct;
+
+    // 2. "dd-MM-yyyy HH:mm:ss" or "dd/MM/yyyy HH:mm:ss"
+    final dmyMatch = RegExp(
+      r'^(\d{1,2})[-/](\d{1,2})[-/](\d{4})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$',
+    ).firstMatch(s);
+    if (dmyMatch != null) {
+      final day = int.tryParse(dmyMatch.group(1) ?? '') ?? 1;
+      final month = int.tryParse(dmyMatch.group(2) ?? '') ?? 1;
+      final year = int.tryParse(dmyMatch.group(3) ?? '') ?? DateTime.now().year;
+      final hour = int.tryParse(dmyMatch.group(4) ?? '0') ?? 0;
+      final minute = int.tryParse(dmyMatch.group(5) ?? '0') ?? 0;
+      final second = int.tryParse(dmyMatch.group(6) ?? '0') ?? 0;
+      return DateTime(year, month, day, hour, minute, second);
+    }
+
+    // 3. Unix epoch seconds or milliseconds
+    final ts = int.tryParse(s);
+    if (ts != null) {
+      final millis = ts < 10000000000 ? ts * 1000 : ts;
+      return DateTime.fromMillisecondsSinceEpoch(millis);
+    }
+
+    return DateTime.now();
+  }
+
+  List<_UnifiedNotification> _getVisibleNotifications() {
+    final List<_UnifiedNotification> merged = [];
+
+    for (final r in _reelNotifications) {
+      merged.add(
+        _UnifiedNotification(
+          isMydd: false,
+          timestamp: r.timestamp,
+          reelItem: r,
+          isRead: r.isRead,
+        ),
+      );
+    }
+
+    for (final m in _myddNotifications) {
+      final rawDate = (m['notificationCreatedDate'] ?? m['createdDate'] ?? '').toString().trim();
+      final idStr = (m['notificationId'] ?? '').toString().trim();
+      final statusVal = int.tryParse((m['notificationStatus'] ?? '1').toString()) ?? 1;
+      // In SPAR/MyDD, notificationStatus == 0 means unread, 1 means read
+      final bool isRead = statusVal != 0 || _locallyReadMyddIds.contains(idStr);
+      merged.add(
+        _UnifiedNotification(
+          isMydd: true,
+          timestamp: _parseMyddDate(rawDate),
+          rawDateText: rawDate.isNotEmpty ? rawDate : null,
+          myddItem: m,
+          isRead: isRead,
+        ),
+      );
+    }
+
+    // Mingle Reels and MyDD Points notifications strictly newest-first by timestamp
+    merged.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+    return merged;
   }
 
   String _timeAgo(DateTime dateTime) {
     final now = DateTime.now();
     final diff = now.difference(dateTime);
-    if (diff.inSeconds < 60) return 'Just now';
-    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
-    if (diff.inHours < 24) return '${diff.inHours}h ago';
-    if (diff.inDays < 7) return '${diff.inDays}d ago';
-    if (diff.inDays < 30) return '${(diff.inDays / 7).floor()}w ago';
-    return '${(diff.inDays / 30).floor()}mo ago';
+    if (diff.isNegative || diff.inSeconds < 60) return 'Just now';
+    if (diff.inMinutes < 60) {
+      return diff.inMinutes == 1 ? '1 min ago' : '${diff.inMinutes} mins ago';
+    }
+    if (diff.inHours < 24) {
+      return diff.inHours == 1 ? '1 hr ago' : '${diff.inHours} hrs ago';
+    }
+    if (diff.inDays < 7) {
+      return diff.inDays == 1 ? '1 day ago' : '${diff.inDays} days ago';
+    }
+    final weeks = (diff.inDays / 7).floor();
+    if (weeks < 4) return weeks == 1 ? '1 week ago' : '$weeks weeks ago';
+    final months = (diff.inDays / 30).floor();
+    if (months < 12) return months == 1 ? '1 month ago' : '$months months ago';
+    final years = (diff.inDays / 365).floor();
+    return years == 1 ? '1 year ago' : '$years years ago';
   }
 
   String _getSectionTitle(DateTime dateTime) {
@@ -115,14 +348,13 @@ class _NotificationScreenState extends State<NotificationScreen> {
     }
   }
 
-  void _onNotificationTap(NotificationItem item) {
+  void _onReelNotificationTap(NotificationItem item) {
     if (item.type == 'follow') {
-      // Followers are regular user accounts; do not navigate to a profile page
       return;
     } else if (item.type == 'chat_request' ||
-               item.type == 'chat_request_accepted' ||
-               item.type == 'chat_request_declined' ||
-               item.type == 'chat') {
+        item.type == 'chat_request_accepted' ||
+        item.type == 'chat_request_declined' ||
+        item.type == 'chat') {
       String? initStatus;
       if (item.type == 'chat_request') {
         initStatus = 'pending';
@@ -143,16 +375,257 @@ class _NotificationScreenState extends State<NotificationScreen> {
         ),
       );
     } else {
-      // For like, comment, reply, or any reel notification, open the target reel
       _openReelForNotification(item);
     }
   }
 
+  Future<void> _onMyddNotificationTap(Map<String, dynamic> notif) async {
+    final notifId = (notif['notificationId'] ?? '').toString().trim();
+    final notiType = int.tryParse((notif['notificationType'] ?? '0').toString()) ?? 0;
+    final memberId = (notif['notificationMemberId'] ?? '').toString().trim();
+    final agentId = (notif['notificationAgentId'] ?? '').toString().trim();
+    final webUrl = (notif['webPageURL'] ?? '').toString().trim();
+    final storeName = _resolveStoreName(notif);
+
+    // Mark read on server & locally (mirrors NotificationFragment.updateNotificationDetails)
+    if (notifId.isNotEmpty) {
+      if (mounted) {
+        setState(() {
+          _locallyReadMyddIds.add(notifId);
+          notif['notificationStatus'] = 1;
+        });
+      }
+      MyDDAuthService.markNotificationRead(notificationId: notifId);
+    }
+
+    // Type 2: Open Product / Deal Details (mirrors NotificationListAdapter.kt)
+    if (notiType == 2 && memberId.isNotEmpty && memberId != '0') {
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const Center(
+          child: CircularProgressIndicator(color: Color(0xFFE9610B)),
+        ),
+      );
+      try {
+        final detailRes = await MyDDAuthService.fetchProductDetails(
+          productId: memberId,
+          agentId: agentId,
+        );
+        if (!mounted) return;
+        Navigator.pop(context);
+        if (detailRes != null && detailRes['productDetails'] is Map<String, dynamic>) {
+          final deal = Map<String, dynamic>.from(detailRes['productDetails'] as Map);
+          final related = (detailRes['dealsList'] is List)
+              ? (detailRes['dealsList'] as List)
+                  .whereType<Map>()
+                  .map((e) => Map<String, dynamic>.from(e))
+                  .toList()
+              : <Map<String, dynamic>>[];
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => ProductDetailScreen(
+                deal: deal,
+                allDeals: related,
+                shopName: storeName,
+                shopId: agentId.isNotEmpty ? agentId : null,
+              ),
+            ),
+          );
+          return;
+        }
+      } catch (e) {
+        debugPrint("LOGCAT_DEBUG: [_onMyddNotificationTap] Product detail error: $e");
+        if (mounted) Navigator.pop(context);
+      }
+      if (mounted) _showMyddNotificationDetailSheet(notif);
+      return;
+    }
+
+    // Type 3 or 5: Open My Deals
+    if (notiType == 3 || notiType == 5) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => const MyDealsScreen(),
+        ),
+      );
+      return;
+    }
+
+    // Type 6: Open external Web URL
+    if (notiType == 6 && webUrl.isNotEmpty) {
+      final uri = Uri.tryParse(webUrl.startsWith('http') ? webUrl : 'https://$webUrl');
+      if (uri != null && await canLaunchUrl(uri)) {
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+        return;
+      }
+    }
+
+    // Default / fallback: Show full notification detail modal
+    if (mounted) {
+      _showMyddNotificationDetailSheet(notif);
+    }
+  }
+
+  void _showMyddNotificationDetailSheet(Map<String, dynamic> notif) {
+    final title = (notif['notificationSubject'] ?? 'Notification').toString().trim();
+    final desc = (notif['notificationDescription'] ?? '').toString().trim();
+    final storeName = _resolveStoreName(notif);
+    final rawDate = (notif['notificationCreatedDate'] ?? '').toString().trim();
+    final timeText = _timeAgo(_parseMyddDate(rawDate));
+    final webUrl = (notif['webPageURL'] ?? '').toString().trim();
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.white,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Colors.grey[300],
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Row(
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFFFEFE6),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.notifications_active_rounded,
+                        color: Color(0xFFE9610B),
+                        size: 20,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title.isNotEmpty ? title : 'Notification',
+                            style: GoogleFonts.inter(
+                              color: const Color(0xFF0A1123),
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '$storeName • $timeText',
+                            style: GoogleFonts.inter(
+                              color: const Color(0xFF6B7280),
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                if (desc.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    desc,
+                    style: GoogleFonts.inter(
+                      color: const Color(0xFF374151),
+                      fontSize: 14,
+                      height: 1.5,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 20),
+                Row(
+                  children: [
+                    if (webUrl.isNotEmpty)
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: 10),
+                          child: ElevatedButton.icon(
+                            onPressed: () async {
+                              Navigator.pop(ctx);
+                              final uri = Uri.tryParse(
+                                webUrl.startsWith('http') ? webUrl : 'https://$webUrl',
+                              );
+                              if (uri != null) {
+                                await launchUrl(uri, mode: LaunchMode.externalApplication);
+                              }
+                            },
+                            icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                            label: const Text('Open Link'),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF6A4CB6),
+                              foregroundColor: Colors.white,
+                              elevation: 0,
+                              padding: const EdgeInsets.symmetric(vertical: 13),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    Expanded(
+                      child: ElevatedButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFFE9610B),
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          padding: const EdgeInsets.symmetric(vertical: 13),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: Text(
+                          'Close',
+                          style: GoogleFonts.inter(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  String _resolveStoreName(Map<String, dynamic> notif) {
+    final agentName = (notif['notificationAgentName'] ?? '').toString().trim();
+    if (agentName.isNotEmpty && agentName.toLowerCase() != 'null') return agentName;
+    final location = (notif['notificationLocation'] ?? '').toString().trim();
+    if (location.isNotEmpty && location.toLowerCase() != 'null') return location;
+    return 'Store';
+  }
+
   Future<void> _openReelForNotification(NotificationItem item) async {
     final reelId = item.reelId ?? '';
-    final thumb = item.reelThumbnail ?? '';
 
-    // Show loading indicator
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -163,7 +636,6 @@ class _NotificationScreenState extends State<NotificationScreen> {
       List<Map<String, dynamic>> reelsList = [];
       int targetIndex = -1;
 
-      // 1. First search widget.homeFeedData for exact matching reel (preserves full deal overlay & Claim button)
       if (widget.homeFeedData.isNotEmpty) {
         reelsList = widget.homeFeedData.map((e) => Map<String, dynamic>.from(e)).toList();
         if (reelId.isNotEmpty) {
@@ -171,19 +643,21 @@ class _NotificationScreenState extends State<NotificationScreen> {
             final r = reelsList[i];
             final id1 = r['id']?.toString() ?? '';
             final id2 = r['_id']?.toString() ?? '';
-            if (id1 == reelId || id2 == reelId || (id1.isNotEmpty && reelId.contains(id1)) || (id2.isNotEmpty && reelId.contains(id2))) {
+            if (id1 == reelId ||
+                id2 == reelId ||
+                (id1.isNotEmpty && reelId.contains(id1)) ||
+                (id2.isNotEmpty && reelId.contains(id2))) {
               targetIndex = i;
-              debugPrint("LOGCAT_DEBUG: [_openReelForNotification] Matched reel in homeFeedData at index $i (targetId=$reelId)");
               break;
             }
           }
         }
       }
 
-      // 2. If target reel not found in homeFeedData, fetch recipient's own published reels
       if (targetIndex == -1 && widget.currentUsername.isNotEmpty) {
         try {
-          final url = '${ApiConfig.baseUrl}/user/reels?limit=50&username=${Uri.encodeComponent(widget.currentUsername)}';
+          final url =
+              '${ApiConfig.baseUrl}/user/reels?limit=50&username=${Uri.encodeComponent(widget.currentUsername)}';
           final response = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 4));
           if (response.statusCode == 200) {
             final List<dynamic> list = jsonDecode(response.body);
@@ -194,10 +668,12 @@ class _NotificationScreenState extends State<NotificationScreen> {
                   final r = userReels[i];
                   final id1 = r['id']?.toString() ?? '';
                   final id2 = r['_id']?.toString() ?? '';
-                  if (id1 == reelId || id2 == reelId || (id1.isNotEmpty && reelId.contains(id1)) || (id2.isNotEmpty && reelId.contains(id2))) {
+                  if (id1 == reelId ||
+                      id2 == reelId ||
+                      (id1.isNotEmpty && reelId.contains(id1)) ||
+                      (id2.isNotEmpty && reelId.contains(id2))) {
                     targetIndex = i;
                     reelsList = userReels;
-                    debugPrint("LOGCAT_DEBUG: [_openReelForNotification] Matched reel in userReels at index $i (targetId=$reelId)");
                     break;
                   }
                 }
@@ -213,10 +689,11 @@ class _NotificationScreenState extends State<NotificationScreen> {
         }
       }
 
-      // 3. If target reel still not found, fetch all reels from server
       if (targetIndex == -1) {
         try {
-          final response = await http.get(Uri.parse('${ApiConfig.baseUrl}/user/reels')).timeout(const Duration(seconds: 4));
+          final response = await http
+              .get(Uri.parse('${ApiConfig.baseUrl}/user/reels'))
+              .timeout(const Duration(seconds: 4));
           if (response.statusCode == 200) {
             final List<dynamic> list = jsonDecode(response.body);
             final allReels = list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
@@ -226,10 +703,12 @@ class _NotificationScreenState extends State<NotificationScreen> {
                   final r = allReels[i];
                   final id1 = r['id']?.toString() ?? '';
                   final id2 = r['_id']?.toString() ?? '';
-                  if (id1 == reelId || id2 == reelId || (id1.isNotEmpty && reelId.contains(id1)) || (id2.isNotEmpty && reelId.contains(id2))) {
+                  if (id1 == reelId ||
+                      id2 == reelId ||
+                      (id1.isNotEmpty && reelId.contains(id1)) ||
+                      (id2.isNotEmpty && reelId.contains(id2))) {
                     targetIndex = i;
                     reelsList = allReels;
-                    debugPrint("LOGCAT_DEBUG: [_openReelForNotification] Matched reel in allReels at index $i (targetId=$reelId)");
                     break;
                   }
                 }
@@ -245,13 +724,12 @@ class _NotificationScreenState extends State<NotificationScreen> {
         }
       }
 
-      // 4. Fallback index safety
       if (targetIndex == -1) {
         targetIndex = 0;
       }
 
       if (!mounted) return;
-      Navigator.pop(context); // Close loading indicator
+      Navigator.pop(context);
 
       if (reelsList.isNotEmpty) {
         Navigator.push(
@@ -274,7 +752,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
       }
     } catch (e) {
       if (mounted) {
-        Navigator.pop(context); // Close loading indicator
+        Navigator.pop(context);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Error opening reel: $e'),
@@ -287,11 +765,18 @@ class _NotificationScreenState extends State<NotificationScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final visible = _getVisibleNotifications();
+
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: const Color(0xFFF8F9FB),
       appBar: AppBar(
         backgroundColor: Colors.white,
+        surfaceTintColor: Colors.white,
         elevation: 0,
+        bottom: const PreferredSize(
+          preferredSize: Size.fromHeight(1),
+          child: Divider(height: 1, color: Color(0xFFE5E7EB)),
+        ),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: Colors.black),
           onPressed: () => Navigator.pop(context),
@@ -299,47 +784,57 @@ class _NotificationScreenState extends State<NotificationScreen> {
         title: Text(
           'Notifications',
           style: GoogleFonts.inter(
-            color: Colors.black,
-            fontSize: 22,
+            color: const Color(0xFF0A1123),
+            fontSize: 21,
             fontWeight: FontWeight.bold,
           ),
         ),
         centerTitle: false,
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator(color: Color(0xFFE9610B)))
-          : _notifications.isEmpty
+      body: _isLoading && visible.isEmpty
+          ? _buildShimmerList()
+          : visible.isEmpty
               ? RefreshIndicator(
                   onRefresh: _loadNotifications,
                   color: const Color(0xFFE9610B),
                   child: ListView(
-                    physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+                    physics: const AlwaysScrollableScrollPhysics(
+                      parent: BouncingScrollPhysics(),
+                    ),
                     children: [
-                      SizedBox(height: MediaQuery.of(context).size.height * 0.25),
+                      SizedBox(height: MediaQuery.of(context).size.height * 0.24),
                       Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(Icons.notifications_none_outlined, size: 80, color: Colors.grey[300]),
-                            const SizedBox(height: 16),
-                            Text(
-                              'No notifications yet',
-                              style: GoogleFonts.inter(
-                                color: Colors.grey[500],
-                                fontSize: 18,
-                                fontWeight: FontWeight.w500,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 32),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.notifications_none_outlined,
+                                size: 76,
+                                color: Colors.grey[300],
                               ),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              'When someone follows you, likes or comments\non your reels, you\'ll see it here.',
-                              textAlign: TextAlign.center,
-                              style: GoogleFonts.inter(
-                                color: Colors.grey[400],
-                                fontSize: 14,
+                              const SizedBox(height: 16),
+                              Text(
+                                'No notifications yet',
+                                style: GoogleFonts.inter(
+                                  color: Colors.grey[600],
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
-                            ),
-                          ],
+                              const SizedBox(height: 8),
+                              Text(
+                                'New activity, offers, and alerts will appear here.',
+                                textAlign: TextAlign.center,
+                                style: GoogleFonts.inter(
+                                  color: Colors.grey[400],
+                                  fontSize: 13.5,
+                                  height: 1.4,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ],
@@ -348,29 +843,112 @@ class _NotificationScreenState extends State<NotificationScreen> {
               : RefreshIndicator(
                   onRefresh: _loadNotifications,
                   color: const Color(0xFFE9610B),
-                  child: _buildNotificationList(),
+                  child: _buildNotificationList(visible),
                 ),
     );
   }
 
-  Widget _buildNotificationList() {
-    // Group notifications by section
-    final Map<String, List<NotificationItem>> grouped = {};
-    for (final item in _notifications) {
+  Widget _buildShimmerList() {
+    return AnimatedBuilder(
+      animation: _shimmerController,
+      builder: (context, _) {
+        final double slide = _shimmerController.value * 2 - 1;
+        return ListView.builder(
+          physics: const NeverScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
+          itemCount: 6,
+          itemBuilder: (_, __) {
+            return Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: const Color(0xFFE5E7EB)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      _shimmerBox(32, 32, 99, slide),
+                      const SizedBox(width: 10),
+                      Expanded(child: _shimmerBox(double.infinity, 15, 6, slide)),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  _shimmerBox(double.infinity, 12, 6, slide),
+                  const SizedBox(height: 6),
+                  _shimmerBox(210, 12, 6, slide),
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      _shimmerBox(130, 12, 6, slide),
+                      _shimmerBox(60, 12, 6, slide),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _shimmerBox(double width, double height, double radius, double slide) {
+    return Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        gradient: LinearGradient(
+          begin: Alignment(-1.0 + slide, 0),
+          end: Alignment(1.0 + slide, 0),
+          colors: const [
+            Color(0xFFECEFF3),
+            Color(0xFFF8F9FB),
+            Color(0xFFECEFF3),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNotificationList(List<_UnifiedNotification> notifications) {
+    final Map<String, List<_UnifiedNotification>> grouped = {};
+    for (final item in notifications) {
       final section = _getSectionTitle(item.timestamp);
       grouped.putIfAbsent(section, () => []);
       grouped[section]!.add(item);
     }
 
-    // Order sections
     const sectionOrder = ['Today', 'This Week', 'This Month', 'Earlier'];
     final orderedSections = sectionOrder.where((s) => grouped.containsKey(s)).toList();
 
     return ListView.builder(
+      controller: _scrollController,
       physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      itemCount: orderedSections.length,
+      padding: const EdgeInsets.only(top: 6, bottom: 24),
+      itemCount: orderedSections.length + (_isLoadingMoreMydd ? 1 : 0),
       itemBuilder: (context, sectionIndex) {
+        if (sectionIndex >= orderedSections.length) {
+          return const Padding(
+            padding: EdgeInsets.symmetric(vertical: 16),
+            child: Center(
+              child: SizedBox(
+                width: 24,
+                height: 24,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.4,
+                  color: Color(0xFFE9610B),
+                ),
+              ),
+            ),
+          );
+        }
+
         final section = orderedSections[sectionIndex];
         final items = grouped[section]!;
 
@@ -378,174 +956,314 @@ class _NotificationScreenState extends State<NotificationScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
               child: Text(
                 section,
                 style: GoogleFonts.inter(
-                  color: Colors.black,
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
+                  color: const Color(0xFF0A1123),
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
             ),
-            ...items.map((item) => _buildNotificationTile(item)),
+            ...items.map((item) => item.isMydd
+                ? _buildMyddNotificationCard(item)
+                : _buildReelNotificationCard(item.reelItem!)),
           ],
         );
       },
     );
   }
 
-  Widget _buildNotificationTile(NotificationItem item) {
-    return InkWell(
-      onTap: () => _onNotificationTap(item),
-      child: Container(
-        color: item.isRead ? Colors.white : const Color(0xFFFFF8F0),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            // Avatar with type icon overlay
-            Stack(
-              clipBehavior: Clip.none,
-              children: [
-                ClipOval(
-                  child: Container(
-                    width: 48,
-                    height: 48,
-                    color: const Color(0xFFF1F5F9),
-                    child: (item.fromUserPhoto.isNotEmpty &&
-                            item.fromUserPhoto.startsWith('http') &&
-                            !item.fromUserPhoto.contains('photo-1568901346375'))
-                        ? CachedNetworkImage(
-                            imageUrl: item.fromUserPhoto,
-                            fit: BoxFit.cover,
-                            width: 48,
-                            height: 48,
-                            placeholder: (context, url) => const Center(
-                              child: SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2.0,
-                                  color: Color(0xFFE9610B),
-                                ),
-                              ),
-                            ),
-                            errorWidget: (context, url, error) => Center(
-                              child: Text(
-                                item.fromUsername.trim().isNotEmpty
-                                    ? item.fromUsername.trim()[0].toUpperCase()
-                                    : '?',
-                                style: const TextStyle(
-                                  color: Color(0xFFE9610B),
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                          )
-                        : Center(
-                            child: Text(
-                              item.fromUsername.trim().isNotEmpty
-                                  ? item.fromUsername.trim()[0].toUpperCase()
-                                  : '?',
-                              style: const TextStyle(
-                                color: Color(0xFFE9610B),
-                                fontSize: 20,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                  ),
-                ),
-                Positioned(
-                  bottom: -2,
-                  right: -2,
-                  child: Container(
-                    width: 20,
-                    height: 20,
-                    decoration: BoxDecoration(
-                      color: _getNotificationColor(item.type),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white, width: 2),
-                    ),
-                    child: Icon(
-                      _getNotificationIcon(item.type),
-                      size: 10,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(width: 12),
-            // Notification text
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  RichText(
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    text: TextSpan(
-                      children: [
-                        TextSpan(
-                          text: item.fromUsername,
-                          style: GoogleFonts.inter(
-                            color: Colors.black,
-                            fontSize: 14,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        TextSpan(
-                          text: ' ${item.message}',
-                          style: GoogleFonts.inter(
-                            color: Colors.black87,
-                            fontSize: 14,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    _timeAgo(item.timestamp),
-                    style: GoogleFonts.inter(
-                      color: Colors.grey[500],
-                      fontSize: 12,
-                    ),
-                  ),
-                ],
+  /// SPAR / MyDD Points Notification Card (references SPAR's adapnotification.xml)
+  Widget _buildMyddNotificationCard(_UnifiedNotification unified) {
+    final notif = unified.myddItem!;
+    final title = (notif['notificationSubject'] ?? '').toString().trim();
+    final description = (notif['notificationDescription'] ?? '').toString().trim();
+    final storeName = _resolveStoreName(notif);
+    final timeLabel = _timeAgo(unified.timestamp);
+    final bool isUnread = !unified.isRead;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+      child: Material(
+        color: isUnread ? const Color(0xFFFFFBF7) : Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () => _onMyddNotificationTap(notif),
+          child: Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: isUnread ? const Color(0xFFFED7AA) : const Color(0xFFE5E7EB),
+                width: 1,
               ),
             ),
-            // Reel thumbnail for like/comment/reply
-            if (item.reelThumbnail != null && item.reelThumbnail!.isNotEmpty && item.reelThumbnail!.startsWith('http'))
-              Padding(
-                padding: const EdgeInsets.only(left: 8),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(6),
-                  child: CachedNetworkImage(
-                    imageUrl: item.reelThumbnail!,
-                    width: 44,
-                    height: 44,
-                    fit: BoxFit.cover,
-                    placeholder: (context, url) => Container(
-                      width: 44,
-                      height: 44,
-                      color: Colors.grey[200],
-                      child: const Center(
-                        child: SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 1.5, color: Color(0xFFE9610B)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Top Row: Bell Icon + Subject
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: 30,
+                      height: 30,
+                      margin: const EdgeInsets.only(top: 1),
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFFEE2E2),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.notifications_active_rounded,
+                        size: 16,
+                        color: Color(0xFFEF4444),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        title.isNotEmpty ? title : 'Notification',
+                        style: GoogleFonts.inter(
+                          color: const Color(0xFF0A1123),
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w700,
+                          height: 1.25,
                         ),
                       ),
                     ),
-                    errorWidget: (_, __, ___) => const SizedBox.shrink(),
+                  ],
+                ),
+
+                // Description
+                if (description.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    description,
+                    style: GoogleFonts.inter(
+                      color: const Color(0xFF4B5563),
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      height: 1.4,
+                    ),
+                  ),
+                ],
+
+                // Bottom Row: Storefront Icon + Store Name + Relative Time (SPAR layout)
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.storefront_rounded,
+                      size: 15,
+                      color: Color(0xFF6A4CB6),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        storeName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.inter(
+                          color: const Color(0xFF0A1123),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      timeLabel,
+                      style: GoogleFonts.inter(
+                        color: const Color(0xFFEA580C),
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Reels App Notification Card (harmonized with SPAR card style)
+  Widget _buildReelNotificationCard(NotificationItem item) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+      child: Material(
+        color: item.isRead ? Colors.white : const Color(0xFFFFF8F0),
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () => _onReelNotificationTap(item),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: item.isRead ? const Color(0xFFE5E7EB) : const Color(0xFFFED7AA),
+                width: 1,
+              ),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                // Avatar with activity icon overlay
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    ClipOval(
+                      child: Container(
+                        width: 46,
+                        height: 46,
+                        color: const Color(0xFFF1F5F9),
+                        child: (item.fromUserPhoto.isNotEmpty &&
+                                item.fromUserPhoto.startsWith('http') &&
+                                !item.fromUserPhoto.contains('photo-1568901346375'))
+                            ? CachedNetworkImage(
+                                imageUrl: item.fromUserPhoto,
+                                fit: BoxFit.cover,
+                                width: 46,
+                                height: 46,
+                                placeholder: (context, url) => const Center(
+                                  child: SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.0,
+                                      color: Color(0xFFE9610B),
+                                    ),
+                                  ),
+                                ),
+                                errorWidget: (context, url, error) => Center(
+                                  child: Text(
+                                    item.fromUsername.trim().isNotEmpty
+                                        ? item.fromUsername.trim()[0].toUpperCase()
+                                        : '?',
+                                    style: const TextStyle(
+                                      color: Color(0xFFE9610B),
+                                      fontSize: 19,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                              )
+                            : Center(
+                                child: Text(
+                                  item.fromUsername.trim().isNotEmpty
+                                      ? item.fromUsername.trim()[0].toUpperCase()
+                                      : '?',
+                                  style: const TextStyle(
+                                    color: Color(0xFFE9610B),
+                                    fontSize: 19,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                      ),
+                    ),
+                    Positioned(
+                      bottom: -2,
+                      right: -2,
+                      child: Container(
+                        width: 20,
+                        height: 20,
+                        decoration: BoxDecoration(
+                          color: _getNotificationColor(item.type),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 2),
+                        ),
+                        child: Icon(
+                          _getNotificationIcon(item.type),
+                          size: 10,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(width: 12),
+                // Text content
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      RichText(
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        text: TextSpan(
+                          children: [
+                            TextSpan(
+                              text: item.fromUsername,
+                              style: GoogleFonts.inter(
+                                color: const Color(0xFF0A1123),
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            TextSpan(
+                              text: ' ${item.message}',
+                              style: GoogleFonts.inter(
+                                color: const Color(0xFF374151),
+                                fontSize: 13.5,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        _timeAgo(item.timestamp),
+                        style: GoogleFonts.inter(
+                          color: const Color(0xFFEA580C),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ),
-          ],
+                // Reel thumbnail
+                if (item.reelThumbnail != null &&
+                    item.reelThumbnail!.isNotEmpty &&
+                    item.reelThumbnail!.startsWith('http'))
+                  Padding(
+                    padding: const EdgeInsets.only(left: 10),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: CachedNetworkImage(
+                        imageUrl: item.reelThumbnail!,
+                        width: 44,
+                        height: 44,
+                        fit: BoxFit.cover,
+                        placeholder: (context, url) => Container(
+                          width: 44,
+                          height: 44,
+                          color: Colors.grey[200],
+                          child: const Center(
+                            child: SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 1.5,
+                                color: Color(0xFFE9610B),
+                              ),
+                            ),
+                          ),
+                        ),
+                        errorWidget: (_, __, ___) => const SizedBox.shrink(),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );

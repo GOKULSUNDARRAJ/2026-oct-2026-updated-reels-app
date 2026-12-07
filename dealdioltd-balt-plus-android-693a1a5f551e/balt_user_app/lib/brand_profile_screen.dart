@@ -19,6 +19,8 @@ import 'notification_model.dart';
 import 'screens/location_picker_screen.dart';
 import 'widgets/my_dd_qr_bottom_sheet.dart';
 import 'widgets/my_wallet_bottom_sheet.dart';
+import 'widgets/shop_wallet_tab_view.dart';
+import 'widgets/sticky_tab_scroll_helpers.dart';
 import 'widgets/home_feed_utils.dart';
 import 'mydd_auth_service.dart';
 
@@ -79,10 +81,9 @@ class BrandProfileScreen extends StatefulWidget {
 class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProviderStateMixin {
   late TabController _tabController;
   final ScrollController _nestedScrollController = ScrollController();
-  final ScrollController _postsNonScrollController = ScrollController();
-  final ScrollController _reelsNonScrollController = ScrollController();
   ScrollController? _innerScrollController;
   int _lastTabIndex = 0;
+  bool _isTabBarSticky = false;
   Timer? _swipePollTimer;
   bool _isFollowing = false;
   bool _isOwner = false;
@@ -106,18 +107,38 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
   List<Map<String, dynamic>> _shopDeals = [];
   int _ddFollowersCount = 0;
   int _ddVisitCount = 0;
+  bool _hasShopWallet = false;
 
   bool get _hasRewardsTab =>
       _shopId != null && _shopId!.toString().trim().isNotEmpty && _isRewardEnabled;
 
+  bool get _hasWalletTab => _hasRewardsTab && _hasShopWallet;
+
+  int get _expectedTabCount =>
+      3 + (_hasRewardsTab ? 1 : 0) + (_hasWalletTab ? 1 : 0);
+
   void _syncTabController() {
-    final targetLength = _hasRewardsTab ? 4 : 3;
+    _hasShopWallet = _hasRewardsTab && ShopWalletTabView.hasShopWallet(_shopId);
+    final targetLength = _expectedTabCount;
     if (_tabController.length != targetLength) {
       final oldIndex = _tabController.index.clamp(0, targetLength - 1);
       _tabController.removeListener(_handleTabChange);
       _tabController.dispose();
       _tabController = TabController(length: targetLength, vsync: this, initialIndex: oldIndex);
       _tabController.addListener(_handleTabChange);
+      _lastTabIndex = oldIndex;
+    }
+  }
+
+  void _onWalletCacheChanged() {
+    if (!mounted) return;
+    final bool nextHasWallet =
+        _hasRewardsTab && ShopWalletTabView.hasShopWallet(_shopId);
+    if (nextHasWallet != _hasShopWallet) {
+      setState(() {
+        _hasShopWallet = nextHasWallet;
+        _syncTabController();
+      });
     }
   }
 
@@ -221,9 +242,11 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
     _isOwner = widget.isOwner;
     _shopId = widget.shopId;
     _isRewardEnabled = widget.isRewardEnabled;
-    final initialLength = _hasRewardsTab ? 4 : 3;
-    _tabController = TabController(length: initialLength, vsync: this);
+    _hasShopWallet = _hasRewardsTab && ShopWalletTabView.hasShopWallet(_shopId);
+    _tabController = TabController(length: _expectedTabCount, vsync: this);
     _tabController.addListener(_handleTabChange);
+    _nestedScrollController.addListener(_handleOuterScroll);
+    ShopWalletTabView.cacheVersion.addListener(_onWalletCacheChanged);
 
     // Parse encoded bio to extract category, website, email, and cover
     final parsed = _parseEncodedBio(widget.bio);
@@ -383,280 +406,6 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
         }
       }
     } catch (_) {}
-  }
-
-  void _showShopSwipedUsersSheet() {
-    _pollShopSwipeStats();
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(ctx).size.height * 0.78,
-        ),
-        padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
-        decoration: const BoxDecoration(
-          color: Color(0xFF16181B),
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        ),
-        child: ValueListenableBuilder<int>(
-          valueListenable: SwipeTrackerService.swipeUpdateNotifier,
-          builder: (context, _, __) {
-            final users = _shopSwipedUsers;
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: Colors.white24,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Container(
-                  width: 52,
-                  height: 52,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF05123).withOpacity(0.16),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(Icons.swipe_rounded, color: Color(0xFFF05123), size: 28),
-                ),
-                const SizedBox(height: 10),
-                const Text(
-                  'Shop Swipe Analytics',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Users who swiped ${widget.brandName}\'s Reels & Posts',
-                  style: TextStyle(
-                    color: Colors.white.withOpacity(0.55),
-                    fontSize: 12.5,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.06),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: Colors.white.withOpacity(0.1)),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceAround,
-                    children: [
-                      Column(
-                        children: [
-                          Text(
-                            '$_totalSwipes',
-                            style: const TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w900),
-                          ),
-                          const SizedBox(height: 2),
-                          Text('Total Swipes', style: TextStyle(color: Colors.white.withOpacity(0.6), fontSize: 11.5)),
-                        ],
-                      ),
-                      Container(width: 1, height: 28, color: Colors.white12),
-                      Column(
-                        children: [
-                          Text(
-                            '$_reelSwipes',
-                            style: const TextStyle(color: Color(0xFF10B981), fontSize: 19, fontWeight: FontWeight.w900),
-                          ),
-                          const SizedBox(height: 2),
-                          Text('Reel Swipes', style: TextStyle(color: Colors.white.withOpacity(0.6), fontSize: 11.5)),
-                        ],
-                      ),
-                      Container(width: 1, height: 28, color: Colors.white12),
-                      Column(
-                        children: [
-                          Text(
-                            '$_postSwipes',
-                            style: const TextStyle(color: Color(0xFF3B82F6), fontSize: 19, fontWeight: FontWeight.w900),
-                          ),
-                          const SizedBox(height: 2),
-                          Text('Post Swipes', style: TextStyle(color: Colors.white.withOpacity(0.6), fontSize: 11.5)),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      'SWIPED BY USERS (${users.length})',
-                      style: TextStyle(
-                        color: Colors.white.withOpacity(0.6),
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.6,
-                      ),
-                    ),
-                    Text(
-                      'SWIPE COUNT',
-                      style: TextStyle(
-                        color: Colors.white.withOpacity(0.6),
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.6,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                if (users.isEmpty)
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(vertical: 22, horizontal: 16),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.04),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: Colors.white.withOpacity(0.07)),
-                    ),
-                    child: Column(
-                      children: [
-                        Icon(Icons.people_outline_rounded, color: Colors.white.withOpacity(0.35), size: 30),
-                        const SizedBox(height: 8),
-                        Text(
-                          'No user swipes recorded yet',
-                          style: TextStyle(
-                            color: Colors.white.withOpacity(0.55),
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  )
-                else
-                  Flexible(
-                    child: ListView.separated(
-                      shrinkWrap: true,
-                      padding: EdgeInsets.zero,
-                      itemCount: users.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 8),
-                      itemBuilder: (context, idx) {
-                        final u = users[idx];
-                        final uname = (u['username'] ?? 'User').toString().trim();
-                        final uphoto = (u['userPhoto'] ?? '').toString().trim();
-                        final int uSwipes = int.tryParse((u['swipeCount'] ?? '1').toString()) ?? 1;
-                        final int rSwipes = int.tryParse((u['reelSwipes'] ?? '0').toString()) ?? 0;
-                        final int pSwipes = int.tryParse((u['postSwipes'] ?? '0').toString()) ?? 0;
-                        final String initial = uname.isNotEmpty ? uname[0].toUpperCase() : 'U';
-
-                        return Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.05),
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: Colors.white.withOpacity(0.08)),
-                          ),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 40,
-                                height: 40,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  gradient: const LinearGradient(
-                                    colors: [Color(0xFFF05123), Color(0xFFFF8C00)],
-                                  ),
-                                  border: Border.all(color: Colors.white24, width: 1.2),
-                                ),
-                                child: ClipOval(
-                                  child: (uphoto.isNotEmpty && uphoto.startsWith('http'))
-                                      ? Image.network(
-                                          uphoto,
-                                          width: 40,
-                                          height: 40,
-                                          fit: BoxFit.cover,
-                                          errorBuilder: (_, __, ___) => Center(
-                                            child: Text(
-                                              initial,
-                                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
-                                            ),
-                                          ),
-                                        )
-                                      : Center(
-                                          child: Text(
-                                            initial,
-                                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
-                                          ),
-                                        ),
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      '@$uname',
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      'Reels: $rSwipes • Posts: $pSwipes',
-                                      style: TextStyle(
-                                        color: Colors.white.withOpacity(0.55),
-                                        fontSize: 11.5,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFF05123).withOpacity(0.18),
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(color: const Color(0xFFF05123).withOpacity(0.45)),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(Icons.swipe_rounded, color: Color(0xFFFFB800), size: 14),
-                                    const SizedBox(width: 5),
-                                    Text(
-                                      '$uSwipes ${uSwipes == 1 ? "Time" : "Times"}',
-                                      style: const TextStyle(
-                                        color: Color(0xFFFFB800),
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w800,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-              ],
-            );
-          },
-        ),
-      ),
-    );
   }
 
   @override
@@ -1097,10 +846,80 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
     SwipeTrackerService.swipeUpdateNotifier.removeListener(_refreshSwipeStats);
     _tabController.removeListener(_handleTabChange);
     _tabController.dispose();
+    ShopWalletTabView.cacheVersion.removeListener(_onWalletCacheChanged);
+    _nestedScrollController.removeListener(_handleOuterScroll);
     _nestedScrollController.dispose();
-    _postsNonScrollController.dispose();
-    _reelsNonScrollController.dispose();
     super.dispose();
+  }
+
+  void _handleOuterScroll() {
+    if (!mounted || !_nestedScrollController.hasClients) return;
+    final pos = _nestedScrollController.position;
+    final bool nowSticky = pos.maxScrollExtent > 0 && pos.pixels >= pos.maxScrollExtent - 1.0;
+    if (nowSticky != _isTabBarSticky) {
+      setState(() => _isTabBarSticky = nowSticky);
+    }
+  }
+
+  TabBar _buildProfileTabBar() {
+    final bool scrollableTabs = _expectedTabCount > 4;
+    return TabBar(
+      controller: _tabController,
+      isScrollable: scrollableTabs,
+      tabAlignment: scrollableTabs ? TabAlignment.start : TabAlignment.fill,
+      labelPadding: scrollableTabs
+          ? const EdgeInsets.symmetric(horizontal: 13)
+          : null,
+      indicatorColor: const Color(0xFFE9610B),
+      indicatorWeight: 2.5,
+      labelColor: const Color(0xFFE9610B),
+      unselectedLabelColor: Colors.black54,
+      labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+      unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.normal, fontSize: 12.5),
+      tabs: [
+        Tab(
+          icon: const Icon(Icons.grid_on_rounded, size: 20),
+          text: 'Posts (${_userPosts.length})',
+        ),
+        Tab(
+          icon: const ReelTabIcon(color: Colors.black87, size: 20),
+          text: 'Reels (${_userReels.length})',
+        ),
+        const Tab(
+          icon: Icon(Icons.storefront_outlined, size: 20),
+          text: 'About',
+        ),
+        if (_hasRewardsTab)
+          Tab(
+            icon: const Icon(Icons.local_offer_outlined, size: 20),
+            text: _shopDeals.isNotEmpty ? 'Deals (${_shopDeals.length})' : 'Deals',
+          ),
+        if (_hasWalletTab)
+          const Tab(
+            icon: Icon(Icons.account_balance_wallet_outlined, size: 20),
+            text: 'Wallet',
+          ),
+      ],
+    );
+  }
+
+  double _pinnedTopHeight(BuildContext context) {
+    // Exact sum of pinned _BrandHeaderDelegate.minExtent + _SliverTabBarDelegate.minExtent
+    return kToolbarHeight +
+        MediaQuery.of(context).padding.top +
+        _buildProfileTabBar().preferredSize.height;
+  }
+
+  bool _canOuterScrollUp() {
+    if (!_nestedScrollController.hasClients) return true;
+    final pos = _nestedScrollController.position;
+    return pos.pixels < pos.maxScrollExtent - 0.5;
+  }
+
+  bool _canOuterScrollDown() {
+    if (!_nestedScrollController.hasClients) return false;
+    final pos = _nestedScrollController.position;
+    return pos.pixels > pos.minScrollExtent + 0.5;
   }
 
   void _handleTabChange() {
@@ -1113,12 +932,6 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
   }
 
   void _resetInnerScrollPositions() {
-    if (_postsNonScrollController.hasClients && _postsNonScrollController.offset != 0.0) {
-      _postsNonScrollController.jumpTo(0.0);
-    }
-    if (_reelsNonScrollController.hasClients && _reelsNonScrollController.offset != 0.0) {
-      _reelsNonScrollController.jumpTo(0.0);
-    }
     if (_innerScrollController != null && _innerScrollController!.hasClients) {
       for (final pos in _innerScrollController!.positions) {
         if (pos.pixels != 0.0) {
@@ -1161,46 +974,61 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
           await Future.wait([
             _fetchBrandMedia(isUserRefresh: true),
             _initializeFollowStatus(),
+            if (_hasRewardsTab) _fetchShopRewards(),
+            if (_hasRewardsTab && _shopId != null)
+              ShopWalletTabView.preloadShopWallets(
+                shopId: _shopId!,
+                brandName: widget.brandName,
+                brandAddress: _address.isNotEmpty ? _address : _location,
+                forceRefresh: true,
+              ),
           ]);
         },
         child: NestedScrollView(
           controller: _nestedScrollController,
           physics: const ClampingScrollPhysics(),
-        headerSliverBuilder: (context, innerBoxIsScrolled) {
+        headerSliverBuilder: (headerContext, innerBoxIsScrolled) {
+          final TabBar profileTabBar = _buildProfileTabBar();
+          final double pinnedTop = kToolbarHeight +
+              MediaQuery.of(headerContext).padding.top +
+              profileTabBar.preferredSize.height;
           return [
-            // 1. Pinned Top Header Bar over Cover Banner (Stops and pins on scroll)
-            SliverPersistentHeader(
-              pinned: true,
-              delegate: _BrandHeaderDelegate(
-                topPadding: MediaQuery.of(context).padding.top,
-                brandName: widget.brandName,
-                isVerified: _isVerified,
-                displayCover: displayCover,
-                displayLogo: displayLogo,
-                postsCount: _userPosts.isNotEmpty ? _userPosts.length : _postsCount,
-                reelsCount: _userReels.isNotEmpty ? _userReels.length : _reelsCount,
-                totalSwipes: _totalSwipes,
-                followersCount: _followersCount,
-                ddFollowersCount: _ddFollowersCount,
-                showBackButton: widget.showBackButton,
-                onLogout: widget.onLogout,
-                onBack: () => Navigator.pop(context),
-                onShare: _shareShop,
-                onTapFollowers: () {
-                  if (_targetUserId != null) {
-                    _showFollowListBottomSheet('followers', _targetUserId!);
-                  }
-                },
-              ),
-            ),
+            SliverOverlapAbsorber(
+              handle: NestedScrollView.sliverOverlapAbsorberHandleFor(headerContext),
+              sliver: SliverPinnedExtentReporter(
+                pinnedExtent: pinnedTop,
+                sliver: SliverMainAxisGroup(
+                  slivers: [
+                    // 1. Pinned Top Header Bar over Cover Banner (Stops and pins on scroll)
+                    SliverPersistentHeader(
+                      pinned: true,
+                      delegate: _BrandHeaderDelegate(
+                        topPadding: MediaQuery.of(headerContext).padding.top,
+                        brandName: widget.brandName,
+                        isVerified: _isVerified,
+                        displayCover: displayCover,
+                        displayLogo: displayLogo,
+                        postsCount: _userPosts.isNotEmpty ? _userPosts.length : _postsCount,
+                        reelsCount: _userReels.isNotEmpty ? _userReels.length : _reelsCount,
+                        totalSwipes: _totalSwipes,
+                        followersCount: _followersCount,
+                        ddFollowersCount: _ddFollowersCount,
+                        showBackButton: widget.showBackButton,
+                        onLogout: widget.onLogout,
+                        onBack: () => Navigator.pop(context),
+                        onShare: _shareShop,
+                      ),
+                    ),
 
-            // 2. Profile Details & Stats Container
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+                    // 2. Profile Details & Stats Container (opaque white so body never bleeds through)
+                    SliverToBoxAdapter(
+                      child: ColoredBox(
+                        color: Colors.white,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16.0),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
                     const SizedBox(height: 8),
 
                     // Shop Name + Verified Badge
@@ -1331,16 +1159,14 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
                         const SizedBox(height: 12),
 
                         // Shop Swipe Dashboard Card (Total Swipes, Reel Swipes, Post Swipes)
-                        GestureDetector(
-                          onTap: _showShopSwipedUsersSheet,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF8FAFC),
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: const Color(0xFFE2E8F0)),
-                            ),
-                            child: Row(
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: const Color(0xFFE2E8F0)),
+                          ),
+                          child: Row(
                               children: [
                                 Expanded(
                                   child: Column(
@@ -1436,7 +1262,6 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
                                 ),
                               ],
                             ),
-                          ),
                         ),
                         const SizedBox(height: 12),
 
@@ -1582,38 +1407,13 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
                     ),
                   ),
                 ),
+              ),
 
-            // 3. Instagram-style Tabs: Posts, Reels, About (+ Rewards if shopId exists)
+            // 3. Instagram-style Tabs: Posts, Reels, About (+ Deals & Wallet if shopId exists)
             SliverPersistentHeader(
               pinned: true,
-              delegate: _SliverTabBarDelegate(
-                TabBar(
-                  controller: _tabController,
-                  isScrollable: false,
-                  indicatorColor: const Color(0xFFE9610B),
-                  indicatorWeight: 2.5,
-                  labelColor: const Color(0xFFE9610B),
-                  unselectedLabelColor: Colors.black54,
-                  labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                  unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.normal, fontSize: 13),
-                  tabs: [
-                    Tab(
-                      icon: const Icon(Icons.grid_on_rounded, size: 20),
-                      text: 'Posts (${_userPosts.length})',
-                    ),
-                    Tab(
-                      icon: const ReelTabIcon(color: Colors.black87, size: 20),
-                      text: 'Reels (${_userReels.length})',
-                    ),
-                    const Tab(
-                      icon: Icon(Icons.storefront_outlined, size: 20),
-                      text: 'About',
-                    ),
-                    if (_hasRewardsTab)
-                      Tab(
-                        icon: const Icon(Icons.local_offer_outlined, size: 20),
-                        text: _shopDeals.isNotEmpty ? 'Deals (${_shopDeals.length})' : 'Deals',
-                      ),
+              delegate: _SliverTabBarDelegate(profileTabBar),
+            ),
                   ],
                 ),
               ),
@@ -1623,6 +1423,8 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
         body: Builder(
           builder: (nestedContext) {
             _innerScrollController = PrimaryScrollController.maybeOf(nestedContext);
+            final SliverOverlapAbsorberHandle overlapHandle =
+                NestedScrollView.sliverOverlapAbsorberHandleFor(nestedContext);
             final displayReels = _userReels;
             final displayPosts = _userPosts;
 
@@ -1633,17 +1435,37 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
                 _buildMediaGrid(
                   displayPosts,
                   isReelTab: false,
+                  overlapHandle: overlapHandle,
                 ),
                 // Tab 1: Reels Only (Videos)
                 _buildMediaGrid(
                   displayReels,
                   isReelTab: true,
+                  overlapHandle: overlapHandle,
                 ),
                 // Tab 2: Complete Business Information (About)
-                _buildAboutTab(),
-                // Tab 3: Rewards, Deals & DD Points
+                _buildAboutTab(overlapHandle: overlapHandle),
+                // Tab 3: Deals
                 if (_hasRewardsTab)
-                  _buildRewardsTab(),
+                  _buildRewardsTab(overlapHandle: overlapHandle),
+                // Tab 4: Dynamic User Wallet(s) for this Shop (ONLY shown when user has a real wallet here)
+                if (_hasWalletTab)
+                  DynamicStickyTabScrollView(
+                    key: ValueKey('wallet_sticky_${_shopId!}'),
+                    storageKey: PageStorageKey<String>('wallet_scroll_${_shopId!}'),
+                    outerController: _nestedScrollController,
+                    overlapHandle: overlapHandle,
+                    pinnedTopHeight: _pinnedTopHeight(context),
+                    backgroundColor: const Color(0xFFF7F6FB),
+                    recalculationKey: _lastTabIndex,
+                    child: ShopWalletTabView(
+                      shopId: _shopId!,
+                      brandName: widget.brandName,
+                      brandAddress: _address.isNotEmpty ? _address : _location,
+                      brandLogo: _logoUrl,
+                      embeddedInScrollView: true,
+                    ),
+                  ),
               ],
             );
           },
@@ -1704,14 +1526,8 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
     if (itemCount <= 0) return false;
     if (viewportHeight <= 0 || !viewportHeight.isFinite) return false;
 
-    // Grid layout parameters matching _buildMediaGrid:
-    // padding: EdgeInsets.all(2.0)
-    // crossAxisCount: 3
-    // crossAxisSpacing: 2.0
-    // mainAxisSpacing: 2.0
-    // childAspectRatio: 1.0
-    const double paddingHorizontal = 4.0; // 2.0 left + 2.0 right
-    const double paddingVertical = 4.0; // 2.0 top + 2.0 bottom
+    const double paddingHorizontal = 4.0;
+    const double paddingVertical = 4.0;
     const double crossAxisSpacing = 2.0;
     const double mainAxisSpacing = 2.0;
     const int crossAxisCount = 3;
@@ -1730,131 +1546,146 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
     return totalContentHeight > (viewportHeight + 1.0);
   }
 
-  Widget _buildMediaGrid(List<Map<String, dynamic>> mediaList, {required bool isReelTab}) {
+  Widget _buildMediaGrid(
+    List<Map<String, dynamic>> mediaList, {
+    required bool isReelTab,
+    required SliverOverlapAbsorberHandle overlapHandle,
+  }) {
+    final double pinnedTop = _pinnedTopHeight(context);
+
     if (_isLoadingMedia && mediaList.isEmpty) {
-      return const Center(child: CircularProgressIndicator(color: Color(0xFFE9610B)));
+      return DynamicStickyTabScrollView(
+        outerController: _nestedScrollController,
+        overlapHandle: overlapHandle,
+        pinnedTopHeight: pinnedTop,
+        padding: const EdgeInsets.symmetric(vertical: 48.0),
+        child: const Center(child: CircularProgressIndicator(color: Color(0xFFE9610B))),
+      );
     }
 
     if (_hasMediaError && mediaList.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 48.0, horizontal: 24.0),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Container(
-                width: 72,
-                height: 72,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Colors.red.withOpacity(0.06),
-                  border: Border.all(color: Colors.red.withOpacity(0.2), width: 1.5),
-                ),
-                child: const Icon(
-                  Icons.wifi_off_rounded,
-                  color: Color(0xFFE9610B),
-                  size: 34,
-                ),
+      return DynamicStickyTabScrollView(
+        outerController: _nestedScrollController,
+        overlapHandle: overlapHandle,
+        pinnedTopHeight: pinnedTop,
+        padding: const EdgeInsets.symmetric(vertical: 32.0, horizontal: 24.0),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 72,
+              height: 72,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.red.withOpacity(0.06),
+                border: Border.all(color: Colors.red.withOpacity(0.2), width: 1.5),
               ),
-              const SizedBox(height: 14),
-              const Text(
-                'Couldn\'t load reels',
-                style: TextStyle(color: Colors.black87, fontSize: 16, fontWeight: FontWeight.bold),
+              child: const Icon(
+                Icons.wifi_off_rounded,
+                color: Color(0xFFE9610B),
+                size: 34,
               ),
-              const SizedBox(height: 6),
-              Text(
-                _mediaErrorMessage.isNotEmpty ? _mediaErrorMessage : 'Please check your connection and try again.',
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.black54, fontSize: 13),
+            ),
+            const SizedBox(height: 14),
+            const Text(
+              'Couldn\'t load reels',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.black87, fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              _mediaErrorMessage.isNotEmpty ? _mediaErrorMessage : 'Please check your connection and try again.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.black54, fontSize: 13),
+            ),
+            const SizedBox(height: 16),
+            ElevatedButton.icon(
+              onPressed: () {
+                setState(() {
+                  _hasMediaError = false;
+                  _isLoadingMedia = true;
+                });
+                _fetchBrandMedia();
+              },
+              icon: const Icon(Icons.refresh, size: 18, color: Colors.white),
+              label: const Text('Retry', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFE9610B),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
               ),
-              const SizedBox(height: 16),
-              ElevatedButton.icon(
-                onPressed: () {
-                  setState(() {
-                    _hasMediaError = false;
-                    _isLoadingMedia = true;
-                  });
-                  _fetchBrandMedia();
-                },
-                icon: const Icon(Icons.refresh, size: 18, color: Colors.white),
-                label: const Text('Retry', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFFE9610B),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       );
     }
 
     if (mediaList.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 8.0),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Container(
-                width: 52,
-                height: 52,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Colors.black.withOpacity(0.04),
-                  border: Border.all(color: Colors.black12, width: 1.5),
+      return DynamicStickyTabScrollView(
+        outerController: _nestedScrollController,
+        overlapHandle: overlapHandle,
+        pinnedTopHeight: pinnedTop,
+        padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 28.0),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 52,
+              height: 52,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.black.withOpacity(0.04),
+                border: Border.all(color: Colors.black12, width: 1.5),
+              ),
+              child: Icon(
+                isReelTab ? Icons.videocam_outlined : Icons.grid_on_rounded,
+                color: const Color(0xFFE9610B),
+                size: 26,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              isReelTab ? 'No Reels shared yet' : 'No Posts shared yet',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.black87, fontSize: 15, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              isReelTab
+                  ? (_isOwner ? 'When you share video reels, they will appear here.' : 'When ${widget.brandName} shares reels, they will appear here.')
+                  : (_isOwner ? 'When you share posts, they will appear here.' : 'When ${widget.brandName} shares posts, they will appear here.'),
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.black54, fontSize: 12.5),
+            ),
+            if (_isOwner) ...[
+              const SizedBox(height: 12),
+              ElevatedButton.icon(
+                onPressed: () {
+                  if (isReelTab && widget.onCreateMedia != null) {
+                    widget.onCreateMedia!();
+                  } else {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => NewMediaScreen(initialMode: isReelTab ? 'REEL' : 'POST'),
+                      ),
+                    );
+                  }
+                },
+                icon: Icon(isReelTab ? Icons.videocam : Icons.add_photo_alternate, size: 16, color: Colors.white),
+                label: Text(
+                  isReelTab ? 'Create Reel' : 'Create Post',
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
                 ),
-                child: Icon(
-                  isReelTab ? Icons.videocam_outlined : Icons.grid_on_rounded,
-                  color: const Color(0xFFE9610B),
-                  size: 26,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFE9610B),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                  elevation: 0,
                 ),
               ),
-              const SizedBox(height: 8),
-              Text(
-                isReelTab ? 'No Reels shared yet' : 'No Posts shared yet',
-                style: const TextStyle(color: Colors.black87, fontSize: 15, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                isReelTab
-                    ? (_isOwner ? 'When you share video reels, they will appear here.' : 'When ${widget.brandName} shares reels, they will appear here.')
-                    : (_isOwner ? 'When you share posts, they will appear here.' : 'When ${widget.brandName} shares posts, they will appear here.'),
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.black54, fontSize: 12),
-              ),
-              if (_isOwner) ...[
-                const SizedBox(height: 10),
-                ElevatedButton.icon(
-                  onPressed: () {
-                    if (isReelTab && widget.onCreateMedia != null) {
-                      widget.onCreateMedia!();
-                    } else {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => NewMediaScreen(initialMode: isReelTab ? 'REEL' : 'POST'),
-                        ),
-                      );
-                    }
-                  },
-                  icon: Icon(isReelTab ? Icons.videocam : Icons.add_photo_alternate, size: 16, color: Colors.white),
-                  label: Text(
-                    isReelTab ? 'Create Reel' : 'Create Post',
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFE9610B),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                    elevation: 0,
-                  ),
-                ),
-              ],
             ],
-          ),
+          ],
         ),
       );
     }
@@ -1862,14 +1693,18 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
     return LayoutBuilder(
       builder: (context, constraints) {
         final mediaQuery = MediaQuery.of(context);
-        final double screenHeight = mediaQuery.size.height;
-        final double topPadding = mediaQuery.padding.top;
-        final double bottomPadding = mediaQuery.padding.bottom;
-        // Pinned top header has minExtent = kToolbarHeight + topPadding
-        // Pinned TabBar with text and icon has height = 72.0
-        final double pinnedAreaHeight = kToolbarHeight + topPadding + 72.0;
-        final double availableViewportHeight = screenHeight - pinnedAreaHeight - bottomPadding;
-        final double availableViewportWidth = constraints.maxWidth > 0 ? constraints.maxWidth : mediaQuery.size.width;
+        final double totalViewportHeight =
+            (constraints.maxHeight.isFinite && constraints.maxHeight > 0)
+                ? constraints.maxHeight
+                : mediaQuery.size.height;
+        final double handleExtent = overlapHandle.layoutExtent ?? 0.0;
+        final double effectivePinnedExtent =
+            handleExtent > 0.0 ? handleExtent : pinnedTop;
+        final double availableViewportHeight =
+            (totalViewportHeight - effectivePinnedExtent)
+                .clamp(0.0, double.infinity);
+        final double availableViewportWidth =
+            constraints.maxWidth > 0 ? constraints.maxWidth : mediaQuery.size.width;
 
         final bool overflows = _computeContentOverflows(
           itemCount: mediaList.length,
@@ -1877,28 +1712,35 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
           viewportWidth: availableViewportWidth,
         );
 
-        final ScrollPhysics gridPhysics = overflows
-            ? const ClampingScrollPhysics()
-            : const NeverScrollableScrollPhysics();
+        final ScrollPhysics gridPhysics = StickyAwareTabScrollPhysics(
+          canOuterScrollUp: _canOuterScrollUp,
+          canOuterScrollDown: _canOuterScrollDown,
+          canInnerScroll: overflows,
+        );
 
-        final ScrollController? gridController = overflows
-            ? null
-            : (isReelTab ? _reelsNonScrollController : _postsNonScrollController);
-
-        return GridView.builder(
-          key: ValueKey<String>('grid_${isReelTab ? "reels" : "posts"}_${overflows ? "scroll" : "locked"}'),
-          controller: gridController,
-          primary: overflows ? null : false,
+        Widget grid = CustomScrollView(
+          key: PageStorageKey<String>('grid_${isReelTab ? "reels" : "posts"}'),
+          // Keep controller: null so NestedScrollView coordinates smooth header collapse
+          // and sticky transitions from any touch point on the page.
           physics: gridPhysics,
-          padding: const EdgeInsets.all(2.0),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 3,
-            crossAxisSpacing: 2.0,
-            mainAxisSpacing: 2.0,
-            childAspectRatio: 1.0,
-          ),
-          itemCount: mediaList.length,
-          itemBuilder: (context, index) {
+          slivers: [
+            SliverOverlapInjector(handle: overlapHandle),
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(
+                2.0,
+                2.0,
+                2.0,
+                overflows ? (12.0 + mediaQuery.padding.bottom) : 2.0,
+              ),
+              sliver: SliverGrid(
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 3,
+                  crossAxisSpacing: 2.0,
+                  mainAxisSpacing: 2.0,
+                  childAspectRatio: 1.0,
+                ),
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) {
             final item = mediaList[index];
             final String rawImageUrl = _resolveMediaThumbnail(item);
             final String rawVideoUrl = (item['videoUrl'] ?? item['dealVideo'] ?? item['mediaUrl'] ?? item['localVideoPath'] ?? '').toString().trim();
@@ -2021,8 +1863,21 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
                 ],
               ),
             );
-          },
+                  },
+                  childCount: mediaList.length,
+                ),
+              ),
+            ),
+          ],
         );
+
+        if (!overflows) {
+          return ScrollConfiguration(
+            behavior: const NoOverscrollBehavior(),
+            child: grid,
+          );
+        }
+        return grid;
       },
     );
   }
@@ -2101,7 +1956,6 @@ class _BrandHeaderDelegate extends SliverPersistentHeaderDelegate {
     required this.onLogout,
     required this.onBack,
     required this.onShare,
-    this.onTapFollowers,
   });
 
   final double topPadding;
@@ -2118,7 +1972,6 @@ class _BrandHeaderDelegate extends SliverPersistentHeaderDelegate {
   final VoidCallback? onLogout;
   final VoidCallback onBack;
   final VoidCallback onShare;
-  final VoidCallback? onTapFollowers;
 
   @override
   double get minExtent => kToolbarHeight + topPadding;
@@ -2267,45 +2120,42 @@ class _BrandHeaderDelegate extends SliverPersistentHeaderDelegate {
                         const Text('Swipes', style: TextStyle(fontSize: 11.5, color: Colors.black54)),
                       ],
                     ),
-                    GestureDetector(
-                      onTap: onTapFollowers,
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              Text(
-                                ddFollowersCount > 0
-                                    ? '${followersCount + ddFollowersCount}'
-                                    : '$followersCount',
-                                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.black),
-                              ),
-                              if (ddFollowersCount > 0) ...[
-                                const SizedBox(width: 3),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFE9610B).withOpacity(0.12),
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                  child: const Text(
-                                    'DD',
-                                    style: TextStyle(
-                                      fontSize: 9,
-                                      fontWeight: FontWeight.bold,
-                                      color: Color(0xFFE9610B),
-                                    ),
+                    Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Text(
+                              ddFollowersCount > 0
+                                  ? '${followersCount + ddFollowersCount}'
+                                  : '$followersCount',
+                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.black),
+                            ),
+                            if (ddFollowersCount > 0) ...[
+                              const SizedBox(width: 3),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFE9610B).withOpacity(0.12),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: const Text(
+                                  'DD',
+                                  style: TextStyle(
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFFE9610B),
                                   ),
                                 ),
-                              ],
+                              ),
                             ],
-                          ),
-                          const SizedBox(height: 2),
-                          const Text('Followers', style: TextStyle(fontSize: 11.5, color: Colors.black54)),
-                        ],
-                      ),
+                          ],
+                        ),
+                        const SizedBox(height: 2),
+                        const Text('Followers', style: TextStyle(fontSize: 11.5, color: Colors.black54)),
+                      ],
                     ),
                   ],
                 ),

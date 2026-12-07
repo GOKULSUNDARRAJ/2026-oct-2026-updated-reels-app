@@ -22,14 +22,16 @@ subprojects {
         val javaCompat = project.extensions.findByType<com.android.build.gradle.BaseExtension>()
             ?.compileOptions?.targetCompatibility?.toString()
         if (javaCompat != null) {
-            kotlinOptions {
-                jvmTarget = when (javaCompat) {
-                    "1.8" -> "1.8"
-                    "8" -> "1.8"
-                    "17" -> "17"
-                    "21" -> "21"
-                    else -> javaCompat
-                }
+            compilerOptions {
+                jvmTarget.set(
+                    when (javaCompat) {
+                        "1.8", "8" -> org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8
+                        "11" -> org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11
+                        "17" -> org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+                        "21" -> org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21
+                        else -> org.jetbrains.kotlin.gradle.dsl.JvmTarget.fromTarget(javaCompat)
+                    }
+                )
             }
         }
     }

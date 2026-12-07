@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:http/http.dart' as http;
 import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../api_config.dart';
 import '../deal_claim_bottom_sheet.dart';
@@ -32,9 +33,12 @@ class ProductDetailScreen extends StatefulWidget {
 }
 
 class _ProductDetailScreenState extends State<ProductDetailScreen> {
+  static const String _prefsFavIdsKey = 'my_deals_favourite_ids_v1';
+
   late Map<String, dynamic> _deal;
   bool _isFavourite = false;
   bool _isSaved = false;
+  bool _isTogglingFavourite = false;
   final ScrollController _scrollController = ScrollController();
 
   static const List<String> _shortMonths = [
@@ -47,6 +51,13 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     'July', 'August', 'September', 'October', 'November', 'December'
   ];
 
+  String get _numericDealId {
+    return (_deal['productId'] ?? _deal['dealId'] ?? _deal['id'] ?? '')
+        .toString()
+        .replaceFirst(RegExp(r'^(dd_|reel_|makkal_deal_)'), '')
+        .trim();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -54,6 +65,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     _isFavourite = _deal['isFavourite'] == true ||
         _deal['productFavourite']?.toString() == '1' ||
         _deal['dealFavourite']?.toString() == '1';
+    _isSaved = _isFavourite;
     _fetchLiveProductDetails();
   }
 
@@ -66,14 +78,61 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   Future<void> _fetchLiveProductDetails() async {
     final productId = (_deal['productId'] ?? _deal['dealId'] ?? _deal['id'] ?? '')
         .toString()
-        .replaceFirst(RegExp(r'^(dd_|reel_|makkal_deal_)'), '');
-    final agentId = (_deal['agentId'] ?? _deal['productAgentId'] ?? widget.shopId ?? '').toString();
+        .replaceFirst(RegExp(r'^(dd_|reel_|makkal_deal_)'), '')
+        .trim();
+    final agentId = (_deal['agentId'] ?? _deal['productAgentId'] ?? widget.shopId ?? '').toString().trim();
 
-    if (productId.isEmpty && agentId.isEmpty) return;
+    if (productId.isEmpty) return;
 
+    bool matchesClickedDeal(Map<String, dynamic> live) {
+      final liveProdId = (live['productId'] ?? live['dealId'] ?? live['id'] ?? '')
+          .toString()
+          .replaceFirst(RegExp(r'^(dd_|reel_|makkal_deal_)'), '')
+          .trim();
+      if (liveProdId.isEmpty) return false;
+      return liveProdId == productId;
+    }
+
+    // 1. Primary: Fetch live product details directly from SPAR / MyDD API (getProductDetailsV1)
+    if (RegExp(r'^\d+$').hasMatch(productId)) {
+      try {
+        final sparRes = await MyDDAuthService.fetchProductDetails(
+          productId: productId,
+          agentId: agentId,
+        );
+        if (sparRes != null && sparRes['productDetails'] is Map) {
+          final live = Map<String, dynamic>.from(sparRes['productDetails'] as Map);
+          if (matchesClickedDeal(live) && mounted) {
+            setState(() {
+              // Merge non-empty live SPAR fields without wiping valid existing fields
+              live.forEach((k, v) {
+                if (v != null && v.toString().trim().isNotEmpty) {
+                  _deal[k] = v;
+                }
+              });
+              // Authoritatively sync live favourite status returned by SPAR getProductDetailsV1
+              if (live.containsKey('dealFavourite') || live.containsKey('productFavourite')) {
+                final liveFav = live['dealFavourite']?.toString() == '1' ||
+                    live['productFavourite']?.toString() == '1';
+                _isFavourite = liveFav;
+                _isSaved = liveFav;
+                _deal['isFavourite'] = liveFav;
+                _deal['dealFavourite'] = liveFav ? 1 : 0;
+                _deal['productFavourite'] = liveFav ? 1 : 0;
+              }
+            });
+            return;
+          }
+        }
+      } catch (e) {
+        debugPrint('[ProductDetail] SPAR getProductDetailsV1 error: $e');
+      }
+    }
+
+    // 2. Fallback: Balt backend deal-details ONLY if the returned product ID actually matches!
     try {
       final queryParams = {
-        if (productId.isNotEmpty) 'productId': productId,
+        'productId': productId,
         if (_deal['dealId'] != null) 'dealId': _deal['dealId'].toString(),
         if (agentId.isNotEmpty) 'agentId': agentId,
         if (widget.shopId != null) 'shopId': widget.shopId!,
@@ -85,9 +144,13 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
         final data = jsonDecode(res.body);
         if (data is Map<String, dynamic> && data['productDetails'] is Map) {
           final live = Map<String, dynamic>.from(data['productDetails']);
-          if (mounted) {
+          if (matchesClickedDeal(live) && mounted) {
             setState(() {
-              _deal.addAll(live);
+              live.forEach((k, v) {
+                if (v != null && v.toString().trim().isNotEmpty) {
+                  _deal[k] = v;
+                }
+              });
             });
           }
         }
@@ -107,11 +170,77 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     Share.share(text);
   }
 
-  void _toggleFavourite() {
+  Future<void> _toggleFavourite() async {
+    if (_isTogglingFavourite) return;
+    final cleanId = _numericDealId;
+    final previousState = _isFavourite;
+    final nextState = !previousState;
+
     setState(() {
-      _isFavourite = !_isFavourite;
-      _deal['isFavourite'] = _isFavourite;
+      _isTogglingFavourite = true;
+      _isFavourite = nextState;
+      _isSaved = nextState;
+      _deal['isFavourite'] = nextState;
+      _deal['dealFavourite'] = nextState ? 1 : 0;
+      _deal['productFavourite'] = nextState ? 1 : 0;
     });
+
+    bool success = true;
+    if (cleanId.isNotEmpty && RegExp(r'^\d+$').hasMatch(cleanId)) {
+      success = await MyDDAuthService.toggleFavouriteDeal(dealId: cleanId);
+    }
+
+    if (!mounted) return;
+
+    if (success) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final favs = (prefs.getStringList(_prefsFavIdsKey) ?? []).toSet();
+        if (cleanId.isNotEmpty) {
+          if (nextState) {
+            favs.add(cleanId);
+          } else {
+            favs.remove(cleanId);
+          }
+          await prefs.setStringList(_prefsFavIdsKey, favs.toList());
+        }
+      } catch (_) {}
+
+      if (!mounted) return;
+      setState(() => _isTogglingFavourite = false);
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            nextState
+                ? 'Added to favourites! Find it in your deals.'
+                : 'Removed from favourites.',
+          ),
+          backgroundColor: const Color(0xFF3B1366),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    } else {
+      // Rollback UI if updateFavouriteDeal API failed
+      setState(() {
+        _isTogglingFavourite = false;
+        _isFavourite = previousState;
+        _isSaved = previousState;
+        _deal['isFavourite'] = previousState;
+        _deal['dealFavourite'] = previousState ? 1 : 0;
+        _deal['productFavourite'] = previousState ? 1 : 0;
+      });
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not update favourite. Please try again.'),
+          backgroundColor: Color(0xFFDC2626),
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 2),
+        ),
+      );
+    }
   }
 
   Future<void> _openDirections(String storeName, String locationCity) async {
@@ -140,20 +269,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   }
 
   void _saveDeal() {
-    setState(() {
-      _isSaved = !_isSaved;
-    });
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          _isSaved ? 'Deal saved! Find saved offers in your deals.' : 'Removed from saved deals.',
-        ),
-        backgroundColor: const Color(0xFF3B1366),
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 2),
-      ),
-    );
+    _toggleFavourite();
   }
 
   String _toTitleCase(String text) {
@@ -220,37 +336,39 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
         .trim();
     final title = rawTitle.toUpperCase();
     final categorySubtitle =
-        (_deal['category'] ?? _deal['dealCategory'] ?? 'Grocery offer').toString().trim();
+        (_deal['productCategoryName'] ?? _deal['category'] ?? _deal['dealCategory'] ?? 'Grocery offer')
+            .toString()
+            .trim();
 
     // 2. Product Image
     final image =
         (_deal['dealImage'] ?? _deal['productImage'] ?? _deal['image'] ?? '').toString().trim();
 
-    // 3. Currency & Prices
-    String rawCurrency = (_deal['productCurrency'] ?? _deal['currency'] ?? '£').toString().trim();
-    if (rawCurrency.isEmpty || rawCurrency.toLowerCase() == 'rs') {
-      rawCurrency = '£';
+    // 3. Currency & Prices (preserve Rs / ₹ / £ / $ faithfully)
+    String rawCurrency = (_deal['productCurrency'] ?? _deal['currency'] ?? 'Rs').toString().trim();
+    if (rawCurrency.isEmpty) {
+      rawCurrency = 'Rs';
     }
-    final curPrefix = rawCurrency.length > 1 ? '$rawCurrency ' : rawCurrency;
+    final curPrefix = rawCurrency;
 
     String finalPriceClean = (_deal['productFinalPrice'] ??
             _deal['dealFinalPrice'] ??
             _deal['finalPrice'] ??
             _deal['productPrice'] ??
-            '4.49')
+            '')
         .toString()
         .trim()
-        .replaceAll(RegExp(r'^[£$₹Rs\s]+'), '');
+        .replaceAll(RegExp(r'^(Rs\.?|£|₹|\$)\s*', caseSensitive: false), '');
     String originalPriceClean =
-        (_deal['productPrice'] ?? _deal['dealPrice'] ?? _deal['price'] ?? '4.99')
+        (_deal['productPrice'] ?? _deal['dealPrice'] ?? _deal['price'] ?? '')
             .toString()
             .trim()
-            .replaceAll(RegExp(r'^[£$₹Rs\s]+'), '');
+            .replaceAll(RegExp(r'^(Rs\.?|£|₹|\$)\s*', caseSensitive: false), '');
 
-    final double? finalVal = double.tryParse(finalPriceClean);
-    final double? origVal = double.tryParse(originalPriceClean);
+    final double? finalVal = double.tryParse(finalPriceClean.replaceAll(',', ''));
+    final double? origVal = double.tryParse(originalPriceClean.replaceAll(',', ''));
 
-    final String finalPriceText = '$curPrefix$finalPriceClean';
+    final String finalPriceText = finalPriceClean.isNotEmpty ? '$curPrefix$finalPriceClean' : '';
     final String originalPriceText =
         (originalPriceClean.isNotEmpty && originalPriceClean != finalPriceClean)
             ? '$curPrefix$originalPriceClean'
@@ -307,11 +425,15 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     final String rawStoreName = (_deal['agentName'] ??
             _deal['productAgentName'] ??
             widget.shopName ??
-            'BEST UK FRIED CHICKEN')
+            'SPAR Supermarket')
         .toString()
         .trim();
+    // If SPAR returns multiple branches joined with " OR ", display primary branch cleanly
+    final String primaryStoreName = rawStoreName.contains(' OR ')
+        ? rawStoreName.split(' OR ').first.trim()
+        : rawStoreName;
     final String storeName =
-        rawStoreName.isNotEmpty ? rawStoreName.toUpperCase() : 'BEST UK FRIED CHICKEN';
+        primaryStoreName.isNotEmpty ? primaryStoreName.toUpperCase() : 'SPAR SUPERMARKET';
     final String storeInitial = storeName[0].toUpperCase();
 
     final String rawAddress =
@@ -320,16 +442,16 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
             .trim();
     final String locationCity =
         (rawAddress.isEmpty || rawAddress.toLowerCase() == 'participating store')
-            ? 'Uxbridge'
+            ? 'Participating Store'
             : rawAddress;
 
     final String rawDistance =
         (_deal['agentDistance'] ?? _deal['productDistance'] ?? '').toString().trim();
     final String distanceText = rawDistance.isEmpty
-        ? '0.02 mi'
-        : (rawDistance.contains('mi') || rawDistance.contains('km')
+        ? ''
+        : (rawDistance.toLowerCase().contains('mi') || rawDistance.toLowerCase().contains('km')
             ? rawDistance
-            : '$rawDistance mi');
+            : '${rawDistance}km');
 
     // 9. Pack Size for Offer Terms #1
     final packMatch =
@@ -339,7 +461,16 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
         ? '1. Valid on the featured ${packMatch.group(1)!.toLowerCase().replaceAll(' ', '')} pack only.'
         : '1. Valid on the featured pack only.';
 
-    return AnnotatedRegion<SystemUiOverlayStyle>(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        Navigator.pop(context, {
+          'dealId': _numericDealId,
+          'isFavourite': _isFavourite,
+        });
+      },
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.dark,
       child: Scaffold(
         backgroundColor: const Color(0xFFF6F5FA),
@@ -353,7 +484,10 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                 child: Row(
                   children: [
                     InkWell(
-                      onTap: () => Navigator.pop(context),
+                      onTap: () => Navigator.pop(context, {
+                        'dealId': _numericDealId,
+                        'isFavourite': _isFavourite,
+                      }),
                       borderRadius: BorderRadius.circular(20),
                       child: const Padding(
                         padding: EdgeInsets.all(6.0),
@@ -746,7 +880,9 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                             const SizedBox(width: 3),
                                             Expanded(
                                               child: Text(
-                                                '$locationCity · $distanceText',
+                                                distanceText.isNotEmpty
+                                                    ? '$locationCity · $distanceText'
+                                                    : locationCity,
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: const TextStyle(
@@ -934,6 +1070,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
             ),
           ),
         ),
+      ),
       ),
     );
   }

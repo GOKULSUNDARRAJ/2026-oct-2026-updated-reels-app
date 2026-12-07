@@ -127,32 +127,49 @@ extension _HomeScreenUiPart on _HomeScreenState {
                 Container(
                   width: 70,
                   height: 70,
-                  decoration: BoxDecoration(
+                  decoration: const BoxDecoration(
                     shape: BoxShape.circle,
-                    color: const Color(0xFFF5F5F5),
+                    color: Color(0xFFF5F5F5),
+                  ),
+                  foregroundDecoration: BoxDecoration(
+                    shape: BoxShape.circle,
                     border: Border.all(
                       color: const Color(0xFFE2E8F0),
                       width: 1.5,
                     ),
                   ),
-                  clipBehavior: Clip.antiAlias,
-                  child: hasValidImage
-                      ? CachedNetworkImage(
-                          imageUrl: resolvedPhoto,
-                          fit: BoxFit.cover,
-                          placeholder: (_, __) => Image.asset(
-                            'assets/icons/avatar_placeholder.png',
-                            fit: BoxFit.cover,
-                          ),
-                          errorWidget: (_, __, ___) => Image.asset(
-                            'assets/icons/avatar_placeholder.png',
-                            fit: BoxFit.cover,
-                          ),
-                        )
-                      : Image.asset(
-                          'assets/icons/avatar_placeholder.png',
-                          fit: BoxFit.cover,
-                        ),
+                  child: ClipOval(
+                    child: SizedBox(
+                      width: 70,
+                      height: 70,
+                      child: hasValidImage
+                          ? CachedNetworkImage(
+                              imageUrl: resolvedPhoto,
+                              width: 70,
+                              height: 70,
+                              fit: BoxFit.cover,
+                              alignment: Alignment.center,
+                              placeholder: (_, __) => Image.asset(
+                                'assets/icons/avatar_placeholder.png',
+                                width: 70,
+                                height: 70,
+                                fit: BoxFit.cover,
+                              ),
+                              errorWidget: (_, __, ___) => Image.asset(
+                                'assets/icons/avatar_placeholder.png',
+                                width: 70,
+                                height: 70,
+                                fit: BoxFit.cover,
+                              ),
+                            )
+                          : Image.asset(
+                              'assets/icons/avatar_placeholder.png',
+                              width: 70,
+                              height: 70,
+                              fit: BoxFit.cover,
+                            ),
+                    ),
+                  ),
                 ),
                 if (hasMyDdDeal)
                   Positioned(
@@ -202,7 +219,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
     return isDealExpiredNow(dealData);
   }
 
-  Widget _buildDynamicFeedPost(Map<String, dynamic> post) {
+  Widget _buildDynamicFeedPost(Map<String, dynamic> post, {bool isFirstFeedPost = false}) {
     // Automatically strip ONLY deal details, discount, and offer price if expired;
     // keep post/reel published and preserve original content, likes, comments, shares, and views.
     stripExpiredDealFields(post);
@@ -272,6 +289,25 @@ extension _HomeScreenUiPart on _HomeScreenState {
                   behavior: HitTestBehavior.opaque,
                   onTap: () {
                     final postUserId = post['userId'] is int ? post['userId'] as int : int.tryParse(post['userId']?.toString() ?? post['user_id']?.toString() ?? '');
+                    String? resolvedShopId = (post['shopId'] ?? post['shop_id'])?.toString().trim();
+                    bool resolvedRewardEnabled = true;
+                    if (resolvedShopId == null || resolvedShopId.isEmpty) {
+                      for (final rest in _registeredRestaurants) {
+                        if (rest is! Map) continue;
+                        final rName = (rest['username'] ?? rest['name'] ?? '').toString().trim().toLowerCase();
+                        final rId = rest['id'] is int ? rest['id'] as int : int.tryParse(rest['id']?.toString() ?? '');
+                        if ((postUserId != null && rId == postUserId) || rName == username.trim().toLowerCase()) {
+                          final sid = (rest['shopId'] ?? '').toString().trim();
+                          if (sid.isNotEmpty) resolvedShopId = sid;
+                          if (rest['isRewardEnabled'] != null) {
+                            resolvedRewardEnabled = rest['isRewardEnabled'] != false &&
+                                rest['isRewardEnabled'] != 0 &&
+                                rest['isRewardEnabled'].toString().toLowerCase() != 'false';
+                          }
+                          break;
+                        }
+                      }
+                    }
                     Navigator.push(
                       context,
                       MaterialPageRoute(
@@ -284,6 +320,8 @@ extension _HomeScreenUiPart on _HomeScreenState {
                           website: 'www.${username.toLowerCase().replaceAll(' ', '')}.com',
                           email: '',
                           targetUserId: postUserId,
+                          shopId: resolvedShopId,
+                          isRewardEnabled: resolvedRewardEnabled,
                         ),
                       ),
                     );
@@ -339,7 +377,18 @@ extension _HomeScreenUiPart on _HomeScreenState {
                 ),
               ),
               const SizedBox(width: 8),
-              FeedPostFollowButton(targetUsername: username, userPhoto: userPhoto),
+              KeyedSubtree(
+                key: isFirstFeedPost ? _tutorialFollowingTargetKey : null,
+                child: FeedPostFollowButton(
+                  targetUsername: username,
+                  userPhoto: userPhoto,
+                  onFollowTap: () {
+                    if (_tutorialManager.isHighlightingFollowing) {
+                      _tutorialManager.completeFollowingStep();
+                    }
+                  },
+                ),
+              ),
               _buildFeedPostMoreButton(post),
             ],
           ),
@@ -354,7 +403,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                 post: post,
                 videoUrl: videoUrl,
                 imageUrl: imageUrl,
-                isTabActive: _activeNavIndex == 0,
+                isTabActive: _activeNavIndex == 0 && !_showInlineWallet,
                 onTapNavigateToReels: () {
                   _navigateToReelInTab(post);
                 },
@@ -417,82 +466,109 @@ extension _HomeScreenUiPart on _HomeScreenState {
         if (!isDealExpired &&
             dealData['dealTitle'] != null &&
             dealData['dealTitle'].toString().trim().isNotEmpty)
-          GestureDetector(
-            onTap: () {
-              showDealClaimBottomSheet(context, dealData);
-            },
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [Color(0xFFF05123), Color(0xFFFF6B00)],
-                ),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.local_offer_rounded, color: Colors.white, size: 18),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      (dealData['dealTitle'] ?? 'Claim Offer').toString(),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.bold,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+          ListenableBuilder(
+            listenable: Listenable.merge([
+              DealSubscriptionService.instance.statusNotifier,
+              DealClaimStateTracker.versionNotifier,
+            ]),
+            builder: (context, _) {
+              final subStatus = DealSubscriptionService.instance.currentStatus;
+              final bool isClaimed = DealClaimStateTracker.isDealClaimedSync(dealData);
+              final bool isLocked = !isClaimed && subStatus.isLocked;
+              return GestureDetector(
+                onTap: () {
+                  showDealClaimBottomSheet(context, dealData);
+                },
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  decoration: BoxDecoration(
+                    gradient: isClaimed
+                        ? const LinearGradient(
+                            colors: [Color(0xFF0B6638), Color(0xFF059669)],
+                          )
+                        : const LinearGradient(
+                            colors: [Color(0xFFF05123), Color(0xFFFF6B00)],
+                          ),
                   ),
-                  if ((dealData['discount'] ?? '').toString().trim().isNotEmpty) ...[
-                    Container(
-                      margin: const EdgeInsets.only(left: 6),
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.22),
-                        borderRadius: BorderRadius.circular(10),
+                  child: Row(
+                    children: [
+                      Icon(
+                        isClaimed
+                            ? Icons.check_circle_rounded
+                            : (isLocked ? Icons.lock_rounded : Icons.local_offer_rounded),
+                        color: Colors.white,
+                        size: 18,
                       ),
-                      child: Text(
-                        dealData['discount'].toString(),
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          isClaimed
+                              ? (dealData['dealTitle'] ?? 'Deal Claimed').toString()
+                              : (isLocked
+                                  ? 'Exclusive Deal Available'
+                                  : (dealData['dealTitle'] ?? 'Claim Offer').toString()),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.bold,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                    ),
-                  ],
-                  if ((dealData['offerPrice'] ?? dealData['dealPrice'] ?? '').toString().trim().isNotEmpty) ...[
-                    const SizedBox(width: 8),
-                    Text(
-                      (dealData['offerPrice'] ?? dealData['dealPrice']).toString(),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w900,
+                      if (!isClaimed && !isLocked && (dealData['discount'] ?? '').toString().trim().isNotEmpty) ...[
+                        Container(
+                          margin: const EdgeInsets.only(left: 6),
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withOpacity(0.22),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            dealData['discount'].toString(),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (!isClaimed && !isLocked && (dealData['offerPrice'] ?? dealData['dealPrice'] ?? '').toString().trim().isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        Text(
+                          (dealData['offerPrice'] ?? dealData['dealPrice']).toString(),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          isClaimed
+                              ? 'Already Claimed'
+                              : (isLocked ? 'Unlock · £2/mo' : 'Claim Offer'),
+                          style: TextStyle(
+                            color: isClaimed ? const Color(0xFF0B6638) : const Color(0xFFF05123),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                       ),
-                    ),
-                  ],
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Text(
-                      'Claim Offer',
-                      style: TextStyle(
-                        color: Color(0xFFF05123),
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
+                    ],
                   ),
-                ],
-              ),
-            ),
+                ),
+              );
+            },
           ),
         Builder(
           builder: (context) {
@@ -556,19 +632,16 @@ extension _HomeScreenUiPart on _HomeScreenState {
                 valueListenable: SwipeTrackerService.swipeUpdateNotifier,
                 builder: (context, _, __) {
                   final int swipesCount = SwipeTrackerService.getItemSwipeCountSync(post);
-                  return GestureDetector(
-                    onTap: () => SwipeTrackerService.showSwipeAnalyticsBottomSheet(context, post),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.swipe_rounded, size: 22, color: Colors.black87),
-                        const SizedBox(width: 5),
-                        Text(
-                          swipesCount.toString(),
-                          style: const TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.bold),
-                        ),
-                      ],
-                    ),
+                  return Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.swipe_rounded, size: 22, color: Colors.black87),
+                      const SizedBox(width: 5),
+                      Text(
+                        swipesCount.toString(),
+                        style: const TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
+                    ],
                   );
                 },
               ),
@@ -1406,10 +1479,60 @@ extension _HomeScreenUiPart on _HomeScreenState {
                     const Divider(color: Color(0xFFF1F5F9), height: 1, thickness: 1),
 
                     // Vertical Menu List Items
+                    ValueListenableBuilder<DealSubscriptionStatus>(
+                      valueListenable: DealSubscriptionService.instance.statusNotifier,
+                      builder: (context, subStatus, _) {
+                        final bool isSub = subStatus.hasValidActiveSubscription;
+                        final bool isLocked = subStatus.isLocked;
+                        final String badgeText = isSub
+                            ? 'Unlimited · ${subStatus.daysRemaining}d'
+                            : (isLocked
+                                ? '£2 / month'
+                                : '${subStatus.remainingFreeSwipes}/${subStatus.freeLimit} Free');
+                        final Color badgeBg = isSub
+                            ? const Color(0xFFECFDF5)
+                            : (isLocked ? const Color(0xFFFEF2F2) : const Color(0xFFFFF7ED));
+                        final Color badgeFg = isSub
+                            ? const Color(0xFF047857)
+                            : (isLocked ? const Color(0xFFDC2626) : const Color(0xFFE9610B));
+
+                        return _buildCustomerMenuItem(
+                          Icons.workspace_premium_rounded,
+                          'Deal Swipes Pass',
+                          () => showDealSubscriptionBottomSheet(context),
+                          trailing: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: badgeBg,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: badgeFg.withValues(alpha: 0.25)),
+                            ),
+                            child: Text(
+                              badgeText,
+                              style: TextStyle(
+                                color: badgeFg,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
                     _buildCustomerMenuItem(
                       Icons.account_balance_wallet_outlined,
                       'My Wallet',
                       () => showMyWalletBottomSheet(context),
+                    ),
+                    _buildCustomerMenuItem(
+                      Icons.history_rounded,
+                      'History',
+                      () => showPointsHistoryBottomSheet(context),
+                    ),
+                    _buildCustomerMenuItem(
+                      Icons.card_giftcard_rounded,
+                      'My Rewards',
+                      () => showMyRewardsBottomSheet(context),
                     ),
                     _buildCustomerMenuItem(
                       Icons.qr_code_rounded,
@@ -1792,9 +1915,9 @@ extension _HomeScreenUiPart on _HomeScreenState {
                                       _followingRestaurants.removeAt(index);
                                     });
                                     setSheetState(() {});
-                                    await prefs.setString(
-                                      'cached_following_restaurants',
-                                      jsonEncode(_followingRestaurants),
+                                    await _saveFollowingRestaurantsCache(
+                                      prefs,
+                                      _followingRestaurants,
                                     );
                                   },
                                   style: OutlinedButton.styleFrom(

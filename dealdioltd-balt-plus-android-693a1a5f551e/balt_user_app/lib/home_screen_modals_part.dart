@@ -107,7 +107,7 @@ extension _HomeScreenModalsPart on _HomeScreenState {
                 }
               }
             });
-            prefs.setString('cached_following_restaurants', jsonEncode(_followingRestaurants));
+            _saveFollowingRestaurantsCache(prefs, _followingRestaurants);
 
             // Resolve real-time server profile and MyDD deal status from API for all restaurants
             for (final rest in list) {
@@ -214,15 +214,21 @@ extension _HomeScreenModalsPart on _HomeScreenState {
   }
 
   Future<void> _fetchProfileStats() async {
+    bool triggeredFollowingFetch = false;
     try {
       final prefs = await SharedPreferences.getInstance();
       final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
-      if (token == null) return;
+      if (token == null) {
+        if (mounted && _isLoadingFollowingRestaurants) {
+          setState(() => _isLoadingFollowingRestaurants = false);
+        }
+        return;
+      }
 
       final response = await http.get(
         Uri.parse('${ApiConfig.baseUrl}/user/profile-stats'),
         headers: {'Authorization': 'Bearer $token'},
-      );
+      ).timeout(const Duration(seconds: 8));
 
       if (response.statusCode == 401 || response.statusCode == 403 || response.statusCode == 404) {
         final bodyStr = response.body.toLowerCase();
@@ -333,7 +339,11 @@ extension _HomeScreenModalsPart on _HomeScreenState {
         }
 
         setState(() {
-          _myUserId = data['id'];
+          _myUserId = data['id'] is int ? data['id'] as int : int.tryParse(data['id']?.toString() ?? '');
+          if (_myUserId != null) {
+            prefs.setInt('myUserId', _myUserId!);
+            prefs.setString('userId', _myUserId!.toString());
+          }
           _followersCount = followersVal;
           _followingCount = followingVal;
           _shopownerBio = parsedBio;
@@ -377,6 +387,7 @@ extension _HomeScreenModalsPart on _HomeScreenState {
             prefs.setString('userOpeningHours', data['openingHours'].toString());
           }
         });
+        triggeredFollowingFetch = true;
         _fetchFollowingRestaurants();
         _fetchFollowersCount();
         _fetchUserReelsAndPosts();
@@ -386,6 +397,10 @@ extension _HomeScreenModalsPart on _HomeScreenState {
       }
     } catch (e) {
       debugPrint("Error fetching profile stats: $e");
+    } finally {
+      if (!triggeredFollowingFetch && _myUserId == null && mounted && _isLoadingFollowingRestaurants) {
+        setState(() => _isLoadingFollowingRestaurants = false);
+      }
     }
   }
 
@@ -428,6 +443,7 @@ extension _HomeScreenModalsPart on _HomeScreenState {
     try {
       final prefs = await SharedPreferences.getInstance();
       final Map<String, Map<String, dynamic>> followedMap = {};
+      bool serverSucceeded = false;
 
       final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
       if (token != null && _myUserId != null) {
@@ -435,9 +451,10 @@ extension _HomeScreenModalsPart on _HomeScreenState {
           final response = await http.get(
             Uri.parse('${ApiConfig.baseUrl}/user/following/$_myUserId'),
             headers: {'Authorization': 'Bearer $token'},
-          );
+          ).timeout(const Duration(seconds: 8));
 
           if (response.statusCode == 200) {
+            serverSucceeded = true;
             final List<dynamic> serverList = jsonDecode(response.body);
             for (final raw in serverList) {
               if (raw is Map<String, dynamic>) {
@@ -521,9 +538,14 @@ extension _HomeScreenModalsPart on _HomeScreenState {
         list.add(item);
       }
 
-      // Fallback to cache if list is empty
-      if (list.isEmpty) {
-        final cached = prefs.getString('cached_following_restaurants');
+      // Fallback to cache only if server fetch did not succeed and list is empty
+      if (list.isEmpty && !serverSucceeded) {
+        final userScope = ReelsRecommendationService.instance.activeUserKey;
+        final followingOwner = prefs.getString('cached_following_restaurants_owner');
+        final cached = prefs.getString('cached_following_restaurants_$userScope') ??
+            ((followingOwner == null || followingOwner == userScope || userScope == 'default_user')
+                ? prefs.getString('cached_following_restaurants')
+                : null);
         if (cached != null && cached.isNotEmpty) {
           try {
             final decoded = jsonDecode(cached);
@@ -536,15 +558,12 @@ extension _HomeScreenModalsPart on _HomeScreenState {
         }
       }
 
-      try {
-        await prefs.setString('cached_following_restaurants', jsonEncode(list));
-      } catch (e) {
-        debugPrint("Error caching following restaurants: $e");
-      }
+      await _saveFollowingRestaurantsCache(prefs, list);
 
       if (mounted) {
         setState(() {
           _followingRestaurants = list;
+          _isLoadingFollowingRestaurants = false;
         });
       }
       for (final f in list) {
@@ -566,7 +585,7 @@ extension _HomeScreenModalsPart on _HomeScreenState {
                     f['isRewardEnabled'] = sRewardEnabled;
                   }
                 });
-                prefs.setString('cached_following_restaurants', jsonEncode(_followingRestaurants));
+                _saveFollowingRestaurantsCache(prefs, _followingRestaurants);
               }
             }
           }).catchError((_) {});
@@ -579,6 +598,12 @@ extension _HomeScreenModalsPart on _HomeScreenState {
       );
     } catch (e) {
       debugPrint("Error fetching following restaurants: $e");
+    } finally {
+      if (mounted && _isLoadingFollowingRestaurants) {
+        setState(() {
+          _isLoadingFollowingRestaurants = false;
+        });
+      }
     }
   }
 
@@ -1423,13 +1448,19 @@ extension _HomeScreenModalsPart on _HomeScreenState {
                                 if (hasNetworkPhoto) {
                                   return CachedNetworkImage(
                                     imageUrl: resolvedPhoto,
+                                    width: 44,
+                                    height: 44,
                                     fit: BoxFit.cover,
                                     placeholder: (_, __) => Image.asset(
                                       'assets/icons/avatar_placeholder.png',
+                                      width: 44,
+                                      height: 44,
                                       fit: BoxFit.cover,
                                     ),
                                     errorWidget: (_, __, ___) => Image.asset(
                                       'assets/icons/avatar_placeholder.png',
+                                      width: 44,
+                                      height: 44,
                                       fit: BoxFit.cover,
                                     ),
                                   );

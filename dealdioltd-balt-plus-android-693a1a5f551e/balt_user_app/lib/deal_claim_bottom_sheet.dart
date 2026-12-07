@@ -2,8 +2,94 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:math';
+import 'dart:ui';
 import 'brand_profile_screen.dart';
+import 'services/deal_subscription_service.dart';
+import 'widgets/deal_subscription_bottom_sheet.dart';
 import 'widgets/home_feed_utils.dart';
+import 'widgets/home_feed_widgets.dart';
+
+/// Reactive in-memory + SharedPreferences tracker for deals the current user has already claimed.
+/// Keeps Home Feed banners, Reels Claim pills, and DealClaimBottomSheet instantaneously in sync.
+class DealClaimStateTracker {
+  DealClaimStateTracker._();
+
+  static final ValueNotifier<int> versionNotifier = ValueNotifier<int>(0);
+  static String _loadedUser = '';
+  static final Set<String> _claimedKeys = <String>{};
+  static final Map<String, int> _usedSwipesByKey = <String, int>{};
+
+  static int resolveMaxSwipes(Map<String, dynamic> dealData) {
+    final embedded = extractDealDataFromCaption(dealData['caption']?.toString());
+    final raw = dealData['dealSwipeLimit'] ??
+        dealData['maxSwipes'] ??
+        embedded['dealSwipeLimit'] ??
+        embedded['maxSwipes'] ??
+        1;
+    final parsed = int.tryParse(raw.toString()) ?? 1;
+    return parsed < 1 ? 1 : parsed;
+  }
+
+  static String resolveDealKey(Map<String, dynamic> dealData) {
+    final id = (dealData['id'] ?? dealData['serverId'] ?? dealData['reelId'] ?? '')
+        .toString()
+        .trim();
+    if (id.isNotEmpty && id != 'null') return 'deal_$id';
+    final shop = (dealData['username'] ?? dealData['shopName'] ?? 'shop').toString();
+    final title = (dealData['dealTitle'] ?? dealData['title'] ?? 'deal').toString();
+    return 'deal_${shop}_$title';
+  }
+
+  static Future<void> init({bool force = false}) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final currentUser = prefs.getString('userName') ?? 'guest';
+      if (!force && _loadedUser == currentUser && (_claimedKeys.isNotEmpty || _usedSwipesByKey.isNotEmpty)) {
+        return;
+      }
+      _loadedUser = currentUser;
+      _claimedKeys.clear();
+      _usedSwipesByKey.clear();
+
+      final claimedList = prefs.getStringList('claimed_deals_$currentUser') ?? [];
+      _claimedKeys.addAll(claimedList);
+
+      final countPrefix = 'claimed_count_${currentUser}_';
+      for (final key in prefs.getKeys()) {
+        if (key.startsWith(countPrefix)) {
+          final dealKey = key.substring(countPrefix.length);
+          final count = prefs.getInt(key) ?? 0;
+          if (count > 0) {
+            _usedSwipesByKey[dealKey] = count;
+          }
+        }
+      }
+      versionNotifier.value++;
+    } catch (_) {}
+  }
+
+  static int getUsedSwipesSync(Map<String, dynamic> dealData) {
+    final key = resolveDealKey(dealData);
+    final maxSwipes = resolveMaxSwipes(dealData);
+    final int stored = _usedSwipesByKey[key] ?? (_claimedKeys.contains(key) ? maxSwipes : 0);
+    return stored > maxSwipes ? maxSwipes : stored;
+  }
+
+  static bool isDealClaimedSync(Map<String, dynamic> dealData) {
+    final key = resolveDealKey(dealData);
+    if (_claimedKeys.contains(key)) return true;
+    final maxSwipes = resolveMaxSwipes(dealData);
+    return (_usedSwipesByKey[key] ?? 0) >= maxSwipes;
+  }
+
+  static void markClaimProgress(String dealKey, int usedSwipes, int maxSwipes) {
+    _usedSwipesByKey[dealKey] = usedSwipes;
+    if (usedSwipes >= maxSwipes) {
+      _claimedKeys.add(dealKey);
+    }
+    versionNotifier.value++;
+  }
+}
 
 void showDealClaimBottomSheet(BuildContext context, Map<String, dynamic> dealData) {
   if (isDealExpiredNow(dealData)) {
@@ -57,32 +143,17 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
   final double _buttonWidth = 70.0;
   final double _containerHeight = 58.0;
 
-  int get _maxSwipes {
-    final embedded = extractDealDataFromCaption(widget.dealData['caption']?.toString());
-    final raw = widget.dealData['dealSwipeLimit'] ??
-        widget.dealData['maxSwipes'] ??
-        embedded['dealSwipeLimit'] ??
-        embedded['maxSwipes'] ??
-        1;
-    final parsed = int.tryParse(raw.toString()) ?? 1;
-    return parsed < 1 ? 1 : parsed;
-  }
+  int get _maxSwipes => DealClaimStateTracker.resolveMaxSwipes(widget.dealData);
 
-  String get _dealUniqueKey {
-    final id = widget.dealData['id']?.toString() ?? widget.dealData['reelId']?.toString() ?? '';
-    final shop = widget.dealData['username']?.toString() ??
-        widget.dealData['shopName']?.toString() ??
-        'shop';
-    final title = widget.dealData['dealTitle']?.toString() ??
-        widget.dealData['title']?.toString() ??
-        'deal';
-    return id.isNotEmpty ? 'deal_$id' : 'deal_${shop}_$title';
-  }
+  String get _dealUniqueKey => DealClaimStateTracker.resolveDealKey(widget.dealData);
 
   @override
   void initState() {
     super.initState();
+    _usedSwipes = DealClaimStateTracker.getUsedSwipesSync(widget.dealData);
+    _isClaimed = DealClaimStateTracker.isDealClaimedSync(widget.dealData);
     _checkAlreadyClaimed();
+    DealSubscriptionService.instance.init(forceRemote: true);
   }
 
   Future<void> _checkAlreadyClaimed() async {
@@ -93,6 +164,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
       final countKey = 'claimed_count_${currentUser}_$_dealUniqueKey';
       int used = prefs.getInt(countKey) ?? (claimedList.contains(_dealUniqueKey) ? _maxSwipes : 0);
       if (used > _maxSwipes) used = _maxSwipes;
+      DealClaimStateTracker.markClaimProgress(_dealUniqueKey, used, _maxSwipes);
       if (mounted) {
         setState(() {
           _usedSwipes = used;
@@ -119,18 +191,71 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
           await prefs.setStringList(key, claimedList);
         }
       }
+      DealClaimStateTracker.markClaimProgress(_dealUniqueKey, _usedSwipes, _maxSwipes);
+      final sourceMap = widget.dealData['sourceItem'] is Map<String, dynamic>
+          ? widget.dealData['sourceItem'] as Map<String, dynamic>
+          : null;
       await SwipeTrackerService.recordCompletedSwipe(
         widget.dealData,
         isDealClaimSwipe: true,
-        sourceItem: widget.dealData['sourceItem'] is Map<String, dynamic>
-            ? widget.dealData['sourceItem'] as Map<String, dynamic>
-            : null,
+        sourceItem: sourceMap,
       );
+      await DealSubscriptionService.instance.recordDealSwipe();
+
+      // Auto-follow the shop on first deal swipe if the user isn't already following it
+      final shopName = (widget.dealData['username'] ??
+              widget.dealData['userName'] ??
+              widget.dealData['shopName'] ??
+              sourceMap?['username'] ??
+              sourceMap?['userName'] ??
+              '')
+          .toString()
+          .trim();
+      final userPhoto = (widget.dealData['userPhoto'] ??
+              widget.dealData['user_photo'] ??
+              widget.dealData['profilePic'] ??
+              sourceMap?['userPhoto'] ??
+              sourceMap?['user_photo'] ??
+              '')
+          .toString()
+          .trim();
+      final dynamic rawUid = widget.dealData['userId'] ??
+          widget.dealData['user_id'] ??
+          sourceMap?['userId'] ??
+          sourceMap?['user_id'];
+      final int? targetUid = rawUid is int
+          ? rawUid
+          : int.tryParse(rawUid?.toString() ?? '');
+      final String shopId = (widget.dealData['shopId'] ??
+              widget.dealData['shop_id'] ??
+              sourceMap?['shopId'] ??
+              sourceMap?['shop_id'] ??
+              '')
+          .toString()
+          .trim();
+      if (shopName.isNotEmpty) {
+        FeedPostFollowButton.autoFollowShopOnDealSwipe(
+          shopUsername: shopName,
+          userPhoto: userPhoto,
+          targetUserId: targetUid,
+          shopId: shopId,
+        );
+      }
     } catch (_) {}
   }
 
   Future<void> _confirmAndClaimDeal(BuildContext context, double maxDrag, String shopName) async {
     HapticFeedback.mediumImpact();
+    if (DealSubscriptionService.instance.isLocked) {
+      if (mounted) {
+        setState(() {
+          _dragPosition = 0;
+          _isDragging = false;
+        });
+      }
+      await showDealSubscriptionBottomSheet(context, triggeredByLimit: true);
+      return;
+    }
     final int maxSwipes = _maxSwipes;
     final int nextSwipeNum = (_usedSwipes + 1).clamp(1, maxSwipes);
     final int remainingAfterThis = (maxSwipes - nextSwipeNum).clamp(0, maxSwipes);
@@ -336,407 +461,529 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
     }
     if (formattedPrice.isEmpty) formattedPrice = '₹17.00';
 
-    return Container(
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.only(topLeft: Radius.circular(24), topRight: Radius.circular(24)),
-      ),
-      padding: const EdgeInsets.all(18).copyWith(bottom: MediaQuery.of(context).padding.bottom + 16),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Top Drag Handle
-          Center(
-            child: Container(
-              width: 44,
-              height: 5,
-              margin: const EdgeInsets.only(bottom: 16),
-              decoration: BoxDecoration(
-                color: Colors.grey[300],
-                borderRadius: BorderRadius.circular(3),
-              ),
-            ),
-          ),
+    return ValueListenableBuilder<DealSubscriptionStatus>(
+      valueListenable: DealSubscriptionService.instance.statusNotifier,
+      builder: (context, subStatus, _) {
+        final bool isDealLocked = subStatus.isLocked && !_isClaimed;
 
-          // FULL Live Customer Preview Card with Dynamic Shop Details
-          Container(
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: Colors.grey[200]!),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.08),
-                  blurRadius: 12,
-                  offset: const Offset(0, 4),
-                ),
-              ],
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Top Gradient Header
-                Container(
-                  padding: const EdgeInsets.only(top: 26, left: 18, right: 18, bottom: 20),
-                  decoration: const BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [
-                        Color(0xFF5A200B),
-                        Color(0xFF2C0F06),
-                      ],
-                    ),
+        return Container(
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.only(topLeft: Radius.circular(24), topRight: Radius.circular(24)),
+          ),
+          padding: const EdgeInsets.all(18).copyWith(bottom: MediaQuery.of(context).padding.bottom + 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Top Drag Handle
+              Center(
+                child: Container(
+                  width: 44,
+                  height: 5,
+                  margin: const EdgeInsets.only(bottom: 16),
+                  decoration: BoxDecoration(
+                    color: Colors.grey[300],
+                    borderRadius: BorderRadius.circular(3),
                   ),
-                  child: Stack(
-                    children: [
-                      // Sun Graphic Background Accent
-                      Positioned(
-                        right: -20,
-                        top: -15,
-                        child: Container(
-                          width: 140,
-                          height: 140,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: const Color(0xFFF1AE3E).withOpacity(0.35),
-                            border: Border.all(color: const Color(0xFFBC4C23).withOpacity(0.4), width: 14),
-                          ),
+                ),
+              ),
+
+              // FULL Live Customer Preview Card with Dynamic Shop Details
+              Container(
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: Colors.grey[200]!),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.08),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Top Gradient Header
+                    Container(
+                      padding: const EdgeInsets.only(top: 26, left: 18, right: 18, bottom: 20),
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            Color(0xFF5A200B),
+                            Color(0xFF2C0F06),
+                          ],
                         ),
                       ),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      child: Stack(
                         children: [
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 6,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFFAD055),
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
-                                child: Text(
-                                  offerBadge,
-                                  style: const TextStyle(
-                                    color: Color(0xFF301807),
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.bold,
-                                    letterSpacing: 0.4,
-                                  ),
-                                ),
+                          // Sun Graphic Background Accent
+                          Positioned(
+                            right: -20,
+                            top: -15,
+                            child: Container(
+                              width: 140,
+                              height: 140,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: const Color(0xFFF1AE3E).withOpacity(0.35),
+                                border: Border.all(color: const Color(0xFFBC4C23).withOpacity(0.4), width: 14),
                               ),
-                              if (discount.isNotEmpty)
+                            ),
+                          ),
+                          if (isDealLocked)
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const SizedBox(height: 6),
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                                   decoration: BoxDecoration(
-                                    color: const Color(0xFF10B981),
+                                    color: const Color(0xFFFAD055),
                                     borderRadius: BorderRadius.circular(20),
                                   ),
-                                  child: Text(
-                                    discount,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.bold,
-                                      letterSpacing: 0.3,
-                                    ),
+                                  child: const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.lock_rounded, color: Color(0xFF301807), size: 12),
+                                      SizedBox(width: 4),
+                                      Text(
+                                        'EXCLUSIVE DEAL · DETAILS LOCKED',
+                                        style: TextStyle(
+                                          color: Color(0xFF301807),
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.bold,
+                                          letterSpacing: 0.4,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withOpacity(0.18),
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(color: Colors.white30),
-                                ),
-                                child: Text(
-                                  'SWIPES: $_usedSwipes/$_maxSwipes',
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.bold,
-                                    letterSpacing: 0.3,
+                                const SizedBox(height: 14),
+                                // Blurred placeholder bars representing hidden offer details
+                                ImageFiltered(
+                                  imageFilter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Container(
+                                        width: 210,
+                                        height: 20,
+                                        decoration: BoxDecoration(
+                                          color: Colors.white.withOpacity(0.35),
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Container(
+                                        width: 140,
+                                        height: 14,
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFF0D8C8).withOpacity(0.3),
+                                          borderRadius: BorderRadius.circular(5),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          Text(
-                            title,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 22,
-                              fontWeight: FontWeight.bold,
-                              height: 1.1,
-                            ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 4),
-                          Row(
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  '$product · $formattedPrice',
-                                  style: const TextStyle(
-                                    color: Color(0xFFF0D8C8),
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                              if (originalPrice.isNotEmpty) ...[
-                                const SizedBox(width: 6),
-                                Text(
-                                  originalPrice,
-                                  style: const TextStyle(
-                                    color: Colors.white54,
-                                    fontSize: 12,
-                                    decoration: TextDecoration.lineThrough,
+                                const SizedBox(height: 12),
+                                const Text(
+                                  'Subscribe (£2 / month) to view deal details & swipe unlimited deals',
+                                  style: TextStyle(
+                                    color: Color(0xFFFDE68A),
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    height: 1.3,
                                   ),
                                 ),
                               ],
-                            ],
+                            )
+                          else
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 6,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFFAD055),
+                                        borderRadius: BorderRadius.circular(20),
+                                      ),
+                                      child: Text(
+                                        offerBadge,
+                                        style: const TextStyle(
+                                          color: Color(0xFF301807),
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.bold,
+                                          letterSpacing: 0.4,
+                                        ),
+                                      ),
+                                    ),
+                                    if (discount.isNotEmpty)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFF10B981),
+                                          borderRadius: BorderRadius.circular(20),
+                                        ),
+                                        child: Text(
+                                          discount,
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                            letterSpacing: 0.3,
+                                          ),
+                                        ),
+                                      ),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white.withOpacity(0.18),
+                                        borderRadius: BorderRadius.circular(20),
+                                        border: Border.all(color: Colors.white30),
+                                      ),
+                                      child: Text(
+                                        'SWIPES: $_usedSwipes/$_maxSwipes',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.bold,
+                                          letterSpacing: 0.3,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 10),
+                                Text(
+                                  title,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 22,
+                                    fontWeight: FontWeight.bold,
+                                    height: 1.1,
+                                  ),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                const SizedBox(height: 4),
+                                Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        '$product · $formattedPrice',
+                                        style: const TextStyle(
+                                          color: Color(0xFFF0D8C8),
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    if (originalPrice.isNotEmpty) ...[
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        originalPrice,
+                                        style: const TextStyle(
+                                          color: Colors.white54,
+                                          fontSize: 12,
+                                          decoration: TextDecoration.lineThrough,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                if (extraDetail.isNotEmpty) ...[
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    extraDetail,
+                                    style: const TextStyle(
+                                      color: Color(0xFFFDE68A),
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ],
+                              ],
+                            ),
+                        ],
+                      ),
+                    ),
+
+                    // Card Body
+                    Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          // Shop Details Row (Avatar + Shop Name + Location Subtitle)
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) => BrandProfileScreen(
+                                    brandName: shopName,
+                                    brandLogo: userPhoto,
+                                    bio: 'Fresh deals & unique offers from $shopName.',
+                                    category: 'American- Fried Chicken',
+                                    phone: '',
+                                    website: 'www.${shopName.toLowerCase().replaceAll(' ', '')}.com',
+                                    email: '',
+                                  ),
+                                ),
+                              );
+                            },
+                            child: Row(
+                              children: [
+                                userPhoto.isNotEmpty
+                                    ? Container(
+                                        width: 38,
+                                        height: 38,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: const Color(0xFFFAF5EF),
+                                          border: Border.all(color: Colors.grey[200]!),
+                                          image: DecorationImage(
+                                            image: NetworkImage(userPhoto),
+                                            fit: BoxFit.cover,
+                                          ),
+                                        ),
+                                      )
+                                    : Container(
+                                        width: 38,
+                                        height: 38,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: const Color(0xFFFAF5EF),
+                                          border: Border.all(color: Colors.grey[200]!),
+                                        ),
+                                        child: const Center(
+                                          child: Icon(
+                                            Icons.soup_kitchen_outlined,
+                                            color: Color(0xFFB34B22),
+                                            size: 20,
+                                          ),
+                                        ),
+                                      ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        shopName,
+                                        style: const TextStyle(
+                                          color: Color(0xFF1F291F),
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                      Text(
+                                        locationSub,
+                                        style: const TextStyle(
+                                          color: Color(0xFF7A8A7A),
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                          if (extraDetail.isNotEmpty) ...[
-                            const SizedBox(height: 4),
-                            Text(
-                              extraDetail,
-                              style: const TextStyle(
-                                color: Color(0xFFFDE68A),
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
+                          const SizedBox(height: 12),
+
+                          if (isDealLocked) ...[
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFF7ED),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: const Color(0xFFFED7AA)),
                               ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Icon(
+                                    Icons.workspace_premium_rounded,
+                                    color: Color(0xFFF05123),
+                                    size: 22,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          '${subStatus.freeLimit} Free Deal Swipes Completed',
+                                          style: const TextStyle(
+                                            color: Color(0xFF9A3412),
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          'You have used your first ${subStatus.freeLimit} free deal swipes. Swipe below to subscribe for 1 month (£2) and unlock unlimited deal swipes & full offer details.',
+                                          style: const TextStyle(
+                                            color: Color(0xFFC2410C),
+                                            fontSize: 12,
+                                            height: 1.38,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ] else ...[
+                            // Description Text
+                            Text(
+                              description,
+                              style: const TextStyle(
+                                color: Color(0xFF3A4A3A),
+                                fontSize: 13,
+                                height: 1.4,
+                              ),
+                            ),
+                            if (expiry.isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              Text(
+                                'Expiry on: $expiry',
+                                style: const TextStyle(
+                                  color: Color(0xFFE53935),
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 12),
+
+                            // In-Store Swipe Instruction Box
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                              decoration: BoxDecoration(
+                                color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFFECFDF5) : const Color(0xFFFFF7ED),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFFA7F3D0) : const Color(0xFFFED7AA),
+                                ),
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Icon(
+                                    (_isClaimed || _usedSwipes > 0) ? Icons.verified_rounded : Icons.storefront_rounded,
+                                    color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFF059669) : const Color(0xFFEA580C),
+                                    size: 20,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          _isClaimed
+                                              ? 'Offer Redeemed ($_usedSwipes/$_maxSwipes Swipes Used)'
+                                              : (_usedSwipes > 0
+                                                  ? 'Swiped $_usedSwipes/$_maxSwipes · ${_maxSwipes - _usedSwipes} Swipe(s) Left'
+                                                  : 'Claim in Front of Shop Only · ${_maxSwipes == 1 ? '1-Time Swipe' : '$_maxSwipes Swipes Allowed'}'),
+                                          style: TextStyle(
+                                            color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFF065F46) : const Color(0xFF9A3412),
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          _isClaimed
+                                              ? 'Show this screen to the shop staff. All $_maxSwipes allowed swipe(s) for this deal have been used.'
+                                              : (_usedSwipes > 0
+                                                  ? 'Show this screen to the shop staff! You still have ${_maxSwipes - _usedSwipes} swipe(s) remaining on this deal.'
+                                                  : 'Please swipe only in front of the shop staff at the counter. You can swipe to claim this offer up to $_maxSwipes time${_maxSwipes == 1 ? '' : 's'}!'),
+                                          style: TextStyle(
+                                            color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFF047857) : const Color(0xFFC2410C),
+                                            fontSize: 11.5,
+                                            height: 1.35,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ],
                         ],
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
+              ),
+              const SizedBox(height: 14),
 
-                // Card Body
-                Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // Shop Details Row (Avatar + Shop Name + Location Subtitle)
-                      GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => BrandProfileScreen(
-                                brandName: shopName,
-                                brandLogo: userPhoto,
-                                bio: 'Fresh deals & unique offers from $shopName.',
-                                category: 'American- Fried Chicken',
-                                phone: '',
-                                website: 'www.${shopName.toLowerCase().replaceAll(' ', '')}.com',
-                                email: '',
-                              ),
-                            ),
-                          );
-                        },
-                        child: Row(
-                          children: [
-                            userPhoto.isNotEmpty
-                                ? Container(
-                                    width: 38,
-                                    height: 38,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      color: const Color(0xFFFAF5EF),
-                                      border: Border.all(color: Colors.grey[200]!),
-                                      image: DecorationImage(
-                                        image: NetworkImage(userPhoto),
-                                        fit: BoxFit.cover,
-                                      ),
-                                    ),
-                                  )
-                                : Container(
-                                    width: 38,
-                                    height: 38,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      color: const Color(0xFFFAF5EF),
-                                      border: Border.all(color: Colors.grey[200]!),
-                                    ),
-                                    child: const Center(
-                                      child: Icon(
-                                        Icons.soup_kitchen_outlined,
-                                        color: Color(0xFFB34B22),
-                                        size: 20,
-                                      ),
-                                    ),
-                                  ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    shopName,
-                                    style: const TextStyle(
-                                      color: Color(0xFF1F291F),
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                  Text(
-                                    locationSub,
-                                    style: const TextStyle(
-                                      color: Color(0xFF7A8A7A),
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-
-                      // Description Text
-                      Text(
-                        description,
-                        style: const TextStyle(
-                          color: Color(0xFF3A4A3A),
-                          fontSize: 13,
-                          height: 1.4,
-                        ),
-                      ),
-                      if (expiry.isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        Text(
-                          'Expiry on: $expiry',
-                          style: const TextStyle(
-                            color: Color(0xFFE53935),
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 12),
-
-                      // In-Store Swipe Instruction Box
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+              // Live Swipe Warning Banner when user starts dragging the swipe handle
+              AnimatedSize(
+                duration: const Duration(milliseconds: 180),
+                child: (_isDragging && !_isClaimed && !isDealLocked)
+                    ? Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
                         decoration: BoxDecoration(
-                          color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFFECFDF5) : const Color(0xFFFFF7ED),
+                          color: const Color(0xFFFEF2F2),
                           borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFFA7F3D0) : const Color(0xFFFED7AA),
-                          ),
+                          border: Border.all(color: const Color(0xFFFECACA)),
                         ),
                         child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Icon(
-                              (_isClaimed || _usedSwipes > 0) ? Icons.verified_rounded : Icons.storefront_rounded,
-                              color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFF059669) : const Color(0xFFEA580C),
-                              size: 20,
-                            ),
-                            const SizedBox(width: 10),
+                            const Icon(Icons.info_outline_rounded, color: Color(0xFFDC2626), size: 18),
+                            const SizedBox(width: 8),
                             Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    _isClaimed
-                                        ? 'Offer Redeemed ($_usedSwipes/$_maxSwipes Swipes Used)'
-                                        : (_usedSwipes > 0
-                                            ? 'Swiped $_usedSwipes/$_maxSwipes · ${_maxSwipes - _usedSwipes} Swipe(s) Left'
-                                            : 'Claim in Front of Shop Only · ${_maxSwipes == 1 ? '1-Time Swipe' : '$_maxSwipes Swipes Allowed'}'),
-                                    style: TextStyle(
-                                      color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFF065F46) : const Color(0xFF9A3412),
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    _isClaimed
-                                        ? 'Show this screen to the shop staff. All $_maxSwipes allowed swipe(s) for this deal have been used.'
-                                        : (_usedSwipes > 0
-                                            ? 'Show this screen to the shop staff! You still have ${_maxSwipes - _usedSwipes} swipe(s) remaining on this deal.'
-                                            : 'Please swipe only in front of the shop staff at the counter. You can swipe to claim this offer up to $_maxSwipes time${_maxSwipes == 1 ? '' : 's'}!'),
-                                    style: TextStyle(
-                                      color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFF047857) : const Color(0xFFC2410C),
-                                      fontSize: 11.5,
-                                      height: 1.35,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  ),
-                                ],
+                              child: Text(
+                                _maxSwipes <= 1
+                                    ? 'Swipe only in front of the shop! You can only swipe this offer once.'
+                                    : 'Swipe only in front of the shop! (Swipe ${_usedSwipes + 1} of $_maxSwipes)',
+                                style: const TextStyle(
+                                  color: Color(0xFFB91C1C),
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
                             ),
                           ],
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
+                      )
+                    : const SizedBox.shrink(),
+              ),
 
-          // Live Swipe Warning Banner when user starts dragging the swipe handle
-          AnimatedSize(
-            duration: const Duration(milliseconds: 180),
-            child: (_isDragging && !_isClaimed)
-                ? Container(
-                    margin: const EdgeInsets.only(bottom: 10),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFEF2F2),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFFFECACA)),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.info_outline_rounded, color: Color(0xFFDC2626), size: 18),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            _maxSwipes <= 1
-                                ? 'Swipe only in front of the shop! You can only swipe this offer once.'
-                                : 'Swipe only in front of the shop! (Swipe ${_usedSwipes + 1} of $_maxSwipes)',
-                            style: const TextStyle(
-                              color: Color(0xFFB91C1C),
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  )
-                : const SizedBox.shrink(),
+              // Swipe to Claim Action Button
+              _buildSwipeWidget(context, shopName, isDealLocked: isDealLocked),
+            ],
           ),
-
-          // Swipe to Claim Action Button
-          _buildSwipeWidget(context, shopName),
-        ],
-      ),
+        );
+      },
     );
   }
 
-  Widget _buildSwipeWidget(BuildContext context, String shopName) {
+  Widget _buildSwipeWidget(BuildContext context, String shopName, {bool isDealLocked = false}) {
     final int maxSwipes = _maxSwipes;
     if (_isClaimed) {
       return GestureDetector(
@@ -780,76 +1027,102 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
         final maxDrag = constraints.maxWidth - _buttonWidth - 4;
         final int remaining = (maxSwipes - _usedSwipes).clamp(1, maxSwipes);
 
-        return Container(
-          width: double.infinity,
-          height: _containerHeight,
-          decoration: BoxDecoration(
-            color: const Color(0xFFF05123),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Stack(
-            children: [
-              Center(
-                child: Padding(
-                  padding: const EdgeInsets.only(left: 56, right: 12),
-                  child: Text(
-                    _isDragging
-                        ? "Swipe in front of shop (${_usedSwipes + 1}/$maxSwipes)"
-                        : (_usedSwipes > 0
-                            ? "Swipe again ($_usedSwipes/$maxSwipes used · $remaining left)"
-                            : (maxSwipes > 1
-                                ? "Swipe to claim deal ($maxSwipes swipes allowed)"
-                                : "Swipe to claim deal")),
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.bold,
+        return GestureDetector(
+          onTap: isDealLocked
+              ? () {
+                  HapticFeedback.mediumImpact();
+                  showDealSubscriptionBottomSheet(context, triggeredByLimit: true);
+                }
+              : null,
+          child: Container(
+            width: double.infinity,
+            height: _containerHeight,
+            decoration: BoxDecoration(
+              color: const Color(0xFFF05123),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Stack(
+              children: [
+                Center(
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 56, right: 12),
+                    child: Text(
+                      isDealLocked
+                          ? "Swipe to unlock deal (£2 / month)"
+                          : (_isDragging
+                              ? "Swipe in front of shop (${_usedSwipes + 1}/$maxSwipes)"
+                              : (_usedSwipes > 0
+                                  ? "Swipe again ($_usedSwipes/$maxSwipes used · $remaining left)"
+                                  : (maxSwipes > 1
+                                      ? "Swipe to claim deal ($maxSwipes swipes allowed)"
+                                      : "Swipe to claim deal"))),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
                 ),
-              ),
-              Positioned(
-                left: _dragPosition + 2,
-                top: 2,
-                bottom: 2,
-                child: GestureDetector(
-                  onHorizontalDragStart: (_) {
-                    setState(() {
-                      _isDragging = true;
-                    });
-                  },
-                  onHorizontalDragUpdate: (details) {
-                    setState(() {
-                      _isDragging = true;
-                      _dragPosition += details.delta.dx;
-                      if (_dragPosition < 0) _dragPosition = 0;
-                      if (_dragPosition > maxDrag) _dragPosition = maxDrag;
-                    });
-                  },
-                  onHorizontalDragEnd: (details) {
-                    if (_dragPosition > maxDrag * 0.75) {
-                      _confirmAndClaimDeal(context, maxDrag, shopName);
-                    } else {
+                Positioned(
+                  left: _dragPosition + 2,
+                  top: 2,
+                  bottom: 2,
+                  child: GestureDetector(
+                    onHorizontalDragStart: (_) {
                       setState(() {
-                        _dragPosition = 0;
-                        _isDragging = false;
+                        _isDragging = true;
                       });
-                    }
-                  },
-                  child: Container(
-                    width: _buttonWidth,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: const Center(
-                      child: Icon(Icons.keyboard_double_arrow_right, color: Color(0xFFF05123), size: 32),
+                    },
+                    onHorizontalDragUpdate: (details) {
+                      setState(() {
+                        _isDragging = true;
+                        _dragPosition += details.delta.dx;
+                        if (_dragPosition < 0) _dragPosition = 0;
+                        if (_dragPosition > maxDrag) _dragPosition = maxDrag;
+                      });
+                    },
+                    onHorizontalDragEnd: (details) {
+                      if (isDealLocked) {
+                        final bool attemptedSwipe = _dragPosition > maxDrag * 0.25;
+                        setState(() {
+                          _dragPosition = 0;
+                          _isDragging = false;
+                        });
+                        if (attemptedSwipe) {
+                          HapticFeedback.mediumImpact();
+                          showDealSubscriptionBottomSheet(context, triggeredByLimit: true);
+                        }
+                        return;
+                      }
+                      if (_dragPosition > maxDrag * 0.75) {
+                        _confirmAndClaimDeal(context, maxDrag, shopName);
+                      } else {
+                        setState(() {
+                          _dragPosition = 0;
+                          _isDragging = false;
+                        });
+                      }
+                    },
+                    child: Container(
+                      width: _buttonWidth,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Center(
+                        child: Icon(
+                          isDealLocked ? Icons.lock_rounded : Icons.keyboard_double_arrow_right,
+                          color: const Color(0xFFF05123),
+                          size: isDealLocked ? 24 : 32,
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         );
       },

@@ -11,10 +11,12 @@ import 'package:video_player/video_player.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import '../api_config.dart';
+import '../mydd_auth_service.dart';
 import '../notification_model.dart';
 import '../deal_claim_bottom_sheet.dart';
 import '../screens/favourites_screen.dart';
 import '../services/reels_recommendation_service.dart';
+import '../services/deal_subscription_service.dart';
 import 'home_feed_utils.dart';
 import 'likes_and_plays_bottom_sheet.dart';
 
@@ -27,14 +29,49 @@ class FeedPostLikeButton extends StatefulWidget {
   State<FeedPostLikeButton> createState() => _FeedPostLikeButtonState();
 }
 
-class _FeedPostLikeButtonState extends State<FeedPostLikeButton> {
+class _FeedPostLikeButtonState extends State<FeedPostLikeButton>
+    with SingleTickerProviderStateMixin {
   bool _isLiked = false;
   int _likesCount = 0;
+  late final AnimationController _bounceController;
+  late final Animation<double> _bounceScale;
 
   @override
   void initState() {
     super.initState();
+    _bounceController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 380),
+    );
+    _bounceScale = TweenSequence<double>([
+      TweenSequenceItem(
+        tween: Tween<double>(begin: 1.0, end: 0.75)
+            .chain(CurveTween(curve: Curves.easeOut)),
+        weight: 18,
+      ),
+      TweenSequenceItem(
+        tween: Tween<double>(begin: 0.75, end: 1.32)
+            .chain(CurveTween(curve: Curves.easeOutBack)),
+        weight: 42,
+      ),
+      TweenSequenceItem(
+        tween: Tween<double>(begin: 1.32, end: 0.93)
+            .chain(CurveTween(curve: Curves.easeInOut)),
+        weight: 20,
+      ),
+      TweenSequenceItem(
+        tween: Tween<double>(begin: 0.93, end: 1.0)
+            .chain(CurveTween(curve: Curves.easeOut)),
+        weight: 20,
+      ),
+    ]).animate(_bounceController);
     _initFromPost();
+  }
+
+  @override
+  void dispose() {
+    _bounceController.dispose();
+    super.dispose();
   }
 
   void _initFromPost() {
@@ -56,9 +93,13 @@ class _FeedPostLikeButtonState extends State<FeedPostLikeButton> {
       });
     }
     if (widget.post['isLiked'] != oldWidget.post['isLiked']) {
-      setState(() {
-        _isLiked = widget.post['isLiked'] == true;
-      });
+      final bool nextLiked = widget.post['isLiked'] == true;
+      if (nextLiked != _isLiked) {
+        setState(() {
+          _isLiked = nextLiked;
+        });
+        _bounceController.forward(from: 0.0);
+      }
     }
   }
 
@@ -87,6 +128,7 @@ class _FeedPostLikeButtonState extends State<FeedPostLikeButton> {
       );
       return;
     }
+    HapticFeedback.lightImpact();
     setState(() {
       _isLiked = !_isLiked;
       if (_isLiked) {
@@ -95,6 +137,7 @@ class _FeedPostLikeButtonState extends State<FeedPostLikeButton> {
         if (_likesCount > 0) _likesCount--;
       }
     });
+    _bounceController.forward(from: 0.0);
     widget.post['likes'] = _likesCount.toString();
     widget.post['isLiked'] = _isLiked;
     ReelsRecommendationService.instance.recordReelInteraction(
@@ -212,10 +255,13 @@ class _FeedPostLikeButtonState extends State<FeedPostLikeButton> {
         GestureDetector(
           onTap: _handleLikeTap,
           behavior: HitTestBehavior.opaque,
-          child: Icon(
-            _isLiked ? Icons.favorite : Icons.favorite_border,
-            color: _isLiked ? Colors.redAccent : Colors.black,
-            size: 28,
+          child: ScaleTransition(
+            scale: _bounceScale,
+            child: Icon(
+              _isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+              color: _isLiked ? const Color(0xFFFF2D55) : Colors.black,
+              size: 28,
+            ),
           ),
         ),
         if (!likesDisabled) ...[
@@ -341,15 +387,181 @@ class _FeedPostSaveButtonState extends State<FeedPostSaveButton> {
 class FeedPostFollowButton extends StatefulWidget {
   static final ValueNotifier<Map<String, dynamic>?> globalFollowNotifier = ValueNotifier<Map<String, dynamic>?>(null);
 
+  /// Automatically follows a shop when a user swipes/claims one of its reel/post
+  /// deals while not already following that shop. Updates local state, global UI
+  /// buttons + Home followed-shops bar, MySQL `/auth/follow`, and MyDD follow.
+  static Future<bool> autoFollowShopOnDealSwipe({
+    required String shopUsername,
+    String? userPhoto,
+    int? targetUserId,
+    String? shopId,
+  }) async {
+    final cleanShop = shopUsername.trim();
+    if (cleanShop.isEmpty ||
+        cleanShop.toLowerCase() == 'balt shop' ||
+        cleanShop.toLowerCase() == 'unknown') {
+      return false;
+    }
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final myUsername =
+          (prefs.getString('userName') ?? prefs.getString('username') ?? '').trim();
+      final myRole = (prefs.getString('userRole') ?? 'user').trim().toLowerCase();
+
+      // Never follow self
+      if (myUsername.isNotEmpty &&
+          myUsername.toLowerCase() == cleanShop.toLowerCase()) {
+        return false;
+      }
+      if (myRole == 'shopowner' &&
+          myUsername.toLowerCase() == cleanShop.toLowerCase()) {
+        return false;
+      }
+
+      // Already following -> nothing to do
+      if (prefs.getBool('following_$cleanShop') == true) {
+        return false;
+      }
+      for (final k in prefs.getKeys()) {
+        if (k.startsWith('following_') &&
+            k.substring('following_'.length).trim().toLowerCase() ==
+                cleanShop.toLowerCase() &&
+            prefs.getBool(k) == true) {
+          return false;
+        }
+      }
+
+      // 1. Persist local follow state & optimistic UI broadcast
+      await prefs.setBool('following_$cleanShop', true);
+      final countKey = 'follower_count_$cleanShop';
+      final currentCount = prefs.getInt(countKey) ?? 0;
+      await prefs.setInt(countKey, currentCount + 1 > 0 ? currentCount + 1 : 1);
+
+      ReelsRecommendationService.instance.recordFollowChange(cleanShop, true);
+
+      final cleanPhoto = (userPhoto ?? '').trim();
+      globalFollowNotifier.value = {
+        'username': cleanShop,
+        'isFollowing': true,
+        'userPhoto': cleanPhoto,
+        'source': 'deal_swipe_auto_follow',
+      };
+
+      // 2. Create follow notification for the shop
+      try {
+        final fromUser = myUsername.isNotEmpty ? myUsername : 'balt.user';
+        final myPhoto =
+            prefs.getString('userPhoto') ?? prefs.getString('profilePhoto') ?? '';
+        await NotificationStorage.createNotification(
+          type: 'follow',
+          fromUsername: fromUser,
+          fromUserPhoto: myPhoto,
+          toUsername: cleanShop,
+          message: 'started following your shop.',
+        );
+      } catch (_) {}
+
+      // 3. Resolve shop userId + MyDD shopId & persist to backend /auth/follow
+      int? resolvedUserId = targetUserId;
+      String resolvedShopId = (shopId ?? '').trim();
+      String resolvedPhoto = cleanPhoto;
+
+      if (resolvedUserId == null || resolvedShopId.isEmpty) {
+        try {
+          final userRes = await http
+              .get(
+                Uri.parse(
+                  '${ApiConfig.baseUrl}/auth/user-by-name/${Uri.encodeComponent(cleanShop)}',
+                ),
+              )
+              .timeout(const Duration(seconds: 5));
+          if (userRes.statusCode == 200) {
+            final userData = jsonDecode(userRes.body);
+            if (userData is Map) {
+              resolvedUserId ??= userData['id'] is int
+                  ? userData['id'] as int
+                  : int.tryParse(userData['id']?.toString() ?? '');
+              if (resolvedShopId.isEmpty) {
+                resolvedShopId = (userData['shopId'] ?? '').toString().trim();
+              }
+              if (resolvedPhoto.isEmpty) {
+                resolvedPhoto =
+                    (userData['userPhoto'] ?? userData['logo'] ?? '')
+                        .toString()
+                        .trim();
+              }
+            }
+          }
+        } catch (e) {
+          debugPrint('[AutoFollowOnSwipe] user lookup error: $e');
+        }
+      }
+
+      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
+      if (resolvedUserId != null && token != null && token.isNotEmpty) {
+        try {
+          await http
+              .post(
+                Uri.parse('${ApiConfig.baseUrl}/auth/follow'),
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Authorization': 'Bearer $token',
+                },
+                body: jsonEncode({'followingId': resolvedUserId}),
+              )
+              .timeout(const Duration(seconds: 6));
+        } catch (e) {
+          debugPrint('[AutoFollowOnSwipe] /auth/follow error: $e');
+        }
+      }
+
+      // 4. Sync MyDD follow if this shop has a linked MyDD shopId
+      if (resolvedShopId.isNotEmpty &&
+          resolvedShopId.toLowerCase() != 'null') {
+        try {
+          MyDDAuthService.followAgent(agentId: resolvedShopId);
+        } catch (e) {
+          debugPrint('[AutoFollowOnSwipe] MyDD followAgent error: $e');
+        }
+      }
+
+      // 5. Re-notify after backend commit so HomeScreen fetches the committed MySQL row
+      globalFollowNotifier.value = {
+        'username': cleanShop,
+        'isFollowing': true,
+        'userPhoto': resolvedPhoto,
+        'source': 'deal_swipe_auto_follow_synced',
+        'syncedAt': DateTime.now().millisecondsSinceEpoch,
+      };
+      return true;
+    } catch (e) {
+      debugPrint('[AutoFollowOnSwipe] error: $e');
+      return false;
+    }
+  }
+
   final String targetUsername;
   final String? userPhoto;
   final bool isDarkTheme;
+  final Color? followBgColor;
+  final double? minWidth;
+  final double? height;
+  final double borderRadius;
+  final double fontSize;
+  final VoidCallback? onFollowTap;
 
   const FeedPostFollowButton({
     Key? key,
     required this.targetUsername,
     this.userPhoto,
     this.isDarkTheme = false,
+    this.followBgColor,
+    this.minWidth,
+    this.height,
+    this.borderRadius = 8,
+    this.fontSize = 13,
+    this.onFollowTap,
   }) : super(key: key);
 
   @override
@@ -434,6 +646,7 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
   }
 
   Future<void> _toggleFollow() async {
+    widget.onFollowTap?.call();
     final newStatus = !_isFollowing;
     debugPrint("LOGCAT_DEBUG: [_toggleFollow] called, newStatus=$newStatus, targetUsername='${widget.targetUsername}'");
     setState(() {
@@ -515,7 +728,7 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
 
     final Color buttonBg = _isFollowing
         ? (widget.isDarkTheme ? Colors.white24 : const Color(0xFFEFEFEF))
-        : const Color(0xFF262626);
+        : (widget.followBgColor ?? const Color(0xFF262626));
 
     final Color textColor = _isFollowing
         ? (widget.isDarkTheme ? Colors.white : Colors.black)
@@ -525,16 +738,24 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
       onTap: _toggleFollow,
       behavior: HitTestBehavior.opaque,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+        constraints: widget.minWidth != null
+            ? BoxConstraints(minWidth: widget.minWidth!, minHeight: widget.height ?? 0)
+            : null,
+        height: widget.height,
+        alignment: widget.minWidth != null || widget.height != null ? Alignment.center : null,
+        padding: EdgeInsets.symmetric(
+          horizontal: widget.minWidth != null ? 18 : 16,
+          vertical: widget.height != null ? 0 : 7,
+        ),
         decoration: BoxDecoration(
           color: buttonBg,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(widget.borderRadius),
         ),
         child: Text(
           _isFollowing ? 'Following' : 'Follow',
           style: TextStyle(
             color: textColor,
-            fontSize: 13,
+            fontSize: widget.fontSize,
             fontWeight: FontWeight.bold,
           ),
         ),
@@ -684,225 +905,250 @@ class _DealCardOverlayState extends State<DealCardOverlay> {
     }
     if (formattedPrice.isEmpty) formattedPrice = '£13.99';
 
-    return GestureDetector(
-      onTap: () {
-        showDealClaimBottomSheet(context, widget.post);
-      },
-      child: Container(
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: Colors.grey[200]!),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.1),
-              blurRadius: 12,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Top Dark Warm Gradient Card Header
-            Container(
-              height: 150,
-              padding: const EdgeInsets.all(16),
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    Color(0xFF5A200B),
-                    Color(0xFF2C0F06),
-                  ],
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        DealSubscriptionService.instance.statusNotifier,
+        DealClaimStateTracker.versionNotifier,
+      ]),
+      builder: (context, _) {
+        final subStatus = DealSubscriptionService.instance.currentStatus;
+        final bool isClaimed = DealClaimStateTracker.isDealClaimedSync(widget.post);
+        final bool isLocked = !isClaimed && subStatus.isLocked;
+        return GestureDetector(
+          onTap: () {
+            showDealClaimBottomSheet(context, widget.post);
+          },
+          child: Container(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: Colors.grey[200]!),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.1),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
                 ),
-              ),
-              child: Stack(
-                children: [
-                  // Sun Graphic Background Accent
-                  Positioned(
-                    right: -20,
-                    top: -10,
-                    child: Container(
-                      width: 120,
-                      height: 120,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: const Color(0xFFF1AE3E).withOpacity(0.35),
-                        border: Border.all(color: const Color(0xFFBC4C23).withOpacity(0.4), width: 12),
-                      ),
+              ],
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Top Dark Warm Gradient Card Header
+                Container(
+                  height: 150,
+                  padding: const EdgeInsets.all(16),
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        Color(0xFF5A200B),
+                        Color(0xFF2C0F06),
+                      ],
                     ),
                   ),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.end,
+                  child: Stack(
                     children: [
-                      // Gold LIMITED TIME Badge
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFAD055),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: const Text(
-                          'LIMITED TIME',
-                          style: TextStyle(
-                            color: Color(0xFF301807),
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: 0.4,
+                      // Sun Graphic Background Accent
+                      Positioned(
+                        right: -20,
+                        top: -10,
+                        child: Container(
+                          width: 120,
+                          height: 120,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: const Color(0xFFF1AE3E).withOpacity(0.35),
+                            border: Border.all(color: const Color(0xFFBC4C23).withOpacity(0.4), width: 12),
                           ),
                         ),
                       ),
-                      const SizedBox(height: 8),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          // Gold LIMITED TIME / LOCKED / ALREADY CLAIMED Badge
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: isClaimed ? const Color(0xFF10B981) : const Color(0xFFFAD055),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Text(
+                              isClaimed
+                                  ? 'ALREADY CLAIMED'
+                                  : (isLocked ? 'DEAL DETAILS LOCKED' : 'LIMITED TIME'),
+                              style: TextStyle(
+                                color: isClaimed ? Colors.white : const Color(0xFF301807),
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: 0.4,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            isLocked ? 'Exclusive Shop Deal Available' : title,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 20,
+                              fontWeight: FontWeight.bold,
+                              height: 1.1,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            isLocked
+                                ? 'Subscribe (£2/month) to reveal offer & swipe unlimited'
+                                : '$product · $formattedPrice',
+                            style: const TextStyle(
+                              color: Color(0xFFF0D8C8),
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+
+                // Card Body with Shop Details & Action Bar
+                Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Shop Avatar + Name + Subtitle Location Row
+                      Row(
+                        children: [
+                          (userPhoto.isNotEmpty &&
+                                  userPhoto.startsWith('http') &&
+                                  !userPhoto.contains('photo-1568901346375'))
+                              ? Container(
+                                  width: 38,
+                                  height: 38,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: const Color(0xFFFAF5EF),
+                                    border: Border.all(color: Colors.grey[200]!),
+                                    image: DecorationImage(
+                                      image: NetworkImage(userPhoto),
+                                      fit: BoxFit.cover,
+                                    ),
+                                  ),
+                                )
+                              : Container(
+                                  width: 38,
+                                  height: 38,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: const Color(0xFFFAF5EF),
+                                    border: Border.all(color: Colors.grey[200]!),
+                                    image: const DecorationImage(
+                                      image: AssetImage('assets/icons/placeholder.png'),
+                                      fit: BoxFit.cover,
+                                    ),
+                                  ),
+                                ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  shopName,
+                                  style: const TextStyle(
+                                    color: Color(0xFF1F291F),
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                Text(
+                                  locationSub,
+                                  style: const TextStyle(
+                                    color: Color(0xFF7A8A7A),
+                                    fontSize: 12,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+
+                      // Description Text
                       Text(
-                        title,
+                        isLocked
+                            ? 'You have used ${subStatus.freeLimit} free deal swipes. Tap to unlock full deal details with the £2/month Unlimited Pass.'
+                            : description,
                         style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
-                          height: 1.1,
+                          color: Color(0xFF3A4A3A),
+                          fontSize: 13,
+                          height: 1.4,
                         ),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '$product · $formattedPrice',
-                        style: const TextStyle(
-                          color: Color(0xFFF0D8C8),
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
+                      const SizedBox(height: 10),
 
-            // Card Body with Shop Details & Action Bar
-            Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Shop Avatar + Name + Subtitle Location Row
-                  Row(
-                    children: [
-                      (userPhoto.isNotEmpty &&
-                              userPhoto.startsWith('http') &&
-                              !userPhoto.contains('photo-1568901346375'))
-                          ? Container(
-                              width: 38,
-                              height: 38,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: const Color(0xFFFAF5EF),
-                                border: Border.all(color: Colors.grey[200]!),
-                                image: DecorationImage(
-                                  image: NetworkImage(userPhoto),
-                                  fit: BoxFit.cover,
-                                ),
-                              ),
-                            )
-                          : Container(
-                              width: 38,
-                              height: 38,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: const Color(0xFFFAF5EF),
-                                border: Border.all(color: Colors.grey[200]!),
-                                image: const DecorationImage(
-                                  image: AssetImage('assets/icons/placeholder.png'),
-                                  fit: BoxFit.cover,
-                                ),
-                              ),
-                            ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                      // Bottom Claim Action Ticket Box
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: isClaimed ? const Color(0xFFECFDF5) : const Color(0xFFFFF7ED),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: isClaimed ? const Color(0xFFA7F3D0) : const Color(0xFFFED7AA),
+                          ),
+                        ),
+                        child: Row(
                           children: [
-                            Text(
-                              shopName,
-                              style: const TextStyle(
-                                color: Color(0xFF1F291F),
-                                fontSize: 14,
-                                fontWeight: FontWeight.bold,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                            Icon(
+                              isClaimed
+                                  ? Icons.check_circle_rounded
+                                  : (isLocked ? Icons.lock_rounded : Icons.storefront_rounded),
+                              color: isClaimed ? const Color(0xFF059669) : const Color(0xFFEA580C),
+                              size: 18,
                             ),
-                            Text(
-                              locationSub,
-                              style: const TextStyle(
-                                color: Color(0xFF7A8A7A),
-                                fontSize: 12,
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                isClaimed
+                                    ? 'Already Claimed · Tap to show redeemed deal at shop'
+                                    : (isLocked
+                                        ? 'Subscribe 1 month (£2) for unlimited deal swipes'
+                                        : 'Swipe only in front of the shop to claim (1-time swipe only)'),
+                                style: TextStyle(
+                                  color: isClaimed ? const Color(0xFF065F46) : const Color(0xFF9A3412),
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
                             ),
                           ],
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 10),
-
-                  // Description Text
-                  Text(
-                    description,
-                    style: const TextStyle(
-                      color: Color(0xFF3A4A3A),
-                      fontSize: 13,
-                      height: 1.4,
-                    ),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 10),
-
-                  // Bottom Claim Action Ticket Box
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFFF7ED),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFFFED7AA)),
-                    ),
-                    child: const Row(
-                      children: [
-                        Icon(
-                          Icons.storefront_rounded,
-                          color: Color(0xFFEA580C),
-                          size: 18,
-                        ),
-                        SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Swipe only in front of the shop to claim (1-time swipe only)',
-                            style: TextStyle(
-                              color: Color(0xFF9A3412),
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }

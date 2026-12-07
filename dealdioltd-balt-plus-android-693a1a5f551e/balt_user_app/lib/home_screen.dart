@@ -29,14 +29,17 @@ import 'direct_chat_screen.dart';
 import 'notification_service.dart';
 import 'notification_model.dart';
 import 'notification_screen.dart';
+import 'mydd_auth_service.dart';
 import 'deal_claim_bottom_sheet.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:google_fonts/google_fonts.dart' hide Config;
 import 'widgets/reel_upload_progress_banner.dart';
 import 'widgets/reel_text_overlay.dart';
+import 'widgets/shop_wallet_tab_view.dart';
 import 'services/reel_upload_manager.dart';
 import 'services/reels_recommendation_service.dart';
+import 'services/deal_subscription_service.dart';
 import 'audio_cache_manager.dart';
 
 // Modular Sub-Screens and Widgets
@@ -45,11 +48,19 @@ import 'screens/customer_edit_profile_screen.dart';
 import 'screens/saved_reels_screen.dart';
 import 'screens/favourites_screen.dart';
 import 'screens/location_picker_screen.dart';
+import 'screens/my_deals_screen.dart';
+import 'screens/my_rewards_screen.dart';
+import 'widgets/inline_spar_deals_feed.dart';
+import 'widgets/home_feed_shimmer.dart';
 import 'screens/profile_image_crop_screen.dart';
 import 'screens/profile_reels_player_screen.dart';
 import 'screens/my_dd_card_screen.dart';
 import 'widgets/my_dd_qr_bottom_sheet.dart';
 import 'widgets/my_wallet_bottom_sheet.dart';
+import 'widgets/deal_subscription_bottom_sheet.dart';
+import 'widgets/wallet_reels_flip_circle.dart';
+import 'tutorial/tutorial_manager.dart';
+import 'tutorial/tutorial_overlay.dart';
 import 'widgets/home_feed_utils.dart';
 import 'widgets/home_feed_widgets.dart';
 import 'widgets/likes_and_plays_bottom_sheet.dart';
@@ -117,8 +128,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _fetchRestaurants();
         _pollChatAndNotificationsOnce();
       }
-      if (index == 0) _fetchFeedFromApi(loadMore: false, isRefresh: true);
+      if (index == 0) {
+        if (_showInlineWallet) {
+          setState(() => _showInlineWallet = false);
+          _scheduleTutorialResumeIfPending();
+        } else {
+          _fetchFeedFromApi(loadMore: false, isRefresh: true);
+        }
+      }
       return;
+    }
+    if (index != 0) {
+      _tutorialManager.pauseOverlay();
     }
     ReelAudioManager.stopAll();
     FeedVideoManager.stopAll();
@@ -136,6 +157,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
     if (index == 0) {
       _fetchRestaurants();
+      if (!_showInlineWallet) {
+        _scheduleTutorialResumeIfPending();
+      }
     }
     if (index == 3) {
       _fetchRestaurants();
@@ -149,7 +173,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   void _handleBackPress() {
+    if (_tutorialManager.isVisible) {
+      _tutorialManager.skipTutorial();
+      return;
+    }
     if (_activeNavIndex == 0) {
+      if (_showInlineWallet) {
+        setState(() => _showInlineWallet = false);
+        _scheduleTutorialResumeIfPending();
+        return;
+      }
+      if (_showInlineDeals) {
+        setState(() => _showInlineDeals = false);
+        return;
+      }
       return;
     }
     ReelAudioManager.stopAll();
@@ -190,6 +227,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   String _profileRole = 'user';
   int? _myUserId;
   List<dynamic> _followingRestaurants = [];
+  bool _isLoadingFollowingRestaurants = true;
   final List<Map<String, dynamic>> _homeFeedData = [];
 
   final List<Map<String, dynamic>> _reelsData = [];
@@ -215,6 +253,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _searchCategoryIndex = 0;
   final TextEditingController _searchController = TextEditingController();
   int _unreadNotificationCount = 0;
+  bool _showInlineDeals = false;
+  bool _showInlineWallet = false;
+  final GlobalKey<MyWalletBottomSheetState> _inlineWalletKey = GlobalKey<MyWalletBottomSheetState>();
+  final InlineSparDealsController _inlineDealsController = InlineSparDealsController();
+  final TutorialManager _tutorialManager = TutorialManager();
+  final GlobalKey _tutorialWalletTargetKey = GlobalKey();
+  final GlobalKey _tutorialFollowingTargetKey = GlobalKey();
+  final GlobalKey _tutorialStoriesBarKey = GlobalKey();
+
+  void _scheduleTutorialResumeIfPending() {
+    if (_tutorialManager.isTutorialCompleted || _isAdminUser || _userRole == 'shopowner') {
+      return;
+    }
+    Future.delayed(const Duration(milliseconds: 520), () {
+      if (!mounted) return;
+      if (_activeNavIndex == 0 && !_showInlineWallet && !_isAdminUser && _userRole != 'shopowner') {
+        _tutorialManager.resumeNextPendingStep();
+      }
+    });
+  }
   bool _hidePostArrowFor5Sec = false;
   Timer? _postArrowHideTimer;
 
@@ -625,6 +683,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
     // Canonical session & feed initialization for App Startup, Auth Restoration, and Fresh Login
     _initializeAuthenticatedSession();
+    ShopWalletTabView.warmGlobalWalletsCache();
+    MyWalletBottomSheet.warmCache();
+    _tutorialManager.initialize().then((_) {
+      if (!mounted || _tutorialManager.isTutorialCompleted) return;
+      Future.delayed(const Duration(milliseconds: 750), () {
+        if (!mounted) return;
+        if (_activeNavIndex == 0 &&
+            !_showInlineWallet &&
+            !_isAdminUser &&
+            _userRole != 'shopowner') {
+          _tutorialManager.startIfNeeded();
+        }
+      });
+    });
 
     _authSubscription = FirebaseAuth.instance.authStateChanges().listen((user) {
       if (user != null && mounted) {
@@ -645,10 +717,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       await prefs.remove('deleted_reel_signatures');
       await prefs.remove('deleted_reel_urls');
 
+      // Restore persisted numeric user ID immediately so /user/following can start in parallel
+      _myUserId ??= prefs.getInt('myUserId') ?? int.tryParse(prefs.getString('userId') ?? '');
+
       final currentUser = user ?? FirebaseAuth.instance.currentUser;
 
       // 1. Load cached state for instant visual feedback & restore active upload banner
       await ReelsRecommendationService.instance.init();
+      await DealSubscriptionService.instance.init();
+      await DealClaimStateTracker.init(force: true);
       await ReelUploadManager.instance.restorePersistedUploads();
       await _loadUserRole();
       await _loadCachedFeedAndReels();
@@ -701,6 +778,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       await prefs.setString('userRole', effectiveRole);
       await prefs.setString('userEmail', effectiveEmail);
       await prefs.setString('userName', effectiveName);
+      unawaited(DealSubscriptionService.instance.init());
+      unawaited(DealClaimStateTracker.init(force: true));
 
       final previousUserKey = ReelsRecommendationService.instance.activeUserKey;
       await ReelsRecommendationService.instance.setActiveUser(
@@ -760,7 +839,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         unawaited(_syncUserWithBackend());
       }
 
-      // 4. Fetch profile stats and fresh feed concurrently in background
+      // 4. Fire restaurant list & followed restaurants IMMEDIATELY in parallel
+      // (never wait behind feed fetch or profile-stats round-trip when userId is known)
+      unawaited(_fetchRestaurants());
+      if (_myUserId != null) {
+        unawaited(_fetchFollowingRestaurants());
+      }
+
+      // 5. Fetch profile stats concurrently in background
       unawaited(_fetchProfileStats().then((_) async {
         await ReelsRecommendationService.instance.setActiveUser(
           userId: _myUserId?.toString() ?? prefs.getString('userId'),
@@ -769,14 +855,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         );
       }).catchError((_) {}));
 
-      // 5. Fetch fresh personalized recommendations in background
+      // 6. Fetch fresh personalized recommendations in background
       await _fetchFeedFromApi(loadMore: false);
 
-      // 6. Fetch user-specific reels & posts for profile tab
+      // 7. Fetch user-specific reels & posts for profile tab
       unawaited(_fetchUserReelsAndPosts());
 
-      // 7. Fetch restaurant list for customer tab
-      _fetchRestaurants();
+      // 7.5. Warm-cache MyDD Points notifications once in background so Notifications opens instantly
+      unawaited(MyDDAuthService.fetchNotifications(offset: 0, count: 20).then((items) async {
+        if (items.isNotEmpty) {
+          await prefs.setString('cached_mydd_notifications_v1', jsonEncode(items));
+        }
+      }).catchError((_) {}));
 
       // 8. Register push notification token
       if (effectiveName.isNotEmpty) {
@@ -790,6 +880,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           _isLoadingApi = false;
         });
       }
+    }
+  }
+
+  Future<void> _saveFollowingRestaurantsCache(
+    SharedPreferences prefs,
+    List<dynamic> list,
+  ) async {
+    try {
+      final encoded = jsonEncode(list);
+      final userScope = ReelsRecommendationService.instance.activeUserKey;
+      await prefs.setString('cached_following_restaurants_$userScope', encoded);
+      await prefs.setString('cached_following_restaurants', encoded);
+      await prefs.setString('cached_following_restaurants_owner', userScope);
+    } catch (e) {
+      debugPrint("Error caching following restaurants: $e");
     }
   }
 
@@ -1383,6 +1488,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     ReelsRecommendationService.instance.signalsChangedNotifier.removeListener(_handleRecommendationSignalsChanged);
     _feedPageController.dispose();
     _restaurantSearchController.dispose();
+    _inlineDealsController.dispose();
+    _tutorialManager.dispose();
     FeedVideoManager.disposeAllPooledControllers();
     super.dispose();
   }
@@ -1396,33 +1503,112 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
 
+  OnboardingTutorialStep? _buildActiveTutorialStep() {
+    if (!_tutorialManager.isVisible ||
+        _activeNavIndex != 0 ||
+        _showInlineWallet ||
+        _isAdminUser ||
+        _userRole == 'shopowner') {
+      return null;
+    }
+
+    if (_tutorialManager.activeStepId == TutorialManager.stepWallet) {
+      return OnboardingTutorialStep(
+        id: TutorialManager.stepWallet,
+        targetKey: _tutorialWalletTargetKey,
+        shape: OnboardingSpotlightShape.circle,
+        padding: 6.0,
+        messagePrefix: 'Tap here to open\nyour ',
+        messageHighlight: 'Wallet!',
+        primaryActionLabel: 'Next',
+        stepNumber: 1,
+        totalSteps: 2,
+      );
+    }
+
+    if (_tutorialManager.activeStepId == TutorialManager.stepFollowing) {
+      final bool hasFollowButton =
+          _tutorialFollowingTargetKey.currentContext != null;
+      return OnboardingTutorialStep(
+        id: TutorialManager.stepFollowing,
+        targetKey: hasFollowButton
+            ? _tutorialFollowingTargetKey
+            : _tutorialStoriesBarKey,
+        shape: OnboardingSpotlightShape.roundedRect,
+        padding: 6.0,
+        borderRadius: 12.0,
+        messagePrefix: 'Follow your ',
+        messageHighlight: 'favourite shops',
+        messageSuffix: '\nand discover more!',
+        primaryActionLabel: 'Got It',
+        stepNumber: 2,
+        totalSteps: 2,
+      );
+    }
+
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final bool isWhiteTheme = !_isAdminUser && (_activeNavIndex == 0 || _activeNavIndex == 2 || _activeNavIndex == 3 || _activeNavIndex == 4);
-    return PopScope(
-      canPop: _activeNavIndex == 0 || _isAdminUser,
-      onPopInvokedWithResult: (didPop, result) {
-        if (didPop) return;
-        _handleBackPress();
+    return ListenableBuilder(
+      listenable: _tutorialManager,
+      builder: (context, _) {
+        final activeTutorialStep = _buildActiveTutorialStep();
+        return PopScope(
+          canPop: (_activeNavIndex == 0 &&
+                  !_showInlineWallet &&
+                  !_showInlineDeals &&
+                  activeTutorialStep == null) ||
+              _isAdminUser,
+          onPopInvokedWithResult: (didPop, result) {
+            if (didPop) return;
+            _handleBackPress();
+          },
+          child: AnnotatedRegion<SystemUiOverlayStyle>(
+            value: isWhiteTheme
+                ? SystemUiOverlayStyle.dark.copyWith(
+                    statusBarColor: Colors.transparent,
+                    statusBarIconBrightness: Brightness.dark,
+                    statusBarBrightness: Brightness.light,
+                  )
+                : SystemUiOverlayStyle.light.copyWith(
+                    statusBarColor: Colors.transparent,
+                    statusBarIconBrightness: Brightness.light,
+                    statusBarBrightness: Brightness.dark,
+                  ),
+            child: Stack(
+              children: [
+                Scaffold(
+                  backgroundColor: isWhiteTheme ? Colors.white : Colors.black,
+                  body: _buildBody(),
+                  bottomNavigationBar: _buildBottomNavigationBar(),
+                ),
+                if (activeTutorialStep != null)
+                  Positioned.fill(
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: OnboardingTutorialOverlay(
+                        step: activeTutorialStep,
+                        onSkip: () => _tutorialManager.skipTutorial(),
+                        onPrimaryAction: () {
+                          if (activeTutorialStep.id == TutorialManager.stepWallet) {
+                            _tutorialManager.completeWalletStep(
+                              advanceImmediately: true,
+                            );
+                          } else {
+                            _tutorialManager.completeFollowingStep();
+                          }
+                        },
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
       },
-      child: AnnotatedRegion<SystemUiOverlayStyle>(
-        value: isWhiteTheme
-            ? SystemUiOverlayStyle.dark.copyWith(
-                statusBarColor: Colors.transparent,
-                statusBarIconBrightness: Brightness.dark,
-                statusBarBrightness: Brightness.light,
-              )
-            : SystemUiOverlayStyle.light.copyWith(
-                statusBarColor: Colors.transparent,
-                statusBarIconBrightness: Brightness.light,
-                statusBarBrightness: Brightness.dark,
-              ),
-        child: Scaffold(
-          backgroundColor: isWhiteTheme ? Colors.white : Colors.black,
-          body: _buildBody(),
-          bottomNavigationBar: _buildBottomNavigationBar(),
-        ),
-      ),
     );
   }
 

@@ -462,265 +462,6 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
 
 
 
-  void _showFollowListBottomSheet(String type, int targetId) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (BuildContext context) {
-        return Container(
-          height: MediaQuery.of(context).size.height * 0.7,
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-          ),
-          child: Column(
-            children: [
-              Container(
-                margin: const EdgeInsets.symmetric(vertical: 12),
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Colors.black12,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                child: Row(
-                  children: [
-                    Text(
-                      type == 'followers' ? 'Followers' : 'Following',
-                      style: const TextStyle(
-                        color: Colors.black,
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    if (type == 'followers' && _ddFollowersCount > 0) ...[
-                      const Spacer(),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFE9610B).withOpacity(0.12),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          '${_followersCount + _ddFollowersCount} Total',
-                          style: const TextStyle(
-                            color: Color(0xFFE9610B),
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              const Divider(color: Colors.black12),
-              Expanded(
-                child: FutureBuilder<List<dynamic>>(
-                  future: () async {
-                    List<dynamic> list = [];
-                    try {
-                      final prefs = await SharedPreferences.getInstance();
-                      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
-                      if (token != null) {
-                        final response = await http.get(
-                          Uri.parse('${ApiConfig.baseUrl}/user/$type/$targetId'),
-                          headers: {'Authorization': 'Bearer $token'},
-                        );
-
-                        if (response.statusCode == 200) {
-                          list = jsonDecode(response.body) as List<dynamic>;
-                        }
-                      }
-                      if (type == 'followers' && list.isEmpty && _isFollowing) {
-                        final myName = prefs.getString('userName') ?? 'You';
-                        final myPhoto = prefs.getString('userPhoto') ?? '';
-                        list = [
-                          {
-                            'username': myName,
-                            'bio': 'Following ${widget.brandName}',
-                            'userPhoto': myPhoto,
-                          }
-                        ];
-                      }
-                    } catch (e) {
-                      debugPrint("Error fetching follow list: $e");
-                    }
-                    return list;
-                  }(),
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState == ConnectionState.waiting) {
-                      return const Center(child: CircularProgressIndicator(color: Color(0xFFE9610B)));
-                    }
-                    final list = snapshot.data ?? [];
-                    final bool showDdRow = (type == 'followers' && _ddFollowersCount > 0);
-
-                    if (list.isEmpty && !showDdRow) {
-                      return Center(
-                        child: Text(
-                          type == 'followers' ? 'No followers yet' : 'Not following anyone yet',
-                          style: const TextStyle(color: Colors.black54, fontSize: 16),
-                        ),
-                      );
-                    }
-
-                    final int totalItems = list.length + (showDdRow ? 1 : 0);
-
-                    return ListView.builder(
-                      physics: const BouncingScrollPhysics(),
-                      itemCount: totalItems,
-                      itemBuilder: (context, index) {
-                        if (showDdRow && index == 0) {
-                          return ListTile(
-                            leading: Container(
-                              width: 44,
-                              height: 44,
-                              decoration: const BoxDecoration(
-                                gradient: LinearGradient(
-                                  colors: [Color(0xFFE9610B), Color(0xFFFF9800)],
-                                  begin: Alignment.topLeft,
-                                  end: Alignment.bottomRight,
-                                ),
-                                shape: BoxShape.circle,
-                              ),
-                              child: const Icon(Icons.stars_rounded, color: Colors.white, size: 24),
-                            ),
-                            title: Row(
-                              children: [
-                                const Text(
-                                  'MyDD Point Followers',
-                                  style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
-                                ),
-                                if (_shopId != null && _shopId!.isNotEmpty) ...[
-                                  const SizedBox(width: 6),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFE9610B).withOpacity(0.12),
-                                      borderRadius: BorderRadius.circular(6),
-                                    ),
-                                    child: Text(
-                                      '#$_shopId',
-                                      style: const TextStyle(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.bold,
-                                        color: Color(0xFFE9610B),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                            subtitle: Text(
-                              '$_ddFollowersCount members following on DD Point',
-                              style: const TextStyle(color: Colors.black54),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            trailing: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFE9610B).withOpacity(0.1),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Text(
-                                '$_ddFollowersCount',
-                                style: const TextStyle(
-                                  color: Color(0xFFE9610B),
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 12.5,
-                                ),
-                              ),
-                            ),
-                          );
-                        }
-
-                        final itemIndex = showDdRow ? index - 1 : index;
-                        final item = list[itemIndex];
-                        final username = (item['username'] ?? 'User').toString();
-                        final bio = (item['bio'] ?? 'Welcome to my profile!').toString();
-                        final rawPhoto = (item['userPhoto'] ?? item['photoUrl'] ?? item['avatar'] ?? item['profilePhoto'] ?? '').toString().trim();
-                        String resolvedPhoto = rawPhoto;
-                        if (resolvedPhoto.isNotEmpty && !resolvedPhoto.startsWith('http') && !File(resolvedPhoto).existsSync()) {
-                          resolvedPhoto = 'https://firebasestorage.googleapis.com/v0/b/${ApiConfig.storageBucket}/o/profile_photos%2F$resolvedPhoto';
-                        }
-                        final bool hasNetworkPhoto = resolvedPhoto.startsWith('http') && !resolvedPhoto.contains('photo-1568901346375');
-                        final bool hasLocalPhoto = resolvedPhoto.isNotEmpty && !resolvedPhoto.startsWith('http') && File(resolvedPhoto).existsSync();
-
-                        return ListTile(
-                          onTap: () {
-                            Navigator.pop(context);
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => BrandProfileScreen(
-                                  brandName: username,
-                                  brandLogo: resolvedPhoto,
-                                ),
-                              ),
-                            );
-                          },
-                          leading: ClipRRect(
-                            borderRadius: BorderRadius.circular(22),
-                            child: Container(
-                              width: 44,
-                              height: 44,
-                              color: const Color(0xFFF1F5F9),
-                              child: () {
-                                if (hasNetworkPhoto) {
-                                  return CachedNetworkImage(
-                                    imageUrl: resolvedPhoto,
-                                    fit: BoxFit.cover,
-                                    placeholder: (_, __) => Image.asset(
-                                      'assets/icons/avatar_placeholder.png',
-                                      fit: BoxFit.cover,
-                                    ),
-                                    errorWidget: (_, __, ___) => Image.asset(
-                                      'assets/icons/avatar_placeholder.png',
-                                      fit: BoxFit.cover,
-                                    ),
-                                  );
-                                }
-                                if (hasLocalPhoto) {
-                                  return Image.file(
-                                    File(resolvedPhoto),
-                                    fit: BoxFit.cover,
-                                  );
-                                }
-                                return Image.asset(
-                                  'assets/icons/avatar_placeholder.png',
-                                  fit: BoxFit.cover,
-                                );
-                              }(),
-                            ),
-                          ),
-                          title: Text(
-                            username,
-                            style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
-                          ),
-                          subtitle: Text(
-                            bio,
-                            style: const TextStyle(color: Colors.black54),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        );
-                      },
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
   Future<void> _launchUrl(String urlString) async {
     if (urlString.trim().isEmpty) return;
     String target = urlString.trim();
@@ -1025,6 +766,17 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
     }).toList();
   }
 
+  int? _parseOpeningTimeMinutes(String raw) {
+    final m = RegExp(r'(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?', caseSensitive: false).firstMatch(raw.trim());
+    if (m == null) return null;
+    int hour = int.tryParse(m.group(1) ?? '') ?? 0;
+    final int minute = int.tryParse(m.group(2) ?? '0') ?? 0;
+    final String meridiem = (m.group(3) ?? '').toUpperCase();
+    if (meridiem == 'PM' && hour < 12) hour += 12;
+    if (meridiem == 'AM' && hour == 12) hour = 0;
+    return hour * 60 + minute;
+  }
+
   bool _computeIsShopOpen() {
     if (_shopStatus.toLowerCase() == 'suspended' ||
         _shopStatus.toLowerCase() == 'closed' ||
@@ -1032,7 +784,8 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
       return false;
     }
     final weekly = _parseWeeklySchedule(_openingHours);
-    final weekday = DateTime.now().weekday; // 1 = Monday, 7 = Sunday
+    final now = DateTime.now();
+    final weekday = now.weekday; // 1 = Monday, 7 = Sunday
     const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
     final todayName = days[(weekday - 1).clamp(0, 6)];
     Map<String, dynamic>? todayEntry;
@@ -1045,19 +798,44 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
     if (todayEntry != null && todayEntry['isClosed'] == true) {
       return false;
     }
+    final hoursStr = (todayEntry?['hours'] ?? '').toString().trim();
+    if (hoursStr.isNotEmpty) {
+      final lower = hoursStr.toLowerCase();
+      if (lower.contains('24 hour') || lower.contains('24/7')) return true;
+      final parts = hoursStr.split(RegExp(r'\s*[-–—to]+\s*', caseSensitive: false));
+      if (parts.length >= 2) {
+        final openMin = _parseOpeningTimeMinutes(parts[0]);
+        final closeMin = _parseOpeningTimeMinutes(parts[1]);
+        if (openMin != null && closeMin != null) {
+          final nowMin = now.hour * 60 + now.minute;
+          if (closeMin <= openMin) {
+            return nowMin >= openMin || nowMin < closeMin;
+          }
+          return nowMin >= openMin && nowMin < closeMin;
+        }
+      }
+    }
     return true;
   }
 
-  Widget _buildAboutTab() {
+  Widget _buildAboutTab({required SliverOverlapAbsorberHandle overlapHandle}) {
     final bool isOpen = _computeIsShopOpen();
     final parsedBioMap = _parseEncodedBio(_bio);
     final String cleanBio = (parsedBioMap['bio'] ?? '').isNotEmpty
         ? parsedBioMap['bio']!
         : (_bio.split('\n').where((l) => !l.contains('§')).join('\n').trim());
-    return ListView(
-      physics: const ClampingScrollPhysics(),
+    return DynamicStickyTabScrollView(
+      key: const ValueKey('about_sticky_tab'),
+      storageKey: const PageStorageKey<String>('about_tab_scroll'),
+      outerController: _nestedScrollController,
+      overlapHandle: overlapHandle,
+      pinnedTopHeight: _pinnedTopHeight(context),
       padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 16.0),
-      children: [
+      recalculationKey: _lastTabIndex,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
         // 1. Business Bio Card
         _buildInfoCard(
           title: 'About the Business',
@@ -1315,13 +1093,26 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
             ],
           ),
         ),
-        const SizedBox(height: 36),
+        const SizedBox(height: 24),
       ],
+      ),
     );
   }
 
   Future<void> _fetchShopRewards() async {
     if (!mounted || !_hasRewardsTab) return;
+    // Preload this shop's dynamic getAgentDetailsV4 wallet(s) in parallel
+    // so tapping the Wallet tab renders immediately with zero loading shimmer.
+    if (_shopId != null && _shopId!.trim().isNotEmpty) {
+      ShopWalletTabView.preloadShopWallets(
+        shopId: _shopId!,
+        brandName: widget.brandName,
+        brandAddress: _address.isNotEmpty ? _address : _location,
+      );
+    }
+    if (_shopDeals.isEmpty) {
+      _shopDeals = _getDefaultShopDeals();
+    }
     setState(() {
       _isLoadingRewards = true;
     });
@@ -1329,7 +1120,14 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
     try {
       final shopIdentifier = (_targetUserId != null) ? _targetUserId.toString() : Uri.encodeComponent(widget.brandName);
       final url = Uri.parse('${ApiConfig.baseUrl}/auth/shop/$shopIdentifier/rewards');
-      final res = await http.get(url).timeout(const Duration(seconds: 5));
+      final prefs = await SharedPreferences.getInstance();
+      final cachedMyddToken = prefs.getString('mydd_v3_access_token') ?? prefs.getString('mydd_access_token');
+      final res = await http.get(
+        url,
+        headers: {
+          if (cachedMyddToken != null && cachedMyddToken.isNotEmpty) 'x-mydd-token': cachedMyddToken,
+        },
+      ).timeout(const Duration(seconds: 6));
 
       if (res.statusCode == 200 && mounted) {
         final data = jsonDecode(res.body);
@@ -1420,11 +1218,16 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
     showDealClaimBottomSheet(context, formattedDeal);
   }
 
-  Widget _buildRewardsTab() {
+  Widget _buildRewardsTab({required SliverOverlapAbsorberHandle overlapHandle}) {
+    final double pinnedTop = _pinnedTopHeight(context);
+
     if (_isLoadingRewards && _shopDeals.isEmpty) {
-      return const Center(
-        child: Padding(
-          padding: EdgeInsets.all(32.0),
+      return DynamicStickyTabScrollView(
+        outerController: _nestedScrollController,
+        overlapHandle: overlapHandle,
+        pinnedTopHeight: pinnedTop,
+        padding: const EdgeInsets.all(32.0),
+        child: const Center(
           child: CircularProgressIndicator(
             valueColor: AlwaysStoppedAnimation<Color>(Color(0xFFE9610B)),
           ),
@@ -1437,96 +1240,142 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
         : _getDefaultShopDeals();
 
     if (displayDeals.isEmpty) {
-      return RefreshIndicator(
-        color: const Color(0xFFE9610B),
-        onRefresh: _fetchShopRewards,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 48.0),
+      return DynamicStickyTabScrollView(
+        outerController: _nestedScrollController,
+        overlapHandle: overlapHandle,
+        pinnedTopHeight: pinnedTop,
+        padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 48.0),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Center(
-              child: Container(
-                width: 64,
-                height: 64,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Colors.black.withOpacity(0.04),
-                  border: Border.all(color: Colors.black12, width: 1.5),
-                ),
-                child: const Icon(
-                  Icons.local_offer_outlined,
-                  color: Color(0xFFE9610B),
-                  size: 30,
-                ),
+            Container(
+              width: 64,
+              height: 64,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.black.withOpacity(0.04),
+                border: Border.all(color: Colors.black12, width: 1.5),
+              ),
+              child: const Icon(
+                Icons.local_offer_outlined,
+                color: Color(0xFFE9610B),
+                size: 30,
               ),
             ),
             const SizedBox(height: 12),
-            const Center(
-              child: Text(
-                'No Deals Available',
-                style: TextStyle(
-                  color: Color(0xFF0A1123),
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                ),
+            const Text(
+              'No Deals Available',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Color(0xFF0A1123),
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
               ),
             ),
             const SizedBox(height: 6),
-            Center(
-              child: Text(
-                'When ${widget.brandName} offers deals, they will appear here.',
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.black54, fontSize: 13),
-              ),
+            Text(
+              'When ${widget.brandName} offers deals, they will appear here.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.black54, fontSize: 13),
             ),
           ],
         ),
       );
     }
 
-    return RefreshIndicator(
-      color: const Color(0xFFE9610B),
-      onRefresh: _fetchShopRewards,
-      child: ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16.0, 16.0, 16.0, 36.0),
-        children: [
-          Row(
-            children: [
-              const Text(
-                'All Deals',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF0A1123),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final mediaQuery = MediaQuery.of(context);
+        final double totalViewportHeight =
+            (constraints.maxHeight.isFinite && constraints.maxHeight > 0)
+                ? constraints.maxHeight
+                : mediaQuery.size.height;
+        final double handleExtent = overlapHandle.layoutExtent ?? 0.0;
+        final double effectivePinnedExtent =
+            handleExtent > 0.0 ? handleExtent : pinnedTop;
+        final double availableViewportHeight =
+            (totalViewportHeight - effectivePinnedExtent)
+                .clamp(0.0, double.infinity);
+        final double availableWidth =
+            constraints.maxWidth > 0 ? constraints.maxWidth : mediaQuery.size.width;
+
+        // Calculate actual 2-column deals grid height dynamically from viewport width
+        final double gridContentWidth = (availableWidth - 32.0 - 10.0).clamp(1.0, double.infinity);
+        final double tileWidth = gridContentWidth / 2.0;
+        final double tileHeight = tileWidth / 0.62;
+        final int rowCount = (displayDeals.length / 2).ceil();
+        final double totalDealsHeight =
+            16.0 + 22.0 + 12.0 + (rowCount * tileHeight) + ((rowCount > 0 ? rowCount - 1 : 0) * 10.0) + 16.0;
+        final bool canInnerScroll = totalDealsHeight > (availableViewportHeight + 1.0);
+
+        final ScrollPhysics dealsPhysics = StickyAwareTabScrollPhysics(
+          canOuterScrollUp: _canOuterScrollUp,
+          canOuterScrollDown: _canOuterScrollDown,
+          canInnerScroll: canInnerScroll,
+        );
+
+        Widget list = CustomScrollView(
+          key: const PageStorageKey<String>('deals_tab_scroll'),
+          physics: dealsPhysics,
+          slivers: [
+            SliverOverlapInjector(handle: overlapHandle),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16.0, 16.0, 16.0, 12.0),
+                child: Row(
+                  children: [
+                    const Text(
+                      'All Deals',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF0A1123),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '(${displayDeals.length})',
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: Colors.grey.shade600,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(width: 8),
-              Text(
-                '(${displayDeals.length})',
-                style: TextStyle(
-                  fontSize: 14,
-                  color: Colors.grey.shade600,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              childAspectRatio: 0.62,
-              crossAxisSpacing: 10,
-              mainAxisSpacing: 10,
             ),
-            itemCount: displayDeals.length,
-            itemBuilder: (ctx, idx) => _buildDealCard(displayDeals[idx], isGrid: true),
-          ),
-        ],
-      ),
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(
+                16.0,
+                0.0,
+                16.0,
+                canInnerScroll ? (24.0 + mediaQuery.padding.bottom) : 16.0,
+              ),
+              sliver: SliverGrid(
+                delegate: SliverChildBuilderDelegate(
+                  (ctx, idx) => _buildDealCard(displayDeals[idx], isGrid: true),
+                  childCount: displayDeals.length,
+                ),
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  childAspectRatio: 0.62,
+                  crossAxisSpacing: 10,
+                  mainAxisSpacing: 10,
+                ),
+              ),
+            ),
+          ],
+        );
+
+        if (!canInnerScroll) {
+          return ScrollConfiguration(
+            behavior: const NoOverscrollBehavior(),
+            child: list,
+          );
+        }
+        return list;
+      },
     );
   }
 

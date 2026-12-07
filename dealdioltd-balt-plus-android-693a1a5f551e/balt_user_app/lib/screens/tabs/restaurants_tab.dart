@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -8,7 +9,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../brand_profile_screen.dart';
 import '../../direct_chat_screen.dart';
 import '../../widgets/home_feed_utils.dart';
+import '../../widgets/home_feed_widgets.dart';
 import '../../api_config.dart';
+import '../restaurant_search_screen.dart';
 
 class RestaurantsTab extends StatefulWidget {
   final List<Map<String, dynamic>> registeredRestaurants;
@@ -45,8 +48,10 @@ class RestaurantsTab extends StatefulWidget {
 }
 
 class _RestaurantsTabState extends State<RestaurantsTab> {
+  static final Map<String, int> _shopDealCountCache = {};
+  static final Set<String> _fetchingDealCounts = {};
+
   int get _unreadChatCount => widget.unreadChatCount;
-  final TextEditingController _restaurantSearchController = TextEditingController();
   final Map<String, String> _restaurantCovers = {};
   String _profileName = '';
   String _shopCoverUrl = '';
@@ -55,6 +60,48 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
   void initState() {
     super.initState();
     _loadProfileData();
+    _prefetchShopDealCounts();
+  }
+
+  @override
+  void didUpdateWidget(covariant RestaurantsTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.registeredRestaurants.length != widget.registeredRestaurants.length) {
+      _prefetchShopDealCounts();
+    }
+  }
+
+  void _prefetchShopDealCounts() {
+    for (final rest in widget.registeredRestaurants) {
+      final shopId = (rest['shopId'] ?? rest['shop_id'] ?? '').toString().trim();
+      final isRewardEnabled = rest['isRewardEnabled'] != false &&
+          rest['isRewardEnabled'] != 0 &&
+          rest['isRewardEnabled']?.toString().toLowerCase() != 'false';
+      if (shopId.isEmpty || !isRewardEnabled) continue;
+      if (_shopDealCountCache.containsKey(shopId) || _fetchingDealCounts.contains(shopId)) continue;
+
+      final identifier = (rest['id'] != null)
+          ? rest['id'].toString()
+          : Uri.encodeComponent((rest['username'] ?? rest['name'] ?? '').toString().trim());
+      if (identifier.isEmpty) continue;
+
+      _fetchingDealCounts.add(shopId);
+      http
+          .get(Uri.parse('${ApiConfig.baseUrl}/auth/shop/$identifier/rewards'))
+          .timeout(const Duration(seconds: 6))
+          .then((res) {
+        if (res.statusCode == 200) {
+          final data = jsonDecode(res.body);
+          if (data is Map && data['deals'] is List) {
+            final count = (data['deals'] as List).length;
+            _shopDealCountCache[shopId] = count;
+            if (mounted) setState(() {});
+          }
+        }
+      }).catchError((_) {}).whenComplete(() {
+        _fetchingDealCounts.remove(shopId);
+      });
+    }
   }
 
   Future<void> _loadProfileData() async {
@@ -68,9 +115,6 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
       }
     } catch (_) {}
   }
-  String _restaurantSearchQuery = '';
-  String _selectedCategory = 'All';
-  final List<String> _restaurantFilterCategories = ['All', 'American - Chicken Burger', 'Café & Bakery', 'Asian Cuisine', 'Pizza & Italian', 'Desserts & Ice Cream'];
 
   List<Map<String, dynamic>> get _registeredRestaurants => widget.registeredRestaurants;
   List<Map<String, dynamic>> get _homeFeedData => widget.homeFeedData;
@@ -86,10 +130,88 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
 
   Future<void> _fetchRestaurants() => widget.onRefresh();
 
-  @override
-  void dispose() {
-    _restaurantSearchController.dispose();
-    super.dispose();
+  int? _parseTimeToMinutes(String raw) {
+    final m = RegExp(r'(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?', caseSensitive: false).firstMatch(raw.trim());
+    if (m == null) return null;
+    int hour = int.tryParse(m.group(1) ?? '') ?? 0;
+    final int minute = int.tryParse(m.group(2) ?? '0') ?? 0;
+    final String meridiem = (m.group(3) ?? '').toUpperCase();
+    if (meridiem == 'PM' && hour < 12) hour += 12;
+    if (meridiem == 'AM' && hour == 12) hour = 0;
+    return hour * 60 + minute;
+  }
+
+  bool _computeIsShopOpen(String rawOpeningHours, String rawStatus) {
+    final status = rawStatus.trim().toLowerCase();
+    if (status == 'suspended' || status == 'closed' || status == 'deactivated') {
+      return false;
+    }
+
+    const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+    final now = DateTime.now();
+    final todayName = days[(now.weekday - 1).clamp(0, 6)];
+    String todayHours = '';
+
+    final trimmed = rawOpeningHours.trim();
+    if (trimmed.isNotEmpty) {
+      if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+        try {
+          final decoded = jsonDecode(trimmed);
+          if (decoded is Map) {
+            todayHours = (decoded[todayName] ??
+                    decoded[todayName.toLowerCase()] ??
+                    decoded[todayName.substring(0, 3)] ??
+                    '')
+                .toString()
+                .trim();
+          }
+        } catch (_) {}
+      } else {
+        final lines = trimmed.split(RegExp(r'[\r\n]+')).map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
+        bool matchedAnyDayLine = false;
+        for (final line in lines) {
+          for (final day in days) {
+            final prefix = RegExp('^${day}[:\\-\\s]+', caseSensitive: false);
+            if (prefix.hasMatch(line)) {
+              matchedAnyDayLine = true;
+              if (day == todayName) {
+                todayHours = line.replaceFirst(prefix, '').trim();
+              }
+              break;
+            }
+          }
+        }
+        if (!matchedAnyDayLine) {
+          String single = trimmed;
+          final colonIdx = single.indexOf(':');
+          if (colonIdx > 0 && colonIdx < 15 && single.toLowerCase().contains('mon')) {
+            single = single.substring(colonIdx + 1).trim();
+          }
+          todayHours = single;
+        }
+      }
+    }
+
+    if (todayHours.isEmpty) return true;
+    final lower = todayHours.toLowerCase();
+    if (lower.contains('closed')) return false;
+    if (lower.contains('24 hour') || lower.contains('24/7')) return true;
+
+    final parts = todayHours.split(RegExp(r'\s*[-–—to]+\s*', caseSensitive: false));
+    if (parts.length >= 2) {
+      final openMin = _parseTimeToMinutes(parts[0]);
+      final closeMin = _parseTimeToMinutes(parts[1]);
+      if (openMin != null && closeMin != null) {
+        final nowMin = now.hour * 60 + now.minute;
+        if (closeMin <= openMin) {
+          // Overnight / midnight close (e.g. 10:00 AM - 12:00 AM)
+          return nowMin >= openMin || nowMin < closeMin;
+        }
+        return nowMin >= openMin && nowMin < closeMin;
+      }
+    }
+
+    return true;
   }
 
   @override
@@ -131,10 +253,10 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
         return '';
       }
 
-      final catMarkers = ['[CAT]', 'Â§CATÂ§', '||CAT||', ' CAT '];
-      final webMarkers = ['[WEB]', 'Â§WEBÂ§', '||WEB||', ' WEB '];
-      final emaMarkers = ['[EMA]', 'Â§EMAÂ§', '||EMA||', ' EMA '];
-      final covMarkers = ['[COV]', 'Â§COVÂ§', '||COV||', ' COV '];
+      final catMarkers = ['[CAT]', '§CAT§', 'Â§CATÂ§', '||CAT||', ' CAT '];
+      final webMarkers = ['[WEB]', '§WEB§', 'Â§WEBÂ§', '||WEB||', ' WEB '];
+      final emaMarkers = ['[EMA]', '§EMA§', 'Â§EMAÂ§', '||EMA||', ' EMA '];
+      final covMarkers = ['[COV]', '§COV§', 'Â§COVÂ§', '||COV||', ' COV '];
 
       int firstDelimIdx = rawBio.length;
       for (final markers in [catMarkers, webMarkers, emaMarkers, covMarkers]) {
@@ -186,16 +308,20 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
       String dealText = (rest['deal'] ?? rest['offer'] ?? '').toString();
       bool hasPrimaryDeal = false;
 
-      for (final post in _homeFeedData) {
-        if ((post['username'] ?? '').toString().toLowerCase() == name.toLowerCase()) {
+      for (final post in [..._homeFeedData, ..._reelsData]) {
+        if ((post['username'] ?? '').toString().trim().toLowerCase() == name.toLowerCase()) {
           if (isDealExpiredNow(post)) {
             stripExpiredDealFields(post);
             continue;
           }
-          final dTitle = (post['dealTitle'] ?? post['deal_title'] ?? '').toString();
-          if (dealText.isEmpty && dTitle.isNotEmpty) {
-            dealText = dTitle;
+          final dTitle = (post['dealTitle'] ?? post['deal_title'] ?? '').toString().trim();
+          final dCaption = (post['caption'] ?? '').toString();
+          final bool captionHasDeal = dCaption.contains('||DEAL_DATA:') || dCaption.contains('|| DEAL_DATA:');
+          if (dTitle.isNotEmpty || captionHasDeal) {
             hasPrimaryDeal = true;
+            if (dealText.isEmpty && dTitle.isNotEmpty) {
+              dealText = dTitle;
+            }
           }
         }
       }
@@ -229,10 +355,52 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
         cleanDeal = 'FLAT 50% OFF up to â¹100';
       }
 
+      String resolvedLogoForList = userPhoto;
+      if (resolvedLogoForList.isEmpty ||
+          !resolvedLogoForList.startsWith('http') ||
+          resolvedLogoForList.contains('photo-1568901346375')) {
+        for (final post in _homeFeedData) {
+          final u = (post['username'] ?? '').toString();
+          final p = (post['userPhoto'] ?? '').toString();
+          if (u.trim().toLowerCase() == name.toLowerCase() &&
+              p.isNotEmpty &&
+              p.startsWith('http') &&
+              !p.contains('photo-1568901346375')) {
+            resolvedLogoForList = p;
+            break;
+          }
+        }
+      }
+
+      final String restShopId = (rest['shopId'] ?? rest['shop_id'] ?? '').toString().trim();
+      final bool restRewardEnabled = rest['isRewardEnabled'] != false &&
+          rest['isRewardEnabled'] != 0 &&
+          rest['isRewardEnabled']?.toString().toLowerCase() != 'false';
+      final int? cachedDealCount = restShopId.isNotEmpty ? _shopDealCountCache[restShopId] : null;
+      final bool hasMyDdDeals = restShopId.isNotEmpty &&
+          restRewardEnabled &&
+          (cachedDealCount == null || cachedDealCount > 0);
+      final bool hasShopDeals = hasMyDdDeals || hasPrimaryDeal || (rest['isPrimaryDeal'] == true);
+
+      final String restOpeningHours = (rest['openingHours'] ?? rest['opening_hours'] ?? '').toString().trim();
+      final String restStatus = (rest['status'] ?? 'active').toString().trim();
+      final bool isShopOpen = _computeIsShopOpen(restOpeningHours, restStatus);
+
       combinedList.add({
+        'id': rest['id'],
+        'targetUserId': rest['id'],
+        'shopId': restShopId,
+        'isRewardEnabled': restRewardEnabled,
+        'hasDeals': hasShopDeals,
+        'dealCount': cachedDealCount,
+        'openingHours': restOpeningHours,
+        'status': restStatus,
+        'isOpen': isShopOpen,
         'name': name,
         'logo': userPhoto,
+        'resolvedLogo': resolvedLogoForList,
         'cover': cover,
+        'resolvedCover': cover,
         'category': category,
         'address': address,
         'bio': parsedBioText,
@@ -323,17 +491,19 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
       });
     }
 
-    final filteredList = _restaurantSearchQuery.isEmpty
-        ? combinedList
-        : combinedList.where((rest) {
-            final q = _restaurantSearchQuery.toLowerCase();
-            final name = (rest['name'] ?? '').toString().toLowerCase();
-            final cat = (rest['category'] ?? '').toString().toLowerCase();
-            final deal = (rest['deal'] ?? '').toString().toLowerCase();
-            final bio = (rest['bio'] ?? '').toString().toLowerCase();
-            final addr = (rest['address'] ?? '').toString().toLowerCase();
-            return name.contains(q) || cat.contains(q) || deal.contains(q) || bio.contains(q) || addr.contains(q);
-          }).toList();
+    final filteredList = combinedList;
+
+    void openDedicatedSearchPage() {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => RestaurantSearchScreen(
+            restaurants: combinedList,
+            currentCity: _currentCity,
+          ),
+        ),
+      );
+    }
 
     return SafeArea(
       child: Column(
@@ -407,72 +577,47 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
             ),
           ),
 
-          // 2. Modern Food Delivery Search Bar (Matching Reference Design)
-          Container(
-            margin: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 4.0),
-            padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 4.0),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(14.0),
-              border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.04),
-                  blurRadius: 10,
-                  offset: const Offset(0, 3),
-                ),
-              ],
-            ),
-            child: Row(
-              children: [
-                const Icon(Icons.search, color: Color(0xFF64748B), size: 22),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: TextField(
-                    controller: _restaurantSearchController,
-                    onChanged: (val) {
-                      setState(() {
-                        _restaurantSearchQuery = val.trim();
-                      });
-                    },
-                    style: const TextStyle(
-                      color: Colors.black87,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                    ),
-                    decoration: const InputDecoration(
-                      hintText: "Search for 'Biryani', 'Burgers' or 'KFC'...",
-                      hintStyle: TextStyle(
+          // 2. Modern Food Delivery Search Bar — taps open the dedicated RestaurantSearchScreen
+          GestureDetector(
+            onTap: openDedicatedSearchPage,
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 4.0),
+              padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 12.0),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14.0),
+                border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.04),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: const Row(
+                children: [
+                  Icon(Icons.search, color: Color(0xFF64748B), size: 22),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      "Search for 'Biryani', 'Burgers' or 'KFC'...",
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
                         color: Color(0xFF94A3B8),
                         fontSize: 13.5,
                         fontWeight: FontWeight.normal,
                       ),
-                      isDense: true,
-                      contentPadding: EdgeInsets.symmetric(vertical: 8),
-                      border: InputBorder.none,
                     ),
                   ),
-                ),
-                if (_restaurantSearchQuery.isNotEmpty)
-                  GestureDetector(
-                    onTap: () {
-                      setState(() {
-                        _restaurantSearchController.clear();
-                        _restaurantSearchQuery = '';
-                      });
-                    },
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 4.0),
-                      child: Icon(Icons.close, color: Colors.black45, size: 18),
-                    ),
-                  ),
-
-              ],
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 6),
 
-          // 3. Section Title: "Restaurants" with black underline indicator
+          // 3. Section Title: "Restaurants"
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 6.0),
             child: Column(
@@ -519,17 +664,15 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
                             child: Column(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                Icon(_restaurantSearchQuery.isNotEmpty ? Icons.search_off : Icons.storefront_outlined, size: 64, color: Colors.grey.shade400),
+                                Icon(Icons.storefront_outlined, size: 64, color: Colors.grey.shade400),
                                 const SizedBox(height: 16),
-                                Text(
-                                  _restaurantSearchQuery.isNotEmpty ? 'No Matching Results' : 'No Restaurants Available',
-                                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black87),
+                                const Text(
+                                  'No Restaurants Available',
+                                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black87),
                                 ),
                                 const SizedBox(height: 8),
                                 Text(
-                                  _restaurantSearchQuery.isNotEmpty
-                                      ? 'No restaurants or dishes found for "$_restaurantSearchQuery".'
-                                      : 'Available shops and restaurants in $_currentCity will appear here once registered.',
+                                  'Available shops and restaurants in $_currentCity will appear here once registered.',
                                   textAlign: TextAlign.center,
                                   style: const TextStyle(fontSize: 14, color: Colors.black54),
                                 ),
@@ -611,24 +754,42 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
                 final dealText = (rest['deal'] ?? 'FLAT 50% OFF up to â¹100').toString();
                 final bool isPrimaryDeal = rest['isPrimaryDeal'] == true;
 
-                return GestureDetector(
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => BrandProfileScreen(
-                          brandName: rest['name'],
-                          brandLogo: resolvedLogo,
-                          bio: rest['bio'],
-                          category: rest['category'],
-                          phone: rest['phone'],
-                          website: rest['website'],
-                          email: rest['email'] ?? '',
-                          coverImage: coverUrl,
-                        ),
+                void openShopProfile() {
+                  final dynamic rawTargetId = rest['targetUserId'] ?? rest['id'];
+                  final int? targetUserId = rawTargetId is int
+                      ? rawTargetId
+                      : int.tryParse(rawTargetId?.toString() ?? '');
+                  final String? resolvedShopId =
+                      (rest['shopId']?.toString().trim().isNotEmpty == true)
+                          ? rest['shopId'].toString().trim()
+                          : null;
+                  final bool isRewardEnabled = rest['isRewardEnabled'] != false &&
+                      rest['isRewardEnabled'] != 0 &&
+                      rest['isRewardEnabled']?.toString().toLowerCase() != 'false';
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => BrandProfileScreen(
+                        brandName: rest['name'],
+                        brandLogo: resolvedLogo,
+                        bio: rest['bio'],
+                        category: rest['category'],
+                        phone: rest['phone'],
+                        website: rest['website'],
+                        email: rest['email'] ?? '',
+                        coverImage: coverUrl,
+                        targetUserId: targetUserId,
+                        shopId: resolvedShopId,
+                        isRewardEnabled: isRewardEnabled,
+                        openingHours: (rest['openingHours'] ?? '').toString(),
+                        status: (rest['status'] ?? 'active').toString(),
                       ),
-                    );
-                  },
+                    ),
+                  );
+                }
+
+                return GestureDetector(
+                  onTap: openShopProfile,
                   child: Container(
                     margin: const EdgeInsets.only(bottom: 20.0),
                     decoration: BoxDecoration(
@@ -668,40 +829,128 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
                                       fit: BoxFit.cover,
                                     ),
                             ),
-                            // Floating Brand Logo Badge
+                            // Open / Closed Status Pill Badge (top-left of banner)
+                            Positioned(
+                              top: 14,
+                              left: 14,
+                              child: Builder(
+                                builder: (_) {
+                                  final bool isOpen = rest['isOpen'] != false;
+                                  final Color dotAndTextColor = isOpen
+                                      ? const Color(0xFF059669)
+                                      : const Color(0xFFDC2626);
+                                  return Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5.5),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withOpacity(0.95),
+                                      borderRadius: BorderRadius.circular(999),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black.withOpacity(0.18),
+                                          blurRadius: 6,
+                                          offset: const Offset(0, 2),
+                                        ),
+                                      ],
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Container(
+                                          width: 7.5,
+                                          height: 7.5,
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            color: dotAndTextColor,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          isOpen ? 'Open' : 'Closed',
+                                          style: TextStyle(
+                                            color: dotAndTextColor,
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w800,
+                                            letterSpacing: 0.15,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                            // Floating Brand Logo Badge with bottom-right Deals tag icon when shop has deals
                             Positioned(
                               top: 14,
                               right: 14,
-                              child: Container(
-                                width: 50,
-                                height: 50,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: Colors.white,
-                                  border: Border.all(color: Colors.white, width: 2.5),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: Colors.black.withOpacity(0.22),
-                                      blurRadius: 6,
-                                      offset: const Offset(0, 2),
-                                    ),
-                                  ],
-                                ),
-                                child: ClipOval(
-                                  child: (hasValidLogo && resolvedLogo.isNotEmpty && resolvedLogo.startsWith('http') && !resolvedLogo.contains('photo-1568901346375'))
-                                      ? Image.network(
-                                          resolvedLogo,
-                                          fit: BoxFit.cover,
-                                          errorBuilder: (_, __, ___) => Image.asset(
-                                            'assets/icons/avatar_placeholder.png',
-                                            fit: BoxFit.cover,
-                                          ),
-                                        )
-                                      : Image.asset(
-                                          'assets/icons/avatar_placeholder.png',
-                                          fit: BoxFit.cover,
+                              child: Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  Container(
+                                    width: 54,
+                                    height: 54,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: Colors.white,
+                                      border: Border.all(color: Colors.white, width: 2.5),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black.withOpacity(0.22),
+                                          blurRadius: 6,
+                                          offset: const Offset(0, 2),
                                         ),
-                                ),
+                                      ],
+                                    ),
+                                    child: ClipOval(
+                                      child: (hasValidLogo && resolvedLogo.isNotEmpty && resolvedLogo.startsWith('http') && !resolvedLogo.contains('photo-1568901346375'))
+                                          ? Image.network(
+                                              resolvedLogo,
+                                              width: 54,
+                                              height: 54,
+                                              fit: BoxFit.cover,
+                                              errorBuilder: (_, __, ___) => Image.asset(
+                                                'assets/icons/avatar_placeholder.png',
+                                                width: 54,
+                                                height: 54,
+                                                fit: BoxFit.cover,
+                                              ),
+                                            )
+                                          : Image.asset(
+                                              'assets/icons/avatar_placeholder.png',
+                                              width: 54,
+                                              height: 54,
+                                              fit: BoxFit.cover,
+                                            ),
+                                    ),
+                                  ),
+                                  if (rest['hasDeals'] == true)
+                                    Positioned(
+                                      bottom: -2,
+                                      right: -2,
+                                      child: Container(
+                                        width: 22,
+                                        height: 22,
+                                        decoration: BoxDecoration(
+                                          color: Colors.white,
+                                          shape: BoxShape.circle,
+                                          border: Border.all(color: const Color(0xFFE2E8F0), width: 1.0),
+                                          boxShadow: [
+                                            BoxShadow(
+                                              color: Colors.black.withOpacity(0.18),
+                                              blurRadius: 4,
+                                              offset: const Offset(0, 1),
+                                            ),
+                                          ],
+                                        ),
+                                        alignment: Alignment.center,
+                                        child: const Icon(
+                                          Icons.local_offer_rounded,
+                                          color: Color(0xFFE9610B),
+                                          size: 13,
+                                        ),
+                                      ),
+                                    ),
+                                ],
                               ),
                             ),
                           ],
@@ -790,9 +1039,13 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
                                         children: [
                                           const Icon(Icons.phone_outlined, size: 13, color: Color(0xFF6C757D)),
                                           const SizedBox(width: 5),
-                                          Text(
-                                            rest['phone'].toString(),
-                                            style: const TextStyle(fontSize: 12, color: Color(0xFF343A40), fontWeight: FontWeight.w500),
+                                          Flexible(
+                                            child: Text(
+                                              rest['phone'].toString(),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(fontSize: 12, color: Color(0xFF343A40), fontWeight: FontWeight.w500),
+                                            ),
                                           ),
                                         ],
                                       ),
@@ -810,9 +1063,13 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
                                         children: [
                                           const Icon(Icons.language, size: 13, color: Color(0xFF0066CC)),
                                           const SizedBox(width: 5),
-                                          Text(
-                                            rest['website'].toString(),
-                                            style: const TextStyle(fontSize: 12, color: Color(0xFF0066CC), fontWeight: FontWeight.w600),
+                                          Flexible(
+                                            child: Text(
+                                              rest['website'].toString(),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(fontSize: 12, color: Color(0xFF0066CC), fontWeight: FontWeight.w600),
+                                            ),
                                           ),
                                         ],
                                       ),

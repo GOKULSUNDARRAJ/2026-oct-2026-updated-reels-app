@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../../brand_profile_screen.dart';
+import '../../widgets/home_feed_widgets.dart';
 
 class SearchTab extends StatefulWidget {
   final List<Map<String, dynamic>> homeFeedData;
@@ -24,7 +25,6 @@ class SearchTab extends StatefulWidget {
 class _SearchTabState extends State<SearchTab> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
-  int _searchCategoryIndex = 0; // 0: All, 1: Reels, 2: Shops
 
   @override
   void dispose() {
@@ -169,18 +169,20 @@ class _SearchTabState extends State<SearchTab> {
       return {
         'name': name,
         'logo': logo,
+        'cover': (rest['coverImage'] ?? rest['shopCoverImage'] ?? rest['cover'] ?? '').toString(),
         'category': rest['category'] ?? 'Restaurant / Shop',
         'bio': rest['bio'] ?? 'Fresh deals & unique offers from $name.',
         'phone': phone,
-        'website': 'www.${name.toLowerCase().replaceAll(' ', '')}.com',
+        'website': (rest['website'] ?? '').toString().isNotEmpty
+            ? rest['website'].toString()
+            : 'www.${name.toLowerCase().replaceAll(' ', '')}.com',
         'email': rest['email'] ?? '',
         'shopId': shopId,
         'isRewardEnabled': isRewardEnabled,
       };
     }).toList();
 
-    final showReels = _searchCategoryIndex == 0 || _searchCategoryIndex == 1;
-    final showShops = _searchCategoryIndex == 0 || _searchCategoryIndex == 2;
+    final bool hasMatchingShopsWhileSearching = query.isNotEmpty && matchingShops.isNotEmpty;
 
     return SafeArea(
       child: Column(
@@ -226,9 +228,9 @@ class _SearchTabState extends State<SearchTab> {
             ),
           ),
 
-          // Main Search Results Grid
+          // Main Search Results (Compact Shop Rows when searching + Explore / Matching Reels Grid)
           Expanded(
-            child: matchingReels.isEmpty
+            child: (matchingReels.isEmpty && !hasMatchingShopsWhileSearching)
                 ? Center(
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -272,27 +274,173 @@ class _SearchTabState extends State<SearchTab> {
                       return SingleChildScrollView(
                         physics: const BouncingScrollPhysics(),
                         padding: const EdgeInsets.fromLTRB(horizontalPad, 1.0, horizontalPad, 24.0),
-                        child: Row(
+                        child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            for (int c = 0; c < 3; c++) ...[
-                              if (c > 0) const SizedBox(width: spacing),
-                              Expanded(
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    for (int i = 0; i < columns[c].length; i++) ...[
-                                      if (i > 0) const SizedBox(height: spacing),
-                                      SizedBox(
-                                        width: tileWidth,
-                                        height: _isPostItem(columns[c][i]) ? postTileHeight : reelTileHeight,
-                                        child: _buildReelGridTile(columns[c][i]),
-                                      ),
-                                    ],
-                                  ],
+                            if (hasMatchingShopsWhileSearching) ...[
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                                child: Text(
+                                  'Shops (${matchingShops.length})',
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF64748B),
+                                  ),
                                 ),
                               ),
+                              ListView.builder(
+                                shrinkWrap: true,
+                                physics: const NeverScrollableScrollPhysics(),
+                                padding: const EdgeInsets.symmetric(horizontal: 15),
+                                itemCount: matchingShops.length,
+                                itemBuilder: (context, idx) {
+                                  final shop = matchingShops[idx];
+                                  final shopName = (shop['name'] ?? '').toString();
+                                  final shopLogo = (shop['logo'] ?? '').toString();
+                                  final shopCat = (shop['category'] ?? '').toString();
+                                  final bool showLogoImg = shopLogo.isNotEmpty &&
+                                      shopLogo.startsWith('http') &&
+                                      !shopLogo.contains('photo-1568901346375');
+                                  return InkWell(
+                                    onTap: () {
+                                      Navigator.push(
+                                        context,
+                                        MaterialPageRoute(
+                                          builder: (context) => BrandProfileScreen(
+                                            brandName: shopName,
+                                            brandLogo: shopLogo,
+                                            bio: (shop['bio'] ?? '').toString(),
+                                            category: shopCat,
+                                            phone: (shop['phone'] ?? '').toString(),
+                                            website: (shop['website'] ?? '').toString(),
+                                            email: (shop['email'] ?? '').toString(),
+                                            coverImage: (shop['cover'] ?? '').toString(),
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                    borderRadius: BorderRadius.circular(12),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 2),
+                                      decoration: const BoxDecoration(
+                                        border: Border(
+                                          bottom: BorderSide(color: Color(0xFFF1F5F9), width: 0.8),
+                                        ),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Container(
+                                            width: 52,
+                                            height: 52,
+                                            decoration: BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              color: const Color(0xFFF1F5F9),
+                                              border: Border.all(color: const Color(0xFFE2E8F0), width: 1),
+                                            ),
+                                            child: ClipOval(
+                                              child: showLogoImg
+                                                  ? Image.network(
+                                                      shopLogo,
+                                                      fit: BoxFit.cover,
+                                                      errorBuilder: (_, __, ___) => Image.asset(
+                                                        'assets/icons/avatar_placeholder.png',
+                                                        fit: BoxFit.cover,
+                                                      ),
+                                                    )
+                                                  : Image.asset(
+                                                      'assets/icons/avatar_placeholder.png',
+                                                      fit: BoxFit.cover,
+                                                    ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 14),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Text(
+                                                  shopName,
+                                                  style: const TextStyle(
+                                                    fontSize: 15.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: Colors.black,
+                                                    letterSpacing: -0.2,
+                                                  ),
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                ),
+                                                if (shopCat.isNotEmpty) ...[
+                                                  const SizedBox(height: 2),
+                                                  Text(
+                                                    shopCat,
+                                                    style: const TextStyle(
+                                                      fontSize: 12.5,
+                                                      fontWeight: FontWeight.w400,
+                                                      color: Color(0xFF64748B),
+                                                    ),
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                  ),
+                                                ],
+                                              ],
+                                            ),
+                                          ),
+                                          const SizedBox(width: 12),
+                                          FeedPostFollowButton(
+                                            key: ValueKey('global_search_follow_$shopName'),
+                                            targetUsername: shopName,
+                                            userPhoto: shopLogo,
+                                            followBgColor: const Color(0xFF4A5DF9),
+                                            minWidth: 102,
+                                            height: 36,
+                                            borderRadius: 10,
+                                            fontSize: 14,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                              if (matchingReels.isNotEmpty)
+                                const Padding(
+                                  padding: EdgeInsets.fromLTRB(16, 14, 16, 8),
+                                  child: Text(
+                                    'Reels & Posts',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF64748B),
+                                    ),
+                                  ),
+                                ),
                             ],
+                            if (matchingReels.isNotEmpty)
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  for (int c = 0; c < 3; c++) ...[
+                                    if (c > 0) const SizedBox(width: spacing),
+                                    Expanded(
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          for (int i = 0; i < columns[c].length; i++) ...[
+                                            if (i > 0) const SizedBox(height: spacing),
+                                            SizedBox(
+                                              width: tileWidth,
+                                              height: _isPostItem(columns[c][i]) ? postTileHeight : reelTileHeight,
+                                              child: _buildReelGridTile(columns[c][i]),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
                           ],
                         ),
                       );
@@ -412,32 +560,6 @@ class _SearchTabState extends State<SearchTab> {
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildSearchCategoryChip(int index, String label, int count) {
-    final isSelected = _searchCategoryIndex == index;
-    return GestureDetector(
-      onTap: () {
-        setState(() {
-          _searchCategoryIndex = index;
-        });
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFFE9610B) : Colors.grey[200],
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Text(
-          '$label ($count)',
-          style: TextStyle(
-            color: isSelected ? Colors.white : Colors.black87,
-            fontWeight: FontWeight.bold,
-            fontSize: 13,
-          ),
-        ),
       ),
     );
   }

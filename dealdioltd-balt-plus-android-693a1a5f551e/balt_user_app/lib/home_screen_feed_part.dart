@@ -612,8 +612,11 @@ extension _HomeScreenFeedPart on _HomeScreenState {
           (userScope == 'default_user' ? prefs.getString('cached_reels_json') : null);
       final feedJson = prefs.getString('cached_home_feed_json_$userScope') ??
           (userScope == 'default_user' ? prefs.getString('cached_home_feed_json') : null);
+      final followingOwner = prefs.getString('cached_following_restaurants_owner');
       final followingJson = prefs.getString('cached_following_restaurants_$userScope') ??
-          (userScope == 'default_user' ? prefs.getString('cached_following_restaurants') : null);
+          ((followingOwner == null || followingOwner == userScope || userScope == 'default_user')
+              ? prefs.getString('cached_following_restaurants')
+              : null);
       final rawDeletedIds = prefs.getStringList('deleted_reel_ids') ?? [];
       final deletedIds = rawDeletedIds.where((k) => !k.startsWith('http') && !k.startsWith('/') && !k.startsWith('file:') && !k.contains('\\') && !k.contains('/') && !isGenericMediaUrl(k)).toSet();
       if (rawDeletedIds.length != deletedIds.length) {
@@ -694,6 +697,12 @@ extension _HomeScreenFeedPart on _HomeScreenState {
       if (followingJson != null && followingJson.isNotEmpty) {
         final List<dynamic> decoded = jsonDecode(followingJson);
         _followingRestaurants = List<dynamic>.from(decoded);
+        if (_followingRestaurants.isNotEmpty) {
+          _isLoadingFollowingRestaurants = false;
+          if (mounted) {
+            setState(() {});
+          }
+        }
         ReelsRecommendationService.instance.syncFollowedShops(
           _getFollowedShopNamesSet(),
         );
@@ -1800,6 +1809,218 @@ extension _HomeScreenFeedPart on _HomeScreenState {
     return false;
   }
 
+  void _toggleInlineWallet() {
+    final bool nextShowWallet = !_showInlineWallet;
+    if (nextShowWallet) {
+      ReelAudioManager.stopAll();
+      FeedVideoManager.stopAll();
+      if (_tutorialManager.isHighlightingWallet || !_tutorialManager.isWalletCompleted) {
+        _tutorialManager.completeWalletStep(advanceImmediately: false);
+      }
+    }
+    setState(() {
+      _showInlineWallet = nextShowWallet;
+      if (nextShowWallet) {
+        _showInlineDeals = false;
+      }
+    });
+    if (!nextShowWallet) {
+      _scheduleTutorialResumeIfPending();
+    }
+  }
+
+  Widget _buildHomeTopHeaderRow() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16.0, 6.0, 16.0, 8.0),
+      child: Row(
+        children: [
+          GestureDetector(
+            onTap: _showLocationSelectorBottomSheet,
+            child: Row(
+              children: [
+                const Icon(Icons.location_on, color: Color(0xFFE9610B), size: 24),
+                const SizedBox(width: 4),
+                Text(
+                  _currentCity,
+                  style: GoogleFonts.inter(
+                    color: Colors.black,
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(width: 2),
+                const Icon(Icons.keyboard_arrow_down, color: Colors.black, size: 22),
+              ],
+            ),
+          ),
+          const Spacer(),
+          // Clean gray rounded outline notification bell (no background)
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _showNotificationsModal,
+            child: Padding(
+              padding: const EdgeInsets.all(6),
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  SvgPicture.string(
+                    '''
+<svg viewBox="0 0 24 24" fill="none" stroke="#6B7280" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M10 4.2a2 2 0 0 1 4 0"/>
+  <path d="M18 10a6 6 0 0 0-12 0c0 4.5-1.7 6.3-2.5 7.1A1 1 0 0 0 4.2 18.8h15.6a1 1 0 0 0 .7-1.7C19.7 16.3 18 14.5 18 10Z"/>
+  <path d="M9.5 18.8a2.5 2.5 0 0 0 5 0"/>
+</svg>
+''',
+                    width: 24,
+                    height: 24,
+                  ),
+                  if (_unreadNotificationCount > 0)
+                    Positioned(
+                      right: -4,
+                      top: -4,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 4.5, vertical: 1.5),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFE9610B),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: Colors.white, width: 1.4),
+                        ),
+                        constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
+                        child: Text(
+                          _unreadNotificationCount > 99
+                              ? '99+'
+                              : _unreadNotificationCount.toString(),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 9,
+                            fontWeight: FontWeight.w800,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHomeBrandStoriesBar() {
+    return SizedBox(
+      height: 110,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Static flippable Wallet <-> Reels round circle anchored at the left
+          WalletReelsFlipCircle(
+            isShowingWallet: _showInlineWallet,
+            isTutorialHighlighted: _tutorialManager.isHighlightingWallet,
+            spotlightTargetKey: _tutorialWalletTargetKey,
+            onTap: _toggleInlineWallet,
+          ),
+          Expanded(
+            child: KeyedSubtree(
+              key: _tutorialStoriesBarKey,
+              child: (_isLoadingApi || _isLoadingFollowingRestaurants) &&
+                      _followingRestaurants.isEmpty
+                ? const HomeStoriesShimmer()
+                : _followingRestaurants.isEmpty
+                    ? const Align(
+                        alignment: Alignment.topCenter,
+                        child: SizedBox(
+                          height: 70,
+                          child: Center(
+                            child: Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 12.0),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    'No followed restaurants',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      color: Colors.black54,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  SizedBox(height: 3),
+                                  Text(
+                                    'If you follow a restaurant, it will appear here',
+                                    textAlign: TextAlign.center,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: Colors.black38,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w400,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      )
+                    : ListView.builder(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.only(right: 12.0),
+                        physics: const BouncingScrollPhysics(),
+                        itemCount: _followingRestaurants.length,
+                        itemBuilder: (context, index) {
+                          final rest = _followingRestaurants[index];
+                          final name = (rest['username'] ?? rest['name'] ?? 'Restaurant').toString().trim();
+                          final bio = (rest['bio'] ?? rest['description'] ?? '').toString();
+                          final category = (rest['category'] ?? rest['type'] ?? '').toString();
+                          final phone = (rest['phoneNumber'] ?? rest['phone'] ?? '').toString();
+                          final website = (rest['website'] ?? '').toString();
+                          final email = (rest['email'] ?? '').toString();
+                          String logo = (rest['userPhoto'] ?? rest['logo'] ?? '').toString().trim();
+
+                          if (logo.isEmpty || !logo.startsWith('http') || logo.contains('photo-1568901346375')) {
+                            for (final r in _registeredRestaurants) {
+                              final rName = (r['username'] ?? r['name'] ?? r['restaurantName'] ?? '').toString().trim().toLowerCase();
+                              if (rName.isNotEmpty && (rName == name.toLowerCase() || rName.contains(name.toLowerCase()) || name.toLowerCase().contains(rName))) {
+                                final p = (r['userPhoto'] ?? r['logo'] ?? '').toString().trim();
+                                if (p.isNotEmpty && p.startsWith('http') && !p.contains('photo-1568901346375')) {
+                                  logo = p;
+                                  rest['userPhoto'] = p;
+                                  rest['logo'] = p;
+                                  break;
+                                }
+                              }
+                            }
+                          }
+
+                          final restCover = (rest['coverImage'] ?? rest['cover'] ?? '').toString();
+                          final restId = rest['id'] is int ? rest['id'] as int : int.tryParse(rest['id']?.toString() ?? '');
+                          final restShopId = rest['shopId']?.toString();
+                          final restRewardEnabled = rest['isRewardEnabled'] != false && rest['isRewardEnabled'] != 0;
+                          return _buildBrandStory(
+                            name,
+                            logo,
+                            bio,
+                            category,
+                            phone,
+                            website,
+                            email,
+                            coverImage: restCover,
+                            targetUserId: restId,
+                            shopId: restShopId,
+                            isRewardEnabled: restRewardEnabled,
+                          );
+                        },
+                      ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildHomeFeedTab() {
     final effectiveFeed = _isShopUser()
         ? _homeFeedData.where((post) => _matchesCurrentShop(post)).toList()
@@ -1807,12 +2028,24 @@ extension _HomeScreenFeedPart on _HomeScreenState {
 
     return SafeArea(
       child: RefreshIndicator(
+        color: _showInlineWallet ? const Color(0xFF4C2A7C) : const Color(0xFFE9610B),
         onRefresh: () async {
-          await _fetchFeedFromApi(loadMore: false, isRefresh: true);
+          if (_showInlineWallet) {
+            await _inlineWalletKey.currentState?.refreshWallet();
+          } else if (_showInlineDeals) {
+            await Future.wait([
+              _inlineDealsController.loadDeals(),
+              if (_inlineDealsController.selectedTab == 'all')
+                _fetchFeedFromApi(loadMore: false, isRefresh: true),
+            ]);
+          } else {
+            await _fetchFeedFromApi(loadMore: false, isRefresh: true);
+          }
         },
         child: NotificationListener<ScrollNotification>(
           onNotification: (ScrollNotification notification) {
-            if (!_isFetchingMore &&
+            if (!_showInlineWallet &&
+                !_isFetchingMore &&
                 _hasMoreReels &&
                 notification.metrics.maxScrollExtent > 0 &&
                 notification.metrics.pixels >=
@@ -1821,172 +2054,170 @@ extension _HomeScreenFeedPart on _HomeScreenState {
             }
             return false;
           },
-          child: ListView(
-            key: const PageStorageKey<String>('home_feed_scroll_key'),
-            physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
-            padding: EdgeInsets.zero,
-            children: [
-          // 1. Header Row (Location Selector & Chat Icon)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16.0, 4.0, 16.0, 8.0),
-            child: Row(
-              children: [
-                GestureDetector(
-                  onTap: _showLocationSelectorBottomSheet,
-                  child: Row(
-                    children: [
-                      const Icon(Icons.location_on, color: Color(0xFFE9610B), size: 24),
-                      const SizedBox(width: 4),
-                      Text(
-                        _currentCity,
-                        style: GoogleFonts.inter(
-                          color: Colors.black,
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(width: 2),
-                      const Icon(Icons.keyboard_arrow_down, color: Colors.black, size: 22),
-                    ],
-                  ),
-                ),
-                const Spacer(),
-                Stack(
-                  children: [
-                    IconButton(
-                      onPressed: _showNotificationsModal,
-                      icon: const Icon(
-                        Icons.notifications_none_outlined,
-                        color: Colors.black,
-                        size: 28,
-                      ),
-                    ),
-                    if (_unreadNotificationCount > 0)
-                      Positioned(
-                        right: 6,
-                        top: 6,
-                        child: Container(
-                          padding: const EdgeInsets.all(4),
-                          decoration: const BoxDecoration(
-                            color: Color(0xFFE9610B),
-                            shape: BoxShape.circle,
-                          ),
-                          constraints: const BoxConstraints(minWidth: 18, minHeight: 18),
-                          child: Text(
-                            _unreadNotificationCount > 99 ? '99+' : _unreadNotificationCount.toString(),
-                            style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ),
+          child: ListenableBuilder(
+            listenable: _inlineDealsController,
+            builder: (context, _) {
+              final visibleDeals = _inlineDealsController.visibleDeals;
+              final showReelsBelowDeals = _showInlineDeals &&
+                  !_inlineDealsController.isLoading &&
+                  _inlineDealsController.selectedTab == 'all' &&
+                  effectiveFeed.isNotEmpty;
 
-          // 2. Brand Horizontal List (Stories) - Hide for Shop Owners
-          if (_userRole != 'shopowner')
-            SizedBox(
-              height: 110,
-              child: _followingRestaurants.isEmpty
-                  ? const Center(
-                      child: Text(
-                        'No followed restaurants',
-                        style: TextStyle(color: Colors.black54, fontSize: 13),
+              return CustomScrollView(
+                key: const PageStorageKey<String>('home_feed_scroll_key'),
+                cacheExtent: 500,
+                physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+                slivers: [
+                  // 1. Header Row (scrolls naturally with feed & wallet)
+                  SliverToBoxAdapter(
+                    child: _buildHomeTopHeaderRow(),
+                  ),
+
+                  // 2. Brand Horizontal List (Static Wallet<->Reels Flip Circle + Followed Shops) - scrolls naturally
+                  if (_userRole != 'shopowner')
+                    SliverToBoxAdapter(
+                      child: _buildHomeBrandStoriesBar(),
+                    ),
+
+                  // 3. Inline Wallet Page OR Reels/Home Feed
+                  if (_showInlineWallet)
+                    SliverToBoxAdapter(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minHeight: (MediaQuery.of(context).size.height - 240).clamp(320.0, double.infinity),
+                        ),
+                        child: MyWalletBottomSheet(
+                          key: _inlineWalletKey,
+                          isEmbeddedInline: true,
+                        ),
                       ),
                     )
-                  : ListView.builder(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(horizontal: 12.0),
-                      physics: const BouncingScrollPhysics(),
-                      itemCount: _followingRestaurants.length,
-                      itemBuilder: (context, index) {
-                        final rest = _followingRestaurants[index];
-                        final name = (rest['username'] ?? rest['name'] ?? 'Restaurant').toString().trim();
-                        final bio = (rest['bio'] ?? rest['description'] ?? '').toString();
-                        final category = (rest['category'] ?? rest['type'] ?? '').toString();
-                        final phone = (rest['phoneNumber'] ?? rest['phone'] ?? '').toString();
-                        final website = (rest['website'] ?? '').toString();
-                        final email = (rest['email'] ?? '').toString();
-                        String logo = (rest['userPhoto'] ?? rest['logo'] ?? '').toString().trim();
-
-                        if (logo.isEmpty || !logo.startsWith('http') || logo.contains('photo-1568901346375')) {
-                          for (final r in _registeredRestaurants) {
-                            final rName = (r['username'] ?? r['name'] ?? r['restaurantName'] ?? '').toString().trim().toLowerCase();
-                            if (rName.isNotEmpty && (rName == name.toLowerCase() || rName.contains(name.toLowerCase()) || name.toLowerCase().contains(rName))) {
-                              final p = (r['userPhoto'] ?? r['logo'] ?? '').toString().trim();
-                              if (p.isNotEmpty && p.startsWith('http') && !p.contains('photo-1568901346375')) {
-                                logo = p;
-                                rest['userPhoto'] = p;
-                                rest['logo'] = p;
-                                break;
-                              }
-                            }
-                          }
-                        }
-
-                        final restCover = (rest['coverImage'] ?? rest['cover'] ?? '').toString();
-                        final restId = rest['id'] is int ? rest['id'] as int : int.tryParse(rest['id']?.toString() ?? '');
-                        final restShopId = rest['shopId']?.toString();
-                        final restRewardEnabled = rest['isRewardEnabled'] != false && rest['isRewardEnabled'] != 0;
-                        return _buildBrandStory(
-                          name,
-                          logo,
-                          bio,
-                          category,
-                          phone,
-                          website,
-                          email,
-                          coverImage: restCover,
-                          targetUserId: restId,
-                          shopId: restShopId,
-                          isRewardEnabled: restRewardEnabled,
-                        );
-                      },
+                  else ...[
+                    // 2.25. Instagram-style Reel Upload Progress Banner
+                    const SliverToBoxAdapter(
+                      child: ReelUploadProgressBanner(),
                     ),
-            ),
 
-          // 2.25. Instagram-style Reel Upload Progress Banner
-          const ReelUploadProgressBanner(),
+                    // 2.5. Inline SPAR Deals Mode (lazy SliverList.builder virtualization)
+                    if (_showInlineDeals) ...[
+                      SliverToBoxAdapter(
+                        child: InlineSparDealsTabBar(
+                          controller: _inlineDealsController,
+                          reelsCount: effectiveFeed.length,
+                          onClose: () => setState(() => _showInlineDeals = false),
+                        ),
+                      ),
+                      if (_inlineDealsController.isLoading)
+                        const SliverToBoxAdapter(
+                          child: HomeFeedCardShimmer(count: 2),
+                        )
+                      else ...[
+                        if (visibleDeals.isNotEmpty)
+                          SliverList.builder(
+                            itemCount: visibleDeals.length,
+                            addAutomaticKeepAlives: false,
+                            itemBuilder: (context, index) {
+                              final deal = visibleDeals[index];
+                              return SparDealReelCard(
+                                key: ValueKey('spar_deal_${_inlineDealsController.dealKey(deal)}'),
+                                deal: deal,
+                                controller: _inlineDealsController,
+                              );
+                            },
+                          ),
+                        if (showReelsBelowDeals)
+                          SliverList.builder(
+                            itemCount: effectiveFeed.length,
+                            itemBuilder: (context, index) {
+                              return RepaintBoundary(
+                                child: _buildDynamicFeedPost(effectiveFeed[index]),
+                              );
+                            },
+                          )
+                        else if (visibleDeals.isEmpty)
+                          SliverToBoxAdapter(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 56, horizontal: 24),
+                              child: Column(
+                                children: [
+                                  Icon(
+                                    _inlineDealsController.selectedTab == 'favourite'
+                                        ? Icons.favorite_border_rounded
+                                        : Icons.local_offer_outlined,
+                                    size: 48,
+                                    color: Colors.grey[400],
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Text(
+                                    _inlineDealsController.selectedTab == 'favourite'
+                                        ? 'No favourite deals yet'
+                                        : 'No deals available right now',
+                                    style: const TextStyle(
+                                      color: Colors.black87,
+                                      fontSize: 15.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    _inlineDealsController.selectedTab == 'favourite'
+                                        ? 'Tap the heart on any deal card to save it here.'
+                                        : 'Pull down to refresh live deals.',
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(color: Colors.black45, fontSize: 13),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
+                    ] else if (_isLoadingApi && effectiveFeed.isEmpty)
+                      const SliverToBoxAdapter(
+                        child: HomeFeedCardShimmer(count: 2),
+                      )
+                    else if (effectiveFeed.isNotEmpty)
+                      SliverList.builder(
+                        itemCount: effectiveFeed.length,
+                        itemBuilder: (context, index) {
+                          return RepaintBoundary(
+                            child: _buildDynamicFeedPost(
+                              effectiveFeed[index],
+                              isFirstFeedPost: index == 0,
+                            ),
+                          );
+                        },
+                      )
+                    else
+                      SliverToBoxAdapter(
+                        child: Container(
+                          height: 320,
+                          alignment: Alignment.center,
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.video_library_outlined, size: 64, color: Colors.grey[400]),
+                              const SizedBox(height: 16),
+                              Text(
+                                _userRole == 'shopowner' ? 'No Posts or Reels Yet' : 'No posts available yet.',
+                                style: const TextStyle(color: Colors.black54, fontSize: 16, fontWeight: FontWeight.bold),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                _userRole == 'shopowner'
+                                    ? 'Posts & Reels you create will appear here.'
+                                    : 'Be the first to share a post!',
+                                style: const TextStyle(color: Colors.black38, fontSize: 13),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
 
-          // 2.5. Dynamic Post Feed Items (shared reels/posts)
-          if (_isLoadingApi && effectiveFeed.isEmpty)
-            Container(
-              height: 280,
-              alignment: Alignment.center,
-              child: const Center(
-                child: CircularProgressIndicator(
-                  color: Color(0xFF1E232C),
-                ),
-              ),
-            )
-          else if (effectiveFeed.isNotEmpty)
-            ...effectiveFeed.map((post) => _buildDynamicFeedPost(post)).toList()
-          else
-            Container(
-              height: 320,
-              alignment: Alignment.center,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.video_library_outlined, size: 64, color: Colors.grey[400]),
-                  const SizedBox(height: 16),
-                  Text(
-                    _userRole == 'shopowner' ? 'No Posts or Reels Yet' : 'No posts available yet.',
-                    style: const TextStyle(color: Colors.black54, fontSize: 16, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    _userRole == 'shopowner'
-                        ? 'Posts & Reels you create will appear here.'
-                        : 'Be the first to share a post!',
-                    style: const TextStyle(color: Colors.black38, fontSize: 13),
-                  ),
+                    const SliverToBoxAdapter(child: SizedBox(height: 24)),
+                  ],
                 ],
-              ),
-            ),
-        ],
+              );
+            },
           ),
         ),
       ),

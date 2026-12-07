@@ -1793,9 +1793,14 @@ class SwipeTrackerService {
     }
   }
 
-  /// Opens the Reel / Post Swipe Analytics bottom sheet showing total swipes, deal limit,
-  /// and the list of users who swiped along with how many times each user swiped.
+  /// Swipe analytics bottom sheet disabled in User App.
   static void showSwipeAnalyticsBottomSheet(BuildContext context, Map<String, dynamic> item) {
+    return;
+  }
+
+  // Disabled helper kept unused to avoid dead references:
+  // ignore: unused_element
+  static void _legacyShowSwipeAnalyticsBottomSheet(BuildContext context, Map<String, dynamic> item) {
     loadItemSwipeCount(item);
     stripExpiredDealFields(item);
     final bool isPost = isPostItem(item);
