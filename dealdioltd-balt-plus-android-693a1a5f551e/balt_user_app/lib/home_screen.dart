@@ -974,8 +974,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         });
         ReelsRecommendationService.instance.recordFollowChange(targetUser, isF);
       }
-      _fetchFollowingRestaurants();
-      _fetchProfileStats();
+      if (event['skipRefetch'] != true) {
+        _fetchFollowingRestaurants();
+        _fetchProfileStats();
+      }
     }
   }
 

@@ -460,6 +460,10 @@ extension _HomeScreenModalsPart on _HomeScreenState {
               if (raw is Map<String, dynamic>) {
                 final uname = (raw['username'] ?? raw['name'] ?? raw['restaurantName'] ?? '').toString().trim();
                 if (uname.isNotEmpty) {
+                  // Never let a racing server response resurrect a shop the user just unfollowed
+                  final localOverride = FeedPostFollowButton.getRecentLocalOverride(uname);
+                  if (localOverride == false) continue;
+
                   final key = uname.toLowerCase();
                   final itemMap = Map<String, dynamic>.from(raw);
                   itemMap['username'] = uname;
@@ -480,15 +484,28 @@ extension _HomeScreenModalsPart on _HomeScreenState {
       }
 
       // Check all registered restaurants:
-      // If followed on server OR in SharedPreferences, merge fresh details into followedMap
+      // When server returned authoritative following list, sync local prefs to match server
+      // (while respecting any recent in-flight toggle override).
       for (final raw in _registeredRestaurants) {
         if (raw is Map<String, dynamic>) {
           final rName = (raw['username'] ?? raw['name'] ?? raw['restaurantName'] ?? '').toString().trim();
           if (rName.isEmpty) continue;
           final key = rName.toLowerCase();
+          final localOverride = FeedPostFollowButton.getRecentLocalOverride(rName);
           final isFollowedLocally = prefs.getBool('following_$rName') == true;
 
-          if (followedMap.containsKey(key) || isFollowedLocally) {
+          final bool shouldFollow = localOverride ??
+              (serverSucceeded ? followedMap.containsKey(key) : (followedMap.containsKey(key) || isFollowedLocally));
+
+          if (!shouldFollow) {
+            followedMap.remove(key);
+            if (serverSucceeded || localOverride == false) {
+              await prefs.setBool('following_$rName', false);
+            }
+            continue;
+          }
+
+          if (shouldFollow) {
             final existing = followedMap[key] ?? {};
             final pPhoto = (raw['userPhoto'] ?? raw['logo'] ?? existing['userPhoto'] ?? existing['logo'] ?? '').toString().trim();
             final validPhoto = (pPhoto.isNotEmpty && pPhoto.startsWith('http') && !pPhoto.contains('photo-1568901346375')) ? pPhoto : '';

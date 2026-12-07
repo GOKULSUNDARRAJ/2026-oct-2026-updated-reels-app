@@ -909,6 +909,12 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
                         FeedPostFollowButton(
                           key: ValueKey('rest_tab_follow_$shopName'),
                           targetUsername: shopName,
+                          targetUserId: rest['targetUserId'] is int
+                              ? rest['targetUserId'] as int
+                              : int.tryParse((rest['targetUserId'] ?? rest['id'] ?? '').toString()),
+                          shopId: (rest['shopId'] ?? '').toString().trim().isNotEmpty
+                              ? (rest['shopId'] ?? '').toString().trim()
+                              : null,
                           userPhoto: resolvedLogo,
                           followBgColor: const Color(0xFF4A5DF9),
                           minWidth: 96,

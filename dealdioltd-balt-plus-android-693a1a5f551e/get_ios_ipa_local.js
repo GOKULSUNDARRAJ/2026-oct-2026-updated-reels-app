@@ -5,8 +5,10 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 
-const repoUrlArg = process.argv[2] || '';
-const flutterSubdir = process.argv[3] || 'balt_user_app';
+const inspectMode = process.argv[2] === '--inspect';
+const inspectRunId = inspectMode ? (process.argv[3] || '').trim() : '';
+const repoUrlArg = inspectMode ? '' : (process.argv[2] || '');
+const flutterSubdir = inspectMode ? 'balt_user_app' : (process.argv[3] || 'balt_user_app');
 const localOutputFolder = path.resolve(process.cwd(), 'iOS-Build');
 
 // 1. Resolve GitHub OWNER/REPO from argument or `origin` remote
@@ -106,6 +108,21 @@ function ghDownloadFile(url, destPath, useAuth = true) {
 }
 
 (async () => {
+  if (inspectMode && inspectRunId) {
+    const run = await ghGetJson(`https://api.github.com/repos/${repoSlug}/actions/runs/${inspectRunId}`);
+    console.log('RUN:', JSON.stringify({ id: run.id, name: run.name, status: run.status, conclusion: run.conclusion, check_suite_id: run.check_suite_id }, null, 2));
+    const jobs = await ghGetJson(`https://api.github.com/repos/${repoSlug}/actions/runs/${inspectRunId}/jobs`);
+    console.log('JOBS:', JSON.stringify((jobs.jobs || []).map(j => ({ id: j.id, name: j.name, status: j.status, conclusion: j.conclusion, runner_name: j.runner_name, steps: j.steps })), null, 2));
+    if (run.check_suite_id) {
+      const checks = await ghGetJson(`https://api.github.com/repos/${repoSlug}/check-suites/${run.check_suite_id}/check-runs`);
+      for (const cr of checks.check_runs || []) {
+        const anns = await ghGetJson(`https://api.github.com/repos/${repoSlug}/check-runs/${cr.id}/annotations`);
+        console.log('CHECK_RUN:', cr.name, cr.conclusion, JSON.stringify(anns, null, 2));
+      }
+    }
+    process.exit(0);
+  }
+
   // 4. Push current commit to ios-build branch to trigger Cloud macOS runner
   console.log(`Pushing HEAD to ${remoteName} (branch: ios-build)...`);
   execFileSync('git', ['push', remoteName, 'HEAD:ios-build', '--force'], { stdio: 'inherit' });

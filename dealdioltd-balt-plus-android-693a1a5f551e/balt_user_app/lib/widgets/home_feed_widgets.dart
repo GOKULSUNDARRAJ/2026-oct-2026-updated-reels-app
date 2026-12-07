@@ -387,6 +387,35 @@ class _FeedPostSaveButtonState extends State<FeedPostSaveButton> {
 class FeedPostFollowButton extends StatefulWidget {
   static final ValueNotifier<Map<String, dynamic>?> globalFollowNotifier = ValueNotifier<Map<String, dynamic>?>(null);
 
+  /// Short-lived local toggle guard so in-flight background GETs can never
+  /// revert a user's just-tapped Follow/Unfollow action back to stale state.
+  static final Map<String, Map<String, dynamic>> _recentLocalToggles = {};
+
+  static void recordLocalToggle(String username, bool isFollowing) {
+    final key = username.trim().toLowerCase();
+    if (key.isEmpty) return;
+    _recentLocalToggles[key] = {
+      'isFollowing': isFollowing,
+      'ts': DateTime.now().millisecondsSinceEpoch,
+    };
+  }
+
+  static bool? getRecentLocalOverride(
+    String username, {
+    int ttlMs = 10000,
+  }) {
+    final key = username.trim().toLowerCase();
+    if (key.isEmpty) return null;
+    final entry = _recentLocalToggles[key];
+    if (entry == null) return null;
+    final int ts = (entry['ts'] as int?) ?? 0;
+    if (DateTime.now().millisecondsSinceEpoch - ts > ttlMs) {
+      _recentLocalToggles.remove(key);
+      return null;
+    }
+    return entry['isFollowing'] == true;
+  }
+
   /// Automatically follows a shop when a user swipes/claims one of its reel/post
   /// deals while not already following that shop. Updates local state, global UI
   /// buttons + Home followed-shops bar, MySQL `/auth/follow`, and MyDD follow.
@@ -542,6 +571,8 @@ class FeedPostFollowButton extends StatefulWidget {
   }
 
   final String targetUsername;
+  final int? targetUserId;
+  final String? shopId;
   final String? userPhoto;
   final bool isDarkTheme;
   final Color? followBgColor;
@@ -554,6 +585,8 @@ class FeedPostFollowButton extends StatefulWidget {
   const FeedPostFollowButton({
     Key? key,
     required this.targetUsername,
+    this.targetUserId,
+    this.shopId,
     this.userPhoto,
     this.isDarkTheme = false,
     this.followBgColor,
@@ -572,10 +605,13 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
   bool _isFollowing = false;
   bool _isMe = false;
   int? _targetUserId;
+  String? _shopId;
 
   @override
   void initState() {
     super.initState();
+    _targetUserId = widget.targetUserId;
+    _shopId = widget.shopId?.trim().isNotEmpty == true ? widget.shopId!.trim() : null;
     _checkFollowStatus();
     FeedPostFollowButton.globalFollowNotifier.addListener(_onGlobalFollowChanged);
   }
@@ -607,7 +643,8 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
       if (mounted) setState(() => _isMe = true);
       return;
     }
-    final isFollowedLocally = prefs.getBool('following_${widget.targetUsername}') == true;
+    final recentOverride = FeedPostFollowButton.getRecentLocalOverride(widget.targetUsername);
+    final isFollowedLocally = recentOverride ?? (prefs.getBool('following_${widget.targetUsername}') == true);
     if (mounted) {
       setState(() {
         _isFollowing = isFollowedLocally;
@@ -617,27 +654,36 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
     try {
       final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
       if (widget.targetUsername.isNotEmpty) {
-        final userResponse = await http.get(
-          Uri.parse('${ApiConfig.baseUrl}/auth/user-by-name/${Uri.encodeComponent(widget.targetUsername)}'),
-        );
-        if (userResponse.statusCode == 200) {
-          final userData = jsonDecode(userResponse.body);
-          _targetUserId = userData['id'];
+        if (_targetUserId == null) {
+          final userResponse = await http.get(
+            Uri.parse('${ApiConfig.baseUrl}/auth/user-by-name/${Uri.encodeComponent(widget.targetUsername)}'),
+          );
+          if (userResponse.statusCode == 200) {
+            final userData = jsonDecode(userResponse.body);
+            _targetUserId = userData['id'] is int
+                ? userData['id']
+                : int.tryParse(userData['id']?.toString() ?? '');
+            if ((_shopId == null || _shopId!.isEmpty) && userData['shopId'] != null) {
+              _shopId = userData['shopId'].toString().trim();
+            }
+          }
+        }
 
-          if (_targetUserId != null && token != null) {
-            final statusResponse = await http.get(
-              Uri.parse('${ApiConfig.baseUrl}/auth/follow-status/$_targetUserId'),
-              headers: {'Authorization': 'Bearer $token'},
-            );
-            if (statusResponse.statusCode == 200) {
-              final statusData = jsonDecode(statusResponse.body);
-              final isF = (statusData['following'] == true) || isFollowedLocally;
-              await prefs.setBool('following_${widget.targetUsername}', isF);
-              if (mounted) {
-                setState(() {
-                  _isFollowing = isF;
-                });
-              }
+        if (_targetUserId != null && token != null) {
+          final statusResponse = await http.get(
+            Uri.parse('${ApiConfig.baseUrl}/auth/follow-status/$_targetUserId'),
+            headers: {'Authorization': 'Bearer $token'},
+          );
+          if (statusResponse.statusCode == 200) {
+            final statusData = jsonDecode(statusResponse.body);
+            // Respect a recent user toggle over a potentially racing GET response
+            final activeOverride = FeedPostFollowButton.getRecentLocalOverride(widget.targetUsername);
+            final bool isF = activeOverride ?? (statusData['following'] == true);
+            await prefs.setBool('following_${widget.targetUsername}', isF);
+            if (mounted) {
+              setState(() {
+                _isFollowing = isF;
+              });
             }
           }
         }
@@ -649,6 +695,7 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
     widget.onFollowTap?.call();
     final newStatus = !_isFollowing;
     debugPrint("LOGCAT_DEBUG: [_toggleFollow] called, newStatus=$newStatus, targetUsername='${widget.targetUsername}'");
+    FeedPostFollowButton.recordLocalToggle(widget.targetUsername, newStatus);
     setState(() {
       _isFollowing = newStatus;
     });
@@ -667,10 +714,14 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
       await prefs.setInt(countKey, currentCount > 0 ? currentCount - 1 : 0);
     }
 
+    // Optimistically update UI & Home followed-shops bar immediately WITHOUT firing
+    // a racing GET /user/following before POST /auth/follow or /unfollow completes.
     FeedPostFollowButton.globalFollowNotifier.value = {
       'username': widget.targetUsername,
       'isFollowing': newStatus,
       'userPhoto': widget.userPhoto,
+      'skipRefetch': true,
+      'ts': DateTime.now().millisecondsSinceEpoch,
     };
 
     // Create follow notification BEFORE the API call (so it works even if API fails)
@@ -699,7 +750,12 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
         );
         if (userResponse.statusCode == 200) {
           final userData = jsonDecode(userResponse.body);
-          _targetUserId = userData['id'];
+          _targetUserId = userData['id'] is int
+              ? userData['id']
+              : int.tryParse(userData['id']?.toString() ?? '');
+          if ((_shopId == null || _shopId!.isEmpty) && userData['shopId'] != null) {
+            _shopId = userData['shopId'].toString().trim();
+          }
         }
       }
 
@@ -717,6 +773,23 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
           body: jsonEncode({'followingId': _targetUserId}),
         );
       }
+
+      if (_shopId != null && _shopId!.isNotEmpty) {
+        if (newStatus) {
+          MyDDAuthService.followAgent(agentId: _shopId!).catchError((_) => false);
+        } else {
+          MyDDAuthService.unfollowAgent(agentId: _shopId!).catchError((_) => false);
+        }
+      }
+
+      // Now that server state is persisted, trigger a clean refresh across HomeScreen
+      FeedPostFollowButton.globalFollowNotifier.value = {
+        'username': widget.targetUsername,
+        'isFollowing': newStatus,
+        'userPhoto': widget.userPhoto,
+        'synced': true,
+        'ts': DateTime.now().millisecondsSinceEpoch,
+      };
     } catch (e) {
       debugPrint("LOGCAT_DEBUG: [_toggleFollow] Follow toggle error: $e");
     }

@@ -463,6 +463,12 @@ class _RestaurantSearchScreenState extends State<RestaurantSearchScreen> {
                                 FeedPostFollowButton(
                                   key: ValueKey('rest_page_search_follow_$shopName'),
                                   targetUsername: shopName,
+                                  targetUserId: rest['targetUserId'] is int
+                                      ? rest['targetUserId'] as int
+                                      : int.tryParse((rest['targetUserId'] ?? rest['id'] ?? '').toString()),
+                                  shopId: (rest['shopId'] ?? '').toString().trim().isNotEmpty
+                                      ? (rest['shopId'] ?? '').toString().trim()
+                                      : null,
                                   userPhoto: resolvedLogo,
                                   followBgColor: const Color(0xFF4A5DF9),
                                   minWidth: 96,
