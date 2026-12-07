@@ -215,7 +215,7 @@ class _WalletReelsFlipCircleState extends State<WalletReelsFlipCircle>
                       alignment: Alignment.center,
                       transform: Matrix4.identity()
                         ..setEntry(3, 2, 0.0018)
-                        ..scaleByDouble(scale, scale, 1.0, 1.0)
+                        ..multiply(Matrix4.diagonal3Values(scale, scale, 1.0))
                         ..rotateY(angle),
                       child: face,
                     ),
