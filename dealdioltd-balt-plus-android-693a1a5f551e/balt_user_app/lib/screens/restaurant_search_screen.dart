@@ -399,21 +399,28 @@ class _RestaurantSearchScreenState extends State<RestaurantSearchScreen> {
                                     ),
                                     if (rest['hasDeals'] == true)
                                       Positioned(
-                                        bottom: -1,
-                                        right: -1,
+                                        bottom: -2,
+                                        right: -2,
                                         child: Container(
-                                          width: 20,
-                                          height: 20,
+                                          width: 22,
+                                          height: 22,
                                           decoration: BoxDecoration(
                                             color: Colors.white,
                                             shape: BoxShape.circle,
-                                            border: Border.all(color: const Color(0xFFE2E8F0), width: 1.0),
+                                            border: Border.all(color: const Color(0xFFFFD8B8), width: 1.2),
+                                            boxShadow: [
+                                              BoxShadow(
+                                                color: Colors.black.withOpacity(0.14),
+                                                blurRadius: 4,
+                                                offset: const Offset(0, 1),
+                                              ),
+                                            ],
                                           ),
                                           alignment: Alignment.center,
                                           child: const Icon(
                                             Icons.local_offer_rounded,
                                             color: Color(0xFFE9610B),
-                                            size: 11.5,
+                                            size: 12.5,
                                           ),
                                         ),
                                       ),

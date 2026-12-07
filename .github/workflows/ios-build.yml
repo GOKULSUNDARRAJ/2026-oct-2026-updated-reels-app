@@ -1,0 +1,93 @@
+name: iOS Build (No Mac Required)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ ios-build ]
+
+env:
+  FLUTTER_DIR: "dealdioltd-balt-plus-android-693a1a5f551e/balt_user_app"
+  APP_NAME: "BaltUserApp"
+
+jobs:
+  build_ios:
+    name: Build iOS IPA on Cloud macOS
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.29.3'
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies
+        working-directory: ${{ env.FLUTTER_DIR }}
+        run: |
+          flutter config --no-enable-swift-package-manager
+          rm -f ios/Podfile.lock
+          flutter pub get
+
+      - name: Install CocoaPods
+        working-directory: ${{ env.FLUTTER_DIR }}
+        env:
+          LANG: en_US.UTF-8
+        run: |
+          cd ios
+          pod install --repo-update
+
+      - name: Build Obfuscated iOS Release (No Codesign)
+        working-directory: ${{ env.FLUTTER_DIR }}
+        run: |
+          flutter build ios --release --no-codesign --obfuscate --split-debug-info=build/ios/symbols
+
+      - name: Package Runner.app into unsigned .ipa
+        working-directory: ${{ env.FLUTTER_DIR }}
+        run: |
+          rm -rf build/ios/ipa
+          mkdir -p build/ios/ipa/Payload
+          cp -r build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
+          set_plist() {
+            /usr/libexec/PlistBuddy -c "Set :$2 $3" "$1" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :$2 string $3" "$1" 2>/dev/null || true
+          }
+          MAIN_PLIST="build/ios/ipa/Payload/Runner.app/Info.plist"
+          set_plist "$MAIN_PLIST" MinimumOSVersion 15.5
+          set_plist "$MAIN_PLIST" DTPlatformVersion 26.0
+          set_plist "$MAIN_PLIST" DTSDKName iphoneos26.0
+          set_plist "$MAIN_PLIST" DTSDKBuild 23A339
+          set_plist "$MAIN_PLIST" DTPlatformBuild 23A339
+          set_plist "$MAIN_PLIST" DTXcode 2600
+          set_plist "$MAIN_PLIST" DTXcodeBuild 17A324
+          set_plist "$MAIN_PLIST" BuildMachineOSBuild 25A352
+          xcrun vtool -set-build-version ios 15.5 26.0 -tool ld 1221.4 -replace -output build/ios/ipa/Payload/Runner.app/Runner build/ios/ipa/Payload/Runner.app/Runner || true
+          for fw in build/ios/ipa/Payload/Runner.app/Frameworks/*; do
+            if [ -f "$fw/Info.plist" ]; then
+              set_plist "$fw/Info.plist" MinimumOSVersion 15.5
+              set_plist "$fw/Info.plist" DTPlatformVersion 26.0
+              set_plist "$fw/Info.plist" DTSDKName iphoneos26.0
+              set_plist "$fw/Info.plist" DTSDKBuild 23A339
+              set_plist "$fw/Info.plist" DTPlatformBuild 23A339
+              set_plist "$fw/Info.plist" DTXcode 2600
+              set_plist "$fw/Info.plist" DTXcodeBuild 17A324
+              set_plist "$fw/Info.plist" BuildMachineOSBuild 25A352
+              BIN_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$fw/Info.plist" 2>/dev/null || true)
+              if [ -n "$BIN_NAME" ] && [ -f "$fw/$BIN_NAME" ]; then
+                xcrun vtool -set-build-version ios 15.5 26.0 -tool ld 1221.4 -replace -output "$fw/$BIN_NAME" "$fw/$BIN_NAME" 2>/dev/null || true
+              fi
+            fi
+          done
+          cd build/ios/ipa
+          zip -r -y "${APP_NAME}-unsigned.ipa" Payload
+          ls -lh "${APP_NAME}-unsigned.ipa"
+
+      - name: Upload Unsigned IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: iOS-IPA-Artifact
+          path: "${{ env.FLUTTER_DIR }}/build/ios/ipa/${{ env.APP_NAME }}-unsigned.ipa"
+          retention-days: 30
+          if-no-files-found: error

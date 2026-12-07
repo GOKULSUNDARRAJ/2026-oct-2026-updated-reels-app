@@ -377,9 +377,9 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
           rest['isRewardEnabled'] != 0 &&
           rest['isRewardEnabled']?.toString().toLowerCase() != 'false';
       final int? cachedDealCount = restShopId.isNotEmpty ? _shopDealCountCache[restShopId] : null;
-      final bool hasMyDdDeals = restShopId.isNotEmpty &&
-          restRewardEnabled &&
-          (cachedDealCount == null || cachedDealCount > 0);
+      // Match BrandProfileScreen._hasRewardsTab: any shop with a linked shopId & rewards enabled
+      // shows the Deals tab (live MyDD deals + shop catalog deals), plus any shop with reel/post deals.
+      final bool hasMyDdDeals = restShopId.isNotEmpty && restRewardEnabled;
       final bool hasShopDeals = hasMyDdDeals || hasPrimaryDeal || (rest['isPrimaryDeal'] == true);
 
       final String restOpeningHours = (rest['openingHours'] ?? rest['opening_hours'] ?? '').toString().trim();
@@ -753,6 +753,16 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
                 final priceInfo = (rest['priceInfo'] ?? 'â¹200 for one / Free Delivery').toString();
                 final dealText = (rest['deal'] ?? 'FLAT 50% OFF up to â¹100').toString();
                 final bool isPrimaryDeal = rest['isPrimaryDeal'] == true;
+                final shopName = (rest['name'] ?? '').toString();
+                final address = (rest['address'] ?? '').toString();
+                final bool showLogoImg = hasValidLogo &&
+                    resolvedLogo.isNotEmpty &&
+                    resolvedLogo.startsWith('http') &&
+                    !resolvedLogo.contains('photo-1568901346375');
+                final String subtitle =
+                    (address.isNotEmpty && address != 'Location not specified')
+                        ? '$category • $address'
+                        : category;
 
                 void openShopProfile() {
                   final dynamic rawTargetId = rest['targetUserId'] ?? rest['id'];
@@ -788,296 +798,123 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
                   );
                 }
 
-                return GestureDetector(
+                return InkWell(
                   onTap: openShopProfile,
+                  borderRadius: BorderRadius.circular(12),
                   child: Container(
-                    margin: const EdgeInsets.only(bottom: 20.0),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(20.0),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.06),
-                          blurRadius: 16,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                      border: Border.all(color: const Color(0xFFEEEEEE), width: 1),
+                    padding: const EdgeInsets.symmetric(vertical: 11.0, horizontal: 2.0),
+                    decoration: const BoxDecoration(
+                      border: Border(
+                        bottom: BorderSide(color: Color(0xFFF1F5F9), width: 0.8),
+                      ),
                     ),
-                    clipBehavior: Clip.antiAlias,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                    child: Row(
                       children: [
-                        // 1. Food Banner with Floating Brand Logo Badge on Top-Right
                         Stack(
                           clipBehavior: Clip.none,
                           children: [
-                            SizedBox(
-                              height: 180,
-                              width: double.infinity,
-                              child: (coverUrl.isNotEmpty && coverUrl.startsWith('http') && !coverUrl.contains('photo-1504674900247') && !coverUrl.contains('photo-1517248135467'))
-                                  ? Image.network(
-                                      coverUrl,
-                                      fit: BoxFit.cover,
-                                      errorBuilder: (_, __, ___) => Image.asset(
-                                        'assets/icons/cover_placeholder.png',
+                            Container(
+                              width: 52,
+                              height: 52,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: const Color(0xFFF1F5F9),
+                                border: Border.all(color: const Color(0xFFE2E8F0), width: 1),
+                              ),
+                              child: ClipOval(
+                                child: showLogoImg
+                                    ? CachedNetworkImage(
+                                        imageUrl: resolvedLogo,
+                                        width: 52,
+                                        height: 52,
+                                        fit: BoxFit.cover,
+                                        errorWidget: (_, __, ___) => Image.asset(
+                                          'assets/icons/avatar_placeholder.png',
+                                          width: 52,
+                                          height: 52,
+                                          fit: BoxFit.cover,
+                                        ),
+                                      )
+                                    : Image.asset(
+                                        'assets/icons/avatar_placeholder.png',
+                                        width: 52,
+                                        height: 52,
                                         fit: BoxFit.cover,
                                       ),
-                                    )
-                                  : Image.asset(
-                                      'assets/icons/cover_placeholder.png',
-                                      fit: BoxFit.cover,
-                                    ),
-                            ),
-                            // Open / Closed Status Pill Badge (top-left of banner)
-                            Positioned(
-                              top: 14,
-                              left: 14,
-                              child: Builder(
-                                builder: (_) {
-                                  final bool isOpen = rest['isOpen'] != false;
-                                  final Color dotAndTextColor = isOpen
-                                      ? const Color(0xFF059669)
-                                      : const Color(0xFFDC2626);
-                                  return Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5.5),
-                                    decoration: BoxDecoration(
-                                      color: Colors.white.withOpacity(0.95),
-                                      borderRadius: BorderRadius.circular(999),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: Colors.black.withOpacity(0.18),
-                                          blurRadius: 6,
-                                          offset: const Offset(0, 2),
-                                        ),
-                                      ],
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Container(
-                                          width: 7.5,
-                                          height: 7.5,
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            color: dotAndTextColor,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 6),
-                                        Text(
-                                          isOpen ? 'Open' : 'Closed',
-                                          style: TextStyle(
-                                            color: dotAndTextColor,
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w800,
-                                            letterSpacing: 0.15,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                },
                               ),
                             ),
-                            // Floating Brand Logo Badge with bottom-right Deals tag icon when shop has deals
-                            Positioned(
-                              top: 14,
-                              right: 14,
-                              child: Stack(
-                                clipBehavior: Clip.none,
-                                children: [
-                                  Container(
-                                    width: 54,
-                                    height: 54,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      color: Colors.white,
-                                      border: Border.all(color: Colors.white, width: 2.5),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: Colors.black.withOpacity(0.22),
-                                          blurRadius: 6,
-                                          offset: const Offset(0, 2),
-                                        ),
-                                      ],
-                                    ),
-                                    child: ClipOval(
-                                      child: (hasValidLogo && resolvedLogo.isNotEmpty && resolvedLogo.startsWith('http') && !resolvedLogo.contains('photo-1568901346375'))
-                                          ? Image.network(
-                                              resolvedLogo,
-                                              width: 54,
-                                              height: 54,
-                                              fit: BoxFit.cover,
-                                              errorBuilder: (_, __, ___) => Image.asset(
-                                                'assets/icons/avatar_placeholder.png',
-                                                width: 54,
-                                                height: 54,
-                                                fit: BoxFit.cover,
-                                              ),
-                                            )
-                                          : Image.asset(
-                                              'assets/icons/avatar_placeholder.png',
-                                              width: 54,
-                                              height: 54,
-                                              fit: BoxFit.cover,
-                                            ),
-                                    ),
-                                  ),
-                                  if (rest['hasDeals'] == true)
-                                    Positioned(
-                                      bottom: -2,
-                                      right: -2,
-                                      child: Container(
-                                        width: 22,
-                                        height: 22,
-                                        decoration: BoxDecoration(
-                                          color: Colors.white,
-                                          shape: BoxShape.circle,
-                                          border: Border.all(color: const Color(0xFFE2E8F0), width: 1.0),
-                                          boxShadow: [
-                                            BoxShadow(
-                                              color: Colors.black.withOpacity(0.18),
-                                              blurRadius: 4,
-                                              offset: const Offset(0, 1),
-                                            ),
-                                          ],
-                                        ),
-                                        alignment: Alignment.center,
-                                        child: const Icon(
-                                          Icons.local_offer_rounded,
-                                          color: Color(0xFFE9610B),
-                                          size: 13,
-                                        ),
+                            if (rest['hasDeals'] == true)
+                              Positioned(
+                                bottom: -2,
+                                right: -2,
+                                child: Container(
+                                  width: 22,
+                                  height: 22,
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(color: const Color(0xFFFFD8B8), width: 1.2),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black.withOpacity(0.14),
+                                        blurRadius: 4,
+                                        offset: const Offset(0, 1),
                                       ),
-                                    ),
-                                ],
+                                    ],
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: const Icon(
+                                    Icons.local_offer_rounded,
+                                    color: Color(0xFFE9610B),
+                                    size: 12.5,
+                                  ),
+                                ),
                               ),
-                            ),
                           ],
                         ),
-
-                        // 2. Real Content Info Body from Profile
-                        Padding(
-                          padding: const EdgeInsets.all(16.0),
+                        const SizedBox(width: 14),
+                        Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              // Row 1: Restaurant Name & Category Badge
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.center,
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      rest['name'],
-                                      style: const TextStyle(
-                                        fontSize: 20,
-                                        fontWeight: FontWeight.w800,
-                                        color: Colors.black,
-                                        letterSpacing: -0.3,
-                                      ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                  if (category.isNotEmpty) ...[
-                                    const SizedBox(width: 8),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFFFF3E0),
-                                        borderRadius: BorderRadius.circular(8),
-                                        border: Border.all(color: const Color(0xFFFFE0B2)),
-                                      ),
-                                      child: Text(
-                                        category,
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          color: Color(0xFFE9610B),
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                  ],
-                                ],
+                              Text(
+                                shopName,
+                                style: const TextStyle(
+                                  fontSize: 15.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.black,
+                                  letterSpacing: -0.2,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
-                              const SizedBox(height: 8),
-
-                              // Row 2: Bio / Description from Edit Profile
-                              if ((rest['bio'] ?? '').toString().isNotEmpty) ...[
+                              if (subtitle.isNotEmpty) ...[
+                                const SizedBox(height: 2),
                                 Text(
-                                  rest['bio'].toString(),
+                                  subtitle,
                                   style: const TextStyle(
-                                    fontSize: 14,
-                                    color: Color(0xFF555555),
+                                    fontSize: 12.5,
                                     fontWeight: FontWeight.w400,
-                                    height: 1.35,
+                                    color: Color(0xFF64748B),
                                   ),
-                                  maxLines: 2,
+                                  maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
-                                const SizedBox(height: 12),
                               ],
-
-                              // Row 3: Styled Contact Chips (Phone, Website, Email)
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  if ((rest['phone'] ?? '').toString().isNotEmpty)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFF8F9FA),
-                                        borderRadius: BorderRadius.circular(6),
-                                        border: Border.all(color: const Color(0xFFE9ECEF)),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          const Icon(Icons.phone_outlined, size: 13, color: Color(0xFF6C757D)),
-                                          const SizedBox(width: 5),
-                                          Flexible(
-                                            child: Text(
-                                              rest['phone'].toString(),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(fontSize: 12, color: Color(0xFF343A40), fontWeight: FontWeight.w500),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  if ((rest['website'] ?? '').toString().isNotEmpty)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFF0F7FF),
-                                        borderRadius: BorderRadius.circular(6),
-                                        border: Border.all(color: const Color(0xFFD0E3FF)),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          const Icon(Icons.language, size: 13, color: Color(0xFF0066CC)),
-                                          const SizedBox(width: 5),
-                                          Flexible(
-                                            child: Text(
-                                              rest['website'].toString(),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(fontSize: 12, color: Color(0xFF0066CC), fontWeight: FontWeight.w600),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                ],
-                              ),
                             ],
                           ),
+                        ),
+                        const SizedBox(width: 12),
+                        FeedPostFollowButton(
+                          key: ValueKey('rest_tab_follow_$shopName'),
+                          targetUsername: shopName,
+                          userPhoto: resolvedLogo,
+                          followBgColor: const Color(0xFF4A5DF9),
+                          minWidth: 96,
+                          height: 36,
+                          borderRadius: 10,
+                          fontSize: 13.5,
                         ),
                       ],
                     ),
