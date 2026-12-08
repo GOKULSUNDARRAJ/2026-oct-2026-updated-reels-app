@@ -92,6 +92,10 @@
 		<string>whatsapp</string>
 		<string>comgooglemaps</string>
 	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+	</array>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -102,6 +106,16 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>baltreels</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>firebase-auth</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>app-1-602608475232-ios-3fd952f8165e34de477705</string>
 			</array>
 		</dict>
 	</array>
