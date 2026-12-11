@@ -115,7 +115,7 @@ class _StickersBottomSheetState extends State<StickersBottomSheet> {
                         ? null
                         : BoxDecoration(
                             gradient: const LinearGradient(
-                              colors: [Color(0xFFE9610B), Color(0xFFFF9E00)],
+                              colors: [Color(0xFFEF0028), Color(0xFFFF3355)],
                               begin: Alignment.topLeft,
                               end: Alignment.bottomRight,
                             ),

@@ -466,7 +466,7 @@ class WalletStoreItem {
     final recText = recTextRaw.isNotEmpty
         ? recTextRaw
         : isSriLanka
-            ? 'Invite friends & earn MyDD rewards'
+            ? 'Invite friends & earn rewards'
             : isIndia
                 ? 'Recommend a friend get ₹50 voucher'
                 : 'Recommend a friend get £0.5 voucher';
@@ -541,6 +541,14 @@ class MyWalletBottomSheet extends StatefulWidget {
   static String? _cachedToken;
   static String _cachedQrData = '';
   static Future<void>? _inFlightWarm;
+
+  /// Clears in-memory cached wallet cards & QR data when switching accounts or logging out.
+  static void clearSessionCache() {
+    _cachedStores = [];
+    _cachedToken = null;
+    _cachedQrData = '';
+    _inFlightWarm = null;
+  }
 
   static String _resolveQrFromPrefs(SharedPreferences prefs) {
     final storedUuid = prefs.getString('mydd_user_uuid') ?? '';
@@ -743,7 +751,16 @@ class MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
           _vouchers = effectiveVouchers;
           _isLoading = false;
           if (_storeItems.isEmpty) {
-            _loadError = 'No wallet cards found for your account.';
+            final authErr = MyDDAuthService.lastWalletAuthError;
+            if (authErr == 'rate_limited' || MyDDAuthService.isRateLimited) {
+              _loadError =
+                  'Wallet server temporarily rate-limited requests. Please wait a minute and tap Retry.';
+            } else if (authErr == 'token_revoked') {
+              _loadError =
+                  'DD server rejected the wallet session token (401 revoked). Please try again shortly.';
+            } else {
+              _loadError = 'No wallet cards found for your account.';
+            }
           }
         });
       }
@@ -909,7 +926,10 @@ class MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                   ),
                   const SizedBox(height: 14),
                   ElevatedButton(
-                    onPressed: _loadWalletData,
+                    onPressed: () {
+                      MyDDAuthService.clearRateLimitState();
+                      _loadWalletData();
+                    },
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF2E1065),
                       foregroundColor: Colors.white,
@@ -1690,7 +1710,7 @@ class MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
             color: isActive
-                ? const Color(0xFFF97316).withOpacity(0.6)
+                ? const Color(0xFFEF0028).withOpacity(0.6)
                 : isGreen
                     ? const Color(0xFF059669).withOpacity(0.6)
                     : const Color(0xFF8B5CF6).withOpacity(0.6),
@@ -1721,7 +1741,7 @@ class MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
         // Left orange border accent
         Container(
           width: 5,
-          color: const Color(0xFFE9610B),
+          color: const Color(0xFFEF0028),
         ),
         Expanded(
           child: Padding(
@@ -1739,7 +1759,7 @@ class MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                     Text(
                       '${card.currency}${card.giftPrice}',
                       style: const TextStyle(
-                        color: Color(0xFFE9610B),
+                        color: Color(0xFFEF0028),
                         fontSize: 19,
                         fontWeight: FontWeight.bold,
                       ),
@@ -1810,15 +1830,15 @@ class MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                           width: 38,
                           height: 38,
                           decoration: BoxDecoration(
-                            color: const Color(0xFFFFF7ED),
+                            color: const Color(0xFFFFF0F2),
                             shape: BoxShape.circle,
-                            border: Border.all(color: const Color(0xFFFFEDD5), width: 1),
+                            border: Border.all(color: const Color(0xFFFFE0E6), width: 1),
                           ),
                           child: const Center(
                             child: Icon(
                               Icons.card_giftcard_rounded,
                               size: 24,
-                              color: Color(0xFFE9610B),
+                              color: Color(0xFFEF0028),
                             ),
                           ),
                         ),
@@ -1857,7 +1877,7 @@ class MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3.5),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFE9610B),
+                        color: const Color(0xFFEF0028),
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: const Text(
@@ -1999,7 +2019,7 @@ class MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
           Text(
             'n',
             style: TextStyle(
-              color: Color(0xFFE9610B),
+              color: Color(0xFFEF0028),
               fontSize: 12.5,
               fontWeight: FontWeight.bold,
             ),
@@ -2506,7 +2526,7 @@ class MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                     Text(
                       'Gift Card Value: ${card.currency}${card.giftPrice}',
                       style: const TextStyle(
-                        color: Color(0xFFE9610B),
+                        color: Color(0xFFEF0028),
                         fontSize: 22,
                         fontWeight: FontWeight.bold,
                       ),
@@ -2574,7 +2594,7 @@ class MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                     );
                   },
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFE9610B),
+                    backgroundColor: const Color(0xFFEF0028),
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   ),
@@ -2742,7 +2762,7 @@ class MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                     Text(
                       'Deal Price: ${deal.productCurrency}${deal.productFinalPrice}',
                       style: const TextStyle(
-                        color: Color(0xFFE9610B),
+                        color: Color(0xFFEF0028),
                         fontSize: 22,
                         fontWeight: FontWeight.bold,
                       ),
@@ -2804,7 +2824,7 @@ class MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                     );
                   },
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFE9610B),
+                    backgroundColor: const Color(0xFFEF0028),
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   ),
@@ -2975,7 +2995,7 @@ class MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                     Text(
                       'Voucher Value: ${store.availableBalance}',
                       style: const TextStyle(
-                        color: Color(0xFFE9610B),
+                        color: Color(0xFFEF0028),
                         fontSize: 22,
                         fontWeight: FontWeight.bold,
                       ),
@@ -3035,7 +3055,7 @@ class MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                     );
                   },
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFE9610B),
+                    backgroundColor: const Color(0xFFEF0028),
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   ),
@@ -3127,21 +3147,21 @@ class MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                   return ListTile(
                     contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    tileColor: isSelected ? const Color(0xFFFFF7ED) : Colors.transparent,
+                    tileColor: isSelected ? const Color(0xFFFFF0F2) : Colors.transparent,
                     leading: Icon(
                       Icons.location_on_rounded,
-                      color: isSelected ? const Color(0xFFE9610B) : const Color(0xFF94A3B8),
+                      color: isSelected ? const Color(0xFFEF0028) : const Color(0xFF94A3B8),
                     ),
                     title: Text(
                       loc,
                       style: TextStyle(
-                        color: isSelected ? const Color(0xFFE9610B) : const Color(0xFF0F172A),
+                        color: isSelected ? const Color(0xFFEF0028) : const Color(0xFF0F172A),
                         fontSize: 15,
                         fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
                       ),
                     ),
                     trailing: isSelected
-                        ? const Icon(Icons.check_circle_rounded, color: Color(0xFFE9610B))
+                        ? const Icon(Icons.check_circle_rounded, color: Color(0xFFEF0028))
                         : null,
                     onTap: () {
                       setState(() {

@@ -236,7 +236,7 @@ class _RestaurantSearchScreenState extends State<RestaurantSearchScreen> {
                         style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w600,
-                          color: Color(0xFFE9610B),
+                          color: Color(0xFFEF0028),
                         ),
                       ),
                     ),
@@ -407,7 +407,7 @@ class _RestaurantSearchScreenState extends State<RestaurantSearchScreen> {
                                           decoration: BoxDecoration(
                                             color: Colors.white,
                                             shape: BoxShape.circle,
-                                            border: Border.all(color: const Color(0xFFFFD8B8), width: 1.2),
+                                            border: Border.all(color: const Color(0xFFFFB3C0), width: 1.2),
                                             boxShadow: [
                                               BoxShadow(
                                                 color: Colors.black.withOpacity(0.14),
@@ -419,7 +419,7 @@ class _RestaurantSearchScreenState extends State<RestaurantSearchScreen> {
                                           alignment: Alignment.center,
                                           child: const Icon(
                                             Icons.local_offer_rounded,
-                                            color: Color(0xFFE9610B),
+                                            color: Color(0xFFEF0028),
                                             size: 12.5,
                                           ),
                                         ),

@@ -25,7 +25,7 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
     if (message.data.containsKey('status') || message.data['type'] == 'SHOP_STATUS_CHANGED' || message.data['type'] == 'ACCOUNT_STATUS_CHANGED') {
       AccountStatusManager.instance.handleStatusChangeEvent(message.data);
     }
-    final String rawTitle = (message.notification?.title ?? message.data['title'] ?? message.data['fromUsername'] ?? 'Balt App').toString();
+    final String rawTitle = (message.notification?.title ?? message.data['title'] ?? message.data['fromUsername'] ?? 'RedCherry').toString();
     final String rawBody = (message.notification?.body ?? message.data['body'] ?? message.data['messageText'] ?? message.data['message'] ?? '').toString();
     if (rawTitle.isNotEmpty && rawBody.isNotEmpty) {
       await NotificationService().showNotification(
@@ -127,7 +127,7 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: AccountStatusManager.navigatorKey,
-      title: 'Reels User App',
+      title: 'RedCherry',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         brightness: Brightness.dark,
@@ -139,9 +139,9 @@ class MyApp extends StatelessWidget {
           surface: Colors.black,
         ),
         textSelectionTheme: const TextSelectionThemeData(
-          cursorColor: Color(0xFF5CC8BD),
-          selectionColor: Color(0x665CC8BD),
-          selectionHandleColor: Color(0xFF5CC8BD),
+          cursorColor: Color(0xFFEF0028),
+          selectionColor: Color(0x66EF0028),
+          selectionHandleColor: Color(0xFFEF0028),
         ),
         useMaterial3: true,
       ),

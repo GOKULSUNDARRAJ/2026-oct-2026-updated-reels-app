@@ -518,7 +518,7 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
                   onTap: _showLocationSelectorBottomSheet,
                   child: Row(
                     children: [
-                      const Icon(Icons.location_on, color: Color(0xFFE9610B), size: 28),
+                      const Icon(Icons.location_on, color: Color(0xFFEF0028), size: 28),
                       const SizedBox(width: 6),
                       Text(
                         _currentCity,
@@ -650,7 +650,7 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
           Expanded(
             child: filteredList.isEmpty
                 ? RefreshIndicator(
-                    color: const Color(0xFFE9610B),
+                    color: const Color(0xFFEF0028),
                     onRefresh: () async {
                       await _fetchRestaurants();
                     },
@@ -684,7 +684,7 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
                     ),
                   )
                 : RefreshIndicator(
-                    color: const Color(0xFFE9610B),
+                    color: const Color(0xFFEF0028),
                     onRefresh: () async {
                       await _fetchRestaurants();
                     },
@@ -853,7 +853,7 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
                                   decoration: BoxDecoration(
                                     color: Colors.white,
                                     shape: BoxShape.circle,
-                                    border: Border.all(color: const Color(0xFFFFD8B8), width: 1.2),
+                                    border: Border.all(color: const Color(0xFFFFB3C0), width: 1.2),
                                     boxShadow: [
                                       BoxShadow(
                                         color: Colors.black.withOpacity(0.14),
@@ -865,7 +865,7 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
                                   alignment: Alignment.center,
                                   child: const Icon(
                                     Icons.local_offer_rounded,
-                                    color: Color(0xFFE9610B),
+                                    color: Color(0xFFEF0028),
                                     size: 12.5,
                                   ),
                                 ),

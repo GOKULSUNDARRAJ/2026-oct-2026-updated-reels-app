@@ -1998,6 +1998,10 @@ return const ColorFilter.mode(Color(0x339400D3), BlendMode.color);
       dealData['buyProduct'] = '';
       dealData['getProduct'] = '';
     }
+    final bool hasActiveDeal = !isDealExpired &&
+        !isDealExpiredNow(dealData) &&
+        dealData['dealTitle'] != null &&
+        dealData['dealTitle'].toString().trim().isNotEmpty;
     final imageUrl = widget.reelData['imageUrl'] ?? widget.reelData['productImage'] ?? widget.reelData['dealImage'];
     final clipData = _videoClipsData.isNotEmpty ? _videoClipsData[_currentClipIndex] : null;
     final isFitMode = clipData?['isFitMode'] == true;
@@ -2569,8 +2573,8 @@ return const ColorFilter.mode(Color(0x339400D3), BlendMode.color);
                     ),
                   ),
 
-                  // User Swipe Count Display (Shop Admin Only)
-                  if (kShowShopAdminReelSwipes)
+                  // User Swipe Count Display (Only shown when reel has an active deal)
+                  if (kShowShopAdminReelSwipes && hasActiveDeal)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 20),
                       child: ValueListenableBuilder<int>(
@@ -2803,7 +2807,7 @@ return const ColorFilter.mode(Color(0x339400D3), BlendMode.color);
                                               colors: [Color(0xFF0B6638), Color(0xFF059669)],
                                             )
                                           : const LinearGradient(
-                                              colors: [Color(0xFFF05123), Color(0xFFFF6B00)],
+                                              colors: [Color(0xFFEF0028), Color(0xFFFF2A4D)],
                                             ),
                                       borderRadius: BorderRadius.circular(18),
                                       boxShadow: const [

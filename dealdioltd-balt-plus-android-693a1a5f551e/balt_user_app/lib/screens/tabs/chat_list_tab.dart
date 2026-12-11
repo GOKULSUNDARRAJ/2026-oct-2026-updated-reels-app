@@ -182,7 +182,7 @@ class _ChatListTabState extends State<ChatListTab> {
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFE9610B),
+              backgroundColor: const Color(0xFFEF0028),
               foregroundColor: Colors.white,
               elevation: 0,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -305,7 +305,7 @@ class _ChatListTabState extends State<ChatListTab> {
         actions: [
           if (isSelecting) ...[
             IconButton(
-              icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFE9610B), size: 26),
+              icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFEF0028), size: 26),
               tooltip: 'Delete Conversation',
               onPressed: _isDeleting ? null : () => _confirmDeleteConversation(_selectedPartner!),
             ),
@@ -339,13 +339,13 @@ class _ChatListTabState extends State<ChatListTab> {
 
     if (!isLoaded && allItems.isEmpty) {
       return const Center(
-        child: CircularProgressIndicator(color: Color(0xFFE9610B)),
+        child: CircularProgressIndicator(color: Color(0xFFEF0028)),
       );
     }
 
     if (allItems.isEmpty) {
       return RefreshIndicator(
-        color: const Color(0xFFE9610B),
+        color: const Color(0xFFEF0028),
         backgroundColor: Colors.white,
         onRefresh: () async {
           await _fetchConversationsDirectly();
@@ -365,14 +365,14 @@ class _ChatListTabState extends State<ChatListTab> {
                       width: 84,
                       height: 84,
                       decoration: BoxDecoration(
-                        color: const Color(0xFFFFF7ED),
+                        color: const Color(0xFFFFF0F2),
                         shape: BoxShape.circle,
-                        border: Border.all(color: const Color(0xFFFFEDD5), width: 1.5),
+                        border: Border.all(color: const Color(0xFFFFE0E6), width: 1.5),
                       ),
                       child: const Icon(
                         Icons.chat_bubble_outline_rounded,
                         size: 38,
-                        color: Color(0xFFE9610B),
+                        color: Color(0xFFEF0028),
                       ),
                     ),
                     const SizedBox(height: 20),
@@ -442,7 +442,7 @@ class _ChatListTabState extends State<ChatListTab> {
         ),
         Expanded(
           child: RefreshIndicator(
-            color: const Color(0xFFE9610B),
+            color: const Color(0xFFEF0028),
             backgroundColor: Colors.white,
             onRefresh: () async {
               await _fetchConversationsDirectly();
@@ -506,7 +506,7 @@ class _ChatListTabState extends State<ChatListTab> {
 
                       return Material(
                         color: isSelected
-                            ? const Color(0xFFFFF7ED)
+                            ? const Color(0xFFFFF0F2)
                             : (unread ? const Color(0xFFFFFBF7) : Colors.white),
                         child: InkWell(
                           onLongPress: () {
@@ -571,7 +571,7 @@ class _ChatListTabState extends State<ChatListTab> {
                                           color: const Color(0xFFF1F5F9),
                                           border: Border.all(
                                             color: isSelected
-                                                ? const Color(0xFFE9610B)
+                                                ? const Color(0xFFEF0028)
                                                 : const Color(0xFFE2E8F0),
                                             width: isSelected ? 2 : 1,
                                           ),
@@ -605,7 +605,7 @@ class _ChatListTabState extends State<ChatListTab> {
                                             width: 13,
                                             height: 13,
                                             decoration: BoxDecoration(
-                                              color: const Color(0xFFE9610B),
+                                              color: const Color(0xFFEF0028),
                                               shape: BoxShape.circle,
                                               border: Border.all(color: Colors.white, width: 2),
                                             ),
@@ -639,7 +639,7 @@ class _ChatListTabState extends State<ChatListTab> {
                                               timeStr,
                                               style: TextStyle(
                                                 color: unread
-                                                    ? const Color(0xFFE9610B)
+                                                    ? const Color(0xFFEF0028)
                                                     : const Color(0xFF94A3B8),
                                                 fontSize: 12,
                                                 fontWeight:
@@ -676,7 +676,7 @@ class _ChatListTabState extends State<ChatListTab> {
                                           if (isSelected)
                                             const Icon(
                                               Icons.check_circle_rounded,
-                                              color: Color(0xFFE9610B),
+                                              color: Color(0xFFEF0028),
                                               size: 22,
                                             )
                                           else if (isPending)
@@ -707,7 +707,7 @@ class _ChatListTabState extends State<ChatListTab> {
                                               height: 9,
                                               decoration: const BoxDecoration(
                                                 shape: BoxShape.circle,
-                                                color: Color(0xFFE9610B),
+                                                color: Color(0xFFEF0028),
                                               ),
                                             )
                                           else

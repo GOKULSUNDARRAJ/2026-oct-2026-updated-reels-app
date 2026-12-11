@@ -316,12 +316,12 @@ class _CustomerEditProfileScreenState extends State<CustomerEditProfileScreen> {
                     height: 22,
                     child: CircularProgressIndicator(
                       strokeWidth: 2.5,
-                      color: Color(0xFFE9610B),
+                      color: Color(0xFFEF0028),
                     ),
                   ),
                 )
               : IconButton(
-                  icon: const Icon(Icons.check, color: Color(0xFFE9610B), size: 28),
+                  icon: const Icon(Icons.check, color: Color(0xFFEF0028), size: 28),
                   onPressed: _handleSave,
                 ),
         ],
@@ -382,7 +382,7 @@ class _CustomerEditProfileScreenState extends State<CustomerEditProfileScreen> {
                       child: Container(
                         padding: const EdgeInsets.all(6),
                         decoration: const BoxDecoration(
-                          color: Color(0xFFE9610B),
+                          color: Color(0xFFEF0028),
                           shape: BoxShape.circle,
                         ),
                         child: const Icon(
@@ -402,7 +402,7 @@ class _CustomerEditProfileScreenState extends State<CustomerEditProfileScreen> {
               child: const Text(
                 'Change profile photo',
                 style: TextStyle(
-                  color: Color(0xFFE9610B),
+                  color: Color(0xFFEF0028),
                   fontWeight: FontWeight.bold,
                   fontSize: 14,
                 ),

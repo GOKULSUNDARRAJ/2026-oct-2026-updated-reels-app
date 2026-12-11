@@ -166,7 +166,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     final price = (_deal['productFinalPrice'] ?? _deal['dealFinalPrice'] ?? _deal['productPrice'] ?? '4.49')
         .toString();
     final cur = (_deal['productCurrency'] ?? _deal['currency'] ?? '£').toString();
-    final text = 'Check out $title at $shop for $cur$price on DD Points!';
+    final text = 'Check out $title at $shop for $cur$price on RedCherry!';
     Share.share(text);
   }
 

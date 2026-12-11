@@ -232,7 +232,7 @@ class _EditCoverScreenState extends State<EditCoverScreen> {
                               aspectRatio: _videoController!.value.aspectRatio,
                               child: VideoPlayer(_videoController!),
                             )
-                          : const Center(child: CircularProgressIndicator(color: Color(0xFFE9610B)))),
+                          : const Center(child: CircularProgressIndicator(color: Color(0xFFEF0028)))),
                 ),
               ),
             ),
@@ -243,7 +243,7 @@ class _EditCoverScreenState extends State<EditCoverScreen> {
             if (_isLoadingFrames)
               const SizedBox(
                 height: 70,
-                child: Center(child: CircularProgressIndicator(color: Color(0xFFE9610B))),
+                child: Center(child: CircularProgressIndicator(color: Color(0xFFEF0028))),
               )
             else if (_videoFrameThumbnails.isNotEmpty)
               Column(

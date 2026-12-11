@@ -85,6 +85,9 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
   int _lastTabIndex = 0;
   bool _isTabBarSticky = false;
   Timer? _swipePollTimer;
+  bool _isPollingStats = false;
+  int? _lastServerPostsCount;
+  int? _lastServerReelsCount;
   bool _isFollowing = false;
   bool _isOwner = false;
   int? _targetUserId;
@@ -273,7 +276,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
       _shopDeals = _getDefaultShopDeals();
       _fetchShopRewards();
     }
-    _swipePollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+    _swipePollTimer = Timer.periodic(const Duration(seconds: 15), (_) {
       _pollShopSwipeStats();
     });
     FeedPostFollowButton.globalFollowNotifier.addListener(_onGlobalFollowChanged);
@@ -285,7 +288,8 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
   List<Map<String, dynamic>> _shopSwipedUsers = [];
 
   Future<void> _pollShopSwipeStats() async {
-    if (!mounted) return;
+    if (!mounted || _isPollingStats) return;
+    _isPollingStats = true;
     try {
       final shopIdentifier = (_targetUserId != null)
           ? _targetUserId.toString()
@@ -313,39 +317,49 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
             ? (shopData['isRewardEnabled'] != false && shopData['isRewardEnabled'] != 0)
             : null;
 
+        final bool serverMediaCountChanged =
+            (_lastServerPostsCount != null && newPostsCount != _lastServerPostsCount) ||
+            (_lastServerReelsCount != null && newReelsCount != _lastServerReelsCount);
+        _lastServerPostsCount = newPostsCount;
+        _lastServerReelsCount = newReelsCount;
+
+        final bool rewardConfigChanged =
+            (pollShopId != null && pollShopId.isNotEmpty && pollShopId != _shopId) ||
+            (pollRewardEnabled != null && pollRewardEnabled != _isRewardEnabled);
+
         if (newReelSwipes != _reelSwipes ||
             newPostSwipes != _postSwipes ||
             newTotalSwipes != _totalSwipes ||
-            newPostsCount != _postsCount ||
-            newReelsCount != _reelsCount ||
             newFollowersCount != _followersCount ||
             newDdFollowersCount != _ddFollowersCount ||
             newDdVisitCount != _ddVisitCount ||
             parsedUsers.length != _shopSwipedUsers.length ||
-            (pollShopId != null && pollShopId.isNotEmpty && pollShopId != _shopId) ||
-            (pollRewardEnabled != null && pollRewardEnabled != _isRewardEnabled)) {
+            rewardConfigChanged) {
           setState(() {
             _reelSwipes = newReelSwipes;
             _postSwipes = newPostSwipes;
             _totalSwipes = newTotalSwipes;
-            _postsCount = newPostsCount;
-            _reelsCount = newReelsCount;
             _followersCount = newFollowersCount;
             _ddFollowersCount = newDdFollowersCount;
             _ddVisitCount = newDdVisitCount;
             _shopSwipedUsers = parsedUsers;
             if (pollShopId != null && pollShopId.isNotEmpty) _shopId = pollShopId;
             if (pollRewardEnabled != null) _isRewardEnabled = pollRewardEnabled;
-            _syncTabController();
+            if (rewardConfigChanged) _syncTabController();
           });
-          if (_hasRewardsTab && _shopDeals.isEmpty && !_isLoadingRewards) {
+          if (rewardConfigChanged && _hasRewardsTab && _shopDeals.isEmpty && !_isLoadingRewards) {
             _shopDeals = _getDefaultShopDeals();
             _fetchShopRewards();
           }
-          _fetchBrandMedia(isUserRefresh: true);
+        }
+        if (serverMediaCountChanged) {
+          _fetchBrandMedia(isUserRefresh: false, silent: true);
         }
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _isPollingStats = false;
+    }
   }
 
   Future<void> _refreshSwipeStats() async {
@@ -602,14 +616,14 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
     }
   }
 
-  Future<void> _fetchBrandMedia({bool isUserRefresh = false}) async {
+  Future<void> _fetchBrandMedia({bool isUserRefresh = false, bool silent = false}) async {
     final int requestId = ++_fetchRequestId;
     final String cleanBrand = widget.brandName.trim();
     final String brandKey = cleanBrand.toLowerCase();
 
-    debugPrint("LOGCAT_DEBUG: [BrandProfile] Starting fetch reels for '$cleanBrand', reqId=$requestId, shopId=$_targetUserId, isRefresh=$isUserRefresh");
+    debugPrint("LOGCAT_DEBUG: [BrandProfile] Starting fetch reels for '$cleanBrand', reqId=$requestId, shopId=$_targetUserId, isRefresh=$isUserRefresh, silent=$silent");
 
-    if (_userReels.isEmpty && _userPosts.isEmpty) {
+    if (!silent && _userReels.isEmpty && _userPosts.isEmpty) {
       if (mounted) {
         setState(() {
           _isLoadingMedia = true;
@@ -870,9 +884,9 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
       labelPadding: scrollableTabs
           ? const EdgeInsets.symmetric(horizontal: 13)
           : null,
-      indicatorColor: const Color(0xFFE9610B),
+      indicatorColor: const Color(0xFFEF0028),
       indicatorWeight: 2.5,
-      labelColor: const Color(0xFFE9610B),
+      labelColor: const Color(0xFFEF0028),
       unselectedLabelColor: Colors.black54,
       labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
       unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.normal, fontSize: 12.5),
@@ -969,7 +983,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
     return Scaffold(
       backgroundColor: Colors.white,
       body: RefreshIndicator(
-        color: const Color(0xFFE9610B),
+        color: const Color(0xFFEF0028),
         onRefresh: () async {
           await Future.wait([
             _fetchBrandMedia(isUserRefresh: true),
@@ -1141,7 +1155,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
                             onTap: _openInMaps,
                             child: Row(
                               children: [
-                                const Icon(Icons.location_on_outlined, size: 16, color: Color(0xFFE9610B)),
+                                const Icon(Icons.location_on_outlined, size: 16, color: Color(0xFFEF0028)),
                                 const SizedBox(width: 4),
                                 Expanded(
                                   child: Text(
@@ -1174,7 +1188,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
                                       Row(
                                         mainAxisAlignment: MainAxisAlignment.center,
                                         children: [
-                                          const Icon(Icons.swipe_vertical_rounded, size: 16, color: Color(0xFFE9610B)),
+                                          const Icon(Icons.swipe_vertical_rounded, size: 16, color: Color(0xFFEF0028)),
                                           const SizedBox(width: 5),
                                           Text(
                                             '$_totalSwipes',
@@ -1282,7 +1296,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
                                     ),
                                   ),
                                   style: ElevatedButton.styleFrom(
-                                    backgroundColor: const Color(0xFFE9610B),
+                                    backgroundColor: const Color(0xFFEF0028),
                                     padding: const EdgeInsets.symmetric(vertical: 11),
                                     shape: RoundedRectangleBorder(
                                       borderRadius: BorderRadius.circular(10),
@@ -1313,13 +1327,13 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
                                   onPressed: _isLoading ? null : _toggleFollow,
                                   style: OutlinedButton.styleFrom(
                                     side: BorderSide(
-                                      color: _isFollowing ? Colors.black12 : const Color(0xFFE9610B),
+                                      color: _isFollowing ? Colors.black12 : const Color(0xFFEF0028),
                                     ),
                                     shape: RoundedRectangleBorder(
                                       borderRadius: BorderRadius.circular(10),
                                     ),
                                     padding: const EdgeInsets.symmetric(vertical: 11),
-                                    backgroundColor: _isFollowing ? Colors.white : const Color(0xFFE9610B),
+                                    backgroundColor: _isFollowing ? Colors.white : const Color(0xFFEF0028),
                                   ),
                                   child: _isLoading
                                       ? const SizedBox(
@@ -1559,7 +1573,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
         overlapHandle: overlapHandle,
         pinnedTopHeight: pinnedTop,
         padding: const EdgeInsets.symmetric(vertical: 48.0),
-        child: const Center(child: CircularProgressIndicator(color: Color(0xFFE9610B))),
+        child: const Center(child: CircularProgressIndicator(color: Color(0xFFEF0028))),
       );
     }
 
@@ -1582,7 +1596,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
               ),
               child: const Icon(
                 Icons.wifi_off_rounded,
-                color: Color(0xFFE9610B),
+                color: Color(0xFFEF0028),
                 size: 34,
               ),
             ),
@@ -1610,7 +1624,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
               icon: const Icon(Icons.refresh, size: 18, color: Colors.white),
               label: const Text('Retry', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFE9610B),
+                backgroundColor: const Color(0xFFEF0028),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
               ),
@@ -1639,7 +1653,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
               ),
               child: Icon(
                 isReelTab ? Icons.videocam_outlined : Icons.grid_on_rounded,
-                color: const Color(0xFFE9610B),
+                color: const Color(0xFFEF0028),
                 size: 26,
               ),
             ),
@@ -1678,7 +1692,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
                   style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
                 ),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFFE9610B),
+                  backgroundColor: const Color(0xFFEF0028),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
                   padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
                   elevation: 0,
@@ -2016,7 +2030,7 @@ class _BrandHeaderDelegate extends SliverPersistentHeaderDelegate {
                                   child: SizedBox(
                                     width: 24,
                                     height: 24,
-                                    child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFE9610B)),
+                                    child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFEF0028)),
                                   ),
                                 ),
                               ),
@@ -2114,7 +2128,7 @@ class _BrandHeaderDelegate extends SliverPersistentHeaderDelegate {
                       children: [
                         Text(
                           '$totalSwipes',
-                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFFE9610B)),
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFFEF0028)),
                         ),
                         const SizedBox(height: 2),
                         const Text('Swipes', style: TextStyle(fontSize: 11.5, color: Colors.black54)),
@@ -2133,24 +2147,6 @@ class _BrandHeaderDelegate extends SliverPersistentHeaderDelegate {
                                   : '$followersCount',
                               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.black),
                             ),
-                            if (ddFollowersCount > 0) ...[
-                              const SizedBox(width: 3),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFE9610B).withOpacity(0.12),
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: const Text(
-                                  'DD',
-                                  style: TextStyle(
-                                    fontSize: 9,
-                                    fontWeight: FontWeight.bold,
-                                    color: Color(0xFFE9610B),
-                                  ),
-                                ),
-                              ),
-                            ],
                           ],
                         ),
                         const SizedBox(height: 2),
@@ -2198,7 +2194,7 @@ class _BrandHeaderDelegate extends SliverPersistentHeaderDelegate {
                                 height: 20,
                                 child: CircularProgressIndicator(
                                   strokeWidth: 2,
-                                  color: Color(0xFFE9610B),
+                                  color: Color(0xFFEF0028),
                                 ),
                               ),
                             ),
@@ -2511,7 +2507,7 @@ class _InAppWebViewScreenState extends State<InAppWebViewScreen> {
                   child: LinearProgressIndicator(
                     value: _progress / 100.0,
                     backgroundColor: const Color(0xFFF1F5F9),
-                    valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFFFF6D00)),
+                    valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFFEF0028)),
                     minHeight: 2.5,
                   ),
                 )

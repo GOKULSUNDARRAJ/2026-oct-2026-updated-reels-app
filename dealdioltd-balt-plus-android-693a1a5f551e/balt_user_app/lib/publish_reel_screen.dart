@@ -1726,13 +1726,13 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                                       Container(
                                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                         decoration: BoxDecoration(
-                                          color: const Color(0xFFFFF7ED),
+                                          color: const Color(0xFFFFF0F2),
                                           borderRadius: BorderRadius.circular(8),
-                                          border: Border.all(color: const Color(0xFFFED7AA)),
+                                          border: Border.all(color: const Color(0xFFFFB3C0)),
                                         ),
                                         child: Text(
                                           'Discount: ${_selectedDeal!['discount']}',
-                                          style: const TextStyle(color: Color(0xFFC2410C), fontSize: 12, fontWeight: FontWeight.w700),
+                                          style: const TextStyle(color: Color(0xFFC40020), fontSize: 12, fontWeight: FontWeight.w700),
                                         ),
                                       ),
                                     Container(
@@ -2109,7 +2109,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                                     const Text('Comments', style: TextStyle(color: Color(0xFF0F172A), fontSize: 15, fontWeight: FontWeight.w600)),
                                     Text(
                                       _allowComments ? 'Allow comments on this post' : 'Comments turned off (hidden)',
-                                      style: TextStyle(color: _allowComments ? const Color(0xFF64748B) : const Color(0xFFFF9800), fontSize: 12),
+                                      style: TextStyle(color: _allowComments ? const Color(0xFF64748B) : const Color(0xFFEF0028), fontSize: 12),
                                     ),
                                   ],
                                 ),
@@ -2143,7 +2143,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                                     const Text('Likes', style: TextStyle(color: Color(0xFF0F172A), fontSize: 15, fontWeight: FontWeight.w600)),
                                     Text(
                                       _allowLikes ? 'Show likes and allow liking' : 'Likes turned off (hidden)',
-                                      style: TextStyle(color: _allowLikes ? const Color(0xFF64748B) : const Color(0xFFFF9800), fontSize: 12),
+                                      style: TextStyle(color: _allowLikes ? const Color(0xFF64748B) : const Color(0xFFEF0028), fontSize: 12),
                                     ),
                                   ],
                                 ),
@@ -2177,7 +2177,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                                     const Text('Sharing', style: TextStyle(color: Color(0xFF0F172A), fontSize: 15, fontWeight: FontWeight.w600)),
                                     Text(
                                       _allowSharing ? 'Allow sharing this post' : 'Sharing turned off (hidden)',
-                                      style: TextStyle(color: _allowSharing ? const Color(0xFF64748B) : const Color(0xFFFF9800), fontSize: 12),
+                                      style: TextStyle(color: _allowSharing ? const Color(0xFF64748B) : const Color(0xFFEF0028), fontSize: 12),
                                     ),
                                   ],
                                 ),

@@ -328,7 +328,7 @@ class NotificationService {
         enableVibration: true,
         styleInformation: BigTextStyleInformation(
           cleanBody,
-          contentTitle: title.isNotEmpty ? title : 'Balt App',
+          contentTitle: title.isNotEmpty ? title : 'RedCherry',
           htmlFormatContentTitle: false,
           htmlFormatBigText: false,
         ),
@@ -408,7 +408,7 @@ class NotificationService {
 
     await _localNotifications.show(
       DateTime.now().millisecondsSinceEpoch.remainder(100000),
-      title.isNotEmpty ? title : 'Balt App',
+      title.isNotEmpty ? title : 'RedCherry',
       cleanBody,
       details,
       payload: finalPayload,

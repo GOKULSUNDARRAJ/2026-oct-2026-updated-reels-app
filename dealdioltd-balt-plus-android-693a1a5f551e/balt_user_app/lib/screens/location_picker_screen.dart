@@ -640,12 +640,12 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
                             height: 44,
                             child: Container(
                               decoration: BoxDecoration(
-                                color: const Color(0xFFFF8000),
+                                color: const Color(0xFFEF0028),
                                 shape: BoxShape.circle,
                                 border: Border.all(color: Colors.white, width: 3),
                                 boxShadow: [
                                   BoxShadow(
-                                    color: const Color(0xFFFF8000).withOpacity(0.4),
+                                    color: const Color(0xFFEF0028).withOpacity(0.4),
                                     blurRadius: 10,
                                     spreadRadius: 2,
                                   ),
@@ -683,14 +683,14 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
                                       color: Colors.white,
                                       border: Border.all(
                                         color: isSelected
-                                            ? const Color(0xFFE9610B)
+                                            ? const Color(0xFFEF0028)
                                             : Colors.white,
                                         width: isSelected ? 3.2 : 2.5,
                                       ),
                                       boxShadow: [
                                         BoxShadow(
                                           color: isSelected
-                                              ? const Color(0xFFE9610B).withOpacity(0.45)
+                                              ? const Color(0xFFEF0028).withOpacity(0.45)
                                               : Colors.black.withOpacity(0.28),
                                           blurRadius: isSelected ? 12 : 7,
                                           offset: const Offset(0, 3),
@@ -703,13 +703,13 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
                                               sLogo,
                                               fit: BoxFit.cover,
                                               errorBuilder: (_, __, ___) => Container(
-                                                color: const Color(0xFFE9610B),
+                                                color: const Color(0xFFEF0028),
                                                 child: const Icon(Icons.storefront_rounded,
                                                     color: Colors.white, size: 20),
                                               ),
                                             )
                                           : Container(
-                                              color: const Color(0xFFE9610B),
+                                              color: const Color(0xFFEF0028),
                                               child: const Icon(Icons.storefront_rounded,
                                                   color: Colors.white, size: 20),
                                             ),
@@ -719,11 +719,11 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                     decoration: BoxDecoration(
-                                      color: isSelected ? const Color(0xFFE9610B) : Colors.white,
+                                      color: isSelected ? const Color(0xFFEF0028) : Colors.white,
                                       borderRadius: BorderRadius.circular(10),
                                       border: Border.all(
                                         color: isSelected
-                                            ? const Color(0xFFE9610B)
+                                            ? const Color(0xFFEF0028)
                                             : const Color(0xFFE2E8F0),
                                         width: 1,
                                       ),
@@ -796,7 +796,7 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 const Icon(Icons.storefront_rounded,
-                                    color: Color(0xFFE9610B), size: 17),
+                                    color: Color(0xFFEF0028), size: 17),
                                 const SizedBox(width: 6),
                                 Text(
                                   'All Shops (${_availableShops.length})',
@@ -869,12 +869,12 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
                               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                               decoration: BoxDecoration(
                                 gradient: const LinearGradient(
-                                  colors: [Color(0xFFFF8000), Color(0xFFFA4716)],
+                                  colors: [Color(0xFFEF0028), Color(0xFFC40020)],
                                 ),
                                 borderRadius: BorderRadius.circular(14),
                                 boxShadow: [
                                   BoxShadow(
-                                    color: const Color(0xFFFA4716).withOpacity(0.3),
+                                    color: const Color(0xFFC40020).withOpacity(0.3),
                                     blurRadius: 4,
                                     offset: const Offset(0, 2),
                                   ),
@@ -956,7 +956,7 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
                                   SizedBox(
                                     width: 16,
                                     height: 16,
-                                    child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFE9610B)),
+                                    child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFEF0028)),
                                   ),
                                   SizedBox(width: 10),
                                   Text(
@@ -971,7 +971,7 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
                               padding: const EdgeInsets.only(bottom: 8, top: 2),
                               child: Row(
                                 children: [
-                                  const Icon(Icons.storefront_rounded, size: 16, color: Color(0xFFE9610B)),
+                                  const Icon(Icons.storefront_rounded, size: 16, color: Color(0xFFEF0028)),
                                   const SizedBox(width: 6),
                                   Text(
                                     'Available Shops (${_availableShops.length})',
@@ -992,7 +992,7 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
                                       style: TextStyle(
                                         fontSize: 12,
                                         fontWeight: FontWeight.w700,
-                                        color: Color(0xFFE9610B),
+                                        color: Color(0xFFEF0028),
                                       ),
                                     ),
                                   ),
@@ -1126,16 +1126,16 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
         margin: const EdgeInsets.only(bottom: 10),
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFFFFF7ED) : Colors.white,
+          color: isSelected ? const Color(0xFFFFF0F2) : Colors.white,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
-            color: isSelected ? const Color(0xFFE9610B) : const Color(0xFFE2E8F0),
+            color: isSelected ? const Color(0xFFEF0028) : const Color(0xFFE2E8F0),
             width: isSelected ? 2 : 1,
           ),
           boxShadow: [
             BoxShadow(
               color: isSelected
-                  ? const Color(0xFFE9610B).withOpacity(0.14)
+                  ? const Color(0xFFEF0028).withOpacity(0.14)
                   : Colors.black.withOpacity(0.03),
               blurRadius: 8,
               offset: const Offset(0, 2),
@@ -1151,7 +1151,7 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
                 shape: BoxShape.circle,
                 color: const Color(0xFFF1F5F9),
                 border: Border.all(
-                  color: isSelected ? const Color(0xFFE9610B) : const Color(0xFFE2E8F0),
+                  color: isSelected ? const Color(0xFFEF0028) : const Color(0xFFE2E8F0),
                   width: 1.5,
                 ),
               ),
@@ -1162,11 +1162,11 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
                         fit: BoxFit.cover,
                         errorBuilder: (_, __, ___) => const Icon(
                           Icons.storefront_rounded,
-                          color: Color(0xFFE9610B),
+                          color: Color(0xFFEF0028),
                           size: 22,
                         ),
                       )
-                    : const Icon(Icons.storefront_rounded, color: Color(0xFFE9610B), size: 22),
+                    : const Icon(Icons.storefront_rounded, color: Color(0xFFEF0028), size: 22),
               ),
             ),
             const SizedBox(width: 12),
@@ -1192,7 +1192,7 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFFFF3E0),
+                            color: const Color(0xFFFFE6EA),
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: Text(
@@ -1200,7 +1200,7 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
                             style: const TextStyle(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w700,
-                              color: Color(0xFFE9610B),
+                              color: Color(0xFFEF0028),
                             ),
                           ),
                         ),
@@ -1225,7 +1225,7 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFE9610B),
+                  color: const Color(0xFFEF0028),
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: const Text(
@@ -1260,16 +1260,16 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
         margin: const EdgeInsets.only(bottom: 10),
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFFFFF7ED) : Colors.white,
+          color: isSelected ? const Color(0xFFFFF0F2) : Colors.white,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
-            color: isSelected ? const Color(0xFFFF8000) : const Color(0xFFE2E8F0),
+            color: isSelected ? const Color(0xFFEF0028) : const Color(0xFFE2E8F0),
             width: isSelected ? 2 : 1,
           ),
           boxShadow: [
             BoxShadow(
               color: isSelected
-                  ? const Color(0xFFFF8000).withOpacity(0.12)
+                  ? const Color(0xFFEF0028).withOpacity(0.12)
                   : Colors.black.withOpacity(0.03),
               blurRadius: 8,
               offset: const Offset(0, 2),
@@ -1282,7 +1282,7 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
               width: 44,
               height: 44,
               decoration: BoxDecoration(
-                color: isSelected ? const Color(0xFFFF8000) : const Color(0xFFF1F5F9),
+                color: isSelected ? const Color(0xFFEF0028) : const Color(0xFFF1F5F9),
                 shape: BoxShape.circle,
               ),
               child: Icon(
@@ -1314,7 +1314,7 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                         decoration: BoxDecoration(
                           color: isSelected
-                              ? const Color(0xFFFF8000).withOpacity(0.15)
+                              ? const Color(0xFFEF0028).withOpacity(0.15)
                               : const Color(0xFFF1F5F9),
                           borderRadius: BorderRadius.circular(10),
                         ),
@@ -1324,7 +1324,7 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
                             fontSize: 11,
                             fontWeight: FontWeight.bold,
                             color: isSelected
-                                ? const Color(0xFFFF8000)
+                                ? const Color(0xFFEF0028)
                                 : const Color(0xFF64748B),
                           ),
                         ),
@@ -1610,11 +1610,11 @@ class _SearchLocationScreenState extends State<SearchLocationScreen> {
           decoration: BoxDecoration(
             color: const Color(0xFFF1F5F9),
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: const Color(0xFFFF8000), width: 1.5),
+            border: Border.all(color: const Color(0xFFEF0028), width: 1.5),
           ),
           child: Row(
             children: [
-              const Icon(Icons.search, color: Color(0xFFFF8000), size: 20),
+              const Icon(Icons.search, color: Color(0xFFEF0028), size: 20),
               const SizedBox(width: 8),
               Expanded(
                 child: TextField(
@@ -1650,8 +1650,8 @@ class _SearchLocationScreenState extends State<SearchLocationScreen> {
         children: [
           if (_isSearching)
             const LinearProgressIndicator(
-              color: Color(0xFFFF8000),
-              backgroundColor: Color(0xFFFFF7ED),
+              color: Color(0xFFEF0028),
+              backgroundColor: Color(0xFFFFF0F2),
             ),
 
           Expanded(
@@ -1731,10 +1731,10 @@ class _SearchLocationScreenState extends State<SearchLocationScreen> {
           width: 40,
           height: 40,
           decoration: const BoxDecoration(
-            color: Color(0xFFFFF7ED),
+            color: Color(0xFFFFF0F2),
             shape: BoxShape.circle,
           ),
-          child: const Icon(Icons.location_on, color: Color(0xFFFF8000), size: 22),
+          child: const Icon(Icons.location_on, color: Color(0xFFEF0028), size: 22),
         ),
         title: Row(
           children: [
@@ -2094,7 +2094,7 @@ class _ShopDirectionsMapScreenState extends State<ShopDirectionsMapScreen> {
                       Polyline(
                         points: _routePoints,
                         strokeWidth: _isRoadRoute ? 5.5 : 4.0,
-                        color: const Color(0xFFE9610B),
+                        color: const Color(0xFFEF0028),
                         borderStrokeWidth: _isRoadRoute ? 2.0 : 1.0,
                         borderColor: Colors.white,
                         pattern: _isRoadRoute
@@ -2134,12 +2134,12 @@ class _ShopDirectionsMapScreenState extends State<ShopDirectionsMapScreen> {
                       height: 50,
                       child: Container(
                         decoration: BoxDecoration(
-                          color: const Color(0xFFE9610B),
+                          color: const Color(0xFFEF0028),
                           shape: BoxShape.circle,
                           border: Border.all(color: Colors.white, width: 3),
                           boxShadow: [
                             BoxShadow(
-                              color: const Color(0xFFE9610B).withOpacity(0.45),
+                              color: const Color(0xFFEF0028).withOpacity(0.45),
                               blurRadius: 10,
                               spreadRadius: 2,
                             ),
@@ -2204,7 +2204,7 @@ class _ShopDirectionsMapScreenState extends State<ShopDirectionsMapScreen> {
                     ),
                     child: Row(
                       children: [
-                        const Icon(Icons.directions, color: Color(0xFFE9610B), size: 20),
+                        const Icon(Icons.directions, color: Color(0xFFEF0028), size: 20),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
@@ -2224,7 +2224,7 @@ class _ShopDirectionsMapScreenState extends State<ShopDirectionsMapScreen> {
                             height: 16,
                             child: CircularProgressIndicator(
                               strokeWidth: 2,
-                              color: Color(0xFFE9610B),
+                              color: Color(0xFFEF0028),
                             ),
                           ),
                       ],
@@ -2263,10 +2263,10 @@ class _ShopDirectionsMapScreenState extends State<ShopDirectionsMapScreen> {
                         width: 44,
                         height: 44,
                         decoration: const BoxDecoration(
-                          color: Color(0xFFFFF7ED),
+                          color: Color(0xFFFFF0F2),
                           shape: BoxShape.circle,
                         ),
-                        child: const Icon(Icons.storefront_rounded, color: Color(0xFFE9610B), size: 24),
+                        child: const Icon(Icons.storefront_rounded, color: Color(0xFFEF0028), size: 24),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
@@ -2337,7 +2337,7 @@ class _ShopDirectionsMapScreenState extends State<ShopDirectionsMapScreen> {
                         children: [
                           Icon(
                             _isLongDistance ? Icons.public_rounded : Icons.directions_car_rounded,
-                            color: const Color(0xFFE9610B),
+                            color: const Color(0xFFEF0028),
                             size: 20,
                           ),
                           const SizedBox(width: 8),
@@ -2349,7 +2349,7 @@ class _ShopDirectionsMapScreenState extends State<ShopDirectionsMapScreen> {
                               style: const TextStyle(
                                 fontSize: 14,
                                 fontWeight: FontWeight.bold,
-                                color: Color(0xFFE9610B),
+                                color: Color(0xFFEF0028),
                               ),
                             ),
                           ),
@@ -2424,7 +2424,7 @@ class _ShopDirectionsMapScreenState extends State<ShopDirectionsMapScreen> {
           ),
         ),
         style: ElevatedButton.styleFrom(
-          backgroundColor: const Color(0xFFE9610B),
+          backgroundColor: const Color(0xFFEF0028),
           foregroundColor: Colors.white,
           padding: const EdgeInsets.symmetric(vertical: 13),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),

@@ -34,8 +34,10 @@ class RevenueCatService {
   bool _configured = false;
   String? _configuredApiKey;
   String? _configuredAppUserId;
+  String? _lastDiagnosticError;
 
   bool get isConfigured => _configured;
+  String? get lastDiagnosticError => _lastDiagnosticError;
 
   /// Configures RevenueCat only when a valid platform store key is available.
   /// CRITICAL GUARD: Never passes a `test_...` Test Store key in `--release` builds
@@ -45,14 +47,23 @@ class RevenueCatService {
     required String androidApiKey,
     String? appUserId,
   }) async {
+    _lastDiagnosticError = null;
     if (kIsWeb || (!Platform.isIOS && !Platform.isAndroid)) return false;
 
     final String apiKey = Platform.isIOS ? iosApiKey.trim() : androidApiKey.trim();
-    if (apiKey.isEmpty) return false;
+    if (apiKey.isEmpty) {
+      _lastDiagnosticError = Platform.isIOS
+          ? 'RevenueCat iOS Public API Key (appl_...) is empty in Admin Panel -> Payment Gateway.'
+          : 'RevenueCat Android Public API Key (goog_...) is empty in Admin Panel -> Payment Gateway.';
+      debugPrint('[RevenueCat] $_lastDiagnosticError');
+      return false;
+    }
 
     // Prevent RevenueCat Test Store keys (`test_...`) from force-closing release builds
     if (kReleaseMode && apiKey.startsWith('test_')) {
-      debugPrint('[RevenueCat] Blocked test_... API key in release build');
+      _lastDiagnosticError =
+          'RevenueCat Test Store key (test_...) only works in Debug builds. Enter your ${Platform.isIOS ? "appl_..." : "goog_..."} key in Admin Panel -> Payment Gateway for Release builds.';
+      debugPrint('[RevenueCat] $_lastDiagnosticError');
       return false;
     }
 
@@ -67,9 +78,7 @@ class RevenueCatService {
         return true;
       }
 
-      if (!kReleaseMode) {
-        await Purchases.setLogLevel(LogLevel.warn);
-      }
+      await Purchases.setLogLevel(kReleaseMode ? LogLevel.info : LogLevel.debug);
 
       final config = PurchasesConfiguration(apiKey);
       if (cleanUserId.isNotEmpty) {
@@ -79,8 +88,10 @@ class RevenueCatService {
       _configured = true;
       _configuredApiKey = apiKey;
       _configuredAppUserId = cleanUserId.isNotEmpty ? cleanUserId : null;
+      debugPrint('[RevenueCat] Configured successfully (key=${apiKey.substring(0, apiKey.length >= 8 ? 8 : apiKey.length)}..., user=$cleanUserId)');
       return true;
     } catch (e) {
+      _lastDiagnosticError = 'RevenueCat configuration failed: $e';
       debugPrint('[RevenueCat] ensureConfigured error: $e');
       return false;
     }
@@ -99,7 +110,13 @@ class RevenueCatService {
         offering = offerings.all[offeringId];
       }
       offering ??= offerings.current;
+      if (offering == null && offerings.all.isNotEmpty) {
+        offering = offerings.all.values.first;
+      }
       if (offering == null || offering.availablePackages.isEmpty) {
+        _lastDiagnosticError =
+            'No RevenueCat Offering/Packages found (offeringId="$offeringId", totalOfferings=${offerings.all.length}). Verify Offerings & Products in RevenueCat Dashboard.';
+        debugPrint('[RevenueCat] $_lastDiagnosticError');
         return null;
       }
 
@@ -120,6 +137,7 @@ class RevenueCatService {
       // 3. Fallback to first available package in the offering
       return offering.availablePackages.first;
     } catch (e) {
+      _lastDiagnosticError = 'Could not load RevenueCat offerings: $e';
       debugPrint('[RevenueCat] resolveMonthlyPackage error: $e');
       return null;
     }

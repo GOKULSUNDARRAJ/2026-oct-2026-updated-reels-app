@@ -1058,8 +1058,8 @@ extension _HomeScreenModalsPart on _HomeScreenState {
                       children: [
                         Container(
                           padding: const EdgeInsets.all(8),
-                          decoration: const BoxDecoration(color: Color(0xFFFFF7ED), shape: BoxShape.circle),
-                          child: const Icon(Icons.storefront, color: Color(0xFFFF8000), size: 24),
+                          decoration: const BoxDecoration(color: Color(0xFFFFF0F2), shape: BoxShape.circle),
+                          child: const Icon(Icons.storefront, color: Color(0xFFEF0028), size: 24),
                         ),
                         const SizedBox(width: 12),
                         const Column(
@@ -1122,16 +1122,16 @@ extension _HomeScreenModalsPart on _HomeScreenState {
                       child: Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFFFF9F5),
+                          color: const Color(0xFFFFF0F2),
                           borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: const Color(0xFFFF6600), width: 1.8),
+                          border: Border.all(color: const Color(0xFFEF0028), width: 1.8),
                         ),
                         child: Row(
                           children: [
                             Container(
                               padding: const EdgeInsets.all(10),
                               decoration: const BoxDecoration(
-                                color: Color(0xFFFF6600),
+                                color: Color(0xFFEF0028),
                                 shape: BoxShape.circle,
                               ),
                               child: const Icon(Icons.location_on, color: Colors.white, size: 24),
@@ -1154,12 +1154,12 @@ extension _HomeScreenModalsPart on _HomeScreenState {
                                       Container(
                                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                         decoration: BoxDecoration(
-                                          color: const Color(0xFFFFF0E6),
+                                          color: const Color(0xFFFFE6EA),
                                           borderRadius: BorderRadius.circular(10),
                                         ),
                                         child: const Text(
                                           'Near You',
-                                          style: TextStyle(color: Color(0xFFFF6600), fontSize: 11, fontWeight: FontWeight.bold),
+                                          style: TextStyle(color: Color(0xFFEF0028), fontSize: 11, fontWeight: FontWeight.bold),
                                         ),
                                       ),
                                     ],
@@ -1175,7 +1175,7 @@ extension _HomeScreenModalsPart on _HomeScreenState {
                               ),
                             ),
                             const SizedBox(width: 8),
-                            const Icon(Icons.edit_location_alt, color: Color(0xFFFF6600), size: 22),
+                            const Icon(Icons.edit_location_alt, color: Color(0xFFEF0028), size: 22),
                           ],
                         ),
                       ),
@@ -1306,7 +1306,7 @@ extension _HomeScreenModalsPart on _HomeScreenState {
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: const Color(0xFFFF8000), width: 1.5),
+                    border: Border.all(color: const Color(0xFFEF0028), width: 1.5),
                     boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 6, offset: Offset(0, 2))],
                   ),
                   child: Column(
@@ -1316,16 +1316,16 @@ extension _HomeScreenModalsPart on _HomeScreenState {
                         children: [
                           Container(
                             padding: const EdgeInsets.all(8),
-                            decoration: const BoxDecoration(color: Color(0xFFFFF7ED), shape: BoxShape.circle),
-                            child: const Icon(Icons.store, color: Color(0xFFFF8000), size: 22),
+                            decoration: const BoxDecoration(color: Color(0xFFFFF0F2), shape: BoxShape.circle),
+                            child: const Icon(Icons.store, color: Color(0xFFEF0028), size: 22),
                           ),
                           const SizedBox(width: 10),
-                          const Text('Shop Login Details', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFF9A3412))),
+                          const Text('Shop Login Details', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFF99001A))),
                           const Spacer(),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(color: const Color(0xFFFFEDD5), borderRadius: BorderRadius.circular(8)),
-                            child: const Text('Shop Owner', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFFC2410C))),
+                            decoration: BoxDecoration(color: const Color(0xFFFFE0E6), borderRadius: BorderRadius.circular(8)),
+                            child: const Text('Shop Owner', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFFC40020))),
                           ),
                         ],
                       ),
@@ -1416,7 +1416,7 @@ extension _HomeScreenModalsPart on _HomeScreenState {
                   }(),
                   builder: (context, snapshot) {
                     if (snapshot.connectionState == ConnectionState.waiting) {
-                      return const Center(child: CircularProgressIndicator(color: Color(0xFFE9610B)));
+                      return const Center(child: CircularProgressIndicator(color: Color(0xFFEF0028)));
                     }
                     if (snapshot.hasError || !snapshot.hasData || snapshot.data!.isEmpty) {
                       return Center(

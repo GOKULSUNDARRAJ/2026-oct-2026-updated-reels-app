@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -376,7 +377,7 @@ class _FeedPostSaveButtonState extends State<FeedPostSaveButton> {
       behavior: HitTestBehavior.opaque,
       child: Icon(
         _isSaved ? Icons.bookmark : Icons.bookmark_border,
-        color: _isSaved ? const Color(0xFFE9610B) : Colors.black,
+        color: _isSaved ? const Color(0xFFEF0028) : Colors.black,
         size: 26,
       ),
     );
@@ -391,13 +392,24 @@ class FeedPostFollowButton extends StatefulWidget {
   /// revert a user's just-tapped Follow/Unfollow action back to stale state.
   static final Map<String, Map<String, dynamic>> _recentLocalToggles = {};
 
+  /// Session TTL cache + in-flight deduplication so fast-scrolling multiple posts
+  /// from the same shop never triggers a storm of duplicate HTTP calls.
+  static final Map<String, Map<String, dynamic>> _followLookupCache = {};
+  static final Map<String, Future<Map<String, dynamic>?>> _inFlightFollowLookups = {};
+
   static void recordLocalToggle(String username, bool isFollowing) {
     final key = username.trim().toLowerCase();
     if (key.isEmpty) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
     _recentLocalToggles[key] = {
       'isFollowing': isFollowing,
-      'ts': DateTime.now().millisecondsSinceEpoch,
+      'ts': nowMs,
     };
+    final existing = _followLookupCache[key];
+    if (existing != null) {
+      existing['following'] = isFollowing;
+      existing['ts'] = nowMs;
+    }
   }
 
   static bool? getRecentLocalOverride(
@@ -653,34 +665,89 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
 
     try {
       final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
-      if (widget.targetUsername.isNotEmpty) {
-        if (_targetUserId == null) {
-          final userResponse = await http.get(
-            Uri.parse('${ApiConfig.baseUrl}/auth/user-by-name/${Uri.encodeComponent(widget.targetUsername)}'),
-          );
-          if (userResponse.statusCode == 200) {
-            final userData = jsonDecode(userResponse.body);
-            _targetUserId = userData['id'] is int
-                ? userData['id']
-                : int.tryParse(userData['id']?.toString() ?? '');
-            if ((_shopId == null || _shopId!.isEmpty) && userData['shopId'] != null) {
-              _shopId = userData['shopId'].toString().trim();
-            }
+      final rawName = widget.targetUsername.trim();
+      if (rawName.isNotEmpty) {
+        final cacheKey = rawName.toLowerCase();
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        final cached = FeedPostFollowButton._followLookupCache[cacheKey];
+        if (cached != null && (nowMs - ((cached['ts'] as int?) ?? 0)) < 60000) {
+          _targetUserId ??= cached['userId'] as int?;
+          if ((_shopId == null || _shopId!.isEmpty) && cached['shopId'] != null) {
+            _shopId = cached['shopId'].toString();
           }
+          final activeOverride = FeedPostFollowButton.getRecentLocalOverride(widget.targetUsername);
+          final cachedFollowing = activeOverride ?? (cached['following'] as bool?);
+          if (cachedFollowing != null && mounted && _isFollowing != cachedFollowing) {
+            setState(() {
+              _isFollowing = cachedFollowing;
+            });
+          }
+          return;
         }
 
-        if (_targetUserId != null && token != null) {
-          final statusResponse = await http.get(
-            Uri.parse('${ApiConfig.baseUrl}/auth/follow-status/$_targetUserId'),
-            headers: {'Authorization': 'Bearer $token'},
-          );
-          if (statusResponse.statusCode == 200) {
-            final statusData = jsonDecode(statusResponse.body);
-            // Respect a recent user toggle over a potentially racing GET response
+        final future = FeedPostFollowButton._inFlightFollowLookups.putIfAbsent(
+          cacheKey,
+          () async {
+            try {
+              int? resolvedId = _targetUserId;
+              String? resolvedShop = _shopId;
+              if (resolvedId == null) {
+                final userResponse = await http
+                    .get(
+                      Uri.parse('${ApiConfig.baseUrl}/auth/user-by-name/${Uri.encodeComponent(rawName)}'),
+                    )
+                    .timeout(const Duration(seconds: 4));
+                if (userResponse.statusCode == 200) {
+                  final userData = jsonDecode(userResponse.body);
+                  resolvedId = userData['id'] is int
+                      ? userData['id'] as int
+                      : int.tryParse(userData['id']?.toString() ?? '');
+                  if ((resolvedShop == null || resolvedShop.isEmpty) && userData['shopId'] != null) {
+                    resolvedShop = userData['shopId'].toString().trim();
+                  }
+                }
+              }
+
+              bool? isF;
+              if (resolvedId != null && token != null && token.isNotEmpty) {
+                final statusResponse = await http
+                    .get(
+                      Uri.parse('${ApiConfig.baseUrl}/auth/follow-status/$resolvedId'),
+                      headers: {'Authorization': 'Bearer $token'},
+                    )
+                    .timeout(const Duration(seconds: 4));
+                if (statusResponse.statusCode == 200) {
+                  final statusData = jsonDecode(statusResponse.body);
+                  isF = statusData['following'] == true;
+                }
+              }
+              final result = <String, dynamic>{
+                'userId': resolvedId,
+                'shopId': resolvedShop,
+                'following': isF,
+                'ts': DateTime.now().millisecondsSinceEpoch,
+              };
+              FeedPostFollowButton._followLookupCache[cacheKey] = result;
+              return result;
+            } catch (_) {
+              return null;
+            } finally {
+              FeedPostFollowButton._inFlightFollowLookups.remove(cacheKey);
+            }
+          },
+        );
+
+        final result = await future;
+        if (result != null) {
+          _targetUserId ??= result['userId'] as int?;
+          if ((_shopId == null || _shopId!.isEmpty) && result['shopId'] != null) {
+            _shopId = result['shopId'].toString();
+          }
+          if (result['following'] is bool) {
             final activeOverride = FeedPostFollowButton.getRecentLocalOverride(widget.targetUsername);
-            final bool isF = activeOverride ?? (statusData['following'] == true);
+            final bool isF = activeOverride ?? (result['following'] as bool);
             await prefs.setBool('following_${widget.targetUsername}', isF);
-            if (mounted) {
+            if (mounted && _isFollowing != isF) {
               setState(() {
                 _isFollowing = isF;
               });
@@ -857,7 +924,7 @@ class _SwipeToClaimButtonState extends State<SwipeToClaimButton> {
         return Container(
           height: 56,
           decoration: BoxDecoration(
-            color: _claimed ? Colors.green : const Color(0xFFE9610B),
+            color: _claimed ? Colors.green : const Color(0xFFEF0028),
             borderRadius: BorderRadius.circular(12),
           ),
           child: Stack(
@@ -908,7 +975,7 @@ class _SwipeToClaimButtonState extends State<SwipeToClaimButton> {
                     ),
                     child: Icon(
                       _claimed ? Icons.check : Icons.keyboard_double_arrow_right,
-                      color: _claimed ? Colors.green : const Color(0xFFE9610B),
+                      color: _claimed ? Colors.green : const Color(0xFFEF0028),
                       size: 26,
                     ),
                   ),
@@ -1018,8 +1085,8 @@ class _DealCardOverlayState extends State<DealCardOverlay> {
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                       colors: [
-                        Color(0xFF5A200B),
-                        Color(0xFF2C0F06),
+                        Color(0xFF5A0A18),
+                        Color(0xFF2C040C),
                       ],
                     ),
                   ),
@@ -1035,7 +1102,7 @@ class _DealCardOverlayState extends State<DealCardOverlay> {
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
                             color: const Color(0xFFF1AE3E).withOpacity(0.35),
-                            border: Border.all(color: const Color(0xFFBC4C23).withOpacity(0.4), width: 12),
+                            border: Border.all(color: const Color(0xFFC41634).withOpacity(0.4), width: 12),
                           ),
                         ),
                       ),
@@ -1055,7 +1122,7 @@ class _DealCardOverlayState extends State<DealCardOverlay> {
                                   ? 'ALREADY CLAIMED'
                                   : (isLocked ? 'DEAL DETAILS LOCKED' : 'LIMITED TIME'),
                               style: TextStyle(
-                                color: isClaimed ? Colors.white : const Color(0xFF301807),
+                                color: isClaimed ? Colors.white : const Color(0xFF33060E),
                                 fontSize: 10,
                                 fontWeight: FontWeight.bold,
                                 letterSpacing: 0.4,
@@ -1080,7 +1147,7 @@ class _DealCardOverlayState extends State<DealCardOverlay> {
                                 ? 'Subscribe (£2/month) to reveal offer & swipe unlimited'
                                 : '$product · $formattedPrice',
                             style: const TextStyle(
-                              color: Color(0xFFF0D8C8),
+                              color: Color(0xFFF5C6CE),
                               fontSize: 13,
                               fontWeight: FontWeight.w500,
                             ),
@@ -1110,7 +1177,7 @@ class _DealCardOverlayState extends State<DealCardOverlay> {
                                   height: 38,
                                   decoration: BoxDecoration(
                                     shape: BoxShape.circle,
-                                    color: const Color(0xFFFAF5EF),
+                                    color: const Color(0xFFFFF5F7),
                                     border: Border.all(color: Colors.grey[200]!),
                                     image: DecorationImage(
                                       image: NetworkImage(userPhoto),
@@ -1123,7 +1190,7 @@ class _DealCardOverlayState extends State<DealCardOverlay> {
                                   height: 38,
                                   decoration: BoxDecoration(
                                     shape: BoxShape.circle,
-                                    color: const Color(0xFFFAF5EF),
+                                    color: const Color(0xFFFFF5F7),
                                     border: Border.all(color: Colors.grey[200]!),
                                     image: const DecorationImage(
                                       image: AssetImage('assets/icons/placeholder.png'),
@@ -1181,10 +1248,10 @@ class _DealCardOverlayState extends State<DealCardOverlay> {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                         decoration: BoxDecoration(
-                          color: isClaimed ? const Color(0xFFECFDF5) : const Color(0xFFFFF7ED),
+                          color: isClaimed ? const Color(0xFFECFDF5) : const Color(0xFFFFF0F2),
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(
-                            color: isClaimed ? const Color(0xFFA7F3D0) : const Color(0xFFFED7AA),
+                            color: isClaimed ? const Color(0xFFA7F3D0) : const Color(0xFFFFB3C0),
                           ),
                         ),
                         child: Row(
@@ -1193,7 +1260,7 @@ class _DealCardOverlayState extends State<DealCardOverlay> {
                               isClaimed
                                   ? Icons.check_circle_rounded
                                   : (isLocked ? Icons.lock_rounded : Icons.storefront_rounded),
-                              color: isClaimed ? const Color(0xFF059669) : const Color(0xFFEA580C),
+                              color: isClaimed ? const Color(0xFF059669) : const Color(0xFFEF0028),
                               size: 18,
                             ),
                             const SizedBox(width: 8),
@@ -1205,7 +1272,7 @@ class _DealCardOverlayState extends State<DealCardOverlay> {
                                         ? 'Subscribe 1 month (£2) for unlimited deal swipes'
                                         : 'Swipe only in front of the shop to claim (1-time swipe only)'),
                                 style: TextStyle(
-                                  color: isClaimed ? const Color(0xFF065F46) : const Color(0xFF9A3412),
+                                  color: isClaimed ? const Color(0xFF065F46) : const Color(0xFF99001A),
                                   fontSize: 12,
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -1534,5 +1601,96 @@ class CurvedArrowPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// Instagram-style minimal rotating gradient arc pagination loader.
+class InstagramPaginationLoader extends StatefulWidget {
+  final double size;
+  final double strokeWidth;
+  final Color color;
+
+  const InstagramPaginationLoader({
+    Key? key,
+    this.size = 30.0,
+    this.strokeWidth = 2.2,
+    this.color = const Color(0xFF8E8E93),
+  }) : super(key: key);
+
+  @override
+  State<InstagramPaginationLoader> createState() => _InstagramPaginationLoaderState();
+}
+
+class _InstagramPaginationLoaderState extends State<InstagramPaginationLoader>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return RepaintBoundary(
+      child: RotationTransition(
+        turns: _controller,
+        child: CustomPaint(
+          size: Size.square(widget.size),
+          painter: _InstagramArcPainter(
+            strokeWidth: widget.strokeWidth,
+            color: widget.color,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _InstagramArcPainter extends CustomPainter {
+  final double strokeWidth;
+  final Color color;
+
+  const _InstagramArcPainter({
+    required this.strokeWidth,
+    required this.color,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final deflated = rect.deflate(strokeWidth / 2);
+    final sweep = SweepGradient(
+      startAngle: 0.0,
+      endAngle: math.pi * 2,
+      colors: [
+        color.withOpacity(0.0),
+        color.withOpacity(0.18),
+        color.withOpacity(0.65),
+        color,
+      ],
+      stops: const [0.0, 0.35, 0.78, 1.0],
+    );
+    final paint = Paint()
+      ..shader = sweep.createShader(rect)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round;
+
+    canvas.drawArc(deflated, 0.25, math.pi * 1.65, false, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _InstagramArcPainter oldDelegate) =>
+      oldDelegate.strokeWidth != strokeWidth || oldDelegate.color != color;
 }
 

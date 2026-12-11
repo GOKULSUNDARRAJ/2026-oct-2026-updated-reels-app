@@ -161,7 +161,7 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
                           child: Container(
                             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF35C2C1),
+                              color: const Color(0xFFEF0028),
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: const Text(
@@ -302,10 +302,10 @@ class _SplashGradientRingPainter extends CustomPainter {
         startAngle: 0.0,
         endAngle: 2 * math.pi,
         colors: [
-          Color(0x00EC0B6F),
-          Color(0x28F472B6),
-          Color(0x99F43F8E),
-          Color(0xFFEC0B6F),
+          Color(0x00EF0028),
+          Color(0x28FF4D6A),
+          Color(0x99FF2A4D),
+          Color(0xFFEF0028),
         ],
         stops: [0.05, 0.35, 0.72, 0.96],
       ).createShader(rect);

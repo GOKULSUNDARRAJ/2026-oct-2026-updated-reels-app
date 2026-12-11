@@ -300,7 +300,7 @@ class _InviteFriendsScreenState extends State<InviteFriendsScreen> {
                                   ),
                                   const SizedBox(height: 6),
                                   const Text(
-                                    'Unable to reach MyDD Points right now. Please try again.',
+                                    'Unable to connect right now. Please try again.',
                                     textAlign: TextAlign.center,
                                     style: TextStyle(
                                       color: Color(0xFF6B6380),

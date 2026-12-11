@@ -624,12 +624,12 @@ class _DealSubscriptionBottomSheetState
             gradient: const LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: [Color(0xFF1E1B4B), Color(0xFF3B134C), Color(0xFF9A3412)],
+              colors: [Color(0xFF1E1B4B), Color(0xFF3B134C), Color(0xFF99001A)],
             ),
             borderRadius: BorderRadius.circular(22),
             boxShadow: [
               BoxShadow(
-                color: const Color(0xFFF05123).withValues(alpha: 0.22),
+                color: const Color(0xFFEF0028).withValues(alpha: 0.22),
                 blurRadius: 18,
                 offset: const Offset(0, 8),
               ),
@@ -756,9 +756,9 @@ class _DealSubscriptionBottomSheetState
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: const Color(0xFFFFF7ED),
+            color: const Color(0xFFFFF0F2),
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color(0xFFF05123), width: 1.8),
+            border: Border.all(color: const Color(0xFFEF0028), width: 1.8),
           ),
           child: Row(
             children: [
@@ -767,7 +767,7 @@ class _DealSubscriptionBottomSheetState
                 height: 44,
                 decoration: BoxDecoration(
                   gradient: const LinearGradient(
-                    colors: [Color(0xFFF05123), Color(0xFFFF6B00)],
+                    colors: [Color(0xFFEF0028), Color(0xFFFF2A4D)],
                   ),
                   borderRadius: BorderRadius.circular(12),
                 ),
@@ -808,7 +808,7 @@ class _DealSubscriptionBottomSheetState
                   Text(
                     '£2.00',
                     style: TextStyle(
-                      color: Color(0xFFF05123),
+                      color: Color(0xFFEF0028),
                       fontSize: 23,
                       fontWeight: FontWeight.w900,
                       height: 1.0,
@@ -818,7 +818,7 @@ class _DealSubscriptionBottomSheetState
                   Text(
                     '/ month',
                     style: TextStyle(
-                      color: Color(0xFF9A3412),
+                      color: Color(0xFF99001A),
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,
                     ),
@@ -854,12 +854,12 @@ class _DealSubscriptionBottomSheetState
             height: 54,
             decoration: BoxDecoration(
               gradient: const LinearGradient(
-                colors: [Color(0xFFF05123), Color(0xFFFF6B00)],
+                colors: [Color(0xFFEF0028), Color(0xFFFF2A4D)],
               ),
               borderRadius: BorderRadius.circular(14),
               boxShadow: [
                 BoxShadow(
-                  color: const Color(0xFFF05123).withValues(alpha: 0.35),
+                  color: const Color(0xFFEF0028).withValues(alpha: 0.35),
                   blurRadius: 12,
                   offset: const Offset(0, 5),
                 ),
@@ -972,10 +972,10 @@ class _DealSubscriptionBottomSheetState
           width: 28,
           height: 28,
           decoration: BoxDecoration(
-            color: const Color(0xFFFFF7ED),
+            color: const Color(0xFFFFF0F2),
             borderRadius: BorderRadius.circular(8),
           ),
-          child: Icon(icon, color: const Color(0xFFF05123), size: 16),
+          child: Icon(icon, color: const Color(0xFFEF0028), size: 16),
         ),
         const SizedBox(width: 10),
         Expanded(

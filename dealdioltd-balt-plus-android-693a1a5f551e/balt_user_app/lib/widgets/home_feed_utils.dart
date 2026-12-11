@@ -122,6 +122,43 @@ class FeedVideoManager {
   static final ValueNotifier<bool> isMutedNotifier = ValueNotifier<bool>(true);
   static bool get isMuted => isMutedNotifier.value;
 
+  /// Tracks whether the Home feed is actively scrolling/flinging so video cards
+  /// defer heavy native decoder initialization until scrolling settles.
+  static final ValueNotifier<bool> isHomeScrollingNotifier = ValueNotifier<bool>(false);
+  static Timer? _homeScrollSafetyTimer;
+  static bool get isHomeScrolling => isHomeScrollingNotifier.value;
+
+  static void setHomeScrolling(bool scrolling) {
+    _homeScrollSafetyTimer?.cancel();
+    _homeScrollSafetyTimer = null;
+    if (scrolling) {
+      // Safety net in case a modal/tab-switch interrupts a fling before ScrollEndNotification
+      _homeScrollSafetyTimer = Timer(const Duration(milliseconds: 900), () {
+        if (isHomeScrollingNotifier.value) {
+          isHomeScrollingNotifier.value = false;
+        }
+      });
+    }
+    if (isHomeScrollingNotifier.value != scrolling) {
+      isHomeScrollingNotifier.value = scrolling;
+    }
+  }
+
+  /// Tracks active Home feed video initialization count to avoid exhausting
+  /// Android MediaCodec hardware decoders during fast scrolling on slow networks.
+  static int _activeHomeVideoInits = 0;
+  static bool tryAcquireHomeVideoInitSlot() {
+    if (_activeHomeVideoInits >= 1) return false;
+    _activeHomeVideoInits++;
+    return true;
+  }
+
+  static void releaseHomeVideoInitSlot() {
+    if (_activeHomeVideoInits > 0) {
+      _activeHomeVideoInits--;
+    }
+  }
+
   static void setMuted(bool muted) {
     if (isMutedNotifier.value != muted) {
       isMutedNotifier.value = muted;
@@ -367,7 +404,12 @@ class FeedVideoManager {
             File(cleanLocal),
             videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
           );
-          await ctrl.initialize().timeout(const Duration(seconds: 4));
+          try {
+            await ctrl.initialize().timeout(const Duration(seconds: 4));
+          } catch (_) {
+            unawaited(ctrl.dispose().catchError((_) {}));
+            rethrow;
+          }
           if (token != _preloadGenerationToken) {
             await ctrl.dispose();
             return;
@@ -376,6 +418,10 @@ class FeedVideoManager {
           await ctrl.setVolume(0.0);
           parkPreparedController(normalizedUrl, ctrl, reelIndex: targetIdx);
         } else if (normalizedUrl.startsWith('http')) {
+          if (isSlowNetwork) {
+            // Avoid saturating slow connections with speculative full-MP4 preloads
+            continue;
+          }
           // Warm file cache in background and prepare controller
           unawaited(
             ReelsCacheManager.downloadAndVerifyReel(item)
@@ -386,7 +432,12 @@ class FeedVideoManager {
             Uri.parse(normalizedUrl),
             videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
           );
-          await ctrl.initialize().timeout(const Duration(seconds: 6));
+          try {
+            await ctrl.initialize().timeout(const Duration(seconds: 6));
+          } catch (_) {
+            unawaited(ctrl.dispose().catchError((_) {}));
+            rethrow;
+          }
           if (token != _preloadGenerationToken) {
             await ctrl.dispose();
             return;
@@ -399,7 +450,12 @@ class FeedVideoManager {
             File(normalizedUrl),
             videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
           );
-          await ctrl.initialize().timeout(const Duration(seconds: 4));
+          try {
+            await ctrl.initialize().timeout(const Duration(seconds: 4));
+          } catch (_) {
+            unawaited(ctrl.dispose().catchError((_) {}));
+            rethrow;
+          }
           if (token != _preloadGenerationToken) {
             await ctrl.dispose();
             return;
@@ -1498,6 +1554,8 @@ class SwipeTrackerService {
   static final ValueNotifier<int> swipeUpdateNotifier = ValueNotifier<int>(0);
   static final Map<String, int> _lastSwipeTimeByItem = <String, int>{};
   static final Map<String, int> _itemSwipesCache = <String, int>{};
+  static final Map<String, int> _itemSwipesLastFetchedMs = <String, int>{};
+  static final Set<String> _inFlightSwipeLoads = <String>{};
   static final Map<String, List<Map<String, dynamic>>> _itemSwipedUsersCache =
       <String, List<Map<String, dynamic>>>{};
 
@@ -1625,29 +1683,40 @@ class SwipeTrackerService {
 
       final numericId = int.tryParse(item['serverId']?.toString() ?? item['id']?.toString() ?? '');
       if (numericId != null && numericId < 100000000000) {
-        final res = await http
-            .get(Uri.parse('${ApiConfig.baseUrl}/user/reels/$numericId/swipe'))
-            .timeout(const Duration(seconds: 4));
-        if (res.statusCode == 200) {
-          final decoded = jsonDecode(res.body);
-          final serverSwipes = int.tryParse(
-                (decoded['swipesCount'] ?? decoded['swipes'] ?? '0').toString(),
-              ) ??
-              0;
-          final serverUsers = _parseSwipedUsersList(decoded['swipedUsers']);
-          final prev = _itemSwipesCache[itemId];
-          final prevUsersLen = _itemSwipedUsersCache[itemId]?.length ?? -1;
-          _itemSwipesCache[itemId] = serverSwipes;
-          _itemSwipedUsersCache[itemId] = serverUsers;
-          item['swipedUsers'] = serverUsers;
-          final prefs = await SharedPreferences.getInstance();
-          await prefs.setInt('item_swipes_$itemId', serverSwipes);
-          item['swipes'] = serverSwipes.toString();
-          item['swipeCount'] = serverSwipes;
-          if (prev != serverSwipes || prevUsersLen != serverUsers.length) {
-            swipeUpdateNotifier.value++;
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        final lastFetched = _itemSwipesLastFetchedMs[itemId] ?? 0;
+        if (_inFlightSwipeLoads.contains(itemId) || (nowMs - lastFetched) < 15000) {
+          return current;
+        }
+        _inFlightSwipeLoads.add(itemId);
+        try {
+          final res = await http
+              .get(Uri.parse('${ApiConfig.baseUrl}/user/reels/$numericId/swipe'))
+              .timeout(const Duration(seconds: 4));
+          _itemSwipesLastFetchedMs[itemId] = DateTime.now().millisecondsSinceEpoch;
+          if (res.statusCode == 200) {
+            final decoded = jsonDecode(res.body);
+            final serverSwipes = int.tryParse(
+                  (decoded['swipesCount'] ?? decoded['swipes'] ?? '0').toString(),
+                ) ??
+                0;
+            final serverUsers = _parseSwipedUsersList(decoded['swipedUsers']);
+            final prev = _itemSwipesCache[itemId];
+            final prevUsersLen = _itemSwipedUsersCache[itemId]?.length ?? -1;
+            _itemSwipesCache[itemId] = serverSwipes;
+            _itemSwipedUsersCache[itemId] = serverUsers;
+            item['swipedUsers'] = serverUsers;
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setInt('item_swipes_$itemId', serverSwipes);
+            item['swipes'] = serverSwipes.toString();
+            item['swipeCount'] = serverSwipes;
+            if (prev != serverSwipes || prevUsersLen != serverUsers.length) {
+              swipeUpdateNotifier.value++;
+            }
+            return serverSwipes;
           }
-          return serverSwipes;
+        } finally {
+          _inFlightSwipeLoads.remove(itemId);
         }
       }
       return current;
@@ -1845,10 +1914,10 @@ class SwipeTrackerService {
                   width: 52,
                   height: 52,
                   decoration: BoxDecoration(
-                    color: const Color(0xFFF05123).withOpacity(0.16),
+                    color: const Color(0xFFEF0028).withOpacity(0.16),
                     shape: BoxShape.circle,
                   ),
-                  child: const Icon(Icons.swipe_rounded, color: Color(0xFFF05123), size: 28),
+                  child: const Icon(Icons.swipe_rounded, color: Color(0xFFEF0028), size: 28),
                 ),
                 const SizedBox(height: 10),
                 Text(
@@ -1918,9 +1987,9 @@ class SwipeTrackerService {
                     width: double.infinity,
                     padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF05123).withOpacity(0.12),
+                      color: const Color(0xFFEF0028).withOpacity(0.12),
                       borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: const Color(0xFFF05123).withOpacity(0.3)),
+                      border: Border.all(color: const Color(0xFFEF0028).withOpacity(0.3)),
                     ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -2024,7 +2093,7 @@ class SwipeTrackerService {
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
                                   gradient: const LinearGradient(
-                                    colors: [Color(0xFFF05123), Color(0xFFFF8C00)],
+                                    colors: [Color(0xFFEF0028), Color(0xFFFF3355)],
                                   ),
                                   border: Border.all(color: Colors.white24, width: 1.2),
                                 ),
@@ -2090,9 +2159,9 @@ class SwipeTrackerService {
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFFF05123).withOpacity(0.18),
+                                  color: const Color(0xFFEF0028).withOpacity(0.18),
                                   borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(color: const Color(0xFFF05123).withOpacity(0.45)),
+                                  border: Border.all(color: const Color(0xFFEF0028).withOpacity(0.45)),
                                 ),
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,

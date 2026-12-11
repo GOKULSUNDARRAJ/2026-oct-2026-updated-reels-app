@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -18,6 +19,91 @@ class DealClaimStateTracker {
   static String _loadedUser = '';
   static final Set<String> _claimedKeys = <String>{};
   static final Map<String, int> _usedSwipesByKey = <String, int>{};
+  static int _syncedSwipedDealsCount = 0;
+
+  static int get swipedDealsCountSync {
+    final localCount = _claimedKeys.length > _usedSwipesByKey.length
+        ? _claimedKeys.length
+        : _usedSwipesByKey.length;
+    return _syncedSwipedDealsCount > localCount ? _syncedSwipedDealsCount : localCount;
+  }
+
+  static void updateSyncedSwipedDealsCount(int count) {
+    if (count != _syncedSwipedDealsCount) {
+      _syncedSwipedDealsCount = count;
+      versionNotifier.value++;
+    }
+  }
+
+  static Future<List<Map<String, dynamic>>> loadLocalSwipedDeals() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final currentUser = (prefs.getString('userName') ?? 'guest').trim();
+      final raw = prefs.getString('swiped_reel_deals_v1_$currentUser');
+      if (raw == null || raw.isEmpty) return <Map<String, dynamic>>[];
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return <Map<String, dynamic>>[];
+      return decoded
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    } catch (_) {
+      return <Map<String, dynamic>>[];
+    }
+  }
+
+  static Future<void> saveLocalSwipedDeal(
+    Map<String, dynamic> dealData,
+    int usedSwipes,
+    int maxSwipes,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final currentUser = (prefs.getString('userName') ?? 'guest').trim();
+      final key = 'swiped_reel_deals_v1_$currentUser';
+      final existing = await loadLocalSwipedDeals();
+      final dealKey = resolveDealKey(dealData);
+      final sourceMap = dealData['sourceItem'] is Map
+          ? Map<String, dynamic>.from(dealData['sourceItem'] as Map)
+          : null;
+
+      final entry = <String, dynamic>{
+        'id': dealData['id'] ?? dealData['serverId'] ?? dealData['reelId'] ?? sourceMap?['id'],
+        'serverId': dealData['serverId'] ?? dealData['id'] ?? sourceMap?['serverId'],
+        'reelId': dealData['reelId'] ?? dealData['id'] ?? sourceMap?['id'],
+        'type': (dealData['type'] ?? sourceMap?['type'] ?? 'REEL').toString(),
+        'username': (dealData['username'] ?? dealData['shopName'] ?? sourceMap?['username'] ?? 'Shop').toString(),
+        'shopName': (dealData['shopName'] ?? dealData['username'] ?? sourceMap?['username'] ?? 'Shop').toString(),
+        'userPhoto': (dealData['userPhoto'] ?? dealData['profilePic'] ?? sourceMap?['userPhoto'] ?? '').toString(),
+        'userId': dealData['userId'] ?? sourceMap?['userId'],
+        'shopId': (dealData['shopId'] ?? sourceMap?['shopId'] ?? '').toString(),
+        'imageUrl': (dealData['imageUrl'] ?? sourceMap?['imageUrl'] ?? '').toString(),
+        'videoUrl': (dealData['videoUrl'] ?? sourceMap?['videoUrl'] ?? '').toString(),
+        'thumbnailUrl': (dealData['thumbnailUrl'] ?? sourceMap?['thumbnailUrl'] ?? '').toString(),
+        'caption': (dealData['caption'] ?? sourceMap?['caption'] ?? '').toString(),
+        'dealTitle': (dealData['dealTitle'] ?? dealData['title'] ?? '').toString(),
+        'dealDescription': (dealData['dealDescription'] ?? dealData['description'] ?? '').toString(),
+        'dealType': (dealData['dealType'] ?? '').toString(),
+        'dealCode': (dealData['dealCode'] ?? '').toString(),
+        'dealExpiry': (dealData['dealExpiry'] ?? '').toString(),
+        'dealSwipeLimit': maxSwipes,
+        'dealSwipeCount': usedSwipes,
+        'swipedAt': DateTime.now().toIso8601String(),
+        'hasDeal': true,
+      };
+
+      existing.removeWhere((item) => resolveDealKey(item) == dealKey);
+      existing.insert(0, entry);
+      if (existing.length > 100) {
+        existing.removeRange(100, existing.length);
+      }
+      await prefs.setString(key, jsonEncode(existing));
+      if (existing.length > _syncedSwipedDealsCount) {
+        _syncedSwipedDealsCount = existing.length;
+      }
+      versionNotifier.value++;
+    } catch (_) {}
+  }
 
   static int resolveMaxSwipes(Map<String, dynamic> dealData) {
     final embedded = extractDealDataFromCaption(dealData['caption']?.toString());
@@ -192,6 +278,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
         }
       }
       DealClaimStateTracker.markClaimProgress(_dealUniqueKey, _usedSwipes, _maxSwipes);
+      await DealClaimStateTracker.saveLocalSwipedDeal(widget.dealData, _usedSwipes, _maxSwipes);
       final sourceMap = widget.dealData['sourceItem'] is Map<String, dynamic>
           ? widget.dealData['sourceItem'] as Map<String, dynamic>
           : null;
@@ -280,13 +367,13 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                   width: 56,
                   height: 56,
                   decoration: BoxDecoration(
-                    color: const Color(0xFFFFF7ED),
+                    color: const Color(0xFFFFF0F2),
                     shape: BoxShape.circle,
-                    border: Border.all(color: const Color(0xFFFED7AA), width: 1.5),
+                    border: Border.all(color: const Color(0xFFFFB3C0), width: 1.5),
                   ),
                   child: const Icon(
                     Icons.storefront_rounded,
-                    color: Color(0xFFF05123),
+                    color: Color(0xFFEF0028),
                     size: 28,
                   ),
                 ),
@@ -338,7 +425,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                       child: ElevatedButton(
                         onPressed: () => Navigator.of(dialogContext).pop(true),
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFFF05123),
+                          backgroundColor: const Color(0xFFEF0028),
                           foregroundColor: Colors.white,
                           elevation: 0,
                           padding: const EdgeInsets.symmetric(vertical: 13),
@@ -515,8 +602,8 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                           begin: Alignment.topLeft,
                           end: Alignment.bottomRight,
                           colors: [
-                            Color(0xFF5A200B),
-                            Color(0xFF2C0F06),
+                            Color(0xFF5A0A18),
+                            Color(0xFF2C040C),
                           ],
                         ),
                       ),
@@ -532,7 +619,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
                                 color: const Color(0xFFF1AE3E).withOpacity(0.35),
-                                border: Border.all(color: const Color(0xFFBC4C23).withOpacity(0.4), width: 14),
+                                border: Border.all(color: const Color(0xFFC41634).withOpacity(0.4), width: 14),
                               ),
                             ),
                           ),
@@ -550,12 +637,12 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                                   child: const Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Icon(Icons.lock_rounded, color: Color(0xFF301807), size: 12),
+                                      Icon(Icons.lock_rounded, color: Color(0xFF33060E), size: 12),
                                       SizedBox(width: 4),
                                       Text(
                                         'EXCLUSIVE DEAL · DETAILS LOCKED',
                                         style: TextStyle(
-                                          color: Color(0xFF301807),
+                                          color: Color(0xFF33060E),
                                           fontSize: 10,
                                           fontWeight: FontWeight.bold,
                                           letterSpacing: 0.4,
@@ -584,7 +671,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                                         width: 140,
                                         height: 14,
                                         decoration: BoxDecoration(
-                                          color: const Color(0xFFF0D8C8).withOpacity(0.3),
+                                          color: const Color(0xFFF5C6CE).withOpacity(0.3),
                                           borderRadius: BorderRadius.circular(5),
                                         ),
                                       ),
@@ -621,7 +708,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                                       child: Text(
                                         offerBadge,
                                         style: const TextStyle(
-                                          color: Color(0xFF301807),
+                                          color: Color(0xFF33060E),
                                           fontSize: 10,
                                           fontWeight: FontWeight.bold,
                                           letterSpacing: 0.4,
@@ -683,7 +770,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                                       child: Text(
                                         '$product · $formattedPrice',
                                         style: const TextStyle(
-                                          color: Color(0xFFF0D8C8),
+                                          color: Color(0xFFF5C6CE),
                                           fontSize: 13,
                                           fontWeight: FontWeight.w600,
                                         ),
@@ -756,7 +843,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                                         height: 38,
                                         decoration: BoxDecoration(
                                           shape: BoxShape.circle,
-                                          color: const Color(0xFFFAF5EF),
+                                          color: const Color(0xFFFFF5F7),
                                           border: Border.all(color: Colors.grey[200]!),
                                           image: DecorationImage(
                                             image: NetworkImage(userPhoto),
@@ -769,13 +856,13 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                                         height: 38,
                                         decoration: BoxDecoration(
                                           shape: BoxShape.circle,
-                                          color: const Color(0xFFFAF5EF),
+                                          color: const Color(0xFFFFF5F7),
                                           border: Border.all(color: Colors.grey[200]!),
                                         ),
                                         child: const Center(
                                           child: Icon(
                                             Icons.soup_kitchen_outlined,
-                                            color: Color(0xFFB34B22),
+                                            color: Color(0xFFB8122E),
                                             size: 20,
                                           ),
                                         ),
@@ -812,16 +899,16 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFFFF7ED),
+                                color: const Color(0xFFFFF0F2),
                                 borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: const Color(0xFFFED7AA)),
+                                border: Border.all(color: const Color(0xFFFFB3C0)),
                               ),
                               child: Row(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   const Icon(
                                     Icons.workspace_premium_rounded,
-                                    color: Color(0xFFF05123),
+                                    color: Color(0xFFEF0028),
                                     size: 22,
                                   ),
                                   const SizedBox(width: 10),
@@ -832,7 +919,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                                         Text(
                                           '${subStatus.freeLimit} Free Deal Swipes Completed',
                                           style: const TextStyle(
-                                            color: Color(0xFF9A3412),
+                                            color: Color(0xFF99001A),
                                             fontSize: 13,
                                             fontWeight: FontWeight.w800,
                                           ),
@@ -841,7 +928,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                                         Text(
                                           'You have used your first ${subStatus.freeLimit} free deal swipes. Swipe below to subscribe for 1 month (£2) and unlock unlimited deal swipes & full offer details.',
                                           style: const TextStyle(
-                                            color: Color(0xFFC2410C),
+                                            color: Color(0xFFC40020),
                                             fontSize: 12,
                                             height: 1.38,
                                             fontWeight: FontWeight.w500,
@@ -880,10 +967,10 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
                               decoration: BoxDecoration(
-                                color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFFECFDF5) : const Color(0xFFFFF7ED),
+                                color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFFECFDF5) : const Color(0xFFFFF0F2),
                                 borderRadius: BorderRadius.circular(12),
                                 border: Border.all(
-                                  color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFFA7F3D0) : const Color(0xFFFED7AA),
+                                  color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFFA7F3D0) : const Color(0xFFFFB3C0),
                                 ),
                               ),
                               child: Row(
@@ -891,7 +978,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                                 children: [
                                   Icon(
                                     (_isClaimed || _usedSwipes > 0) ? Icons.verified_rounded : Icons.storefront_rounded,
-                                    color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFF059669) : const Color(0xFFEA580C),
+                                    color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFF059669) : const Color(0xFFEF0028),
                                     size: 20,
                                   ),
                                   const SizedBox(width: 10),
@@ -906,7 +993,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                                                   ? 'Swiped $_usedSwipes/$_maxSwipes · ${_maxSwipes - _usedSwipes} Swipe(s) Left'
                                                   : 'Claim in Front of Shop Only · ${_maxSwipes == 1 ? '1-Time Swipe' : '$_maxSwipes Swipes Allowed'}'),
                                           style: TextStyle(
-                                            color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFF065F46) : const Color(0xFF9A3412),
+                                            color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFF065F46) : const Color(0xFF99001A),
                                             fontSize: 12.5,
                                             fontWeight: FontWeight.w800,
                                           ),
@@ -919,7 +1006,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                                                   ? 'Show this screen to the shop staff! You still have ${_maxSwipes - _usedSwipes} swipe(s) remaining on this deal.'
                                                   : 'Please swipe only in front of the shop staff at the counter. You can swipe to claim this offer up to $_maxSwipes time${_maxSwipes == 1 ? '' : 's'}!'),
                                           style: TextStyle(
-                                            color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFF047857) : const Color(0xFFC2410C),
+                                            color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFF047857) : const Color(0xFFC40020),
                                             fontSize: 11.5,
                                             height: 1.35,
                                             fontWeight: FontWeight.w500,
@@ -1038,7 +1125,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
             width: double.infinity,
             height: _containerHeight,
             decoration: BoxDecoration(
-              color: const Color(0xFFF05123),
+              color: const Color(0xFFEF0028),
               borderRadius: BorderRadius.circular(12),
             ),
             child: Stack(
@@ -1114,7 +1201,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                       child: Center(
                         child: Icon(
                           isDealLocked ? Icons.lock_rounded : Icons.keyboard_double_arrow_right,
-                          color: const Color(0xFFF05123),
+                          color: const Color(0xFFEF0028),
                           size: isDealLocked ? 24 : 32,
                         ),
                       ),

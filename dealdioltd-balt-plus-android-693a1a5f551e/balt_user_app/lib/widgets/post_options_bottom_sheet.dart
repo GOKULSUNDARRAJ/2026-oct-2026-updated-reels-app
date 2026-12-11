@@ -71,13 +71,13 @@ void showGlobalPostOptionsSheet(
                   subtitle: Text(
                     !commentsDisabled ? 'Allowed & visible on post' : 'Turned off (hidden from post)',
                     style: TextStyle(
-                      color: !commentsDisabled ? Colors.white54 : const Color(0xFFFF9800),
+                      color: !commentsDisabled ? Colors.white54 : const Color(0xFFEF0028),
                       fontSize: 12,
                     ),
                   ),
                   trailing: Switch(
                     value: !commentsDisabled,
-                    activeColor: const Color(0xFFF05123),
+                    activeColor: const Color(0xFFEF0028),
                     onChanged: (bool enabled) async {
                       setModalState(() {
                         post['comments_disabled'] = !enabled;
@@ -107,13 +107,13 @@ void showGlobalPostOptionsSheet(
                   subtitle: Text(
                     !likesDisabled ? 'Allowed & visible on post' : 'Turned off (hidden from post)',
                     style: TextStyle(
-                      color: !likesDisabled ? Colors.white54 : const Color(0xFFFF9800),
+                      color: !likesDisabled ? Colors.white54 : const Color(0xFFEF0028),
                       fontSize: 12,
                     ),
                   ),
                   trailing: Switch(
                     value: !likesDisabled,
-                    activeColor: const Color(0xFFF05123),
+                    activeColor: const Color(0xFFEF0028),
                     onChanged: (bool enabled) async {
                       setModalState(() {
                         post['likes_disabled'] = !enabled;
@@ -143,13 +143,13 @@ void showGlobalPostOptionsSheet(
                   subtitle: Text(
                     !sharesDisabled ? 'Allowed & visible on post' : 'Turned off (hidden from post)',
                     style: TextStyle(
-                      color: !sharesDisabled ? Colors.white54 : const Color(0xFFFF9800),
+                      color: !sharesDisabled ? Colors.white54 : const Color(0xFFEF0028),
                       fontSize: 12,
                     ),
                   ),
                   trailing: Switch(
                     value: !sharesDisabled,
-                    activeColor: const Color(0xFFF05123),
+                    activeColor: const Color(0xFFEF0028),
                     onChanged: (bool enabled) async {
                       setModalState(() {
                         post['shares_disabled'] = !enabled;

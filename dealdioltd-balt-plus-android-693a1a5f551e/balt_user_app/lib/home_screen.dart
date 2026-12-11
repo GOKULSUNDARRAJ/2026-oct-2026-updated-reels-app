@@ -58,6 +58,7 @@ import 'screens/my_dd_card_screen.dart';
 import 'widgets/my_dd_qr_bottom_sheet.dart';
 import 'widgets/my_wallet_bottom_sheet.dart';
 import 'widgets/deal_subscription_bottom_sheet.dart';
+import 'widgets/swiped_reels_deals_bottom_sheet.dart';
 import 'widgets/wallet_reels_flip_circle.dart';
 import 'tutorial/tutorial_manager.dart';
 import 'tutorial/tutorial_overlay.dart';
@@ -237,6 +238,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _feedFetchRequestToken = 0;
   bool _hasMoreReels = true;
   bool _isFetchingMore = false;
+  DateTime? _lastLoadMoreFailAt;
+  bool _loadMoreFailed = false;
   List<Map<String, dynamic>> _profileReels = [];
   List<Map<String, dynamic>> _profilePosts = [];
   List<Map<String, dynamic>> _savedReelsData = [];
@@ -453,7 +456,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ),
                 child: const Icon(
                   Icons.movie_outlined,
-                  color: Color(0xFFE9610B),
+                  color: Color(0xFFEF0028),
                   size: 38,
                 ),
               ),
@@ -479,7 +482,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ).then((_) => _loadDraftsData());
                 },
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFFE9610B),
+                  backgroundColor: const Color(0xFFEF0028),
                   foregroundColor: Colors.white,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
                   padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 10),
@@ -625,7 +628,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFE9610B),
+                            color: const Color(0xFFEF0028),
                             borderRadius: BorderRadius.circular(4),
                           ),
                           child: const Text(
@@ -1478,6 +1481,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    FeedVideoManager.setHomeScrolling(false);
     WidgetsBinding.instance.removeObserver(this);
     _authSubscription?.cancel();
     _chatNotificationTimer?.cancel();
@@ -1686,7 +1690,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             _activeNavIndex == 2 ||
             _activeNavIndex == 3 ||
             _activeNavIndex == 4);
-    final Color activeColor = isWhiteTheme ? const Color(0xFFE9610B) : Colors.white;
+    final Color activeColor = isWhiteTheme ? const Color(0xFFEF0028) : Colors.white;
     final Color inactiveColor = isWhiteTheme ? Colors.black54 : Colors.white.withOpacity(0.5);
     final Color barBg = isWhiteTheme ? Colors.white : Colors.black;
 

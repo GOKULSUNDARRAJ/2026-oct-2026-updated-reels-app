@@ -288,7 +288,7 @@ void showShareBottomSheet(BuildContext context, Map<String, dynamic> reelData) {
   final reelId = reelData['id']?.toString() ?? '1';
   final username = reelData['username']?.toString() ?? 'balt.user';
   final deepLinkUrl = '${ApiConfig.baseUrl}/reel/$reelId';
-  final shareMessage = 'Watch Reel by @$username on Balt App! 🎬✨\n$deepLinkUrl';
+  final shareMessage = 'Watch Reel by @$username on RedCherry! 🎬✨\n$deepLinkUrl';
 
   showModalBottomSheet(
     context: context,
@@ -361,12 +361,12 @@ void showShareBottomSheet(BuildContext context, Map<String, dynamic> reelData) {
                                         Container(
                                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                           decoration: BoxDecoration(
-                                            color: const Color(0xFFE9610B).withOpacity(0.2),
+                                            color: const Color(0xFFEF0028).withOpacity(0.2),
                                             borderRadius: BorderRadius.circular(12),
                                           ),
                                           child: Text(
                                             '${selectedUsers.length} selected',
-                                            style: const TextStyle(color: Color(0xFFE9610B), fontSize: 13, fontWeight: FontWeight.bold),
+                                            style: const TextStyle(color: Color(0xFFEF0028), fontSize: 13, fontWeight: FontWeight.bold),
                                           ),
                                         ),
                                     ],
@@ -377,7 +377,7 @@ void showShareBottomSheet(BuildContext context, Map<String, dynamic> reelData) {
                                       future: http.get(Uri.parse('${ApiConfig.baseUrl}/auth/restaurants')),
                                       builder: (c, snapshot) {
                                         if (!snapshot.hasData) {
-                                          return const Center(child: CircularProgressIndicator(color: Color(0xFFE9610B)));
+                                          return const Center(child: CircularProgressIndicator(color: Color(0xFFEF0028)));
                                         }
                                         List<dynamic> usersList = [];
                                         try {
@@ -400,7 +400,7 @@ void showShareBottomSheet(BuildContext context, Map<String, dynamic> reelData) {
                                             return ListTile(
                                               contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                                               leading: CircleAvatar(
-                                                backgroundColor: isSelected ? const Color(0xFFE9610B) : Colors.grey[700],
+                                                backgroundColor: isSelected ? const Color(0xFFEF0028) : Colors.grey[700],
                                                 child: Text(
                                                   targetUser[0].toUpperCase(),
                                                   style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
@@ -427,10 +427,10 @@ void showShareBottomSheet(BuildContext context, Map<String, dynamic> reelData) {
                                                   duration: const Duration(milliseconds: 200),
                                                   padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
                                                   decoration: BoxDecoration(
-                                                    color: isSelected ? const Color(0xFFE9610B) : Colors.transparent,
+                                                    color: isSelected ? const Color(0xFFEF0028) : Colors.transparent,
                                                     borderRadius: BorderRadius.circular(20),
                                                     border: Border.all(
-                                                      color: const Color(0xFFE9610B),
+                                                      color: const Color(0xFFEF0028),
                                                       width: 1.5,
                                                     ),
                                                   ),
@@ -476,7 +476,7 @@ void showShareBottomSheet(BuildContext context, Map<String, dynamic> reelData) {
                                     child: ElevatedButton(
                                       style: ElevatedButton.styleFrom(
                                         backgroundColor: selectedUsers.isNotEmpty
-                                            ? const Color(0xFFE9610B)
+                                            ? const Color(0xFFEF0028)
                                             : Colors.grey[800],
                                         shape: RoundedRectangleBorder(
                                           borderRadius: BorderRadius.circular(12),
@@ -586,7 +586,7 @@ void showShareBottomSheet(BuildContext context, Map<String, dynamic> reelData) {
                         height: 56,
                         decoration: const BoxDecoration(
                           shape: BoxShape.circle,
-                          color: Color(0xFFE9610B), // Balt Orange
+                          color: Color(0xFFEF0028), // Balt Orange
                         ),
                         child: const Icon(Icons.send_rounded, color: Colors.white, size: 26),
                       ),

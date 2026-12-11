@@ -578,7 +578,7 @@ class ShopWalletTabView extends StatefulWidget {
             recommendText: rawRec.isNotEmpty
                 ? rawRec
                 : (resolvedCurr == 'Rs'
-                    ? 'Invite friends & earn MyDD rewards'
+                    ? 'Invite friends & earn rewards'
                     : (resolvedCurr == 'INR' || resolvedCurr == '₹')
                         ? 'Recommend a friend get ₹50 voucher'
                         : 'Recommend a friend get £0.5 voucher'),
@@ -615,7 +615,7 @@ class ShopWalletTabView extends StatefulWidget {
           conversionRule: '1000 points = $defaultReward',
           earningRule: 'Earn 10 points for every $defaultReward spend',
           recommendText: v4Currency == 'Rs'
-              ? 'Invite friends & earn MyDD rewards'
+              ? 'Invite friends & earn rewards'
               : (v4Currency == 'INR' || v4Currency == '₹')
                   ? 'Recommend a friend get ₹50 voucher'
                   : 'Recommend a friend get £0.5 voucher',

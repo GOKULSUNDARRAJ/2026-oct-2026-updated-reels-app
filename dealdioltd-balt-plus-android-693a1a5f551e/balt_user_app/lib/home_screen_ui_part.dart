@@ -187,7 +187,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                       alignment: Alignment.center,
                       child: const Icon(
                         Icons.local_offer_rounded,
-                        color: Color(0xFFE9610B),
+                        color: Color(0xFFEF0028),
                         size: 14,
                       ),
                     ),
@@ -261,6 +261,9 @@ extension _HomeScreenUiPart on _HomeScreenState {
       dealData['originalPrice'] = null;
       dealData['discount'] = null;
     }
+    final bool hasActiveDeal = !isDealExpired &&
+        dealData['dealTitle'] != null &&
+        dealData['dealTitle'].toString().trim().isNotEmpty;
     final bool isFinal = checkIsFinalComposited(post);
     final String localVid = post['localVideoPath']?.toString() ?? '';
     final String rawVidUrl = post['videoUrl']?.toString() ?? post['dealVideo']?.toString() ?? post['mediaUrl']?.toString() ?? post['video_url']?.toString() ?? '';
@@ -463,9 +466,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
             );
           },
         ),
-        if (!isDealExpired &&
-            dealData['dealTitle'] != null &&
-            dealData['dealTitle'].toString().trim().isNotEmpty)
+        if (hasActiveDeal)
           ListenableBuilder(
             listenable: Listenable.merge([
               DealSubscriptionService.instance.statusNotifier,
@@ -488,7 +489,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                             colors: [Color(0xFF0B6638), Color(0xFF059669)],
                           )
                         : const LinearGradient(
-                            colors: [Color(0xFFF05123), Color(0xFFFF6B00)],
+                            colors: [Color(0xFFEF0028), Color(0xFFFF2A4D)],
                           ),
                   ),
                   child: Row(
@@ -558,7 +559,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                               ? 'Already Claimed'
                               : (isLocked ? 'Unlock · £2/mo' : 'Claim Offer'),
                           style: TextStyle(
-                            color: isClaimed ? const Color(0xFF0B6638) : const Color(0xFFF05123),
+                            color: isClaimed ? const Color(0xFF0B6638) : const Color(0xFFEF0028),
                             fontSize: 12,
                             fontWeight: FontWeight.w800,
                           ),
@@ -570,12 +571,13 @@ extension _HomeScreenUiPart on _HomeScreenState {
               );
             },
           ),
-        Builder(
-          builder: (context) {
-            SwipeTrackerService.loadItemSwipeCount(post);
-            return const SizedBox.shrink();
-          },
-        ),
+        if (hasActiveDeal)
+          Builder(
+            builder: (context) {
+              SwipeTrackerService.loadItemSwipeCount(post);
+              return const SizedBox.shrink();
+            },
+          ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
           child: Row(
@@ -627,24 +629,26 @@ extension _HomeScreenUiPart on _HomeScreenState {
                 post['views']?.toString() ?? '1',
                 style: const TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.bold),
               ),
-              const SizedBox(width: 16),
-              ValueListenableBuilder<int>(
-                valueListenable: SwipeTrackerService.swipeUpdateNotifier,
-                builder: (context, _, __) {
-                  final int swipesCount = SwipeTrackerService.getItemSwipeCountSync(post);
-                  return Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.swipe_rounded, size: 22, color: Colors.black87),
-                      const SizedBox(width: 5),
-                      Text(
-                        swipesCount.toString(),
-                        style: const TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.bold),
-                      ),
-                    ],
-                  );
-                },
-              ),
+              if (hasActiveDeal) ...[
+                const SizedBox(width: 16),
+                ValueListenableBuilder<int>(
+                  valueListenable: SwipeTrackerService.swipeUpdateNotifier,
+                  builder: (context, _, __) {
+                    final int swipesCount = SwipeTrackerService.getItemSwipeCountSync(post);
+                    return Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.swipe_rounded, size: 22, color: Colors.black87),
+                        const SizedBox(width: 5),
+                        Text(
+                          swipesCount.toString(),
+                          style: const TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ],
               Builder(
                 builder: (context) {
                   final bool sharesDisabled = post['shares_disabled'] == true || post['shares_disabled'] == 1 || post['shares_disabled'] == 'true';
@@ -748,396 +752,133 @@ extension _HomeScreenUiPart on _HomeScreenState {
   }
 
   void _showLogoutConfirmationDialog() {
-    bool showLoginDetails = false;
-    String dialogShopName = _profileName.trim();
-    String dialogEmail = _profileEmail.trim();
-    String dialogPassword = _profilePassword.trim();
-    bool fetchTriggered = false;
+    final String displayName = _profileName.trim();
 
     showDialog(
       context: context,
       barrierDismissible: true,
       builder: (BuildContext dialogContext) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            if (!fetchTriggered) {
-              fetchTriggered = true;
-              SharedPreferences.getInstance().then((prefs) async {
-                final pName = (prefs.getString('userName') ?? prefs.getString('username') ?? dialogShopName).trim();
-                final pEmail = (prefs.getString('userEmail') ?? dialogEmail).trim();
-                final pPass = (prefs.getString('userPassword') ?? dialogPassword).trim();
-                if (dialogContext.mounted) {
-                  setDialogState(() {
-                    if (pName.isNotEmpty) dialogShopName = pName;
-                    if (pEmail.isNotEmpty) dialogEmail = pEmail;
-                    if (pPass.isNotEmpty) dialogPassword = pPass;
-                  });
-                }
-                if ((dialogPassword.isEmpty || dialogEmail.isEmpty) && dialogShopName.isNotEmpty) {
-                  try {
-                    final res = await http.get(
-                      Uri.parse('${ApiConfig.baseUrl}/auth/user-by-name/${Uri.encodeComponent(dialogShopName)}'),
-                    );
-                    if (res.statusCode == 200) {
-                      final uData = jsonDecode(res.body);
-                      final fEmail = (uData['email'] ?? '').toString().trim();
-                      final fPass = (uData['password'] ?? '').toString().trim();
-                      if (fEmail.isNotEmpty) {
-                        _profileEmail = fEmail;
-                        await prefs.setString('userEmail', fEmail);
-                      }
-                      if (fPass.isNotEmpty) {
-                        _profilePassword = fPass;
-                        await prefs.setString('userPassword', fPass);
-                      }
-                      if (dialogContext.mounted) {
-                        setDialogState(() {
-                          if (fEmail.isNotEmpty) dialogEmail = fEmail;
-                          if (fPass.isNotEmpty) dialogPassword = fPass;
-                        });
-                      }
-                    }
-                  } catch (_) {}
-                }
-              });
-            }
-
-            return Dialog(
-              backgroundColor: Colors.transparent,
-              insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(22, 24, 22, 22),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(24),
-                  border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF0F172A).withOpacity(0.14),
-                      blurRadius: 32,
-                      offset: const Offset(0, 12),
-                    ),
-                  ],
+        return Dialog(
+          backgroundColor: Colors.transparent,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 42, vertical: 24),
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 300),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.16),
+                  blurRadius: 28,
+                  offset: const Offset(0, 10),
                 ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 60,
-                      height: 60,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFEF2F2),
-                        shape: BoxShape.circle,
-                        border: Border.all(color: const Color(0xFFFECACA), width: 1.2),
-                      ),
-                      child: const Center(
-                        child: Icon(
-                          Icons.logout_rounded,
-                          color: Color(0xFFEF4444),
-                          size: 28,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    const Text(
-                      'Log Out',
-                      style: TextStyle(
-                        color: Color(0xFF0F172A),
-                        fontSize: 20,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.3,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    const Text(
-                      'Are you sure you want to log out of your account?',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: Color(0xFF64748B),
-                        fontSize: 13.5,
-                        height: 1.4,
-                      ),
-                    ),
-                    const SizedBox(height: 18),
-                    // Smart Shop Login Details Card with Hide / Show Toggle
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF8FAFC),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: const Color(0xFFE2E8F0), width: 1),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Row(
-                                children: [
-                                  Container(
-                                    padding: const EdgeInsets.all(6),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFFFF7ED),
-                                      borderRadius: BorderRadius.circular(8),
-                                      border: Border.all(color: const Color(0xFFFED7AA)),
-                                    ),
-                                    child: const Icon(
-                                      Icons.vpn_key_rounded,
-                                      size: 14,
-                                      color: Color(0xFFE95325),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  const Text(
-                                    'Shop Login Details',
-                                    style: TextStyle(
-                                      color: Color(0xFF0F172A),
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              GestureDetector(
-                                onTap: () {
-                                  setDialogState(() {
-                                    showLoginDetails = !showLoginDetails;
-                                  });
-                                },
-                                behavior: HitTestBehavior.opaque,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                                  decoration: BoxDecoration(
-                                    color: showLoginDetails
-                                        ? const Color(0xFFFFF7ED)
-                                        : Colors.white,
-                                    borderRadius: BorderRadius.circular(20),
-                                    border: Border.all(
-                                      color: showLoginDetails
-                                          ? const Color(0xFFFDBA74)
-                                          : const Color(0xFFCBD5E1),
-                                    ),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        showLoginDetails
-                                            ? Icons.visibility_off_outlined
-                                            : Icons.visibility_outlined,
-                                        size: 14,
-                                        color: showLoginDetails
-                                            ? const Color(0xFFE95325)
-                                            : const Color(0xFF475569),
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        showLoginDetails ? 'Hide' : 'Show',
-                                        style: TextStyle(
-                                          color: showLoginDetails
-                                              ? const Color(0xFFE95325)
-                                              : const Color(0xFF475569),
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          Container(height: 1, color: const Color(0xFFE2E8F0)),
-                          const SizedBox(height: 10),
-                          if (dialogShopName.isNotEmpty) ...[
-                            Row(
-                              children: [
-                                const Icon(Icons.storefront_rounded, size: 15, color: Color(0xFF64748B)),
-                                const SizedBox(width: 8),
-                                const SizedBox(
-                                  width: 64,
-                                  child: Text(
-                                    'Shop',
-                                    style: TextStyle(
-                                      color: Color(0xFF64748B),
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                                Expanded(
-                                  child: Text(
-                                    dialogShopName,
-                                    style: const TextStyle(
-                                      color: Color(0xFF0F172A),
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 8),
-                          ],
-                          Row(
-                            children: [
-                              const Icon(Icons.email_outlined, size: 15, color: Color(0xFF64748B)),
-                              const SizedBox(width: 8),
-                              const SizedBox(
-                                width: 64,
-                                child: Text(
-                                  'Email',
-                                  style: TextStyle(
-                                    color: Color(0xFF64748B),
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                              Expanded(
-                                child: Text(
-                                  showLoginDetails
-                                      ? (dialogEmail.isNotEmpty ? dialogEmail : 'Not set')
-                                      : (dialogEmail.isNotEmpty
-                                          ? (dialogEmail.contains('@')
-                                              ? '${dialogEmail.substring(0, dialogEmail.indexOf('@') > 2 ? 2 : 1)}••••@${dialogEmail.split('@').last}'
-                                              : '••••••••')
-                                          : '••••••••'),
-                                  style: const TextStyle(
-                                    color: Color(0xFF0F172A),
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              const Icon(Icons.lock_outline_rounded, size: 15, color: Color(0xFF64748B)),
-                              const SizedBox(width: 8),
-                              const SizedBox(
-                                width: 64,
-                                child: Text(
-                                  'Password',
-                                  style: TextStyle(
-                                    color: Color(0xFF64748B),
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                              Expanded(
-                                child: Text(
-                                  showLoginDetails
-                                      ? (dialogPassword.isNotEmpty ? dialogPassword : '••••••••')
-                                      : '••••••••',
-                                  style: TextStyle(
-                                    color: const Color(0xFF0F172A),
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: showLoginDetails ? 0.3 : 2.0,
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-                    Row(
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 26, 24, 22),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Expanded(
-                          child: GestureDetector(
-                            onTap: () => Navigator.pop(dialogContext),
-                            child: Container(
-                              height: 46,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF1F5F9),
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(color: const Color(0xFFE2E8F0)),
-                              ),
-                              alignment: Alignment.center,
-                              child: const Text(
-                                'Cancel',
-                                style: TextStyle(
-                                  color: Color(0xFF334155),
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
+                        Text(
+                          displayName.isNotEmpty
+                              ? 'Log out of\n$displayName?'
+                              : 'Log out?',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Color(0xFF0F172A),
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
+                            height: 1.25,
+                            letterSpacing: -0.2,
                           ),
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: GestureDetector(
-                            onTap: () async {
-                              Navigator.pop(dialogContext);
-                              _feedFetchRequestToken++;
-                              FeedVideoManager.disposeAllPooledControllers();
-                              try {
-                                final prefs = await SharedPreferences.getInstance();
-                                await prefs.clear();
-                                await ReelsCacheManager.instance.emptyCache();
-                                await FirebaseAuth.instance.signOut();
-                                HomeScreen.newPostNotifier.value = null;
-                                HomeScreen.globalDeletedPostNotifier.value = null;
-                              } catch (_) {}
-                              if (!mounted) return;
-                              setState(() {
-                                _reelsData.clear();
-                                _homeFeedData.clear();
-                                _profileReels.clear();
-                                _profilePosts.clear();
-                                _followingRestaurants.clear();
-                              });
-                              Navigator.pushAndRemoveUntil(
-                                context,
-                                MaterialPageRoute(builder: (_) => const LoginScreen(initialIsSignUp: false)),
-                                (route) => false,
-                              );
-                            },
-                            child: Container(
-                              height: 46,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFEF4444),
-                                borderRadius: BorderRadius.circular(14),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: const Color(0xFFEF4444).withOpacity(0.28),
-                                    blurRadius: 10,
-                                    offset: const Offset(0, 4),
-                                  ),
-                                ],
-                              ),
-                              alignment: Alignment.center,
-                              child: const Text(
-                                'Log Out',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
+                        const SizedBox(height: 10),
+                        const Text(
+                          'Are you sure you want to log out of your account?',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: Color(0xFF64748B),
+                            fontSize: 13.5,
+                            height: 1.4,
                           ),
                         ),
                       ],
                     ),
-                  ],
-                ),
+                  ),
+                  const Divider(height: 1, thickness: 1, color: Color(0xFFE2E8F0)),
+                  InkWell(
+                    onTap: () async {
+                      Navigator.pop(dialogContext);
+                      _feedFetchRequestToken++;
+                      FeedVideoManager.disposeAllPooledControllers();
+                      try {
+                        final prefs = await SharedPreferences.getInstance();
+                        final preservedDeviceId = prefs.getString('mydd_device_id');
+                        await prefs.clear();
+                        if (preservedDeviceId != null && preservedDeviceId.isNotEmpty) {
+                          await prefs.setString('mydd_device_id', preservedDeviceId);
+                        }
+                        MyWalletBottomSheet.clearSessionCache();
+                        MyDDAuthService.clearRateLimitState();
+                        await ReelsCacheManager.instance.emptyCache();
+                        await FirebaseAuth.instance.signOut();
+                        HomeScreen.newPostNotifier.value = null;
+                        HomeScreen.globalDeletedPostNotifier.value = null;
+                      } catch (_) {}
+                      if (!mounted) return;
+                      setState(() {
+                        _reelsData.clear();
+                        _homeFeedData.clear();
+                        _profileReels.clear();
+                        _profilePosts.clear();
+                        _followingRestaurants.clear();
+                      });
+                      Navigator.pushAndRemoveUntil(
+                        context,
+                        MaterialPageRoute(builder: (_) => const LoginScreen(initialIsSignUp: false)),
+                        (route) => false,
+                      );
+                    },
+                    child: Container(
+                      width: double.infinity,
+                      height: 50,
+                      alignment: Alignment.center,
+                      child: const Text(
+                        'Log out',
+                        style: TextStyle(
+                          color: Color(0xFFEF0028),
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const Divider(height: 1, thickness: 1, color: Color(0xFFE2E8F0)),
+                  InkWell(
+                    onTap: () => Navigator.pop(dialogContext),
+                    child: Container(
+                      width: double.infinity,
+                      height: 50,
+                      alignment: Alignment.center,
+                      child: const Text(
+                        'Cancel',
+                        style: TextStyle(
+                          color: Color(0xFF0F172A),
+                          fontSize: 15,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            );
-          },
+            ),
+          ),
         );
       },
     );
@@ -1304,7 +1045,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                                       height: 24,
                                       child: CircularProgressIndicator(
                                         strokeWidth: 2.5,
-                                        color: Color(0xFFE9610B),
+                                        color: Color(0xFFEF0028),
                                       ),
                                     ),
                                   ),
@@ -1397,7 +1138,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                           const SizedBox(width: 8),
                           Expanded(
                             child: GestureDetector(
-                              onTap: _shareUserProfile,
+                              onTap: () => showMyWalletBottomSheet(context),
                               child: Container(
                                 height: 38,
                                 decoration: BoxDecoration(
@@ -1405,13 +1146,24 @@ extension _HomeScreenUiPart on _HomeScreenState {
                                   borderRadius: BorderRadius.circular(8),
                                 ),
                                 alignment: Alignment.center,
-                                child: const Text(
-                                  'Share profile',
-                                  style: TextStyle(
-                                    color: Colors.black87,
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 14,
-                                  ),
+                                child: const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.account_balance_wallet_outlined,
+                                      color: Colors.black87,
+                                      size: 16,
+                                    ),
+                                    SizedBox(width: 6),
+                                    Text(
+                                      'My Wallet',
+                                      style: TextStyle(
+                                        color: Colors.black87,
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 14,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ),
@@ -1491,10 +1243,10 @@ extension _HomeScreenUiPart on _HomeScreenState {
                                 : '${subStatus.remainingFreeSwipes}/${subStatus.freeLimit} Free');
                         final Color badgeBg = isSub
                             ? const Color(0xFFECFDF5)
-                            : (isLocked ? const Color(0xFFFEF2F2) : const Color(0xFFFFF7ED));
+                            : (isLocked ? const Color(0xFFFEF2F2) : const Color(0xFFFFF0F2));
                         final Color badgeFg = isSub
                             ? const Color(0xFF047857)
-                            : (isLocked ? const Color(0xFFDC2626) : const Color(0xFFE9610B));
+                            : (isLocked ? const Color(0xFFDC2626) : const Color(0xFFEF0028));
 
                         return _buildCustomerMenuItem(
                           Icons.workspace_premium_rounded,
@@ -1516,6 +1268,38 @@ extension _HomeScreenUiPart on _HomeScreenState {
                               ),
                             ),
                           ),
+                        );
+                      },
+                    ),
+                    ValueListenableBuilder<int>(
+                      valueListenable: DealClaimStateTracker.versionNotifier,
+                      builder: (context, _, __) {
+                        SwipedReelsDealsService.prefetchCount();
+                        final int swipedDealsCount = DealClaimStateTracker.swipedDealsCountSync;
+                        return _buildCustomerMenuItem(
+                          Icons.local_offer_rounded,
+                          'Swiped Reel Deals',
+                          () => showSwipedReelsDealsBottomSheet(context),
+                          trailing: swipedDealsCount > 0
+                              ? Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFFFF0F2),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: const Color(0xFFEF0028).withValues(alpha: 0.25),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    '$swipedDealsCount Claimed',
+                                    style: const TextStyle(
+                                      color: Color(0xFFEF0028),
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                )
+                              : null,
                         );
                       },
                     ),
@@ -1679,7 +1463,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
           decoration: const InputDecoration(
             hintText: 'Enter your nickname',
             hintStyle: TextStyle(color: Colors.grey),
-            focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFFE9610B), width: 2)),
+            focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFFEF0028), width: 2)),
           ),
         ),
         actions: [
@@ -1689,7 +1473,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFE9610B),
+              backgroundColor: const Color(0xFFEF0028),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
             ),
             onPressed: () async {
@@ -1715,7 +1499,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
   void _shareUserProfile() async {
     final prefs = await SharedPreferences.getInstance();
     final name = prefs.getString('userName') ?? prefs.getString('username') ?? _profileName;
-    final shareText = 'Check out @$name on Insta Marketing!\nhttps://baltreels.app/profile/$name';
+    final shareText = 'Check out @$name on RedCherry!\nhttps://baltreels.app/profile/$name';
     try {
       await Share.share(shareText);
     } catch (_) {
@@ -1835,7 +1619,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                                       _switchTab(3);
                                     },
                                     style: ElevatedButton.styleFrom(
-                                      backgroundColor: const Color(0xFFE9610B),
+                                      backgroundColor: const Color(0xFFEF0028),
                                       foregroundColor: Colors.white,
                                       shape: RoundedRectangleBorder(
                                         borderRadius: BorderRadius.circular(8),
@@ -1880,7 +1664,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                               return ListTile(
                                 leading: CircleAvatar(
                                   radius: 22,
-                                  backgroundColor: const Color(0xFFE9610B).withOpacity(0.1),
+                                  backgroundColor: const Color(0xFFEF0028).withOpacity(0.1),
                                   backgroundImage: hasValidPhoto
                                       ? NetworkImage(photo) as ImageProvider
                                       : const AssetImage('assets/icons/avatar_placeholder.png'),
@@ -1905,20 +1689,55 @@ extension _HomeScreenUiPart on _HomeScreenState {
                                 trailing: OutlinedButton(
                                   onPressed: () async {
                                     final prefs = await SharedPreferences.getInstance();
+                                    final targetLower = username.trim().toLowerCase();
+                                    final targetId = item['id'] is int
+                                        ? item['id'] as int
+                                        : int.tryParse(item['id']?.toString() ?? '');
+                                    final shopIdStr = (item['shopId'] ?? '').toString().trim();
+
+                                    FeedPostFollowButton.recordLocalToggle(username, false);
                                     await prefs.setBool('following_$username', false);
                                     FeedPostFollowButton.globalFollowNotifier.value = {
                                       'username': username,
                                       'isFollowing': false,
                                       'userPhoto': photo,
+                                      'skipRefetch': true,
                                     };
                                     setState(() {
-                                      _followingRestaurants.removeAt(index);
+                                      _followingRestaurants.removeWhere((e) {
+                                        final eName = (e['username'] ?? e['name'] ?? e['restaurantName'] ?? '')
+                                            .toString()
+                                            .trim()
+                                            .toLowerCase();
+                                        final eId = e['id'] is int
+                                            ? e['id'] as int
+                                            : int.tryParse(e['id']?.toString() ?? '');
+                                        if (targetId != null && eId != null && eId == targetId) return true;
+                                        return eName.isNotEmpty && eName == targetLower;
+                                      });
                                     });
                                     setSheetState(() {});
                                     await _saveFollowingRestaurantsCache(
                                       prefs,
                                       _followingRestaurants,
                                     );
+                                    try {
+                                      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
+                                      if (token != null && token.isNotEmpty) {
+                                        await http.post(
+                                          Uri.parse('${ApiConfig.baseUrl}/auth/unfollow'),
+                                          headers: {
+                                            'Content-Type': 'application/json',
+                                            'Authorization': 'Bearer $token',
+                                          },
+                                          body: jsonEncode({
+                                            if (targetId != null) 'followingId': targetId,
+                                            'targetUsername': username,
+                                            if (shopIdStr.isNotEmpty) 'shopId': shopIdStr,
+                                          }),
+                                        ).timeout(const Duration(seconds: 6));
+                                      }
+                                    } catch (_) {}
                                   },
                                   style: OutlinedButton.styleFrom(
                                     side: const BorderSide(color: Color(0xFFE2E8F0)),
@@ -2012,7 +1831,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                   const SizedBox(height: 20),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    activeColor: const Color(0xFFE9610B),
+                    activeColor: const Color(0xFFEF0028),
                     title: const Text(
                       'Private account',
                       style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
@@ -2029,7 +1848,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                   const Divider(height: 24),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    activeColor: const Color(0xFFE9610B),
+                    activeColor: const Color(0xFFEF0028),
                     title: const Text(
                       'Activity status',
                       style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
@@ -2094,7 +1913,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                   const SizedBox(height: 20),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    activeColor: const Color(0xFFE9610B),
+                    activeColor: const Color(0xFFEF0028),
                     title: const Text('Push notifications', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
                     subtitle: const Text('Receive notifications for deals and updates', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
                     value: pushEnabled,
@@ -2103,7 +1922,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                   const Divider(height: 20),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    activeColor: const Color(0xFFE9610B),
+                    activeColor: const Color(0xFFEF0028),
                     title: const Text('Chat messages', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
                     subtitle: const Text('Get notified when a restaurant replies to you', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
                     value: chatAlerts,
@@ -2112,7 +1931,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                   const Divider(height: 20),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    activeColor: const Color(0xFFE9610B),
+                    activeColor: const Color(0xFFEF0028),
                     title: const Text('Promotional alerts', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
                     subtitle: const Text('Offers, discounts, and trending reels in your city', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
                     value: promoAlerts,
@@ -2158,16 +1977,16 @@ extension _HomeScreenUiPart on _HomeScreenState {
             ),
             ListTile(
               leading: const Icon(Icons.info_outline, color: Color(0xFF162D4A)),
-              title: const Text('About Balt App', style: TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
+              title: const Text('About RedCherry', style: TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
               subtitle: const Text('Version 1.0.0', style: TextStyle(fontSize: 12, color: Colors.grey)),
               onTap: () => Navigator.pop(ctx),
             ),
             ListTile(
               leading: const Icon(Icons.share_outlined, color: Color(0xFF162D4A)),
-              title: const Text('Share Balt App', style: TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
+              title: const Text('Share RedCherry', style: TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
               onTap: () {
                 Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Sharing Balt App...')));
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Sharing RedCherry...')));
               },
             ),
           ],

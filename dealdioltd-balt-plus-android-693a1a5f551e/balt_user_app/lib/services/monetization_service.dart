@@ -273,11 +273,14 @@ class MonetizationService {
 
     // Route 2: Stripe Express Subscription Checkout (Chrome Custom Tabs / SFSafariViewController)
     if (!config.stripeEnabled) {
-      return const OneTapCheckoutResult(
+      return OneTapCheckoutResult(
         type: OneTapOutcomeType.error,
-        message:
+        message: RevenueCatService.instance.lastDiagnosticError ??
             'Payment gateway is not configured yet. Please add Stripe or RevenueCat keys in Admin Panel -> Payment Gateway.',
       );
+    }
+    if (!rcReady && RevenueCatService.instance.lastDiagnosticError != null) {
+      debugPrint('[MonetizationService] RevenueCat skipped -> using Stripe: ${RevenueCatService.instance.lastDiagnosticError}');
     }
 
     try {

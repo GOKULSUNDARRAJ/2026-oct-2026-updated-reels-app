@@ -92,16 +92,16 @@ class _WalletReelsFlipCircleState extends State<WalletReelsFlipCircle>
 
   Widget _buildCircleFace({required bool showBackReels}) {
     final List<Color> gradientColors = showBackReels
-        ? const [Color(0xFFFF7A1A), Color(0xFFE9610B)]
+        ? const [Color(0xFFFF3355), Color(0xFFEF0028)]
         : const [Color(0xFF5B3194), Color(0xFF2E1065)];
 
     final Color borderColor =
-        showBackReels ? const Color(0xFFFED7AA) : const Color(0xFFDDD6FE);
+        showBackReels ? const Color(0xFFFFB3C0) : const Color(0xFFDDD6FE);
     final Color shadowColor = showBackReels
-        ? const Color(0xFFE9610B).withValues(alpha: 0.28)
+        ? const Color(0xFFEF0028).withValues(alpha: 0.28)
         : const Color(0xFF2E1065).withValues(alpha: 0.28);
     final Color badgeIconColor =
-        showBackReels ? const Color(0xFFE9610B) : const Color(0xFF4C2A7C);
+        showBackReels ? const Color(0xFFEF0028) : const Color(0xFF4C2A7C);
 
     return Stack(
       clipBehavior: Clip.none,
@@ -180,36 +180,38 @@ class _WalletReelsFlipCircleState extends State<WalletReelsFlipCircle>
       },
       child: Padding(
         padding: const EdgeInsets.only(left: 16.0, right: 8.0),
-        child: KeyedSubtree(
-          key: widget.spotlightTargetKey,
-          child: AnimatedBuilder(
-            animation: Listenable.merge([_flipAnimation, _bounceAnimation]),
-            builder: (context, _) {
-              final double progress = _flipAnimation.value;
-              final double angle = progress * math.pi;
-              final bool showBackReels = angle > (math.pi / 2);
-              // Subtle tactile lift during flip + playful bounce when tutorial-highlighted
-              final double bounceVal =
-                  widget.isTutorialHighlighted ? _bounceAnimation.value : 0.0;
-              final double scale = 1.0 +
-                  (math.sin(progress * math.pi) * 0.07) +
-                  (bounceVal * 0.06);
-              final double bounceDy = -bounceVal * 3.5;
+        child: AnimatedBuilder(
+          animation: Listenable.merge([_flipAnimation, _bounceAnimation]),
+          builder: (context, _) {
+            final double progress = _flipAnimation.value;
+            final double angle = progress * math.pi;
+            final bool showBackReels = angle > (math.pi / 2);
+            // Subtle tactile lift during flip + gentle bounce when tutorial-highlighted
+            final double bounceVal =
+                widget.isTutorialHighlighted ? _bounceAnimation.value : 0.0;
+            final double scale = 1.0 +
+                (math.sin(progress * math.pi) * 0.07) +
+                (bounceVal * 0.04);
+            final double bounceDy = -bounceVal * 1.8;
 
-              Widget face = _buildCircleFace(showBackReels: showBackReels);
-              if (showBackReels) {
-                // Counter-rotate back face so icon & badge are never mirrored
-                face = Transform(
-                  alignment: Alignment.center,
-                  transform: Matrix4.rotationY(math.pi),
-                  child: face,
-                );
-              }
+            Widget face = _buildCircleFace(showBackReels: showBackReels);
+            if (showBackReels) {
+              // Counter-rotate back face so icon & badge are never mirrored
+              face = Transform(
+                alignment: Alignment.center,
+                transform: Matrix4.rotationY(math.pi),
+                child: face,
+              );
+            }
 
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Transform.translate(
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  key: widget.spotlightTargetKey,
+                  width: 70,
+                  height: 70,
+                  child: Transform.translate(
                     offset: Offset(0, bounceDy),
                     child: Transform(
                       alignment: Alignment.center,
@@ -220,27 +222,27 @@ class _WalletReelsFlipCircleState extends State<WalletReelsFlipCircle>
                       child: face,
                     ),
                   ),
-                  const SizedBox(height: 6),
-                  SizedBox(
-                    width: 75,
-                    child: Text(
-                      showBackReels ? 'Reels' : 'My Wallet',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: showBackReels
-                            ? const Color(0xFFE9610B)
-                            : const Color(0xFF2E1065),
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                      ),
+                ),
+                const SizedBox(height: 6),
+                SizedBox(
+                  width: 75,
+                  child: Text(
+                    showBackReels ? 'Reels' : 'My Wallet',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: showBackReels
+                          ? const Color(0xFFEF0028)
+                          : const Color(0xFF2E1065),
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
                     ),
                   ),
-                ],
-              );
-            },
-          ),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );

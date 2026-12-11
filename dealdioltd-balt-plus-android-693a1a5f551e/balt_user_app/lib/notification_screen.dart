@@ -338,7 +338,7 @@ class _NotificationScreenState extends State<NotificationScreen>
       case 'reply':
         return const Color(0xFF69F0AE);
       case 'chat_request':
-        return const Color(0xFFE9610B);
+        return const Color(0xFFEF0028);
       case 'chat_request_accepted':
         return const Color(0xFF4CAF50);
       case 'chat_request_declined':
@@ -404,7 +404,7 @@ class _NotificationScreenState extends State<NotificationScreen>
         context: context,
         barrierDismissible: false,
         builder: (_) => const Center(
-          child: CircularProgressIndicator(color: Color(0xFFE9610B)),
+          child: CircularProgressIndicator(color: Color(0xFFEF0028)),
         ),
       );
       try {
@@ -509,12 +509,12 @@ class _NotificationScreenState extends State<NotificationScreen>
                       width: 40,
                       height: 40,
                       decoration: const BoxDecoration(
-                        color: Color(0xFFFFEFE6),
+                        color: Color(0xFFFFE6EA),
                         shape: BoxShape.circle,
                       ),
                       child: const Icon(
                         Icons.notifications_active_rounded,
-                        color: Color(0xFFE9610B),
+                        color: Color(0xFFEF0028),
                         size: 20,
                       ),
                     ),
@@ -591,7 +591,7 @@ class _NotificationScreenState extends State<NotificationScreen>
                       child: ElevatedButton(
                         onPressed: () => Navigator.pop(ctx),
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFFE9610B),
+                          backgroundColor: const Color(0xFFEF0028),
                           foregroundColor: Colors.white,
                           elevation: 0,
                           padding: const EdgeInsets.symmetric(vertical: 13),
@@ -629,7 +629,7 @@ class _NotificationScreenState extends State<NotificationScreen>
     showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (_) => const Center(child: CircularProgressIndicator(color: Color(0xFFE9610B))),
+      builder: (_) => const Center(child: CircularProgressIndicator(color: Color(0xFFEF0028))),
     );
 
     try {
@@ -796,7 +796,7 @@ class _NotificationScreenState extends State<NotificationScreen>
           : visible.isEmpty
               ? RefreshIndicator(
                   onRefresh: _loadNotifications,
-                  color: const Color(0xFFE9610B),
+                  color: const Color(0xFFEF0028),
                   child: ListView(
                     physics: const AlwaysScrollableScrollPhysics(
                       parent: BouncingScrollPhysics(),
@@ -842,7 +842,7 @@ class _NotificationScreenState extends State<NotificationScreen>
                 )
               : RefreshIndicator(
                   onRefresh: _loadNotifications,
-                  color: const Color(0xFFE9610B),
+                  color: const Color(0xFFEF0028),
                   child: _buildNotificationList(visible),
                 ),
     );
@@ -942,7 +942,7 @@ class _NotificationScreenState extends State<NotificationScreen>
                 height: 24,
                 child: CircularProgressIndicator(
                   strokeWidth: 2.4,
-                  color: Color(0xFFE9610B),
+                  color: Color(0xFFEF0028),
                 ),
               ),
             ),
@@ -997,7 +997,7 @@ class _NotificationScreenState extends State<NotificationScreen>
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(16),
               border: Border.all(
-                color: isUnread ? const Color(0xFFFED7AA) : const Color(0xFFE5E7EB),
+                color: isUnread ? const Color(0xFFFFB3C0) : const Color(0xFFE5E7EB),
                 width: 1,
               ),
             ),
@@ -1077,7 +1077,7 @@ class _NotificationScreenState extends State<NotificationScreen>
                     Text(
                       timeLabel,
                       style: GoogleFonts.inter(
-                        color: const Color(0xFFEA580C),
+                        color: const Color(0xFFEF0028),
                         fontSize: 11.5,
                         fontWeight: FontWeight.w600,
                       ),
@@ -1097,7 +1097,7 @@ class _NotificationScreenState extends State<NotificationScreen>
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
       child: Material(
-        color: item.isRead ? Colors.white : const Color(0xFFFFF8F0),
+        color: item.isRead ? Colors.white : const Color(0xFFFFF0F2),
         borderRadius: BorderRadius.circular(16),
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
@@ -1107,7 +1107,7 @@ class _NotificationScreenState extends State<NotificationScreen>
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(16),
               border: Border.all(
-                color: item.isRead ? const Color(0xFFE5E7EB) : const Color(0xFFFED7AA),
+                color: item.isRead ? const Color(0xFFE5E7EB) : const Color(0xFFFFB3C0),
                 width: 1,
               ),
             ),
@@ -1137,7 +1137,7 @@ class _NotificationScreenState extends State<NotificationScreen>
                                     height: 18,
                                     child: CircularProgressIndicator(
                                       strokeWidth: 2.0,
-                                      color: Color(0xFFE9610B),
+                                      color: Color(0xFFEF0028),
                                     ),
                                   ),
                                 ),
@@ -1147,7 +1147,7 @@ class _NotificationScreenState extends State<NotificationScreen>
                                         ? item.fromUsername.trim()[0].toUpperCase()
                                         : '?',
                                     style: const TextStyle(
-                                      color: Color(0xFFE9610B),
+                                      color: Color(0xFFEF0028),
                                       fontSize: 19,
                                       fontWeight: FontWeight.bold,
                                     ),
@@ -1160,7 +1160,7 @@ class _NotificationScreenState extends State<NotificationScreen>
                                       ? item.fromUsername.trim()[0].toUpperCase()
                                       : '?',
                                   style: const TextStyle(
-                                    color: Color(0xFFE9610B),
+                                    color: Color(0xFFEF0028),
                                     fontSize: 19,
                                     fontWeight: FontWeight.bold,
                                   ),
@@ -1221,7 +1221,7 @@ class _NotificationScreenState extends State<NotificationScreen>
                       Text(
                         _timeAgo(item.timestamp),
                         style: GoogleFonts.inter(
-                          color: const Color(0xFFEA580C),
+                          color: const Color(0xFFEF0028),
                           fontSize: 11.5,
                           fontWeight: FontWeight.w600,
                         ),
@@ -1252,7 +1252,7 @@ class _NotificationScreenState extends State<NotificationScreen>
                               height: 16,
                               child: CircularProgressIndicator(
                                 strokeWidth: 1.5,
-                                color: Color(0xFFE9610B),
+                                color: Color(0xFFEF0028),
                               ),
                             ),
                           ),

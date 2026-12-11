@@ -1,4 +1,7 @@
 import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -14,6 +17,9 @@ class MyDDAuthResult {
   final String? userPhoto;
   final String? userQRCode;
   final String? userQRuuid;
+  final String? smsType;
+  final String? errorType;
+  final String? resolvedBaseUrl;
   final String? errorMessage;
   final Map<String, dynamic>? rawResponse;
 
@@ -27,6 +33,9 @@ class MyDDAuthResult {
     this.userPhoto,
     this.userQRCode,
     this.userQRuuid,
+    this.smsType,
+    this.errorType,
+    this.resolvedBaseUrl,
     this.errorMessage,
     this.rawResponse,
   });
@@ -34,16 +43,16 @@ class MyDDAuthResult {
 
 /// Service connecting Reels App to MyDD Points native API
 /// Reference native app: dealdioltd-dd-point-android-f82a30d4054d
-/// - UrlConstant.BASE_URL: https://dealdio.com/ddapp_v3_test/
-/// - Live fallbacks: https://dealdio.com/ddapp_v3/ & https://www.dealdio.com/ddapp_v3/ & ddapp_v2/
+/// - Live Play Store BASE_URL: https://www.dealdio.com/ddapp_v3/
+/// - Fallback: https://dealdio.com/ddapp_v3_test/
 /// - UrlConstant.URL_CHECK_REGISTER: checkRegisterV1
 /// - KeyConstant: client_id=dealDio, client_secret=de@lDiONgR, grant_type=password
 class MyDDAuthService {
-  static const String baseUrl = 'https://dealdio.com/ddapp_v3_test/';
+  static const String baseUrl = 'https://www.dealdio.com/ddapp_v3/';
   static const List<String> _baseUrls = [
+    'https://www.dealdio.com/ddapp_v3/',
     'https://dealdio.com/ddapp_v3_test/',
     'https://dealdio.com/ddapp_v3/',
-    'https://www.dealdio.com/ddapp_v3/',
     'https://www.dealdio.com/ddapp_v2/',
   ];
 
@@ -51,6 +60,75 @@ class MyDDAuthService {
   static const String _clientId = 'dealDio';
   static const String _clientSecret = 'de@lDiONgR';
   static const String _grantType = 'password';
+
+  static DateTime? _rateLimitedUntil;
+  static String? lastWalletAuthError;
+
+  static bool get isRateLimited =>
+      _rateLimitedUntil != null && DateTime.now().isBefore(_rateLimitedUntil!);
+
+  static void clearRateLimitState() {
+    _rateLimitedUntil = null;
+    lastWalletAuthError = null;
+  }
+
+  /// Generates & persists a stable 16-char lowercase hex device ID matching
+  /// Android's Settings.Secure.ANDROID_ID used by the native MyDD Points app.
+  static Future<String> _getOrCreateStableDeviceId() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final existing = (prefs.getString('mydd_device_id') ?? '').trim();
+      if (existing.length == 16 && RegExp(r'^[0-9a-f]+$').hasMatch(existing)) {
+        return existing;
+      }
+      final rng = Random.secure();
+      final created = List.generate(
+        16,
+        (_) => rng.nextInt(16).toRadixString(16),
+      ).join();
+      await prefs.setString('mydd_device_id', created);
+      return created;
+    } catch (_) {
+      return '5ca7b0f165fa8369';
+    }
+  }
+
+  /// Fetches the live Firebase Cloud Messaging device token for MyDD checkRegisterV1
+  /// (matching SignUpActivity.kt / VerifyNumber.kt).
+  static Future<String> _getLiveFcmToken() async {
+    try {
+      final token = await FirebaseMessaging.instance
+          .getToken()
+          .timeout(const Duration(seconds: 4));
+      if (token != null && token.trim().isNotEmpty) {
+        return token.trim();
+      }
+    } catch (e) {
+      debugPrint('[MyDDAuth] FCM token fetch note: $e');
+    }
+    return '';
+  }
+
+  static Future<List<String>> _orderedWalletBaseUrls() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = (prefs.getString('mydd_v3_base_url') ?? '').trim();
+      final list = <String>[];
+      if (saved.isNotEmpty) list.add(saved);
+      for (final u in const [
+        'https://www.dealdio.com/ddapp_v3/',
+        'https://dealdio.com/ddapp_v3_test/',
+      ]) {
+        if (!list.contains(u)) list.add(u);
+      }
+      return list;
+    } catch (_) {
+      return const [
+        'https://www.dealdio.com/ddapp_v3/',
+        'https://dealdio.com/ddapp_v3_test/',
+      ];
+    }
+  }
 
   /// Helper to split a phone string like "+449944510661" or "+919944510661" into
   /// (localMobile, countryId) matching SPAR / MyDD country IDs.
@@ -103,22 +181,40 @@ class MyDDAuthService {
     String? verificationId,
     String? deviceId,
   }) async {
+    if (isRateLimited) {
+      debugPrint('[MyDDAuth] Skipping checkRegisterV1 during rate-limit cooldown until $_rateLimitedUntil');
+      return MyDDAuthResult(
+        success: false,
+        errorMessage: 'Too many requests to DD server. Please wait a moment and try again.',
+      );
+    }
+
     final norm = _normalizeMobileAndCountry(mobile, countryCode, countryId);
     final cleanMobile = norm['mobile']!;
     final resolvedCountryId = forceCountryId ? countryId : norm['countryId']!;
-    final devId = deviceId ?? 'balt_user_dev_${DateTime.now().millisecondsSinceEpoch}';
+    final devId = (deviceId != null && deviceId.trim().isNotEmpty)
+        ? deviceId.trim()
+        : await _getOrCreateStableDeviceId();
+    final fcmToken = await _getLiveFcmToken();
+    final mobileType = (!kIsWeb && Platform.isIOS) ? 'I' : 'A';
     final effectiveName = (name != null && name.trim().isNotEmpty)
         ? name.trim()
         : 'User_${cleanMobile.length > 4 ? cleanMobile.substring(cleanMobile.length - 4) : cleanMobile}';
 
     String? lastErrorMessage;
 
-    for (final baseUrl in _baseUrls) {
+    // Match live Play Store MyDD Points v8.8 primary URL first; only fall back on network/5xx errors.
+    const authBaseUrls = [
+      'https://www.dealdio.com/ddapp_v3/',
+      'https://dealdio.com/ddapp_v3_test/',
+    ];
+
+    for (final baseUrl in authBaseUrls) {
       try {
         final url = Uri.parse('$baseUrl$_endpoint');
-        debugPrint('[MyDDAuth] Attempting Phone Login at: $url for mobile: $cleanMobile, countryId: $resolvedCountryId');
+        debugPrint('[MyDDAuth] Attempting Phone Login at: $url for mobile: $cleanMobile, countryId: $resolvedCountryId, deviceID: $devId');
 
-        // Match CheckRegistrationTask.java exactly (multipart/form-data, empty email/password for userType=1, non-empty device_token)
+        // Match CheckRegistrationTask.java + VerifyNumber.kt exactly
         final req = http.MultipartRequest('POST', url);
         req.headers['Accept'] = 'application/json';
         req.headers['User-Agent'] = 'okhttp/4.9.0';
@@ -130,9 +226,9 @@ class MyDDAuthService {
           'userCountry': resolvedCountryId,
           'userMobile': cleanMobile,
           'deviceID': devId,
-          'mobileType': 'A',
+          'mobileType': mobileType,
           'userType': '1',
-          'device_token': 'fcm_balt_device_token',
+          'device_token': fcmToken,
           'device_mode': '1',
           'password': '',
           'name': effectiveName,
@@ -144,7 +240,7 @@ class MyDDAuthService {
           'verificationID': verificationId ?? '',
         });
 
-        final streamed = await req.send().timeout(const Duration(seconds: 10));
+        final streamed = await req.send().timeout(const Duration(seconds: 12));
         final response = await http.Response.fromStream(streamed);
 
         debugPrint('[MyDDAuth] Phone Login status: ${response.statusCode}, response: ${response.body}');
@@ -166,6 +262,8 @@ class MyDDAuthService {
                 (responseData['access_token'] != null || responseData['userId'] != null);
 
             if (isSuccess) {
+              _rateLimitedUntil = null;
+              lastWalletAuthError = null;
               final Map<String, dynamic> userMap = responseData;
               return MyDDAuthResult(
                 success: true,
@@ -173,17 +271,34 @@ class MyDDAuthService {
                 refreshToken: userMap['refresh_token']?.toString(),
                 userId: userMap['userId']?.toString(),
                 userName: userMap['userName']?.toString() ?? effectiveName,
-                userEmail: userMap['userEmail']?.toString() ?? '$cleanMobile@gmail.com',
+                userEmail: userMap['userEmail']?.toString(),
                 userPhoto: userMap['userPhoto']?.toString(),
                 userQRCode: userMap['userQRCode']?.toString() ?? userMap['userQRuuid']?.toString(),
                 userQRuuid: userMap['userQRuuid']?.toString() ?? userMap['userQRCode']?.toString(),
+                smsType: userMap['smsType']?.toString(),
+                errorType: errorType,
+                resolvedBaseUrl: baseUrl,
                 rawResponse: parsed,
               );
             } else {
-              final String? msg = parsed['message']?.toString();
-              if (msg != null && msg.isNotEmpty && !msg.toLowerCase().contains('support team')) {
+              final String msg = (parsed['message']?.toString() ?? '').trim();
+              final lowerMsg = msg.toLowerCase();
+              if (lowerMsg.contains('(tm)') || lowerMsg.contains('support team')) {
+                _rateLimitedUntil = DateTime.now().add(const Duration(seconds: 90));
+                lastWalletAuthError = 'rate_limited';
+                debugPrint('[MyDDAuth] Rate-limited by DD server ($msg). Backing off for 90s.');
+                return MyDDAuthResult(
+                  success: false,
+                  errorType: errorType,
+                  errorMessage: msg.isNotEmpty ? msg : 'Rate limited by DD server',
+                  rawResponse: parsed,
+                );
+              }
+              if (msg.isNotEmpty) {
                 lastErrorMessage = msg;
               }
+              // Server returned a definitive HTTP 200 JSON response; do not hammer backup URLs
+              break;
             }
           }
         }
@@ -194,8 +309,131 @@ class MyDDAuthService {
 
     return MyDDAuthResult(
       success: false,
-      errorMessage: lastErrorMessage ?? 'Phone verification failed on MyDD Points. Please try again.',
+      errorMessage: lastErrorMessage ?? 'Phone verification failed. Please try again.',
     );
+  }
+
+  /// Verifies the 4-digit LocalSMS OTP sent by MyDD (`smsType == "1"`).
+  /// Reference: VerifyOTPForLocalSmsActivity.kt -> LoadInterface.kt (`POST secure/numberVerification`)
+  ///
+  /// Passing the pending `accessToken` from `checkRegisterV1` + `verificationCode`
+  /// activates the token on the DD server (`error_type: "201"`, `userId`, `userName`, etc.)
+  /// so `getMyPointListV3` returns all live wallet cards immediately!
+  static Future<MyDDAuthResult> verifyLocalSmsOtp({
+    required String accessToken,
+    required String verificationCode,
+    String? preferredBaseUrl,
+  }) async {
+    final cleanToken =
+        accessToken.replaceFirst(RegExp(r'^Bearer\s+', caseSensitive: false), '').trim();
+    final targetBase = (preferredBaseUrl != null && preferredBaseUrl.trim().isNotEmpty)
+        ? preferredBaseUrl.trim()
+        : baseUrl;
+
+    try {
+      final url = Uri.parse('${targetBase}secure/numberVerification');
+      debugPrint('[MyDDAuth] Verifying LocalSMS OTP at: $url');
+      final response = await http.post(
+        url,
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Accept': 'application/json',
+          'User-Agent': 'okhttp/4.9.0',
+          'Authorization': 'Bearer $cleanToken',
+        },
+        body: {
+          'verificationCode': verificationCode.trim(),
+        },
+      ).timeout(const Duration(seconds: 12));
+
+      debugPrint('[MyDDAuth] NumberVerification status: ${response.statusCode}, body: ${response.body}');
+
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        final dynamic parsed = jsonDecode(response.body);
+        if (parsed is Map<String, dynamic>) {
+          final String errType = parsed['error_type']?.toString() ?? '';
+          final bool statusTrue = parsed['status'] == true ||
+              parsed['status'] == 'true' ||
+              parsed['status'] == 1;
+          final dynamic respObj = parsed['response'];
+
+          if ((errType == '201' || errType == '200' || statusTrue) &&
+              respObj is Map<String, dynamic>) {
+            lastWalletAuthError = null;
+            return MyDDAuthResult(
+              success: true,
+              accessToken: cleanToken,
+              userId: respObj['userId']?.toString(),
+              userName: respObj['userName']?.toString(),
+              userEmail: respObj['userEmail']?.toString(),
+              userPhoto: respObj['userPhoto']?.toString(),
+              userQRCode: respObj['userQRCode']?.toString() ?? respObj['userQRuuid']?.toString(),
+              userQRuuid: respObj['userQRuuid']?.toString() ?? respObj['userQRCode']?.toString(),
+              errorType: errType,
+              resolvedBaseUrl: targetBase,
+              rawResponse: parsed,
+            );
+          }
+
+          final String msg = (parsed['message']?.toString() ?? '').trim();
+          return MyDDAuthResult(
+            success: false,
+            errorType: errType,
+            errorMessage: msg.isNotEmpty
+                ? msg
+                : 'Invalid verification code. Please check your SMS OTP and try again.',
+            rawResponse: parsed,
+          );
+        }
+      }
+    } catch (e) {
+      debugPrint('[MyDDAuth] verifyLocalSmsOtp error: $e');
+      return MyDDAuthResult(
+        success: false,
+        errorMessage: 'Network error while verifying OTP. Please try again.',
+      );
+    }
+
+    return MyDDAuthResult(
+      success: false,
+      errorMessage: 'Unable to verify OTP. Please try again.',
+    );
+  }
+
+  /// Resends the MyDD LocalSMS OTP (`POST secure/reSendVerificationCode`).
+  static Future<String?> resendLocalSmsOtp({
+    required String accessToken,
+    String? preferredBaseUrl,
+  }) async {
+    final cleanToken =
+        accessToken.replaceFirst(RegExp(r'^Bearer\s+', caseSensitive: false), '').trim();
+    final targetBase = (preferredBaseUrl != null && preferredBaseUrl.trim().isNotEmpty)
+        ? preferredBaseUrl.trim()
+        : baseUrl;
+
+    try {
+      final url = Uri.parse('${targetBase}secure/reSendVerificationCode');
+      final response = await http.post(
+        url,
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Accept': 'application/json',
+          'User-Agent': 'okhttp/4.9.0',
+          'Authorization': 'Bearer $cleanToken',
+        },
+      ).timeout(const Duration(seconds: 12));
+
+      debugPrint('[MyDDAuth] reSendVerificationCode status: ${response.statusCode}, body: ${response.body}');
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        final dynamic parsed = jsonDecode(response.body);
+        if (parsed is Map<String, dynamic>) {
+          return parsed['message']?.toString() ?? 'Verification code resent.';
+        }
+      }
+    } catch (e) {
+      debugPrint('[MyDDAuth] resendLocalSmsOtp error: $e');
+    }
+    return null;
   }
 
   /// Authenticate user with email/mobile and password against MyDD Points API
@@ -428,7 +666,8 @@ class MyDDAuthService {
   }) async {
     Future<Map<String, dynamic>?> attempt(String tok) async {
       final cleanToken = tok.replaceFirst(RegExp(r'^Bearer\s+', caseSensitive: false), '').trim();
-      for (final baseUrl in _baseUrls) {
+      final walletUrls = await _orderedWalletBaseUrls();
+      for (final baseUrl in walletUrls) {
         try {
           final url = Uri.parse('${baseUrl}getMyPointListV3');
           final response = await http.post(
@@ -436,6 +675,7 @@ class MyDDAuthService {
             headers: {
               'Content-Type': 'application/x-www-form-urlencoded',
               'Accept': 'application/json',
+              'User-Agent': 'okhttp/4.9.0',
               'Authorization': 'Bearer $cleanToken',
             },
             body: {
@@ -454,9 +694,14 @@ class MyDDAuthService {
             if (parsed is Map<String, dynamic>) {
               final dynamic res = parsed['response'];
               if (res is Map<String, dynamic>) {
+                lastWalletAuthError = null;
                 return res;
               }
             }
+          } else if (response.statusCode == 401) {
+            debugPrint('[MyDDAuth] fetchWalletStorePoints 401 on $baseUrl: ${response.body}');
+            lastWalletAuthError = 'token_revoked';
+            return null;
           }
         } catch (e) {
           debugPrint('[MyDDAuth] fetchWalletStorePoints error on $baseUrl: $e');
@@ -468,7 +713,9 @@ class MyDDAuthService {
     final first = await attempt(accessToken);
     if (first != null) return first;
 
-    // If cached token expired or was from an old backend, refresh against SPAR base URL and retry once
+    if (isRateLimited) return null;
+
+    // If cached token expired or was from an old backend, refresh once and retry
     final refreshed = await ensureValidAccessToken(forceRefresh: true);
     if (refreshed != null && refreshed.isNotEmpty && refreshed != accessToken) {
       return await attempt(refreshed);
@@ -1617,7 +1864,73 @@ class MyDDAuthService {
     }
   }
 
+  static Future<String?> _tryRefreshWithRefreshToken(SharedPreferences prefs) async {
+    final refreshToken = (prefs.getString('mydd_refresh_token') ?? '').trim();
+    if (refreshToken.isEmpty) return null;
+    final savedBase = (prefs.getString('mydd_v3_base_url') ?? '').trim();
+    final targetBase = savedBase.isNotEmpty ? savedBase : baseUrl;
+    try {
+      final url = Uri.parse('${targetBase}refreshToken');
+      final response = await http.post(
+        url,
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Accept': 'application/json',
+          'User-Agent': 'okhttp/4.9.0',
+        },
+        body: {
+          'grant_type': 'refresh_token',
+          'client_id': _clientId,
+          'client_secret': _clientSecret,
+          'refresh_token': refreshToken,
+        },
+      ).timeout(const Duration(seconds: 8));
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        final dynamic parsed = jsonDecode(response.body);
+        if (parsed is Map<String, dynamic>) {
+          final dynamic resp = parsed['response'];
+          if (resp is Map<String, dynamic>) {
+            final newAccess = (resp['access_token'] ?? '').toString().trim();
+            final newRefresh = (resp['refresh_token'] ?? '').toString().trim();
+            if (newAccess.isNotEmpty) {
+              await prefs.setString('mydd_v3_access_token', newAccess);
+              await prefs.setString('mydd_access_token', newAccess);
+              if (newRefresh.isNotEmpty) {
+                await prefs.setString('mydd_refresh_token', newRefresh);
+              }
+              lastWalletAuthError = null;
+              debugPrint('[MyDDAuth] Refreshed MyDD token via /refreshToken');
+              return newAccess;
+            }
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('[MyDDAuth] _tryRefreshWithRefreshToken error: $e');
+    }
+    return null;
+  }
+
   static Future<String?> _refreshAccessTokenInternal(SharedPreferences prefs) async {
+    if (isRateLimited) {
+      return prefs.getString('mydd_v3_access_token') ?? prefs.getString('mydd_access_token');
+    }
+
+    // 1. Prefer OAuth refresh_token before calling checkRegisterV1 (avoids revoking
+    // verified LocalSMS sessions or triggering DD (TM) rate limits).
+    final refreshedViaOAuth = await _tryRefreshWithRefreshToken(prefs);
+    if (refreshedViaOAuth != null && refreshedViaOAuth.isNotEmpty) {
+      return refreshedViaOAuth;
+    }
+
+    // Never silently call checkRegisterV1 for a LocalSMS-verified account because
+    // checkRegisterV1 sends a new SMS OTP and revokes the existing verified token!
+    final loginSmsType = (prefs.getString('mydd_login_sms_type') ?? '').trim();
+    if (loginSmsType == '1') {
+      debugPrint('[MyDDAuth] Skipping background checkRegisterV1 for LocalSMS-verified user');
+      return prefs.getString('mydd_v3_access_token') ?? prefs.getString('mydd_access_token');
+    }
+
     final mobile = prefs.getString('userMobile') ??
         prefs.getString('userPhone') ??
         prefs.getString('phoneNumber') ??
@@ -1629,8 +1942,9 @@ class MyDDAuthService {
     final savedVerifiedCountryId = (prefs.getString('mydd_v3_country_id') ?? '').trim();
 
     if (mobile.isNotEmpty) {
-      // Build ordered unique candidate country IDs:
-      // 1) previously verified MyDD countryId, 2) UK (228 - primary MyDD Points), 3) India (97), 4) Sri Lanka (203)
+      // Build a minimal candidate list to avoid triggering DD server (TM) rate limits:
+      // 1) previously verified countryId, 2) UK (228 - primary MyDD Points region),
+      // 3) user's dial code country (only if different from 228).
       final List<String> candidateCountryIds = [];
       void addCandidate(String cid) {
         if (cid.isNotEmpty && !candidateCountryIds.contains(cid)) {
@@ -1640,13 +1954,17 @@ class MyDDAuthService {
 
       if (savedVerifiedCountryId.isNotEmpty) addCandidate(savedVerifiedCountryId);
       addCandidate('228');
-      addCandidate('97');
-      addCandidate('203');
+      if (effectiveCountryCode.contains('94')) {
+        addCandidate('203');
+      } else if (effectiveCountryCode.contains('91')) {
+        addCandidate('97');
+      }
 
       final userName = prefs.getString('userName') ?? 'Reels Member';
       String? fallbackToken;
 
       for (final cid in candidateCountryIds) {
+        if (isRateLimited) break;
         try {
           final res = await loginWithPhone(
             mobile: mobile,
@@ -1654,7 +1972,7 @@ class MyDDAuthService {
             countryId: cid,
             forceCountryId: true,
             name: userName,
-          ).timeout(const Duration(seconds: 10));
+          ).timeout(const Duration(seconds: 12));
 
           final tok = res.accessToken;
           if (tok != null && tok.isNotEmpty) {
@@ -1666,6 +1984,9 @@ class MyDDAuthService {
               await prefs.setString('mydd_v3_country_id', cid);
               await prefs.setString('mydd_v3_access_token', tok);
               await prefs.setString('mydd_access_token', tok);
+              if (res.refreshToken != null && res.refreshToken!.isNotEmpty) {
+                await prefs.setString('mydd_refresh_token', res.refreshToken!);
+              }
               if (res.userId != null && res.userId!.isNotEmpty) {
                 await prefs.setString('mydd_user_id', res.userId!);
               }
@@ -1691,6 +2012,6 @@ class MyDDAuthService {
         return fallbackToken;
       }
     }
-    return prefs.getString('mydd_v3_access_token');
+    return prefs.getString('mydd_v3_access_token') ?? prefs.getString('mydd_access_token');
   }
 }

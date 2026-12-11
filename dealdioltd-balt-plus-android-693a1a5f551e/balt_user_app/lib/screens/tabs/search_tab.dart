@@ -204,7 +204,7 @@ class _SearchTabState extends State<SearchTab> {
                 decoration: InputDecoration(
                   hintText: 'Search restaurants, reels, deals...',
                   hintStyle: TextStyle(color: Colors.grey[400], fontSize: 14),
-                  prefixIcon: const Icon(Icons.search, color: Color(0xFFE9610B), size: 22),
+                  prefixIcon: const Icon(Icons.search, color: Color(0xFFEF0028), size: 22),
                   suffixIcon: _searchQuery.isNotEmpty
                       ? IconButton(
                           icon: const Icon(Icons.clear, color: Colors.grey, size: 18),

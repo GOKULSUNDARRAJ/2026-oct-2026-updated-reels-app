@@ -76,6 +76,8 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
               if ((shopData['status'] ?? '').toString().isNotEmpty) _shopStatus = shopData['status'].toString();
               _isVerified = shopData['isVerified'] == true || shopData['isVerified'] == 1;
               if (shopData['followersCount'] != null) _followersCount = (shopData['followersCount'] as num).toInt();
+              if (shopData['ddFollowersCount'] != null) _ddFollowersCount = (shopData['ddFollowersCount'] as num).toInt();
+              if (shopData['ddVisitCount'] != null) _ddVisitCount = (shopData['ddVisitCount'] as num).toInt();
               if (shopData['followingCount'] != null) _followingCount = (shopData['followingCount'] as num).toInt();
               if (shopData['postsCount'] != null) _postsCount = (shopData['postsCount'] as num).toInt();
               if (shopData['reelsCount'] != null) _reelsCount = (shopData['reelsCount'] as num).toInt();
@@ -312,7 +314,7 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text("Owners cannot follow their own restaurant."),
-            backgroundColor: Colors.orangeAccent,
+            backgroundColor: Color(0xFFEF0028),
           ),
         );
         return;
@@ -439,7 +441,7 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
             ),
             ElevatedButton(
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFE9610B),
+                backgroundColor: const Color(0xFFEF0028),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
               ),
               onPressed: () async {
@@ -614,7 +616,7 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
         children: [
           Row(
             children: [
-              Icon(icon, size: 18, color: const Color(0xFFE9610B)),
+              Icon(icon, size: 18, color: const Color(0xFFEF0028)),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -659,13 +661,13 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             decoration: BoxDecoration(
-              color: const Color(0xFFE9610B).withOpacity(0.1),
+              color: const Color(0xFFEF0028).withOpacity(0.1),
               borderRadius: BorderRadius.circular(8),
             ),
             child: Text(
               actionTitle,
               style: const TextStyle(
-                color: Color(0xFFE9610B),
+                color: Color(0xFFEF0028),
                 fontSize: 12,
                 fontWeight: FontWeight.bold,
               ),
@@ -691,7 +693,7 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 18, color: const Color(0xFFE9610B)),
+              Icon(icon, size: 18, color: const Color(0xFFEF0028)),
               const SizedBox(height: 3),
               Text(
                 label,
@@ -876,18 +878,18 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFE9610B).withOpacity(0.1),
+                      color: const Color(0xFFEF0028).withOpacity(0.1),
                       borderRadius: BorderRadius.circular(6),
                     ),
                     child: const Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.directions, size: 14, color: Color(0xFFE9610B)),
+                        Icon(Icons.directions, size: 14, color: Color(0xFFEF0028)),
                         SizedBox(width: 4),
                         Text(
                           'Directions',
                           style: TextStyle(
-                            color: Color(0xFFE9610B),
+                            color: Color(0xFFEF0028),
                             fontWeight: FontWeight.bold,
                             fontSize: 12,
                           ),
@@ -973,9 +975,9 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
                               : const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                           decoration: isToday
                               ? BoxDecoration(
-                                  color: const Color(0xFFE9610B).withOpacity(0.09),
+                                  color: const Color(0xFFEF0028).withOpacity(0.09),
                                   borderRadius: BorderRadius.circular(6),
-                                  border: Border.all(color: const Color(0xFFE9610B).withOpacity(0.2)),
+                                  border: Border.all(color: const Color(0xFFEF0028).withOpacity(0.2)),
                                 )
                               : null,
                           child: Row(
@@ -988,7 +990,7 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
                                     style: TextStyle(
                                       fontSize: 13,
                                       fontWeight: isToday ? FontWeight.bold : FontWeight.w600,
-                                      color: isToday ? const Color(0xFFE9610B) : const Color(0xFF334155),
+                                      color: isToday ? const Color(0xFFEF0028) : const Color(0xFF334155),
                                     ),
                                   ),
                                   if (isToday) ...[
@@ -996,7 +998,7 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
                                     Container(
                                       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
                                       decoration: BoxDecoration(
-                                        color: const Color(0xFFE9610B),
+                                        color: const Color(0xFFEF0028),
                                         borderRadius: BorderRadius.circular(4),
                                       ),
                                       child: const Text(
@@ -1248,7 +1250,7 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
         padding: const EdgeInsets.all(32.0),
         child: const Center(
           child: CircularProgressIndicator(
-            valueColor: AlwaysStoppedAnimation<Color>(Color(0xFFE9610B)),
+            valueColor: AlwaysStoppedAnimation<Color>(Color(0xFFEF0028)),
           ),
         ),
       );
@@ -1277,7 +1279,7 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
               ),
               child: const Icon(
                 Icons.local_offer_outlined,
-                color: Color(0xFFE9610B),
+                color: Color(0xFFEF0028),
                 size: 30,
               ),
             ),
@@ -1568,7 +1570,7 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
                 style: const TextStyle(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w600,
-                  color: Color(0xFFEA580C),
+                  color: Color(0xFFEF0028),
                 ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,

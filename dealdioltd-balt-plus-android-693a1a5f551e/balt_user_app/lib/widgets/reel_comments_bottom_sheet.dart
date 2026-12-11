@@ -493,7 +493,7 @@ class _ReelCommentsBottomSheetState extends State<ReelCommentsBottomSheet> {
                                 const SizedBox(width: 6),
                                 GestureDetector(
                                   onTap: () => _postComment(_commentController.text),
-                                  child: const Icon(Icons.send_rounded, color: Color(0xFFE9610B), size: 22),
+                                  child: const Icon(Icons.send_rounded, color: Color(0xFFEF0028), size: 22),
                                 ),
                               ],
                             ),

@@ -15,7 +15,7 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
 
     <application
-        android:label="Reels User App"
+        android:label="RedCherry"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:largeHeap="true"
@@ -51,7 +51,7 @@
             </intent-filter>
 
             <!-- Deep Link Intent Filter for baltreels:// scheme -->
-            <intent-filter android:label="Insta Marketing">
+            <intent-filter android:label="RedCherry">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />

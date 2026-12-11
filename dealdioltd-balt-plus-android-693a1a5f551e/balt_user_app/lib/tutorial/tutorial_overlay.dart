@@ -165,10 +165,10 @@ class _OnboardingTutorialOverlayState extends State<OnboardingTutorialOverlay>
     final Size screenSize = MediaQuery.of(context).size;
     final EdgeInsets safePadding = MediaQuery.of(context).padding;
     final Rect fallbackRect = Rect.fromLTWH(
-      16,
+      18.5,
       safePadding.top + 56,
-      78,
-      96,
+      70,
+      70,
     );
     final Rect activeRawRect = _targetRect ?? fallbackRect;
     final Rect targetCutout = _buildCutoutRect(activeRawRect);
@@ -204,6 +204,9 @@ class _OnboardingTutorialOverlayState extends State<OnboardingTutorialOverlay>
           final double chefTop = (contentTop + 34.0)
               .clamp(safePadding.top + 200.0, screenSize.height - chefHeight - 78.0);
 
+          final bool isCircleSpotlight =
+              widget.step.shape == OnboardingSpotlightShape.circle;
+
           // Arrow sweeps from top of speech bubble directly toward bottom of spotlight cutout
           final Offset arrowStart = Offset(
             targetIsOnRight
@@ -214,15 +217,17 @@ class _OnboardingTutorialOverlayState extends State<OnboardingTutorialOverlay>
           final Offset arrowEnd = Offset(
             targetIsOnRight
                 ? cutout.center.dx - 10.0
-                : cutout.center.dx + 16.0,
-            cutout.bottom + 8.0,
+                : cutout.center.dx + (isCircleSpotlight ? 14.0 : 16.0),
+            cutout.bottom + (isCircleSpotlight ? 24.0 : 8.0),
           );
 
-          // Hand cursor sits neatly at the bottom-right corner of the spotlight target
+          // Hand cursor sits neatly at the bottom-right edge of the spotlight target
           final double handLeft =
-              (cutout.right - 28.0).clamp(12.0, screenSize.width - 68.0);
+              (cutout.right - (isCircleSpotlight ? 22.0 : 28.0))
+                  .clamp(12.0, screenSize.width - 68.0);
           final double handTop =
-              (cutout.bottom - 26.0).clamp(safePadding.top + 20.0, screenSize.height - 90.0);
+              (cutout.bottom - (isCircleSpotlight ? 22.0 : 26.0))
+                  .clamp(safePadding.top + 20.0, screenSize.height - 90.0);
 
           return _SpotlightPassThroughLayer(
             holeRect: cutout.inflate(4.0),
@@ -466,12 +471,19 @@ class _SpotlightOverlayPainter extends CustomPainter {
     final Path fullPath = Path()
       ..addRect(Rect.fromLTWH(0, 0, size.width, size.height));
 
+    final Rect effectiveRect = shape == OnboardingSpotlightShape.circle
+        ? Rect.fromCircle(
+            center: cutoutRect.center,
+            radius: cutoutRect.shortestSide * 0.5,
+          )
+        : cutoutRect;
+
     final Path cutoutPath = Path();
     if (shape == OnboardingSpotlightShape.circle) {
-      cutoutPath.addOval(cutoutRect);
+      cutoutPath.addOval(effectiveRect);
     } else {
       cutoutPath.addRRect(
-        RRect.fromRectAndRadius(cutoutRect, Radius.circular(borderRadius)),
+        RRect.fromRectAndRadius(effectiveRect, Radius.circular(borderRadius)),
       );
     }
 
@@ -486,46 +498,46 @@ class _SpotlightOverlayPainter extends CustomPainter {
       ..style = PaintingStyle.fill;
     canvas.drawPath(scrimPath, scrimPaint);
 
-    // 2. Wide outer glowing orange radial bloom
+    // 2. Clean outer glowing red radial bloom (stays crisp & unclipped on edges)
     final Paint outerGlowPaint = Paint()
       ..color = Color.lerp(
-        const Color(0xB8FF7B00),
-        const Color(0xE8FF9500),
+        const Color(0xB8EF0028),
+        const Color(0xE8FF3355),
         pulse,
       )!
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 14.0 + (pulse * 4.0)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 16.0);
+      ..strokeWidth = 10.0 + (pulse * 3.0)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10.0);
     canvas.drawPath(cutoutPath, outerGlowPaint);
 
-    // 3. Vibrant inner amber glow ring
+    // 3. Vibrant inner glow ring
     final Paint midGlowPaint = Paint()
-      ..color = const Color(0xFFFFB74D)
+      ..color = const Color(0xFFFF4D6A)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 6.5
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5.0);
+      ..strokeWidth = 5.0
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.0);
     canvas.drawPath(cutoutPath, midGlowPaint);
 
-    // 4. Crisp luminous white-gold border around the highlighted element
+    // 4. Crisp luminous border around the highlighted element
     final Paint ringPaint = Paint()
       ..shader = const LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: [
-          Color(0xFFFFF8E1),
-          Color(0xFFFFB74D),
-          Color(0xFFFF8C1A),
-          Color(0xFFFFF3E0),
+          Color(0xFFFFF0F2),
+          Color(0xFFFF4D6A),
+          Color(0xFFFF3355),
+          Color(0xFFFFE6EA),
         ],
-      ).createShader(cutoutRect.inflate(8))
+      ).createShader(effectiveRect.inflate(6))
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 3.2;
+      ..strokeWidth = 3.0;
     canvas.drawPath(cutoutPath, ringPaint);
 
     // 5. Subtle golden starburst light rays & sparkling dots around the spotlight
-    final Offset center = cutoutRect.center;
-    final double rx = cutoutRect.width * 0.5 + 8.0;
-    final double ry = cutoutRect.height * 0.5 + 8.0;
+    final Offset center = effectiveRect.center;
+    final double rx = effectiveRect.width * 0.5 + 5.0;
+    final double ry = effectiveRect.height * 0.5 + 5.0;
 
     final Paint rayPaint = Paint()
       ..strokeCap = StrokeCap.round
@@ -606,7 +618,7 @@ class _AnimatedCurvedArrowPainter extends CustomPainter {
 
     final ui.PathMetrics metrics = path.computeMetrics();
     final Paint glowPaint = Paint()
-      ..color = const Color(0x99FF9800)
+      ..color = const Color(0x99EF0028)
       ..strokeWidth = 6.0
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
@@ -617,9 +629,9 @@ class _AnimatedCurvedArrowPainter extends CustomPainter {
         begin: Alignment.bottomCenter,
         end: Alignment.topCenter,
         colors: [
-          Color(0xFFFFA726),
-          Color(0xFFFFCC80),
-          Color(0xFFFFF3E0),
+          Color(0xFFFF3355),
+          Color(0xFFFF99AA),
+          Color(0xFFFFE6EA),
         ],
       ).createShader(Rect.fromPoints(start, end).inflate(20))
       ..strokeWidth = 3.2
@@ -667,7 +679,7 @@ class _AnimatedCurvedArrowPainter extends CustomPainter {
         canvas.drawPath(
           headPath,
           Paint()
-            ..color = const Color(0xFFFFE0B2)
+            ..color = const Color(0xFFFFB3C0)
             ..strokeWidth = 3.4
             ..style = PaintingStyle.stroke
             ..strokeCap = StrokeCap.round
@@ -770,7 +782,7 @@ class _TapRipplePainter extends CustomPainter {
       c,
       r1,
       Paint()
-        ..color = const Color(0xFFFFD180).withValues(alpha: alpha1 * 0.9)
+        ..color = const Color(0xFFFF99AA).withValues(alpha: alpha1 * 0.9)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2.2,
     );
@@ -916,12 +928,12 @@ class _GameSpeechBubble extends StatelessWidget {
             ),
             borderRadius: BorderRadius.circular(24),
             border: Border.all(
-              color: const Color(0xFFFFB74D),
+              color: const Color(0xFFFF4D6A),
               width: 2.2,
             ),
             boxShadow: [
               BoxShadow(
-                color: const Color(0xFFFF8C00).withValues(alpha: 0.34),
+                color: const Color(0xFFFF3355).withValues(alpha: 0.34),
                 blurRadius: 18,
                 spreadRadius: 1,
                 offset: const Offset(0, 4),
@@ -951,7 +963,7 @@ class _GameSpeechBubble extends StatelessWidget {
                     TextSpan(
                       text: step.messageHighlight,
                       style: const TextStyle(
-                        color: Color(0xFFE9610B),
+                        color: Color(0xFFEF0028),
                         fontWeight: FontWeight.w900,
                       ),
                     ),
@@ -976,7 +988,7 @@ class _GameSpeechBubble extends StatelessWidget {
                         margin: const EdgeInsets.only(right: 5),
                         decoration: BoxDecoration(
                           color: active
-                              ? const Color(0xFFE9610B)
+                              ? const Color(0xFFEF0028)
                               : const Color(0xFFE5E7EB),
                           borderRadius: BorderRadius.circular(4),
                         ),
@@ -993,12 +1005,12 @@ class _GameSpeechBubble extends StatelessWidget {
                       ),
                       decoration: BoxDecoration(
                         gradient: const LinearGradient(
-                          colors: [Color(0xFFFF7A1A), Color(0xFFE9610B)],
+                          colors: [Color(0xFFFF3355), Color(0xFFEF0028)],
                         ),
                         borderRadius: BorderRadius.circular(16),
                         boxShadow: [
                           BoxShadow(
-                            color: const Color(0xFFE9610B).withValues(alpha: 0.35),
+                            color: const Color(0xFFEF0028).withValues(alpha: 0.35),
                             blurRadius: 6,
                             offset: const Offset(0, 2),
                           ),
@@ -1061,7 +1073,7 @@ class _SpeechTailPainter extends CustomPainter {
     canvas.drawPath(
       borderPath,
       Paint()
-        ..color = const Color(0xFFFFB74D)
+        ..color = const Color(0xFFFF4D6A)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2.2
         ..strokeJoin = StrokeJoin.round,

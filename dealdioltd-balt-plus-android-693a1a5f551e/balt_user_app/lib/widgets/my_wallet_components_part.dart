@@ -229,7 +229,7 @@ class _WalletGiftCardStackedCarouselState extends State<WalletGiftCardStackedCar
               width: isSelected ? 16 : 6,
               height: 5,
               decoration: BoxDecoration(
-                color: isSelected ? const Color(0xFFE9610B) : const Color(0xFFE2E8F0),
+                color: isSelected ? const Color(0xFFEF0028) : const Color(0xFFE2E8F0),
                 borderRadius: BorderRadius.circular(3),
               ),
             );

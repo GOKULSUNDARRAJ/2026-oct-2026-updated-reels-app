@@ -55,6 +55,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
   DateTime? _visibleStartTime;
   bool _hasRecordedCompletionInSession = false;
   int _initRequestToken = 0;
+  Timer? _visibilityInitTimer;
 
   void _flushWatchSession() {
     final start = _visibleStartTime;
@@ -185,9 +186,9 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
 
     ImageProvider? provider;
     if (cleanPath.startsWith('http')) {
-      provider = CachedNetworkImageProvider(cleanPath);
+      provider = ResizeImage(CachedNetworkImageProvider(cleanPath), width: 720);
     } else if (File(cleanPath).existsSync()) {
-      provider = FileImage(File(cleanPath));
+      provider = ResizeImage(FileImage(File(cleanPath)), width: 720);
     }
     if (provider == null) {
       _resolvingPaths.remove(cleanPath);
@@ -214,7 +215,8 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
             });
           }
           if (!_postImageContentRectCache.containsKey(cleanPath) &&
-              (cleanPath.contains('transform_img_') || (info.image.width == 720 && info.image.height == 1280))) {
+              cleanPath.contains('transform_img_') &&
+              !FeedVideoManager.isHomeScrolling) {
             _detectLetterboxCropRect(cleanPath, info.image);
           }
         }
@@ -529,29 +531,73 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
   }
 
   void _releaseControllerOffscreen() {
+    _visibilityInitTimer?.cancel();
+    _visibilityInitTimer = null;
+    _initRequestToken++;
+    _isLoadingVideo = false;
     if (_controller != null) {
       _controller!.removeListener(_videoListener);
-      try {
-        _controller!.pause();
-        _controller!.dispose();
-      } catch (_) {}
+      final ctrlToDispose = _controller!;
       _controller = null;
       _isInitialized = false;
       _hasInitError = false;
-      _isLoadingVideo = false;
+      try {
+        ctrlToDispose.pause();
+        ctrlToDispose.dispose();
+      } catch (_) {}
     }
+  }
+
+  void _onHomeScrollStateChanged() {
+    if (_isDisposed || !mounted) return;
+    if (FeedVideoManager.isHomeScrolling) {
+      _visibilityInitTimer?.cancel();
+      _visibilityInitTimer = null;
+      return;
+    }
+    final post = widget.post ?? {};
+    final bool isImageOrPost = SwipeTrackerService.isPostItem(post) ||
+        checkIsImageMedia(post, videoUrl: widget.videoUrl);
+    if (!isImageOrPost &&
+        _isVisible &&
+        widget.isTabActive &&
+        _controller == null &&
+        !_isLoadingVideo &&
+        !_hasInitError) {
+      _scheduleDebouncedVideoInit(delayMs: FeedVideoManager.isSlowNetwork ? 260 : 140);
+    }
+  }
+
+  void _scheduleDebouncedVideoInit({int? delayMs}) {
+    if (_isDisposed || !mounted) return;
+    _visibilityInitTimer?.cancel();
+    final int effectiveDelay = delayMs ?? (FeedVideoManager.isSlowNetwork ? 340 : 200);
+    _visibilityInitTimer = Timer(Duration(milliseconds: effectiveDelay), () {
+      if (_isDisposed || !mounted) return;
+      if (!_isVisible || !widget.isTabActive || FeedVideoManager.isHomeScrolling) return;
+      if (_controller != null || _isLoadingVideo) return;
+      _initController();
+    });
   }
 
   @override
   void initState() {
     super.initState();
     FeedVideoManager.isMutedNotifier.addListener(_onGlobalMuteChanged);
+    FeedVideoManager.isHomeScrollingNotifier.addListener(_onHomeScrollStateChanged);
     final rawClips = widget.post?['videoClips'] as List<dynamic>?;
     if (rawClips != null && rawClips.isNotEmpty) {
       _videoClipsData = List<Map<String, dynamic>>.from(rawClips);
     }
     _resolvePostImageDimensions();
-    _initController();
+    // Only eagerly initialize image/post cards; defer video decoder creation until
+    // the card is actually visible and Home scrolling has settled to prevent freezes.
+    final post = widget.post ?? {};
+    final bool isImageOrPost = SwipeTrackerService.isPostItem(post) ||
+        checkIsImageMedia(post, videoUrl: widget.videoUrl);
+    if (isImageOrPost) {
+      _initController();
+    }
   }
 
   void _onGlobalMuteChanged() {
@@ -616,16 +662,27 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       _feedAudioPlayingClips.clear();
       _feedAudioLoadingClips.clear();
 
+      _visibilityInitTimer?.cancel();
+      _visibilityInitTimer = null;
       _controller?.removeListener(_videoListener);
       _controller?.dispose();
       _controller = null;
       _isInitialized = false;
-      _initController();
+      final post = widget.post ?? {};
+      final bool isImageOrPost = SwipeTrackerService.isPostItem(post) ||
+          checkIsImageMedia(post, videoUrl: widget.videoUrl);
+      if (isImageOrPost) {
+        _initController();
+      } else if (_isVisible && widget.isTabActive) {
+        _scheduleDebouncedVideoInit();
+      }
       return;
     }
 
     if (oldWidget.videoUrl != widget.videoUrl || oldWidget.post?['id'] != widget.post?['id']) {
       _flushWatchSession();
+      _visibilityInitTimer?.cancel();
+      _visibilityInitTimer = null;
       _audioPosSub?.cancel();
       _audioPosSub = null;
       _isPlayingWithExternalAudio = false;
@@ -647,7 +704,14 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       _controller?.dispose();
       _controller = null;
       _isInitialized = false;
-      _initController();
+      final post = widget.post ?? {};
+      final bool isImageOrPost = SwipeTrackerService.isPostItem(post) ||
+          checkIsImageMedia(post, videoUrl: widget.videoUrl);
+      if (isImageOrPost) {
+        _initController();
+      } else if (_isVisible && widget.isTabActive) {
+        _scheduleDebouncedVideoInit();
+      }
       return;
     }
 
@@ -939,215 +1003,267 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
 
   Future<void> _loadVideoFromPath(String path, Map<String, dynamic>? clipData) async {
     if (path.isEmpty || _isDisposed) return;
+    if (!_isVisible || !widget.isTabActive || FeedVideoManager.isHomeScrolling) return;
+    if (!FeedVideoManager.tryAcquireHomeVideoInitSlot()) {
+      _scheduleDebouncedVideoInit(delayMs: 280);
+      return;
+    }
+
     final int initToken = ++_initRequestToken;
     final int initStartMs = DateTime.now().millisecondsSinceEpoch;
     _isLoadingVideo = true;
 
-    String cleanPath = path.trim();
-    if (cleanPath.startsWith('file://')) {
-      cleanPath = cleanPath.replaceFirst('file://', '');
-    }
-    if (cleanPath.startsWith('http') || cleanPath.startsWith('/uploads')) {
-      cleanPath = optimizeMediaUrlForCdn(cleanPath, isVideo: true);
-    }
-    final post = widget.post ?? {};
-    final localVid = post['localVideoPath']?.toString() ?? '';
-    final bool hasLocalFile = localVid.isNotEmpty &&
-        !localVid.startsWith('http') &&
-        File(localVid).existsSync() &&
-        File(localVid).lengthSync() > 1000;
-    if (hasLocalFile && _videoClipsData.length <= 1) {
-      cleanPath = localVid;
-    }
-    final bool isFinalComposited = checkIsFinalComposited(post, videoUrl: widget.videoUrl);
-    final double videoVol = resolveVideoVolume(post);
-    final bool hasSelected = checkHasSelectedMusic(post);
-    final int trimStartMs = (post['trimStartMs'] as num?)?.toInt() ?? 0;
-
-    final oldController = _controller;
-    oldController?.removeListener(_videoListener);
-
-    VideoPlayerController? newCtrl;
-    bool success = false;
-
-    // 0. Reuse prepared controller from adjacent pool if available
-    final pooledCtrl = FeedVideoManager.takePreparedController(cleanPath) ??
-        FeedVideoManager.takePreparedController(widget.videoUrl) ??
-        FeedVideoManager.takePreparedController((post['videoUrl'] ?? '').toString());
-    if (pooledCtrl != null && pooledCtrl.value.isInitialized) {
-      newCtrl = pooledCtrl;
-      success = true;
-      debugPrint("[FeedVideo] Reused prepared controller from pool: $cleanPath");
-    }
-
-    // 1. Try pre-cached disk file if it exists and is verified (> 1KB)
-    if (!success && cleanPath.startsWith('http')) {
-      try {
-        final cachedInfo = await ReelsCacheManager.instance.getFileFromCache(cleanPath);
-        if (_isDisposed || initToken != _initRequestToken) {
-          oldController?.dispose();
-          return;
-        }
-        if (cachedInfo != null && cachedInfo.file.existsSync() && cachedInfo.file.lengthSync() >= 1024) {
-          final testCtrl = VideoPlayerController.file(cachedInfo.file);
-          await testCtrl.initialize().timeout(const Duration(seconds: 4));
-          if (_isDisposed || initToken != _initRequestToken) {
-            await testCtrl.dispose();
-            oldController?.dispose();
-            return;
-          }
-          newCtrl = testCtrl;
-          success = true;
-          debugPrint("[FeedVideo] Initialized from cache: ${cachedInfo.file.path}");
-        }
-      } catch (cacheErr) {
-        debugPrint("[FeedVideo] Cache file corrupted or failed, purging from cache: $cacheErr");
-        ReelsCacheManager.instance.removeFile(cleanPath).catchError((_) {});
-      }
-    }
-
-    // 2. Try local file if not http
-    if (!success && !cleanPath.startsWith('http')) {
-      final localFile = File(cleanPath);
-      if (localFile.existsSync() && localFile.lengthSync() > 1000) {
-        try {
-          final testCtrl = VideoPlayerController.file(localFile);
-          await testCtrl.initialize().timeout(const Duration(seconds: 5));
-          if (_isDisposed || initToken != _initRequestToken) {
-            await testCtrl.dispose();
-            oldController?.dispose();
-            return;
-          }
-          newCtrl = testCtrl;
-          success = true;
-          debugPrint("[FeedVideo] Initialized from local file: $cleanPath");
-        } catch (localErr) {
-          debugPrint("[FeedVideo] Local file initialization failed: $localErr");
-          final fallbackUrl = (post['videoUrl'] ?? widget.videoUrl).toString();
-          if (fallbackUrl.startsWith('http')) {
-            cleanPath = optimizeMediaUrlForCdn(fallbackUrl, isVideo: true);
-          }
-        }
-      }
-    }
-
-    // 3. Fall back directly to network URL streaming
-    if (!success && cleanPath.startsWith('http')) {
-      try {
-        final testCtrl = VideoPlayerController.networkUrl(Uri.parse(cleanPath));
-        await testCtrl.initialize().timeout(const Duration(seconds: 8));
-        if (_isDisposed || initToken != _initRequestToken) {
-          await testCtrl.dispose();
-          oldController?.dispose();
-          return;
-        }
-        newCtrl = testCtrl;
-        success = true;
-        debugPrint("[FeedVideo] Initialized via network streaming: $cleanPath");
-        ReelsCacheManager.instance.getSingleFile(cleanPath).then((_) {}).catchError((_) {});
-      } catch (netErr) {
-        debugPrint("[FeedVideo] Network streaming failed: $netErr");
-      }
-    }
-
-    // 4. One retry for network streaming if first attempt timed out
-    if (!success && cleanPath.startsWith('http') && !_isDisposed && initToken == _initRequestToken) {
-      try {
-        await Future.delayed(const Duration(milliseconds: 800));
-        if (!_isDisposed && mounted && initToken == _initRequestToken) {
-          final testCtrl = VideoPlayerController.networkUrl(Uri.parse(cleanPath));
-          await testCtrl.initialize().timeout(const Duration(seconds: 10));
-          if (_isDisposed || initToken != _initRequestToken) {
-            await testCtrl.dispose();
-            oldController?.dispose();
-            return;
-          }
-          newCtrl = testCtrl;
-          success = true;
-          debugPrint("[FeedVideo] Network streaming succeeded on retry: $cleanPath");
-        }
-      } catch (retryErr) {
-        debugPrint("[FeedVideo] Retry failed: $retryErr");
-      }
-    }
-
-    _isLoadingVideo = false;
-    if (_isDisposed || initToken != _initRequestToken) {
-      newCtrl?.dispose();
-      oldController?.dispose();
-      return;
-    }
-
-    if (!success || newCtrl == null) {
-      debugPrint('[FeedVideo] Video failed to initialize after all fallbacks: $cleanPath');
-      if (mounted) {
-        setState(() {
-          _isInitialized = true;
-          _hasInitError = true;
-        });
-      }
-      oldController?.dispose();
-      return;
-    }
-
-    ReelsRecommendationService.instance.metrics.recordTimeToFirstFrame(
-      DateTime.now().millisecondsSinceEpoch - initStartMs,
-    );
-
     try {
-      _controller = newCtrl;
-      final bool isMultiClipPending = _videoClipsData.length > 1 && !isFinalComposited;
-      _controller!.setLooping(!isMultiClipPending);
-      _controller!.addListener(_videoListener);
+      String cleanPath = path.trim();
+      if (cleanPath.startsWith('file://')) {
+        cleanPath = cleanPath.replaceFirst('file://', '');
+      }
+      if (cleanPath.startsWith('http') || cleanPath.startsWith('/uploads')) {
+        cleanPath = optimizeMediaUrlForCdn(cleanPath, isVideo: true);
+      }
+      final post = widget.post ?? {};
+      final localVid = post['localVideoPath']?.toString() ?? '';
+      final bool hasLocalFile = localVid.isNotEmpty &&
+          !localVid.startsWith('http') &&
+          File(localVid).existsSync() &&
+          File(localVid).lengthSync() > 1000;
+      if (hasLocalFile && _videoClipsData.length <= 1) {
+        cleanPath = localVid;
+      }
+      final bool isFinalComposited = checkIsFinalComposited(post, videoUrl: widget.videoUrl);
+      final double videoVol = resolveVideoVolume(post);
+      final bool hasSelected = checkHasSelectedMusic(post);
+      final int trimStartMs = (post['trimStartMs'] as num?)?.toInt() ?? 0;
 
-      final speed = (clipData?['speed'] as num?)?.toDouble() ?? 1.0;
-      if (speed != 1.0 && speed > 0) {
-        await _controller!.setPlaybackSpeed(speed);
+      final oldController = _controller;
+      oldController?.removeListener(_videoListener);
+
+      VideoPlayerController? newCtrl;
+      bool success = false;
+
+      // 0. Reuse prepared controller from adjacent pool if available
+      final pooledCtrl = FeedVideoManager.takePreparedController(cleanPath) ??
+          FeedVideoManager.takePreparedController(widget.videoUrl) ??
+          FeedVideoManager.takePreparedController((post['videoUrl'] ?? '').toString());
+      if (pooledCtrl != null && pooledCtrl.value.isInitialized) {
+        newCtrl = pooledCtrl;
+        success = true;
+        debugPrint("[FeedVideo] Reused prepared controller from pool: $cleanPath");
       }
 
-      final double effectiveControllerVol = FeedVideoManager.isMuted
-          ? 0.0
-          : (isFinalComposited ? 1.0 : (videoVol > 0 ? videoVol : 1.0));
-      await _controller!.setVolume(effectiveControllerVol);
-
-      final int videoTrimStartMs = (clipData?['trimStartMs'] as num?)?.toInt() ?? 0;
-      if (!isFinalComposited && videoTrimStartMs > 0) {
-        await _controller!.seekTo(Duration(milliseconds: videoTrimStartMs));
-      } else {
-        await _controller!.seekTo(Duration.zero);
-      }
-
-      if (mounted) {
-        setState(() {
-          _isInitialized = true;
-          _hasInitError = false;
-        });
-
-        if (widget.isTabActive && _isVisible) {
-          FeedVideoManager.setActive(widget.videoUrl, _controller, audioPlayer: _bgAudioPlayer, multiAudioPlayers: _multiAudioPlayers);
-          _controller?.play();
+      // 1. Try pre-cached disk file if it exists and is verified (> 1KB)
+      if (!success && cleanPath.startsWith('http')) {
+        VideoPlayerController? testCtrl;
+        try {
+          final cachedInfo = await ReelsCacheManager.instance.getFileFromCache(cleanPath);
+          if (_isDisposed || initToken != _initRequestToken || !_isVisible || !widget.isTabActive) {
+            oldController?.dispose();
+            return;
+          }
+          if (cachedInfo != null && cachedInfo.file.existsSync() && cachedInfo.file.lengthSync() >= 1024) {
+            testCtrl = VideoPlayerController.file(cachedInfo.file);
+            await testCtrl.initialize().timeout(const Duration(seconds: 4));
+            if (_isDisposed || initToken != _initRequestToken || !_isVisible || !widget.isTabActive) {
+              unawaited(testCtrl.dispose().catchError((_) {}));
+              oldController?.dispose();
+              return;
+            }
+            newCtrl = testCtrl;
+            testCtrl = null;
+            success = true;
+            debugPrint("[FeedVideo] Initialized from cache: ${cachedInfo.file.path}");
+          }
+        } catch (cacheErr) {
+          if (testCtrl != null) {
+            unawaited(testCtrl.dispose().catchError((_) {}));
+          }
+          debugPrint("[FeedVideo] Cache file corrupted or failed, purging from cache: $cacheErr");
+          ReelsCacheManager.instance.removeFile(cleanPath).catchError((_) {});
         }
       }
 
-      if (hasSelected && !isFinalComposited && _bgAudioPlayer == null && _multiAudioPlayers.isEmpty) {
-        _isPlayingWithExternalAudio = true;
-        _initExternalAudio(post, trimStartMs);
-      } else if (_isPlayingWithExternalAudio && widget.isTabActive && _isVisible) {
-        if (_multiAudioPlayers.isNotEmpty) {
-          _syncAudioTracksForFeed(_controller?.value.position.inMilliseconds ?? 0);
-        } else if (_bgAudioPlayer != null) {
-          _bgAudioPlayer!.resume();
+      // 2. Try local file if not http
+      if (!success && !cleanPath.startsWith('http')) {
+        final localFile = File(cleanPath);
+        if (localFile.existsSync() && localFile.lengthSync() > 1000) {
+          VideoPlayerController? testCtrl;
+          try {
+            testCtrl = VideoPlayerController.file(localFile);
+            await testCtrl.initialize().timeout(const Duration(seconds: 5));
+            if (_isDisposed || initToken != _initRequestToken || !_isVisible || !widget.isTabActive) {
+              unawaited(testCtrl.dispose().catchError((_) {}));
+              oldController?.dispose();
+              return;
+            }
+            newCtrl = testCtrl;
+            testCtrl = null;
+            success = true;
+            debugPrint("[FeedVideo] Initialized from local file: $cleanPath");
+          } catch (localErr) {
+            if (testCtrl != null) {
+              unawaited(testCtrl.dispose().catchError((_) {}));
+            }
+            debugPrint("[FeedVideo] Local file initialization failed: $localErr");
+            final fallbackUrl = (post['videoUrl'] ?? widget.videoUrl).toString();
+            if (fallbackUrl.startsWith('http')) {
+              cleanPath = optimizeMediaUrlForCdn(fallbackUrl, isVideo: true);
+            }
+          }
         }
       }
-      oldController?.dispose();
-    } catch (e) {
-      debugPrint('FeedVideoPlayer setup error: $e');
-      if (mounted) {
-        setState(() {
-          _isInitialized = true;
-          _hasInitError = true;
-        });
+
+      // 3. Fall back directly to network URL streaming
+      if (!success &&
+          cleanPath.startsWith('http') &&
+          !_isDisposed &&
+          initToken == _initRequestToken &&
+          _isVisible &&
+          widget.isTabActive) {
+        VideoPlayerController? testCtrl;
+        try {
+          testCtrl = VideoPlayerController.networkUrl(Uri.parse(cleanPath));
+          await testCtrl.initialize().timeout(const Duration(seconds: 6));
+          if (_isDisposed || initToken != _initRequestToken || !_isVisible || !widget.isTabActive) {
+            unawaited(testCtrl.dispose().catchError((_) {}));
+            oldController?.dispose();
+            return;
+          }
+          newCtrl = testCtrl;
+          testCtrl = null;
+          success = true;
+          debugPrint("[FeedVideo] Initialized via network streaming: $cleanPath");
+          // Avoid duplicating bandwidth on slow connections by skipping parallel full-file download
+          if (!FeedVideoManager.isSlowNetwork) {
+            ReelsCacheManager.instance.getSingleFile(cleanPath).then((_) {}).catchError((_) {});
+          }
+        } catch (netErr) {
+          if (testCtrl != null) {
+            unawaited(testCtrl.dispose().catchError((_) {}));
+          }
+          debugPrint("[FeedVideo] Network streaming failed: $netErr");
+        }
       }
+
+      // 4. One retry for network streaming only if still visible and not on slow/scrolling state
+      if (!success &&
+          cleanPath.startsWith('http') &&
+          !_isDisposed &&
+          initToken == _initRequestToken &&
+          _isVisible &&
+          widget.isTabActive &&
+          !FeedVideoManager.isHomeScrolling &&
+          !FeedVideoManager.isSlowNetwork) {
+        VideoPlayerController? testCtrl;
+        try {
+          await Future.delayed(const Duration(milliseconds: 600));
+          if (!_isDisposed &&
+              mounted &&
+              initToken == _initRequestToken &&
+              _isVisible &&
+              widget.isTabActive &&
+              !FeedVideoManager.isHomeScrolling) {
+            testCtrl = VideoPlayerController.networkUrl(Uri.parse(cleanPath));
+            await testCtrl.initialize().timeout(const Duration(seconds: 8));
+            if (_isDisposed || initToken != _initRequestToken || !_isVisible || !widget.isTabActive) {
+              unawaited(testCtrl.dispose().catchError((_) {}));
+              oldController?.dispose();
+              return;
+            }
+            newCtrl = testCtrl;
+            testCtrl = null;
+            success = true;
+            debugPrint("[FeedVideo] Network streaming succeeded on retry: $cleanPath");
+          }
+        } catch (retryErr) {
+          if (testCtrl != null) {
+            unawaited(testCtrl.dispose().catchError((_) {}));
+          }
+          debugPrint("[FeedVideo] Retry failed: $retryErr");
+        }
+      }
+
+      if (_isDisposed || initToken != _initRequestToken || !_isVisible || !widget.isTabActive) {
+        if (newCtrl != null) {
+          unawaited(newCtrl.dispose().catchError((_) {}));
+        }
+        oldController?.dispose();
+        return;
+      }
+
+      if (!success || newCtrl == null) {
+        debugPrint('[FeedVideo] Video failed to initialize after all fallbacks: $cleanPath');
+        if (mounted) {
+          setState(() {
+            _isInitialized = true;
+            _hasInitError = true;
+          });
+        }
+        oldController?.dispose();
+        return;
+      }
+
+      ReelsRecommendationService.instance.metrics.recordTimeToFirstFrame(
+        DateTime.now().millisecondsSinceEpoch - initStartMs,
+      );
+
+      try {
+        _controller = newCtrl;
+        final bool isMultiClipPending = _videoClipsData.length > 1 && !isFinalComposited;
+        _controller!.setLooping(!isMultiClipPending);
+        _controller!.addListener(_videoListener);
+
+        final speed = (clipData?['speed'] as num?)?.toDouble() ?? 1.0;
+        if (speed != 1.0 && speed > 0) {
+          await _controller!.setPlaybackSpeed(speed);
+        }
+
+        final double effectiveControllerVol = FeedVideoManager.isMuted
+            ? 0.0
+            : (isFinalComposited ? 1.0 : (videoVol > 0 ? videoVol : 1.0));
+        await _controller!.setVolume(effectiveControllerVol);
+
+        final int videoTrimStartMs = (clipData?['trimStartMs'] as num?)?.toInt() ?? 0;
+        if (!isFinalComposited && videoTrimStartMs > 0) {
+          await _controller!.seekTo(Duration(milliseconds: videoTrimStartMs));
+        } else {
+          await _controller!.seekTo(Duration.zero);
+        }
+
+        if (mounted) {
+          setState(() {
+            _isInitialized = true;
+            _hasInitError = false;
+          });
+
+          if (widget.isTabActive && _isVisible) {
+            FeedVideoManager.setActive(widget.videoUrl, _controller, audioPlayer: _bgAudioPlayer, multiAudioPlayers: _multiAudioPlayers);
+            _controller?.play();
+          }
+        }
+
+        if (hasSelected && !isFinalComposited && _bgAudioPlayer == null && _multiAudioPlayers.isEmpty) {
+          _isPlayingWithExternalAudio = true;
+          _initExternalAudio(post, trimStartMs);
+        } else if (_isPlayingWithExternalAudio && widget.isTabActive && _isVisible) {
+          if (_multiAudioPlayers.isNotEmpty) {
+            _syncAudioTracksForFeed(_controller?.value.position.inMilliseconds ?? 0);
+          } else if (_bgAudioPlayer != null) {
+            _bgAudioPlayer!.resume();
+          }
+        }
+        oldController?.dispose();
+      } catch (e) {
+        debugPrint('FeedVideoPlayer setup error: $e');
+        if (mounted) {
+          setState(() {
+            _isInitialized = true;
+            _hasInitError = true;
+          });
+        }
+      }
+    } finally {
+      _isLoadingVideo = false;
+      FeedVideoManager.releaseHomeVideoInitSlot();
     }
   }
 
@@ -1449,11 +1565,14 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
 
   @override
   void dispose() {
+    _visibilityInitTimer?.cancel();
+    _visibilityInitTimer = null;
     _initRequestToken++;
     _flushWatchSession();
     _isDisposed = true;
     _removeImageStreamListener();
     FeedVideoManager.isMutedNotifier.removeListener(_onGlobalMuteChanged);
+    FeedVideoManager.isHomeScrollingNotifier.removeListener(_onHomeScrollStateChanged);
     if (FeedVideoManager.isActive(widget.videoUrl)) {
       FeedVideoManager.stopAll();
     }
@@ -1511,7 +1630,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     final bool isFinalComposited = checkIsFinalComposited(post, videoUrl: widget.videoUrl);
     final bool isImage = checkIsImageMedia(post, videoUrl: widget.videoUrl);
     final bool isPost = SwipeTrackerService.isPostItem(post) || isImage;
-    if (isPost) {
+    if (isPost && _resolvedImageSize == null) {
       _resolvePostImageDimensions();
     }
     final textClips = (post['textClips'] as List<dynamic>? ?? widget.post?['textClips'] as List<dynamic>?);
@@ -1877,7 +1996,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       key: ValueKey('feed_vis_${post['id'] ?? widget.videoUrl}_${identityHashCode(this)}'),
       onVisibilityChanged: (visibilityInfo) {
         final visiblePercentage = visibilityInfo.visibleFraction * 100;
-        if (visiblePercentage >= 35 && widget.isTabActive) {
+        if (visiblePercentage >= 45 && widget.isTabActive) {
           if (!_isVisible) {
             _visibleStartTime = DateTime.now();
             _hasRecordedCompletionInSession = false;
@@ -1887,7 +2006,9 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
           }
           _isVisible = true;
           if (_controller == null && !_isLoadingVideo && !isImage && !isCurrentClipImage) {
-            _initController();
+            if (!FeedVideoManager.isHomeScrolling) {
+              _scheduleDebouncedVideoInit();
+            }
           } else if (_isInitialized && _controller != null) {
             FeedVideoManager.setActive(widget.videoUrl, _controller!, audioPlayer: _bgAudioPlayer, multiAudioPlayers: _multiAudioPlayers);
             if (!_controller!.value.isPlaying) {
@@ -1900,6 +2021,8 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
             _bgAudioPlayer?.resume();
           }
         } else if (visiblePercentage < 20 || !widget.isTabActive) {
+          _visibilityInitTimer?.cancel();
+          _visibilityInitTimer = null;
           if (_isVisible) {
             _flushWatchSession();
           }
@@ -1914,7 +2037,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
           if (FeedVideoManager.isActive(widget.videoUrl)) {
             FeedVideoManager.stopAll();
           }
-          if (visiblePercentage == 0 && _controller != null && !isImage && !isCurrentClipImage) {
+          if (visiblePercentage <= 5 && !isImage && !isCurrentClipImage) {
             _releaseControllerOffscreen();
           }
         }

@@ -342,9 +342,9 @@ extension EditReelTextEditorPart on _EditReelScreenState {
                         child: Theme(
                           data: Theme.of(context).copyWith(
                             textSelectionTheme: const TextSelectionThemeData(
-                              cursorColor: Color(0xFF5CC8BD),
-                              selectionColor: Color(0x665CC8BD),
-                              selectionHandleColor: Color(0xFF5CC8BD),
+                              cursorColor: Color(0xFFEF0028),
+                              selectionColor: Color(0x66EF0028),
+                              selectionHandleColor: Color(0xFFEF0028),
                             ),
                           ),
                           child: TextField(
@@ -354,7 +354,7 @@ extension EditReelTextEditorPart on _EditReelScreenState {
                             readOnly: _activeTextPanel != 'keyboard',
                             enableInteractiveSelection: true,
                             showCursor: _activeTextPanel == 'keyboard',
-                            cursorColor: const Color(0xFF5CC8BD),
+                            cursorColor: const Color(0xFFEF0028),
                             cursorWidth: 2.0,
                             cursorRadius: const Radius.circular(1.0),
                             textAlign: _selectedTextAlign,

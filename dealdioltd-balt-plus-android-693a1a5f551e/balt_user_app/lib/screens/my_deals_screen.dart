@@ -48,7 +48,7 @@ class _MyDealsScreenState extends State<MyDealsScreen> {
   static const Color _bgColor = Color(0xFFF5F7FA);
   static const Color _discountGreen = Color(0xFF00A859);
   static const Color _priceGreen = Color(0xFF0A5C36);
-  static const Color _daysOrange = Color(0xFFF97316);
+  static const Color _daysOrange = Color(0xFFEF0028);
   static const Color _activeChipRed = Color(0xFFE11D2A);
   static const Color _activeChipBg = Color(0xFFFFF1F2);
   static const String _prefsFavIdsKey = 'my_deals_favourite_ids_v1';
@@ -1116,7 +1116,7 @@ class _MyDealsScreenState extends State<MyDealsScreen> {
                             child: Container(
                               width: 18,
                               height: 18,
-                              color: const Color(0xFFFFF7ED),
+                              color: const Color(0xFFFFF0F2),
                               child: storeLogo.isNotEmpty && storeLogo.startsWith('http')
                                   ? CachedNetworkImage(
                                       imageUrl: storeLogo,
@@ -1124,13 +1124,13 @@ class _MyDealsScreenState extends State<MyDealsScreen> {
                                       errorWidget: (_, __, ___) => const Icon(
                                         Icons.storefront_rounded,
                                         size: 12,
-                                        color: Color(0xFFE9610B),
+                                        color: Color(0xFFEF0028),
                                       ),
                                     )
                                   : const Icon(
                                       Icons.storefront_rounded,
                                       size: 12,
-                                      color: Color(0xFFE9610B),
+                                      color: Color(0xFFEF0028),
                                     ),
                             ),
                           ),

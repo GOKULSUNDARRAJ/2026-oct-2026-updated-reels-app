@@ -119,7 +119,7 @@ class InlineSparDealsController extends ChangeNotifier {
 
     final prodId = (raw['productId'] ?? raw['dealId'] ?? '').toString().trim();
     final agentId = (raw['productAgentId'] ?? raw['agentId'] ?? '').toString().trim();
-    final agentName = (raw['productAgentName'] ?? raw['agentName'] ?? 'MyDD Points').toString().trim();
+    final agentName = (raw['productAgentName'] ?? raw['agentName'] ?? 'RedCherry').toString().trim();
     final dist = (raw['productDistance'] ?? raw['agentDistance'] ?? '').toString().trim();
     final expiry = (raw['dealExpiredDate'] ?? raw['expireDate'] ?? '').toString().trim();
     final isFav = raw['isFavourite'] == true ||
@@ -497,10 +497,10 @@ class InlineSparDealsTabBar extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
         decoration: BoxDecoration(
-          color: active ? const Color(0xFFE9610B) : Colors.white,
+          color: active ? const Color(0xFFEF0028) : Colors.white,
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
-            color: active ? const Color(0xFFE9610B) : const Color(0xFFE5E7EB),
+            color: active ? const Color(0xFFEF0028) : const Color(0xFFE5E7EB),
           ),
         ),
         child: Row(
@@ -554,14 +554,14 @@ class SparDealReelCard extends StatelessWidget {
   }
 
   void _shareDeal(Map<String, dynamic>? liveDetail) {
-    final title = (liveDetail?['dealName'] ?? deal['dealName'] ?? 'MyDD Deal').toString().trim();
-    final store = (deal['agentName'] ?? 'MyDD Points').toString().trim();
+    final title = (liveDetail?['dealName'] ?? deal['dealName'] ?? 'Special Deal').toString().trim();
+    final store = (deal['agentName'] ?? 'RedCherry').toString().trim();
     final curr = (deal['productCurrency'] ?? '£').toString().trim();
     final price = (deal['productFinalPrice'] ?? '').toString().trim();
     final agentUrl = (liveDetail?['agentURL'] ?? '').toString().trim();
     final text = agentUrl.isNotEmpty
         ? '$title ($curr$price at $store)\n$agentUrl'
-        : 'Check out $title for $curr$price at $store on MyDD Points!';
+        : 'Check out $title for $curr$price at $store on RedCherry!';
     Share.share(text);
   }
 
@@ -573,7 +573,7 @@ class SparDealReelCard extends StatelessWidget {
     final isLoadingDetail = controller.loadingDetailKeys.contains(key);
     final liveDetail = controller.liveDetailsByKey[key];
 
-    final storeName = (deal['agentName'] ?? 'MyDD Points').toString().trim();
+    final storeName = (deal['agentName'] ?? 'RedCherry').toString().trim();
     final agentImg = (deal['agentImage'] ?? '').toString().trim();
     final distance = (deal['productDistance'] ?? '').toString().trim();
     final title = (deal['dealName'] ?? '').toString().trim();
@@ -621,13 +621,13 @@ class SparDealReelCard extends StatelessWidget {
                           fadeInDuration: Duration.zero,
                           errorWidget: (_, __, ___) => const Icon(
                             Icons.storefront_rounded,
-                            color: Color(0xFFE9610B),
+                            color: Color(0xFFEF0028),
                             size: 20,
                           ),
                         )
                       : const Icon(
                           Icons.storefront_rounded,
-                          color: Color(0xFFE9610B),
+                          color: Color(0xFFEF0028),
                           size: 20,
                         ),
                 ),
@@ -711,7 +711,7 @@ class SparDealReelCard extends StatelessWidget {
                                 height: 22,
                                 child: CircularProgressIndicator(
                                   strokeWidth: 2,
-                                  color: Color(0xFFE9610B),
+                                  color: Color(0xFFEF0028),
                                 ),
                               ),
                             ),

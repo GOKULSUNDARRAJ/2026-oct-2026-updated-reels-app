@@ -486,13 +486,13 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                 child: SizedBox(
                   width: 20,
                   height: 20,
-                  child: CircularProgressIndicator(color: Color(0xFFE9610B), strokeWidth: 2),
+                  child: CircularProgressIndicator(color: Color(0xFFEF0028), strokeWidth: 2),
                 ),
               ),
             )
           else
             IconButton(
-              icon: const Icon(Icons.check, color: Color(0xFFE9610B), size: 28),
+              icon: const Icon(Icons.check, color: Color(0xFFEF0028), size: 28),
               onPressed: () async {
                 final cleanName = _nameController.text.trim();
                 final cleanBio = _bioController.text.trim();
@@ -608,7 +608,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                               color: Colors.black54,
                             ),
                             child: const Center(
-                              child: CircularProgressIndicator(color: Color(0xFFE9610B)),
+                              child: CircularProgressIndicator(color: Color(0xFFEF0028)),
                             ),
                           ),
                         // Top-right Cover change badge
@@ -689,7 +689,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                                         color: Colors.black54,
                                       ),
                                       child: const Center(
-                                        child: CircularProgressIndicator(color: Color(0xFFE9610B)),
+                                        child: CircularProgressIndicator(color: Color(0xFFEF0028)),
                                       ),
                                     )
                                   : null,
@@ -700,7 +700,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                               child: Container(
                                 padding: const EdgeInsets.all(5),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFFE9610B),
+                                  color: const Color(0xFFEF0028),
                                   shape: BoxShape.circle,
                                   border: Border.all(color: Colors.white, width: 2),
                                   boxShadow: [
@@ -790,10 +790,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           Container(
             padding: const EdgeInsets.all(6),
             decoration: BoxDecoration(
-              color: const Color(0xFFFFF3EB),
+              color: const Color(0xFFFFE6EA),
               borderRadius: BorderRadius.circular(8),
             ),
-            child: Icon(icon, color: const Color(0xFFE9610B), size: 16),
+            child: Icon(icon, color: const Color(0xFFEF0028), size: 16),
           ),
           const SizedBox(width: 10),
           Text(
@@ -836,10 +836,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                   Container(
                     padding: const EdgeInsets.all(6),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFFF3EB),
+                      color: const Color(0xFFFFE6EA),
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: const Icon(Icons.access_time_rounded, color: Color(0xFFE9610B), size: 16),
+                    child: const Icon(Icons.access_time_rounded, color: Color(0xFFEF0028), size: 16),
                   ),
                   const SizedBox(width: 10),
                   const Text(
@@ -873,14 +873,14 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFFFF3EB),
+                    color: const Color(0xFFFFE6EA),
                     borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: const Color(0xFFFFD8BF)),
+                    border: Border.all(color: const Color(0xFFFFB3C0)),
                   ),
                   child: const Text(
                     'All 10 AM - 11 PM',
                     style: TextStyle(
-                      color: Color(0xFFE9610B),
+                      color: Color(0xFFEF0028),
                       fontSize: 11,
                       fontWeight: FontWeight.bold,
                     ),
@@ -980,12 +980,12 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: const [
-                            Icon(Icons.copy_rounded, size: 12, color: Color(0xFFE9610B)),
+                            Icon(Icons.copy_rounded, size: 12, color: Color(0xFFEF0028)),
                             SizedBox(width: 4),
                             Text(
                               'Copy to all',
                               style: TextStyle(
-                                color: Color(0xFFE9610B),
+                                color: Color(0xFFEF0028),
                                 fontSize: 11,
                                 fontWeight: FontWeight.bold,
                               ),
@@ -1011,13 +1011,13 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                                   return Theme(
                                     data: Theme.of(context).copyWith(
                                       colorScheme: const ColorScheme.light(
-                                        primary: Color(0xFFE9610B),
+                                        primary: Color(0xFFEF0028),
                                         onPrimary: Colors.white,
                                         surface: Colors.white,
                                         onSurface: Color(0xFF0F172A),
                                       ),
                                       textButtonTheme: TextButtonThemeData(
-                                        style: TextButton.styleFrom(foregroundColor: const Color(0xFFE9610B)),
+                                        style: TextButton.styleFrom(foregroundColor: const Color(0xFFEF0028)),
                                       ),
                                     ),
                                     child: child!,
@@ -1080,13 +1080,13 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                                   return Theme(
                                     data: Theme.of(context).copyWith(
                                       colorScheme: const ColorScheme.light(
-                                        primary: Color(0xFFE9610B),
+                                        primary: Color(0xFFEF0028),
                                         onPrimary: Colors.white,
                                         surface: Colors.white,
                                         onSurface: Color(0xFF0F172A),
                                       ),
                                       textButtonTheme: TextButtonThemeData(
-                                        style: TextButton.styleFrom(foregroundColor: const Color(0xFFE9610B)),
+                                        style: TextButton.styleFrom(foregroundColor: const Color(0xFFEF0028)),
                                       ),
                                     ),
                                     child: child!,
@@ -1179,7 +1179,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               fontWeight: FontWeight.w500,
             ),
             maxLines: maxLines,
-            cursorColor: const Color(0xFFE9610B),
+            cursorColor: const Color(0xFFEF0028),
             decoration: const InputDecoration(
               isDense: true,
               contentPadding: EdgeInsets.zero,
