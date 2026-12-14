@@ -2097,6 +2097,7 @@ extension _HomeScreenFeedPart on _HomeScreenState {
 
               return CustomScrollView(
                 key: const PageStorageKey<String>('home_feed_scroll_key'),
+                controller: _homeFeedScrollController,
                 cacheExtent: 250,
                 physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
                 slivers: [

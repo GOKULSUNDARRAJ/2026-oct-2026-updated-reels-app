@@ -3110,14 +3110,20 @@ class MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
       context: context,
       backgroundColor: Colors.white,
       isScrollControlled: true,
+      useSafeArea: true,
+      isDismissible: true,
+      enableDrag: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (ctx) => SafeArea(
-        child: SingleChildScrollView(
-          physics: const BouncingScrollPhysics(),
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.75,
+          ),
           child: Padding(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -3128,7 +3134,7 @@ class MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                     height: 4,
                     margin: const EdgeInsets.only(bottom: 16),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFE2E8F0),
+                      color: const Color(0xFFCBD5E1),
                       borderRadius: BorderRadius.circular(2),
                     ),
                   ),
@@ -3136,42 +3142,48 @@ class MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                 const Text(
                   'Select Store Location',
                   style: TextStyle(
-                    color: Color(0xFF0F172A),
+                    color: Colors.black,
                     fontSize: 18,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
                 const SizedBox(height: 16),
-                ...['All Stores', 'UK Stores', 'India Stores', 'Chennai', 'London'].map((loc) {
-                  final isSelected = _selectedLocation == loc;
-                  return ListTile(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    tileColor: isSelected ? const Color(0xFFFFF0F2) : Colors.transparent,
-                    leading: Icon(
-                      Icons.location_on_rounded,
-                      color: isSelected ? const Color(0xFFEF0028) : const Color(0xFF94A3B8),
-                    ),
-                    title: Text(
-                      loc,
-                      style: TextStyle(
-                        color: isSelected ? const Color(0xFFEF0028) : const Color(0xFF0F172A),
-                        fontSize: 15,
-                        fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                      ),
-                    ),
-                    trailing: isSelected
-                        ? const Icon(Icons.check_circle_rounded, color: Color(0xFFEF0028))
-                        : null,
-                    onTap: () {
-                      setState(() {
-                        _selectedLocation = loc;
-                        _selectedStoreIndex = -1; // Reset to show all stores for this location
-                      });
-                      Navigator.pop(ctx);
-                    },
-                  );
-                }),
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    physics: const ClampingScrollPhysics(),
+                    children: ['All Stores', 'UK Stores', 'India Stores', 'Chennai', 'London'].map((loc) {
+                      final isSelected = _selectedLocation == loc;
+                      return ListTile(
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        tileColor: isSelected ? const Color(0xFFFFF0F2) : Colors.transparent,
+                        leading: Icon(
+                          Icons.location_on_rounded,
+                          color: isSelected ? const Color(0xFFEF0028) : const Color(0xFF94A3B8),
+                        ),
+                        title: Text(
+                          loc,
+                          style: TextStyle(
+                            color: isSelected ? const Color(0xFFEF0028) : Colors.black,
+                            fontSize: 15,
+                            fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                          ),
+                        ),
+                        trailing: isSelected
+                            ? const Icon(Icons.check_circle_rounded, color: Color(0xFFEF0028))
+                            : null,
+                        onTap: () {
+                          setState(() {
+                            _selectedLocation = loc;
+                            _selectedStoreIndex = -1; // Reset to show all stores for this location
+                          });
+                          Navigator.pop(ctx);
+                        },
+                      );
+                    }).toList(),
+                  ),
+                ),
               ],
             ),
           ),
@@ -3186,125 +3198,159 @@ class MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
       _showLocationPicker();
       return;
     }
+    final double initialSize = (0.28 + stores.length * 0.085).clamp(0.45, 0.72);
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.white,
       isScrollControlled: true,
+      useSafeArea: true,
+      isDismissible: true,
+      enableDrag: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (ctx) => SafeArea(
-        child: SingleChildScrollView(
-          physics: const BouncingScrollPhysics(),
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 38,
-                    height: 4,
-                    margin: const EdgeInsets.only(bottom: 16),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFE2E8F0),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-                const Text(
-                  'Select Participating Store',
-                  style: TextStyle(
-                    color: Color(0xFF0F172A),
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 16),
-
-                // Option to view All Stores
-                ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  tileColor: _selectedStoreIndex == -1 ? const Color(0xFFF5F3FF) : Colors.transparent,
-                  leading: Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF2E1065),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: const Center(
-                      child: Icon(Icons.storefront_rounded, color: Colors.white, size: 20),
-                    ),
-                  ),
-                  title: const Text(
-                    'All Stores',
-                    style: TextStyle(
-                      color: Color(0xFF0F172A),
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  subtitle: Text('Show all ${stores.length} participating stores'),
-                  trailing: _selectedStoreIndex == -1
-                      ? const Icon(Icons.check_circle_rounded, color: Color(0xFF6B21A8))
-                      : null,
-                  onTap: () {
-                    setState(() {
-                      _selectedStoreIndex = -1;
-                    });
-                    Navigator.pop(ctx);
-                  },
-                ),
-
-                const Divider(height: 12),
-
-                ...stores.asMap().entries.map((entry) {
-                  final idx = entry.key;
-                  final st = entry.value;
-                  final isSelected = _selectedStoreIndex == idx;
-                  return ListTile(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    tileColor: isSelected ? const Color(0xFFF5F3FF) : Colors.transparent,
-                    leading: Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF1E1035),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Center(
-                        child: Text(
-                          st.agentCompanyName.isNotEmpty ? st.agentCompanyName[0].toUpperCase() : 'S',
-                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+      builder: (ctx) => DraggableScrollableSheet(
+        initialChildSize: initialSize,
+        minChildSize: 0.25,
+        maxChildSize: 0.9,
+        snap: true,
+        snapSizes: [initialSize],
+        expand: false,
+        shouldCloseOnMinExtent: true,
+        builder: (sheetCtx, scrollController) => SafeArea(
+          top: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 38,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 14),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFCBD5E1),
+                          borderRadius: BorderRadius.circular(2),
                         ),
                       ),
                     ),
-                    title: Text(
-                      st.agentCompanyName,
+                    const Text(
+                      'Select Participating Store',
                       style: TextStyle(
-                        color: isSelected ? const Color(0xFF6B21A8) : const Color(0xFF0F172A),
-                        fontSize: 14.5,
-                        fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                        color: Colors.black,
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
                       ),
                     ),
-                    subtitle: Text('${st.userEarnedPoints} points • ${st.distance}'),
-                    trailing: isSelected
-                        ? const Icon(Icons.check_circle_rounded, color: Color(0xFF6B21A8))
-                        : null,
-                    onTap: () {
-                      setState(() {
-                        _selectedStoreIndex = idx;
-                      });
-                      Navigator.pop(ctx);
-                    },
-                  );
-                }),
-              ],
-            ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ListView(
+                  controller: scrollController,
+                  physics: const ClampingScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+                  children: [
+                    // Option to view All Stores
+                    ListTile(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      tileColor: _selectedStoreIndex == -1 ? const Color(0xFFF5F3FF) : Colors.transparent,
+                      leading: Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF2E1065),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Center(
+                          child: Icon(Icons.storefront_rounded, color: Colors.white, size: 20),
+                        ),
+                      ),
+                      title: const Text(
+                        'All Stores',
+                        style: TextStyle(
+                          color: Colors.black,
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      subtitle: Text(
+                        'Show all ${stores.length} participating stores',
+                        style: const TextStyle(
+                          color: Colors.black,
+                          fontSize: 13,
+                        ),
+                      ),
+                      trailing: _selectedStoreIndex == -1
+                          ? const Icon(Icons.check_circle_rounded, color: Color(0xFF6B21A8))
+                          : null,
+                      onTap: () {
+                        setState(() {
+                          _selectedStoreIndex = -1;
+                        });
+                        Navigator.pop(ctx);
+                      },
+                    ),
+
+                    const Divider(height: 12, color: Color(0xFFE2E8F0)),
+
+                    ...stores.asMap().entries.map((entry) {
+                      final idx = entry.key;
+                      final st = entry.value;
+                      final isSelected = _selectedStoreIndex == idx;
+                      return ListTile(
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        tileColor: isSelected ? const Color(0xFFF5F3FF) : Colors.transparent,
+                        leading: Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF1E1035),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Center(
+                            child: Text(
+                              st.agentCompanyName.isNotEmpty ? st.agentCompanyName[0].toUpperCase() : 'S',
+                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ),
+                        title: Text(
+                          st.agentCompanyName,
+                          style: TextStyle(
+                            color: isSelected ? const Color(0xFF6B21A8) : Colors.black,
+                            fontSize: 14.5,
+                            fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                          ),
+                        ),
+                        subtitle: Text(
+                          '${st.userEarnedPoints} points • ${st.distance}',
+                          style: const TextStyle(
+                            color: Colors.black,
+                            fontSize: 13,
+                          ),
+                        ),
+                        trailing: isSelected
+                            ? const Icon(Icons.check_circle_rounded, color: Color(0xFF6B21A8))
+                            : null,
+                        onTap: () {
+                          setState(() {
+                            _selectedStoreIndex = idx;
+                          });
+                          Navigator.pop(ctx);
+                        },
+                      );
+                    }),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
       ),

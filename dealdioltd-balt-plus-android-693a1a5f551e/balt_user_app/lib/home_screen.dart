@@ -122,6 +122,37 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _activeNavIndex = 0;
   bool _isAddPageOpen = false;
   final List<int> _tabHistory = [0];
+  final ScrollController _homeFeedScrollController = ScrollController();
+
+  Future<void> _scrollHomeFeedToTop() async {
+    if (!_homeFeedScrollController.hasClients) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _homeFeedScrollController.hasClients && _homeFeedScrollController.offset > 2) {
+          unawaited(_scrollHomeFeedToTop());
+        }
+      });
+      return;
+    }
+    final currentOffset = _homeFeedScrollController.offset;
+    if (currentOffset <= 2) return;
+
+    FeedVideoManager.stopAll();
+    FeedVideoManager.setHomeScrolling(true);
+    try {
+      if (currentOffset > 2400) {
+        _homeFeedScrollController.jumpTo(1200);
+      }
+      if (!mounted || !_homeFeedScrollController.hasClients) return;
+      await _homeFeedScrollController.animateTo(
+        0,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOutCubic,
+      );
+    } catch (_) {
+    } finally {
+      FeedVideoManager.setHomeScrolling(false);
+    }
+  }
 
   void _switchTab(int index) {
     if (_activeNavIndex == index) {
@@ -133,6 +164,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         if (_showInlineWallet) {
           setState(() => _showInlineWallet = false);
           _scheduleTutorialResumeIfPending();
+          unawaited(_scrollHomeFeedToTop());
+        } else if (_homeFeedScrollController.hasClients && _homeFeedScrollController.offset > 2) {
+          unawaited(_scrollHomeFeedToTop());
         } else {
           _fetchFeedFromApi(loadMore: false, isRefresh: true);
         }
@@ -1492,6 +1526,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     HomeScreen.globalPostSettingsNotifier.removeListener(_handleGlobalPostSettingsChange);
     FeedPostFollowButton.globalFollowNotifier.removeListener(_handleGlobalFollowStateChange);
     ReelsRecommendationService.instance.signalsChangedNotifier.removeListener(_handleRecommendationSignalsChanged);
+    _homeFeedScrollController.dispose();
     _feedPageController.dispose();
     _restaurantSearchController.dispose();
     _inlineDealsController.dispose();
