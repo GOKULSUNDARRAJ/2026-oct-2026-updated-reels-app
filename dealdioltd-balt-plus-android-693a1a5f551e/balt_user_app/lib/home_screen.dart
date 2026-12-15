@@ -23,6 +23,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:flutter/services.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'direct_chat_screen.dart';
@@ -157,7 +158,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void _switchTab(int index) {
     if (_activeNavIndex == index) {
       if (index == 3) {
-        _fetchRestaurants();
+        _fetchRestaurants(force: true);
         _pollChatAndNotificationsOnce();
       }
       if (index == 0) {
@@ -263,6 +264,27 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int? _myUserId;
   List<dynamic> _followingRestaurants = [];
   bool _isLoadingFollowingRestaurants = true;
+  DateTime? _lastRestaurantsFetchAt;
+
+  void _precacheBrandLogos(Iterable<dynamic> items) {
+    if (!mounted) return;
+    for (final item in items) {
+      if (item is! Map) continue;
+      final url = (item['userPhoto'] ?? item['logo'] ?? '').toString().trim();
+      if (url.startsWith('http') && !url.contains('photo-1568901346375')) {
+        unawaited(
+          precacheImage(
+            ResizeImage.resizeIfNeeded(
+              252,
+              null,
+              CachedNetworkImageProvider(url, cacheKey: url),
+            ),
+            context,
+          ).catchError((_) {}),
+        );
+      }
+    }
+  }
   final List<Map<String, dynamic>> _homeFeedData = [];
 
   final List<Map<String, dynamic>> _reelsData = [];
@@ -390,8 +412,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         final rawImageUrl = resolveImagePath(item);
         final rawVideoUrl = (item['videoUrl'] ?? item['dealVideo'] ?? item['mediaUrl'] ?? item['localVideoPath'] ?? '').toString().trim();
         final cleanImg = rawImageUrl.startsWith('file://') ? rawImageUrl.replaceFirst('file://', '') : rawImageUrl;
-        final bool isHttpImg = cleanImg.startsWith('http');
-        final bool isLocalImg = cleanImg.isNotEmpty && !isHttpImg && File(cleanImg).existsSync();
+        final bool isHttpImg = cleanImg.startsWith('http') && (!isGenericMediaUrl(cleanImg) || rawVideoUrl.isEmpty);
+        final bool isLocalImg = cleanImg.isNotEmpty && !cleanImg.startsWith('http') && File(cleanImg).existsSync();
         final bool hasVideo = (item['type'] == 'REEL' || rawVideoUrl.isNotEmpty) && !rawVideoUrl.endsWith('.jpg') && !rawVideoUrl.endsWith('.jpeg') && !rawVideoUrl.endsWith('.png');
 
         Widget thumbnailWidget;
@@ -399,7 +421,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           thumbnailWidget = CachedNetworkImage(
             imageUrl: cleanImg,
             fit: BoxFit.cover,
-            placeholder: (_, __) => const ProfileThumbnailPlaceholder(),
+            fadeInDuration: const Duration(milliseconds: 180),
+            placeholder: (_, __) => const DarkShimmerBox(),
             errorWidget: (_, __, ___) {
               if (rawVideoUrl.isNotEmpty) {
                 return VideoThumbnailTile(
@@ -710,10 +733,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     HomeScreen.globalDeletedPostNotifier.addListener(_handleGlobalDeletedPost);
     HomeScreen.globalPostSettingsNotifier.addListener(_handleGlobalPostSettingsChange);
     FeedPostFollowButton.globalFollowNotifier.addListener(_handleGlobalFollowStateChange);
+    FeedPostLikeButton.globalLikeNotifier.addListener(_handleGlobalLikeStateChange);
     ReelsRecommendationService.instance.signalsChangedNotifier.addListener(_handleRecommendationSignalsChanged);
     _loadCachedConversations();
     _startChatNotificationPolling();
     _startSessionWatchdog();
+    _setupDeviceLocationChannel();
     NotificationService().init();
     NotificationService.notificationTapNotifier.addListener(_handleNotificationTap);
     _refreshNotificationCount();
@@ -827,6 +852,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (previousUserKey != ReelsRecommendationService.instance.activeUserKey) {
         // Account switched: safely dispose pooled controllers and reload user-scoped cache
         FeedVideoManager.disposeAllPooledControllers();
+        await FeedPostFollowButton.clearSessionCache(prefs: prefs);
         _nextFeedCursor = null;
         _reelsOffset = 0;
         _hasMoreReels = true;
@@ -871,9 +897,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     required String effectiveEmail,
   }) async {
     try {
-      // 3. Auto-sync customer user with backend if regular user
-      if (effectiveRole != 'shopowner' && currentUser != null) {
-        unawaited(_syncUserWithBackend());
+      // 3. Ensure customer user has a valid Reels backend JWT BEFORE calling authenticated endpoints
+      // (returns immediately with zero network wait if a valid Reels JWT is already stored).
+      if (effectiveRole != 'shopowner') {
+        await _syncUserWithBackend();
+        _myUserId ??= prefs.getInt('myUserId') ??
+            int.tryParse(prefs.getString('userId') ?? '') ??
+            FeedPostFollowButton.extractJwtUserId(prefs.getString('jwtToken'));
       }
 
       // 4. Fire restaurant list & followed restaurants IMMEDIATELY in parallel
@@ -972,15 +1002,71 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  void _handleGlobalLikeStateChange() {
+    final event = FeedPostLikeButton.globalLikeNotifier.value;
+    if (event == null || !mounted) return;
+    if (event['clearAll'] == true) {
+      void clearInList(List<Map<String, dynamic>> list) {
+        for (final item in list) {
+          item['isLiked'] = false;
+          item['hasViewerLikeState'] = false;
+        }
+      }
+      clearInList(_homeFeedData);
+      clearInList(_reelsData);
+      clearInList(_profileReels);
+      clearInList(_profilePosts);
+      clearInList(_savedReelsData);
+      return;
+    }
+    final String? targetId = event['id']?.toString().trim();
+    if (targetId == null || targetId.isEmpty) return;
+    final bool isLiked = event['isLiked'] == true;
+    final int likesCount = FeedPostLikeButton.parseLikeCount(event['likesCount']);
+    final bool likesDisabled = event['likesDisabled'] == true;
+    void updateInList(List<Map<String, dynamic>> list) {
+      for (final item in list) {
+        final itemId = FeedPostLikeButton.resolvePostId(item);
+        if (itemId == targetId) {
+          item['isLiked'] = isLiked;
+          item['likes'] = likesCount.toString();
+          item['likesCount'] = likesCount;
+          item['hasViewerLikeState'] = true;
+          if (likesDisabled) item['likes_disabled'] = true;
+        }
+      }
+    }
+    updateInList(_homeFeedData);
+    updateInList(_reelsData);
+    updateInList(_profileReels);
+    updateInList(_profilePosts);
+    updateInList(_savedReelsData);
+  }
+
   void _handleGlobalFollowStateChange() {
     final event = FeedPostFollowButton.globalFollowNotifier.value;
     if (event != null && mounted) {
-      final targetUser = event['username']?.toString();
+      if (event['batchSync'] == true) {
+        return;
+      }
+      final targetUser = event['username']?.toString().trim();
       final isF = event['isFollowing'] == true;
 
       if (targetUser != null && targetUser.isNotEmpty) {
+        final targetLower = targetUser.toLowerCase();
+        Map<String, dynamic>? matchedRegistered;
+        for (final r in _registeredRestaurants) {
+          if (r is Map) {
+            final rn = (r['username'] ?? r['name'] ?? r['restaurantName'] ?? '').toString().trim().toLowerCase();
+            if (rn == targetLower) {
+              matchedRegistered = Map<String, dynamic>.from(r);
+              break;
+            }
+          }
+        }
+
         setState(() {
-          if (_profileName.isNotEmpty && targetUser.trim().toLowerCase() == _profileName.trim().toLowerCase()) {
+          if (_profileName.isNotEmpty && targetLower == _profileName.trim().toLowerCase()) {
             if (isF) {
               _followersCount = (_followersCount == 0) ? 1 : _followersCount + 1;
             } else if (_followersCount > 0) {
@@ -990,26 +1076,62 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
           if (isF) {
             final existingIndex = _followingRestaurants.indexWhere((r) {
-              final uname = (r['username'] ?? r['name'] ?? r['restaurantName'] ?? '').toString();
-              return uname.toLowerCase() == targetUser.toLowerCase();
+              final uname = (r['username'] ?? r['name'] ?? r['restaurantName'] ?? '').toString().trim().toLowerCase();
+              return uname == targetLower;
             });
+            final rawPhoto = (event['userPhoto'] ?? matchedRegistered?['userPhoto'] ?? matchedRegistered?['logo'] ?? '').toString().trim();
+            final validPhoto = (rawPhoto.isNotEmpty && !rawPhoto.contains('photo-1568901346375')) ? rawPhoto : '';
+            final resolvedId = event['targetUserId'] ?? matchedRegistered?['id'];
+            final resolvedShopId = (event['shopId'] ?? matchedRegistered?['shopId'] ?? '').toString().trim();
             if (existingIndex == -1) {
-              final uPhoto = (event['userPhoto'] ?? '').toString();
               _followingRestaurants.insert(0, {
-                'username': targetUser,
-                'name': targetUser,
+                if (matchedRegistered != null) ...matchedRegistered,
+                if (resolvedId != null) 'id': resolvedId,
+                'username': matchedRegistered?['username']?.toString().trim().isNotEmpty == true
+                    ? matchedRegistered!['username'].toString().trim()
+                    : targetUser,
+                'name': matchedRegistered?['username']?.toString().trim().isNotEmpty == true
+                    ? matchedRegistered!['username'].toString().trim()
+                    : targetUser,
                 'restaurantName': targetUser,
-                'userPhoto': (uPhoto.isNotEmpty && !uPhoto.contains('photo-1568901346375')) ? uPhoto : '',
+                'userPhoto': validPhoto,
+                'logo': validPhoto,
+                if (resolvedShopId.isNotEmpty) 'shopId': resolvedShopId,
+                'followedAt': DateTime.now().toUtc().toIso8601String(),
               });
+            } else {
+              final existing = _followingRestaurants[existingIndex];
+              if (existing is Map) {
+                if (resolvedId != null && existing['id'] == null) existing['id'] = resolvedId;
+                if (resolvedShopId.isNotEmpty && (existing['shopId'] ?? '').toString().isEmpty) {
+                  existing['shopId'] = resolvedShopId;
+                }
+                if (validPhoto.isNotEmpty && (existing['userPhoto'] ?? '').toString().isEmpty) {
+                  existing['userPhoto'] = validPhoto;
+                  existing['logo'] = validPhoto;
+                }
+                if (event['skipRefetch'] != true) {
+                  existing['followedAt'] = DateTime.now().toUtc().toIso8601String();
+                  if (existingIndex > 0) {
+                    _followingRestaurants.removeAt(existingIndex);
+                    _followingRestaurants.insert(0, existing);
+                  }
+                }
+              }
             }
           } else {
             _followingRestaurants.removeWhere((r) {
-              final uname = (r['username'] ?? r['name'] ?? r['restaurantName'] ?? '').toString();
-              return uname.toLowerCase() == targetUser.toLowerCase();
+              final uname = (r['username'] ?? r['name'] ?? r['restaurantName'] ?? '').toString().trim().toLowerCase();
+              return uname == targetLower;
             });
           }
+          _followingCount = _followingRestaurants.length;
         });
+
         ReelsRecommendationService.instance.recordFollowChange(targetUser, isF);
+        SharedPreferences.getInstance().then((prefs) {
+          _saveFollowingRestaurantsCache(prefs, _followingRestaurants);
+        }).catchError((_) {});
       }
       if (event['skipRefetch'] != true) {
         _fetchFollowingRestaurants();
@@ -1167,12 +1289,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (name.isEmpty) return;
 
     try {
-      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
-      final url = '${ApiConfig.baseUrl}/user/reels?limit=50&username=${Uri.encodeComponent(name)}${_myUserId != null ? '&userId=$_myUserId' : ''}';
+      final token = await FeedPostFollowButton.ensureReelsBackendJwt(prefs);
+      final viewerId = FeedPostFollowButton.extractJwtUserId(token) ?? _myUserId;
+      final viewerUsername = (_profileName.isNotEmpty
+              ? _profileName
+              : (prefs.getString('userName') ?? prefs.getString('username') ?? ''))
+          .trim();
+      final queryParams = <String, String>{
+        'limit': '50',
+        'username': name,
+        if (_myUserId != null) 'userId': '$_myUserId',
+        if (viewerId != null && viewerId > 0) 'viewerId': '$viewerId',
+        if (viewerUsername.isNotEmpty) 'viewerUsername': viewerUsername,
+      };
+      final uri = Uri.parse('${ApiConfig.baseUrl}/user/reels').replace(queryParameters: queryParams);
       debugPrint("LOGCAT_DEBUG: [Profile] Fetching profile media for user: $name");
       final response = await http.get(
-        Uri.parse(url),
-        headers: {if (token != null) 'Authorization': 'Bearer $token'},
+        uri,
+        headers: {if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token'},
       );
       if (response.statusCode == 200) {
         final List<dynamic> rawMedia = jsonDecode(response.body);
@@ -1204,7 +1338,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           final bool hasValidVideo = videoUrl.isNotEmpty && (videoUrl.startsWith('http') || videoUrl.endsWith('.mp4'));
           final isPost = rawType == 'POST' || rawType == 'POSE' || rawType == 'PHOTO';
           final id = item['id'];
-          final isLocallyLiked = id != null && prefs.getBool('liked_reel_$id') == true;
           
           final Map<String, dynamic> mediaItem = Map<String, dynamic>.from(item is Map ? item : {});
           mediaItem['id'] = id;
@@ -1215,11 +1348,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           mediaItem['username'] = item['userName'] ?? item['username'] ?? _profileName;
           mediaItem['userPhoto'] = item['userPhoto'] ?? _profilePhotoUrl;
           mediaItem['musicName'] = item['musicName'] ?? 'Original Sound - ${_profileName.isNotEmpty ? _profileName : "Balt"}';
-          mediaItem['likes'] = item['likesCount'] ?? item['likes'] ?? '0';
+          mediaItem['likes'] = (item['likesCount'] ?? item['likes'] ?? '0').toString();
+          mediaItem['likesCount'] = FeedPostLikeButton.parseLikeCount(item['likesCount'] ?? item['likes']);
           mediaItem['comments'] = item['commentsCount'] ?? item['comments'] ?? '0';
           mediaItem['shares'] = item['sharesCount'] ?? item['shares'] ?? '0';
           mediaItem['views'] = item['viewsCount'] ?? item['views'] ?? '0';
-          mediaItem['isLiked'] = item['isLiked'] == true || isLocallyLiked;
+          mediaItem['isLiked'] = item['isLiked'] == true;
+          mediaItem['hasViewerLikeState'] = item['hasViewerLikeState'] == true;
+          FeedPostLikeButton.syncFromServer(mediaItem, prefs: prefs);
           mediaItem['comments_disabled'] = item['comments_disabled'] == true || item['comments_disabled'] == 1 || item['comments_disabled'] == '1' || item['comments_disabled'] == 'true';
           mediaItem['likes_disabled'] = item['likes_disabled'] == true || item['likes_disabled'] == 1 || item['likes_disabled'] == '1' || item['likes_disabled'] == 'true';
           mediaItem['shares_disabled'] = item['shares_disabled'] == true || item['shares_disabled'] == 1 || item['shares_disabled'] == '1' || item['shares_disabled'] == 'true';
@@ -1306,68 +1442,129 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   static const String _googleMapsApiKey = 'AIzaSyASiTb1ARp9DmK4Z7sU65ICD6ukJztcsmo';
   String _currentCity = 'London';
   bool _isDetectingLocation = false;
+  DateTime? _manualCitySelectedAt;
 
-  Future<void> _detectCurrentLocation() async {
+  void _setupDeviceLocationChannel() {
+    baltDeviceLocationChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onLocationChanged' && call.arguments is Map) {
+        if (_manualCitySelectedAt != null &&
+            DateTime.now().difference(_manualCitySelectedAt!) < const Duration(minutes: 10)) {
+          return;
+        }
+        final raw = Map<dynamic, dynamic>.from(call.arguments as Map);
+        final lat = (raw['lat'] as num?)?.toDouble();
+        final lng = (raw['lng'] as num?)?.toDouble();
+        if (lat == null || lng == null || (lat == 0 && lng == 0)) return;
+        String area = (raw['area'] ?? '').toString().trim();
+        String city = (raw['city'] ?? '').toString().trim();
+        if (area.isEmpty || (city.isNotEmpty && area.toLowerCase() == city.toLowerCase())) {
+          final rev = await reverseGeocodeCoordinates(lat, lng);
+          if ((rev['area'] ?? '').trim().isNotEmpty) {
+            area = rev['area']!.trim();
+          }
+          if (city.isEmpty) {
+            city = (rev['city'] ?? rev['region'] ?? '').trim();
+          }
+        }
+        final resolvedLabel = area.isNotEmpty ? area : city;
+        if (resolvedLabel.isNotEmpty) {
+          await _applyDetectedCity(
+            resolvedLabel,
+            lat: lat,
+            lng: lng,
+            permissionGranted: true,
+            source: 'gps_live',
+          );
+        }
+      }
+    });
+  }
+
+  Future<void> _applyDetectedCity(
+    String rawCity, {
+    double? lat,
+    double? lng,
+    required bool permissionGranted,
+    required String source,
+  }) async {
+    final city = rawCity.trim();
+    if (city.isEmpty) return;
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('user_selected_city', city);
+    if (lat != null && lng != null && !(lat == 0 && lng == 0)) {
+      await prefs.setDouble('smart_reels_user_lat', lat);
+      await prefs.setDouble('smart_reels_user_lng', lng);
+    }
+
+    final bool changed = _currentCity.trim().toLowerCase() != city.toLowerCase();
+    if (changed && mounted) {
+      debugPrint("LOGCAT_DEBUG: [Location] Auto-updated city ($source): '$_currentCity' -> '$city' ($lat, $lng)");
+      setState(() {
+        _currentCity = city;
+      });
+    }
+
+    ReelsRecommendationService.instance.updateUserLocation(
+      lat: lat,
+      lng: lng,
+      city: city,
+      permissionGranted: permissionGranted,
+    );
+  }
+
+  Future<void> _detectCurrentLocation({
+    bool requestPermissionIfNeeded = true,
+    bool isAutoRefresh = false,
+  }) async {
     if (_isDetectingLocation) return;
+    if (isAutoRefresh &&
+        _manualCitySelectedAt != null &&
+        DateTime.now().difference(_manualCitySelectedAt!) < const Duration(minutes: 10)) {
+      return;
+    }
     if (mounted) setState(() => _isDetectingLocation = true);
 
     try {
-      // Request location permission before using the user's location.
-      // If permission is denied, continue using followed shops and personalized recommendations.
-      final granted = await ReelsRecommendationService.instance.requestLocationPermission();
-      if (!granted) {
-        debugPrint("LOGCAT_DEBUG: [Location] Permission denied; continuing with followed shops & personalized recommendations.");
-        ReelsRecommendationService.instance.setLocationPermissionGranted(false);
-        return;
+      bool granted = false;
+      if (requestPermissionIfNeeded) {
+        granted = await ReelsRecommendationService.instance.requestLocationPermission();
+      } else {
+        try {
+          final status = await Permission.locationWhenInUse.status;
+          granted = status.isGranted || status.isLimited;
+          ReelsRecommendationService.instance.setLocationPermissionGranted(granted);
+        } catch (_) {
+          granted = false;
+        }
       }
 
-      final prefs = await SharedPreferences.getInstance();
-      try {
-        final response = await http.get(Uri.parse('https://ipapi.co/json/')).timeout(const Duration(seconds: 4));
-        if (response.statusCode == 200) {
-          final data = jsonDecode(response.body);
-          final city = data['city']?.toString();
-          final lat = double.tryParse((data['latitude'] ?? '').toString());
-          final lng = double.tryParse((data['longitude'] ?? '').toString());
-          if (city != null && city.isNotEmpty) {
-            if (mounted) {
-              setState(() {
-                _currentCity = city;
-              });
-              await prefs.setString('user_selected_city', city);
-            }
-            ReelsRecommendationService.instance.updateUserLocation(
-              lat: lat,
-              lng: lng,
-              city: city,
-              permissionGranted: true,
-            );
-            return;
-          }
-        }
-      } catch (_) {}
+      if (granted) {
+        unawaited(
+          baltDeviceLocationChannel.invokeMethod('startLocationUpdates').catchError((_) {}),
+        );
+      } else {
+        debugPrint("LOGCAT_DEBUG: [Location] GPS permission not granted; falling back to IP geolocation.");
+        ReelsRecommendationService.instance.setLocationPermissionGranted(false);
+      }
 
-      try {
-        final response = await http.get(Uri.parse('http://ip-api.com/json/')).timeout(const Duration(seconds: 4));
-        if (response.statusCode == 200) {
-          final data = jsonDecode(response.body);
-          final city = (data['city'] ?? data['regionName'] ?? '').toString();
-          final lat = double.tryParse((data['lat'] ?? '').toString());
-          final lng = double.tryParse((data['lon'] ?? '').toString());
-          if (city.isNotEmpty && mounted) {
-            setState(() {
-              _currentCity = city;
-            });
-            await prefs.setString('user_selected_city', city);
-          }
-          ReelsRecommendationService.instance.updateUserLocation(
-            lat: lat,
-            lng: lng,
-            city: city,
-            permissionGranted: true,
+      // 1. Fresh device GPS + native Android Geocoder -> Nominatim zoom=18 -> BigDataCloud -> IP fallback
+      final detected = await detectRealUserLocation(preferFreshGps: true);
+      if (detected != null) {
+        final resolvedLocation = detected.bestExactLabel;
+        if (resolvedLocation.isNotEmpty && resolvedLocation != 'Current Location') {
+          await _applyDetectedCity(
+            resolvedLocation,
+            lat: detected.lat,
+            lng: detected.lng,
+            permissionGranted: granted,
+            source: detected.source,
           );
+          return;
         }
-      } catch (_) {}
+      }
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG: [Location] Auto-detection error: $e");
     } finally {
       if (mounted) setState(() => _isDetectingLocation = false);
     }
@@ -1384,6 +1581,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
     if (selectedCity != null && selectedCity.isNotEmpty && mounted) {
       debugPrint("LOGCAT_DEBUG: [HomeScreen] Location updated from Map: '$selectedCity'");
+      _manualCitySelectedAt = DateTime.now();
       setState(() {
         _currentCity = selectedCity;
       });
@@ -1467,45 +1665,27 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     try {
       if (_userRole == 'shopowner') {
         debugPrint("MYSQL_LOG: [HomeScreen] User is shopowner, skipping customer sync");
-        _fetchProfileStats();
         return;
       }
-      final user = FirebaseAuth.instance.currentUser;
-      if (user != null) {
-        debugPrint("MYSQL_LOG: [HomeScreen] Auto-syncing user to MySQL backend...");
-        debugPrint("MYSQL_LOG: [HomeScreen] URL: ${ApiConfig.baseUrl}/user/checkRegister");
-        final response = await http.post(
-          Uri.parse('${ApiConfig.baseUrl}/user/checkRegister'),
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-          },
-          body: {
-            "grant_type": "password",
-            "client_id": "saalai_app",
-            "email": user.email ?? '',
-            "password": "AutoSyncPassword123", // Dummy pass since it is an auto-sync bypass/lookup
-            "userMobile": user.email ?? '',
-            "deviceID": "balt_device_id_123",
-            "mobileType": "A",
-            "deviceToken": "balt_device_token",
-            "name": user.email != null ? user.email!.split('@')[0] : 'balt.user',
-            "referalCode": "",
-          },
-        ).timeout(const Duration(seconds: 10));
-        debugPrint("MYSQL_LOG: [HomeScreen] Success Status Code: ${response.statusCode}");
-        debugPrint("MYSQL_LOG: [HomeScreen] Success Response Body: ${response.body}");
-        if (response.statusCode == 200) {
-          final resData = jsonDecode(response.body);
-          if (resData['status'] == true && resData['response'] != null && resData['response']['access_token'] != null) {
-            final token = resData['response']['access_token'];
-            final prefs = await SharedPreferences.getInstance();
-            await prefs.setString('jwtToken', token);
-            debugPrint("MYSQL_LOG: [HomeScreen] Token saved successfully in auto-sync");
-            _fetchProfileStats();
+      final prefs = await SharedPreferences.getInstance();
+      final fbUser = FirebaseAuth.instance.currentUser;
+      final hadValidJwt = FeedPostFollowButton.isReelsBackendJwt(prefs.getString('jwtToken'));
+      final token = await FeedPostFollowButton.ensureReelsBackendJwt(
+        prefs,
+        fallbackEmail: _profileEmail.isNotEmpty ? _profileEmail : fbUser?.email,
+        fallbackMobile: fbUser?.phoneNumber,
+        fallbackName: _profileName.isNotEmpty ? _profileName : fbUser?.displayName,
+      );
+      if (token != null) {
+        final uid = FeedPostFollowButton.extractJwtUserId(token);
+        if (uid != null && _myUserId != uid) {
+          _myUserId = uid;
+          if (!hadValidJwt) {
+            debugPrint("MYSQL_LOG: [HomeScreen] Upgraded session to valid Reels backend JWT (userId=$uid)");
           }
         }
       } else {
-        debugPrint("MYSQL_LOG: [HomeScreen] Sync skipped: No current Firebase user found");
+        debugPrint("MYSQL_LOG: [HomeScreen] Sync skipped: no email/phone available yet");
       }
     } catch (e, stack) {
       debugPrint("MYSQL_LOG: [HomeScreen] Error syncing to MySQL: $e");
@@ -1525,6 +1705,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     HomeScreen.globalDeletedPostNotifier.removeListener(_handleGlobalDeletedPost);
     HomeScreen.globalPostSettingsNotifier.removeListener(_handleGlobalPostSettingsChange);
     FeedPostFollowButton.globalFollowNotifier.removeListener(_handleGlobalFollowStateChange);
+    FeedPostLikeButton.globalLikeNotifier.removeListener(_handleGlobalLikeStateChange);
     ReelsRecommendationService.instance.signalsChangedNotifier.removeListener(_handleRecommendationSignalsChanged);
     _homeFeedScrollController.dispose();
     _feedPageController.dispose();
@@ -1532,6 +1713,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _inlineDealsController.dispose();
     _tutorialManager.dispose();
     FeedVideoManager.disposeAllPooledControllers();
+    baltDeviceLocationChannel.setMethodCallHandler(null);
+    unawaited(baltDeviceLocationChannel.invokeMethod('stopLocationUpdates').catchError((_) {}));
     super.dispose();
   }
 
@@ -1540,6 +1723,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       _verifyUserAccountStatus();
       _syncLiveReelSettings();
+      unawaited(_detectCurrentLocation(requestPermissionIfNeeded: false, isAutoRefresh: true));
     }
   }
 

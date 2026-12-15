@@ -1,7 +1,14 @@
 part of 'home_screen.dart';
 
 extension _HomeScreenModalsPart on _HomeScreenState {
-  Future<void> _fetchRestaurants() async {
+  Future<void> _fetchRestaurants({bool force = false}) async {
+    if (!force &&
+        _registeredRestaurants.isNotEmpty &&
+        _lastRestaurantsFetchAt != null &&
+        DateTime.now().difference(_lastRestaurantsFetchAt!) < const Duration(seconds: 20)) {
+      return;
+    }
+    _lastRestaurantsFetchAt = DateTime.now();
     try {
       final prefs = await SharedPreferences.getInstance();
       _restaurantCovers.clear();
@@ -108,6 +115,7 @@ extension _HomeScreenModalsPart on _HomeScreenState {
               }
             });
             _saveFollowingRestaurantsCache(prefs, _followingRestaurants);
+            _precacheBrandLogos(list);
 
             // Resolve real-time server profile and MyDD deal status from API for all restaurants
             for (final rest in list) {
@@ -217,7 +225,7 @@ extension _HomeScreenModalsPart on _HomeScreenState {
     bool triggeredFollowingFetch = false;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
+      final token = await FeedPostFollowButton.ensureReelsBackendJwt(prefs);
       if (token == null) {
         if (mounted && _isLoadingFollowingRestaurants) {
           setState(() => _isLoadingFollowingRestaurants = false);
@@ -225,10 +233,26 @@ extension _HomeScreenModalsPart on _HomeScreenState {
         return;
       }
 
-      final response = await http.get(
+      var response = await http.get(
         Uri.parse('${ApiConfig.baseUrl}/user/profile-stats'),
         headers: {'Authorization': 'Bearer $token'},
       ).timeout(const Duration(seconds: 8));
+
+      if ((response.statusCode == 401 || response.statusCode == 403) &&
+          !response.body.toLowerCase().contains('deleted') &&
+          !response.body.toLowerCase().contains('suspended') &&
+          !response.body.toLowerCase().contains('deactivated')) {
+        final refreshed = await FeedPostFollowButton.ensureReelsBackendJwt(
+          prefs,
+          forceRefresh: true,
+        );
+        if (refreshed != null && refreshed.isNotEmpty) {
+          response = await http.get(
+            Uri.parse('${ApiConfig.baseUrl}/user/profile-stats'),
+            headers: {'Authorization': 'Bearer $refreshed'},
+          ).timeout(const Duration(seconds: 8));
+        }
+      }
 
       if (response.statusCode == 401 || response.statusCode == 403 || response.statusCode == 404) {
         final bodyStr = response.body.toLowerCase();
@@ -355,7 +379,11 @@ extension _HomeScreenModalsPart on _HomeScreenState {
           _shopownerOpeningHours = (data['openingHours'] ?? prefs.getString('userOpeningHours') ?? '').toString();
           if (parsedCover.isNotEmpty) _shopCoverUrl = parsedCover;
           _profilePhotoUrl = data['userPhoto'] ?? '';
-          _profileName = data['username'] ?? _profileName;
+          final serverUname = (data['username'] ?? '').toString().trim();
+          final bool isGenericServerName = RegExp(r'^user_\d+$', caseSensitive: false).hasMatch(serverUname);
+          if (serverUname.isNotEmpty && (!isGenericServerName || _profileName.trim().isEmpty)) {
+            _profileName = serverUname;
+          }
           _profileEmail = data['email'] ?? _profileEmail;
           if (data['password'] != null && data['password'].toString().isNotEmpty) {
             _profilePassword = data['password'].toString();
@@ -374,8 +402,8 @@ extension _HomeScreenModalsPart on _HomeScreenState {
           if (data['userPhoto'] != null) {
             prefs.setString('userPhoto', data['userPhoto']);
           }
-          if (data['username'] != null) {
-            prefs.setString('userName', data['username']);
+          if (_profileName.trim().isNotEmpty) {
+            prefs.setString('userName', _profileName.trim());
           }
           if (data['location'] != null && data['location'].toString().isNotEmpty) {
             prefs.setString('userLocation', data['location'].toString());
@@ -445,13 +473,28 @@ extension _HomeScreenModalsPart on _HomeScreenState {
       final Map<String, Map<String, dynamic>> followedMap = {};
       bool serverSucceeded = false;
 
-      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
+      final token = await FeedPostFollowButton.ensureReelsBackendJwt(prefs);
+      _myUserId ??= prefs.getInt('myUserId') ??
+          int.tryParse(prefs.getString('userId') ?? '') ??
+          FeedPostFollowButton.extractJwtUserId(token);
       if (token != null && _myUserId != null) {
         try {
-          final response = await http.get(
-            Uri.parse('${ApiConfig.baseUrl}/user/following/$_myUserId'),
-            headers: {'Authorization': 'Bearer $token'},
-          ).timeout(const Duration(seconds: 8));
+          Future<http.Response> fetchList(String bearer) => http.get(
+                Uri.parse('${ApiConfig.baseUrl}/user/following/$_myUserId'),
+                headers: {'Authorization': 'Bearer $bearer'},
+              ).timeout(const Duration(seconds: 8));
+
+          var response = await fetchList(token);
+          if (response.statusCode == 401 || response.statusCode == 403) {
+            final refreshed = await FeedPostFollowButton.ensureReelsBackendJwt(
+              prefs,
+              forceRefresh: true,
+            );
+            if (refreshed != null && refreshed.isNotEmpty) {
+              _myUserId = FeedPostFollowButton.extractJwtUserId(refreshed) ?? _myUserId;
+              response = await fetchList(refreshed);
+            }
+          }
 
           if (response.statusCode == 200) {
             serverSucceeded = true;
@@ -473,10 +516,12 @@ extension _HomeScreenModalsPart on _HomeScreenState {
                   itemMap['userPhoto'] = (pPhoto.isNotEmpty && !pPhoto.contains('photo-1568901346375')) ? pPhoto : '';
                   itemMap['logo'] = itemMap['userPhoto'];
                   followedMap[key] = itemMap;
-                  await prefs.setBool('following_$uname', true);
+                  await FeedPostFollowButton.writeLocalFollow(prefs, uname, true);
                 }
               }
             }
+          } else {
+            debugPrint("LOGCAT_DEBUG: [_fetchFollowingRestaurants] HTTP ${response.statusCode} for userId=$_myUserId");
           }
         } catch (e) {
           debugPrint("Server fetch following error: $e");
@@ -492,7 +537,7 @@ extension _HomeScreenModalsPart on _HomeScreenState {
           if (rName.isEmpty) continue;
           final key = rName.toLowerCase();
           final localOverride = FeedPostFollowButton.getRecentLocalOverride(rName);
-          final isFollowedLocally = prefs.getBool('following_$rName') == true;
+          final isFollowedLocally = FeedPostFollowButton.readLocalFollow(prefs, rName);
 
           final bool shouldFollow = localOverride ??
               (serverSucceeded ? followedMap.containsKey(key) : (followedMap.containsKey(key) || isFollowedLocally));
@@ -500,16 +545,20 @@ extension _HomeScreenModalsPart on _HomeScreenState {
           if (!shouldFollow) {
             followedMap.remove(key);
             if (serverSucceeded || localOverride == false) {
-              await prefs.setBool('following_$rName', false);
+              await FeedPostFollowButton.writeLocalFollow(prefs, rName, false);
             }
             continue;
           }
 
           if (shouldFollow) {
+            final bool wasInServerMap = followedMap.containsKey(key);
             final existing = followedMap[key] ?? {};
             final pPhoto = (raw['userPhoto'] ?? raw['logo'] ?? existing['userPhoto'] ?? existing['logo'] ?? '').toString().trim();
             final validPhoto = (pPhoto.isNotEmpty && pPhoto.startsWith('http') && !pPhoto.contains('photo-1568901346375')) ? pPhoto : '';
             final pCover = (raw['coverImage'] ?? raw['cover'] ?? existing['coverImage'] ?? existing['cover'] ?? '').toString().trim();
+            final int? localFollowTs = (!wasInServerMap && localOverride == true)
+                ? FeedPostFollowButton.getRecentLocalFollowTimestamp(rName)
+                : null;
 
             followedMap[key] = {
               ...existing,
@@ -529,8 +578,13 @@ extension _HomeScreenModalsPart on _HomeScreenState {
               'email': (raw['email'] ?? existing['email'] ?? '').toString().trim(),
               'shopId': raw['shopId'] ?? existing['shopId'],
               'isRewardEnabled': raw['isRewardEnabled'] ?? existing['isRewardEnabled'] ?? true,
+              if (existing['followedAt'] != null) 'followedAt': existing['followedAt'],
+              if (existing['followRecordId'] != null) 'followRecordId': existing['followRecordId'],
+              if (localFollowTs != null) '_pendingLocalFollowTs': localFollowTs,
+              if (localFollowTs != null && existing['followedAt'] == null)
+                'followedAt': DateTime.fromMillisecondsSinceEpoch(localFollowTs, isUtc: true).toIso8601String(),
             };
-            await prefs.setBool('following_$rName', true);
+            await FeedPostFollowButton.writeLocalFollow(prefs, rName, true);
           }
         }
       }
@@ -553,6 +607,38 @@ extension _HomeScreenModalsPart on _HomeScreenState {
           seenNames.add(nameKey);
         }
         list.add(item);
+      }
+
+      // Keep most recently followed shops first (pending local follows, then newest followedAt/followRecordId)
+      if (list.length > 1) {
+        final Map<Map<String, dynamic>, int> originalOrder = {
+          for (int i = 0; i < list.length; i++) list[i]: i,
+        };
+        int parseFollowedAtMs(Map<String, dynamic> m) {
+          final raw = m['followedAt']?.toString().trim() ?? '';
+          if (raw.isEmpty) return 0;
+          return DateTime.tryParse(raw)?.millisecondsSinceEpoch ?? 0;
+        }
+        int parseFollowRecordId(Map<String, dynamic> m) {
+          final raw = m['followRecordId'];
+          if (raw is int) return raw;
+          return int.tryParse(raw?.toString() ?? '') ?? 0;
+        }
+        list.sort((a, b) {
+          final int pa = (a['_pendingLocalFollowTs'] as int?) ?? 0;
+          final int pb = (b['_pendingLocalFollowTs'] as int?) ?? 0;
+          if (pa != pb) return pb.compareTo(pa);
+          final int ta = parseFollowedAtMs(a);
+          final int tb = parseFollowedAtMs(b);
+          if (ta != tb) return tb.compareTo(ta);
+          final int ra = parseFollowRecordId(a);
+          final int rb = parseFollowRecordId(b);
+          if (ra != rb) return rb.compareTo(ra);
+          return (originalOrder[a] ?? 0).compareTo(originalOrder[b] ?? 0);
+        });
+      }
+      for (final item in list) {
+        item.remove('_pendingLocalFollowTs');
       }
 
       // Fallback to cache only if server fetch did not succeed and list is empty
@@ -580,8 +666,33 @@ extension _HomeScreenModalsPart on _HomeScreenState {
       if (mounted) {
         setState(() {
           _followingRestaurants = list;
+          _followingCount = list.length;
           _isLoadingFollowingRestaurants = false;
         });
+        _precacheBrandLogos(list);
+      }
+
+      if (serverSucceeded) {
+        final idsMap = <String, int>{};
+        final shopIdsMap = <String, String>{};
+        final followedNames = <String>[];
+        for (final item in list) {
+          final n = (item['username'] ?? item['name'] ?? item['restaurantName'] ?? '').toString().trim();
+          if (n.isEmpty) continue;
+          followedNames.add(n);
+          final k = n.toLowerCase();
+          final rawId = item['id'];
+          final parsedId = rawId is int ? rawId : int.tryParse(rawId?.toString() ?? '');
+          if (parsedId != null) idsMap[k] = parsedId;
+          final sId = (item['shopId'] ?? '').toString().trim();
+          if (sId.isNotEmpty) shopIdsMap[k] = sId;
+        }
+        await FeedPostFollowButton.syncFromServerFollowingList(
+          prefs,
+          followedNames,
+          userIdsByLowerName: idsMap,
+          shopIdsByLowerName: shopIdsMap,
+        );
       }
       for (final f in list) {
         final fName = (f['username'] ?? f['name'] ?? f['restaurantName'] ?? '').toString().trim();

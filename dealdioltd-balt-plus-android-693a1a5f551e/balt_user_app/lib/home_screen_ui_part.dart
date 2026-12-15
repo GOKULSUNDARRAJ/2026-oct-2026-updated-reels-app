@@ -145,16 +145,17 @@ extension _HomeScreenUiPart on _HomeScreenState {
                       child: hasValidImage
                           ? CachedNetworkImage(
                               imageUrl: resolvedPhoto,
+                              cacheKey: resolvedPhoto,
                               width: 70,
                               height: 70,
+                              memCacheWidth: 252,
                               fit: BoxFit.cover,
                               alignment: Alignment.center,
-                              placeholder: (_, __) => Image.asset(
-                                'assets/icons/avatar_placeholder.png',
-                                width: 70,
-                                height: 70,
-                                fit: BoxFit.cover,
-                              ),
+                              fadeInDuration: Duration.zero,
+                              fadeOutDuration: Duration.zero,
+                              placeholderFadeInDuration: Duration.zero,
+                              useOldImageOnUrlChange: true,
+                              placeholder: (_, __) => const ColoredBox(color: Color(0xFFF5F5F5)),
                               errorWidget: (_, __, ___) => Image.asset(
                                 'assets/icons/avatar_placeholder.png',
                                 width: 70,
@@ -383,7 +384,11 @@ extension _HomeScreenUiPart on _HomeScreenState {
               KeyedSubtree(
                 key: isFirstFeedPost ? _tutorialFollowingTargetKey : null,
                 child: FeedPostFollowButton(
+                  key: ValueKey('feed_follow_${post['id']}_$username'),
                   targetUsername: username,
+                  targetUserId: post['userId'] is int
+                      ? post['userId'] as int
+                      : int.tryParse((post['userId'] ?? '').toString()),
                   userPhoto: userPhoto,
                   onFollowTap: () {
                     if (_tutorialManager.isHighlightingFollowing) {
@@ -589,7 +594,12 @@ extension _HomeScreenUiPart on _HomeScreenState {
                   return Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      FeedPostLikeButton(post: post),
+                      FeedPostLikeButton(
+                        key: ValueKey(
+                          'feed_like_${FeedPostLikeButton.resolvePostId(post) ?? post.hashCode}',
+                        ),
+                        post: post,
+                      ),
                       const SizedBox(width: 16),
                     ],
                   );
@@ -824,6 +834,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                           await prefs.setString('mydd_device_id', preservedDeviceId);
                         }
                         MyWalletBottomSheet.clearSessionCache();
+                        await FeedPostFollowButton.clearSessionCache(prefs: prefs);
                         MyDDAuthService.clearRateLimitState();
                         await ReelsCacheManager.instance.emptyCache();
                         await FirebaseAuth.instance.signOut();
@@ -1036,19 +1047,16 @@ extension _HomeScreenUiPart on _HomeScreenState {
                                   !photoToUse.contains('photo-1568901346375'))
                               ? CachedNetworkImage(
                                   imageUrl: photoToUse,
+                                  cacheKey: photoToUse,
                                   width: 110,
                                   height: 110,
+                                  memCacheWidth: 330,
                                   fit: BoxFit.cover,
-                                  placeholder: (context, url) => const Center(
-                                    child: SizedBox(
-                                      width: 24,
-                                      height: 24,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2.5,
-                                        color: Color(0xFFEF0028),
-                                      ),
-                                    ),
-                                  ),
+                                  fadeInDuration: Duration.zero,
+                                  fadeOutDuration: Duration.zero,
+                                  placeholderFadeInDuration: Duration.zero,
+                                  useOldImageOnUrlChange: true,
+                                  placeholder: (context, url) => const ColoredBox(color: Color(0xFFE2E8F0)),
                                   errorWidget: (context, url, error) => const Center(
                                     child: Icon(Icons.person, size: 70, color: Color(0xFFCBD5E1)),
                                   ),
@@ -1339,11 +1347,6 @@ extension _HomeScreenUiPart on _HomeScreenState {
                       _showNotificationSettingsBottomSheet,
                     ),
                     _buildCustomerMenuItem(
-                      Icons.shield_outlined,
-                      'Account privacy',
-                      _showAccountPrivacyBottomSheet,
-                    ),
-                    _buildCustomerMenuItem(
                       Icons.people_outline_rounded,
                       'Following',
                       _showCustomerFollowingBottomSheet,
@@ -1517,6 +1520,16 @@ extension _HomeScreenUiPart on _HomeScreenState {
   }
 
   void _showCustomerFollowingBottomSheet() {
+    VoidCallback? sheetFollowListener;
+    bool isSheetOpen = true;
+    StateSetter? activeSetSheetState;
+
+    unawaited(_fetchFollowingRestaurants().then((_) {
+      if (isSheetOpen && mounted) {
+        activeSetSheetState?.call(() {});
+      }
+    }));
+
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
@@ -1524,6 +1537,19 @@ extension _HomeScreenUiPart on _HomeScreenState {
       builder: (BuildContext ctx) {
         return StatefulBuilder(
           builder: (context, setSheetState) {
+            activeSetSheetState = setSheetState;
+            if (sheetFollowListener == null) {
+              sheetFollowListener = () {
+                if (isSheetOpen && mounted) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (isSheetOpen && mounted) {
+                      activeSetSheetState?.call(() {});
+                    }
+                  });
+                }
+              };
+              FeedPostFollowButton.globalFollowNotifier.addListener(sheetFollowListener!);
+            }
             return Container(
               height: MediaQuery.of(context).size.height * 0.75,
               decoration: const BoxDecoration(
@@ -1690,54 +1716,155 @@ extension _HomeScreenUiPart on _HomeScreenState {
                                   onPressed: () async {
                                     final prefs = await SharedPreferences.getInstance();
                                     final targetLower = username.trim().toLowerCase();
-                                    final targetId = item['id'] is int
+                                    int? targetId = item['id'] is int
                                         ? item['id'] as int
                                         : int.tryParse(item['id']?.toString() ?? '');
-                                    final shopIdStr = (item['shopId'] ?? '').toString().trim();
+                                    String shopIdStr = (item['shopId'] ?? '').toString().trim();
+                                    if (targetId == null || shopIdStr.isEmpty) {
+                                      for (final r in _registeredRestaurants) {
+                                        if (r is Map) {
+                                          final rn = (r['username'] ?? r['name'] ?? r['restaurantName'] ?? '')
+                                              .toString()
+                                              .trim()
+                                              .toLowerCase();
+                                          if (rn == targetLower) {
+                                            targetId ??= r['id'] is int
+                                                ? r['id'] as int
+                                                : int.tryParse(r['id']?.toString() ?? '');
+                                            if (shopIdStr.isEmpty) {
+                                              shopIdStr = (r['shopId'] ?? '').toString().trim();
+                                            }
+                                            break;
+                                          }
+                                        }
+                                      }
+                                    }
 
-                                    FeedPostFollowButton.recordLocalToggle(username, false);
-                                    await prefs.setBool('following_$username', false);
+                                    final removedCopy = Map<String, dynamic>.from(item is Map ? item : {'username': username});
+                                    FeedPostFollowButton.recordLocalToggle(
+                                      username,
+                                      false,
+                                      userId: targetId,
+                                      shopId: shopIdStr,
+                                    );
+                                    await FeedPostFollowButton.writeLocalFollow(prefs, username, false);
+                                    ReelsRecommendationService.instance.recordFollowChange(username, false);
                                     FeedPostFollowButton.globalFollowNotifier.value = {
                                       'username': username,
                                       'isFollowing': false,
+                                      'targetUserId': targetId,
+                                      'shopId': shopIdStr,
                                       'userPhoto': photo,
                                       'skipRefetch': true,
+                                      'ts': DateTime.now().millisecondsSinceEpoch,
                                     };
-                                    setState(() {
-                                      _followingRestaurants.removeWhere((e) {
-                                        final eName = (e['username'] ?? e['name'] ?? e['restaurantName'] ?? '')
-                                            .toString()
-                                            .trim()
-                                            .toLowerCase();
-                                        final eId = e['id'] is int
-                                            ? e['id'] as int
-                                            : int.tryParse(e['id']?.toString() ?? '');
-                                        if (targetId != null && eId != null && eId == targetId) return true;
-                                        return eName.isNotEmpty && eName == targetLower;
+                                    if (mounted) {
+                                      setState(() {
+                                        _followingRestaurants.removeWhere((e) {
+                                          final eName = (e['username'] ?? e['name'] ?? e['restaurantName'] ?? '')
+                                              .toString()
+                                              .trim()
+                                              .toLowerCase();
+                                          final eId = e['id'] is int
+                                              ? e['id'] as int
+                                              : int.tryParse(e['id']?.toString() ?? '');
+                                          if (targetId != null && eId != null && eId == targetId) return true;
+                                          return eName.isNotEmpty && eName == targetLower;
+                                        });
+                                        _followingCount = _followingRestaurants.length;
                                       });
-                                    });
-                                    setSheetState(() {});
+                                    }
+                                    if (isSheetOpen) setSheetState(() {});
                                     await _saveFollowingRestaurantsCache(
                                       prefs,
                                       _followingRestaurants,
                                     );
+
+                                    bool serverOk = false;
                                     try {
-                                      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
-                                      if (token != null && token.isNotEmpty) {
-                                        await http.post(
-                                          Uri.parse('${ApiConfig.baseUrl}/auth/unfollow'),
-                                          headers: {
-                                            'Content-Type': 'application/json',
-                                            'Authorization': 'Bearer $token',
-                                          },
-                                          body: jsonEncode({
-                                            if (targetId != null) 'followingId': targetId,
-                                            'targetUsername': username,
-                                            if (shopIdStr.isNotEmpty) 'shopId': shopIdStr,
-                                          }),
-                                        ).timeout(const Duration(seconds: 6));
+                                      String? token = await FeedPostFollowButton.ensureReelsBackendJwt(prefs);
+                                      if (targetId == null && username.trim().isNotEmpty) {
+                                        final uRes = await http
+                                            .get(
+                                              Uri.parse('${ApiConfig.baseUrl}/auth/user-by-name/${Uri.encodeComponent(username.trim())}'),
+                                            )
+                                            .timeout(const Duration(seconds: 5));
+                                        if (uRes.statusCode == 200) {
+                                          final uData = jsonDecode(uRes.body);
+                                          targetId = uData['id'] is int
+                                              ? uData['id'] as int
+                                              : int.tryParse(uData['id']?.toString() ?? '');
+                                          if (shopIdStr.isEmpty && uData['shopId'] != null) {
+                                            shopIdStr = uData['shopId'].toString().trim();
+                                          }
+                                        }
+                                      }
+                                      if (token != null && token.isNotEmpty && targetId != null) {
+                                        Future<http.Response> sendUnfollow(String bearer) => http
+                                            .post(
+                                              Uri.parse('${ApiConfig.baseUrl}/auth/unfollow'),
+                                              headers: {
+                                                'Content-Type': 'application/json',
+                                                'Authorization': 'Bearer $bearer',
+                                              },
+                                              body: jsonEncode({
+                                                'followingId': targetId,
+                                                'targetUsername': username,
+                                                if (shopIdStr.isNotEmpty) 'shopId': shopIdStr,
+                                              }),
+                                            )
+                                            .timeout(const Duration(seconds: 6));
+                                        var res = await sendUnfollow(token);
+                                        if (res.statusCode == 401 || res.statusCode == 403) {
+                                          final refreshed = await FeedPostFollowButton.ensureReelsBackendJwt(
+                                            prefs,
+                                            forceRefresh: true,
+                                          );
+                                          if (refreshed != null && refreshed.isNotEmpty) {
+                                            res = await sendUnfollow(refreshed);
+                                          }
+                                        }
+                                        serverOk = res.statusCode == 200;
                                       }
                                     } catch (_) {}
+
+                                    if (serverOk) {
+                                      if (shopIdStr.isNotEmpty) {
+                                        MyDDAuthService.unfollowAgent(agentId: shopIdStr).catchError((_) => false);
+                                      }
+                                    } else {
+                                      FeedPostFollowButton.recordLocalToggle(
+                                        username,
+                                        true,
+                                        userId: targetId,
+                                        shopId: shopIdStr,
+                                      );
+                                      await FeedPostFollowButton.writeLocalFollow(prefs, username, true);
+                                      ReelsRecommendationService.instance.recordFollowChange(username, true);
+                                      if (mounted) {
+                                        setState(() {
+                                          final exists = _followingRestaurants.any((e) =>
+                                              (e['username'] ?? e['name'] ?? e['restaurantName'] ?? '')
+                                                  .toString()
+                                                  .trim()
+                                                  .toLowerCase() ==
+                                              targetLower);
+                                          if (!exists) _followingRestaurants.insert(0, removedCopy);
+                                          _followingCount = _followingRestaurants.length;
+                                        });
+                                      }
+                                      if (isSheetOpen) setSheetState(() {});
+                                      await _saveFollowingRestaurantsCache(prefs, _followingRestaurants);
+                                      FeedPostFollowButton.globalFollowNotifier.value = {
+                                        'username': username,
+                                        'isFollowing': true,
+                                        'targetUserId': targetId,
+                                        'shopId': shopIdStr,
+                                        'userPhoto': photo,
+                                        'skipRefetch': true,
+                                        'ts': DateTime.now().millisecondsSinceEpoch,
+                                      };
+                                    }
                                   },
                                   style: OutlinedButton.styleFrom(
                                     side: const BorderSide(color: Color(0xFFE2E8F0)),
@@ -1788,7 +1915,13 @@ extension _HomeScreenUiPart on _HomeScreenState {
           },
         );
       },
-    );
+    ).whenComplete(() {
+      isSheetOpen = false;
+      activeSetSheetState = null;
+      if (sheetFollowListener != null) {
+        FeedPostFollowButton.globalFollowNotifier.removeListener(sheetFollowListener!);
+      }
+    });
   }
 
   void _showAccountPrivacyBottomSheet() {

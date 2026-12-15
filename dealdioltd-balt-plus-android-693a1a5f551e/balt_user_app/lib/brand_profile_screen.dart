@@ -657,11 +657,26 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
         queryParams['shopId'] = _targetUserId.toString();
       }
 
-      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
+      final token = await FeedPostFollowButton.ensureReelsBackendJwt(prefs);
+      final viewerId = FeedPostFollowButton.extractJwtUserId(token) ??
+          prefs.getInt('myUserId') ??
+          prefs.getInt('user_id') ??
+          int.tryParse(prefs.getString('userId') ?? '');
+      final viewerUsername = (prefs.getString('userName') ??
+              prefs.getString('username') ??
+              '')
+          .trim();
+      if (viewerId != null && viewerId > 0) {
+        queryParams['viewerId'] = viewerId.toString();
+      }
+      if (viewerUsername.isNotEmpty) {
+        queryParams['viewerUsername'] = viewerUsername;
+      }
+
       final uri = Uri.parse('${ApiConfig.baseUrl}/user/reels').replace(queryParameters: queryParams);
       final response = await http.get(
         uri,
-        headers: {if (token != null) 'Authorization': 'Bearer $token'},
+        headers: {if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token'},
       ).timeout(const Duration(seconds: 10));
 
       if (requestId != _fetchRequestId || !mounted) {
@@ -736,6 +751,10 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
           mediaItem['userPhoto'] = uPhoto.isNotEmpty ? uPhoto : widget.brandLogo;
           mediaItem['musicName'] = item['musicName'] ?? item['music_name'] ?? 'Original Sound';
           mediaItem['likes'] = (item['likesCount'] ?? item['likes_count'] ?? item['likes'] ?? '0').toString();
+          mediaItem['likesCount'] = FeedPostLikeButton.parseLikeCount(item['likesCount'] ?? item['likes_count'] ?? item['likes']);
+          mediaItem['isLiked'] = item['isLiked'] == true;
+          mediaItem['hasViewerLikeState'] = item['hasViewerLikeState'] == true;
+          FeedPostLikeButton.syncFromServer(mediaItem, prefs: prefs);
           mediaItem['comments'] = (item['commentsCount'] ?? item['comments_count'] ?? item['comments'] ?? '0').toString();
           mediaItem['shares'] = (item['sharesCount'] ?? item['shares_count'] ?? item['shares'] ?? '0').toString();
           mediaItem['views'] = (item['viewsCount'] ?? item['views_count'] ?? item['views'] ?? '0').toString();
@@ -957,10 +976,25 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
 
   void _onGlobalFollowChanged() {
     final event = FeedPostFollowButton.globalFollowNotifier.value;
-    if (event != null && mounted) {
-      final uname = event['username']?.toString();
+    if (event == null || !mounted) return;
+    final myKey = widget.brandName.trim().toLowerCase();
+    if (event['batchSync'] == true && event['followed'] is List) {
+      final override = FeedPostFollowButton.getRecentLocalOverride(myKey);
+      final followedSet = (event['followed'] as List)
+          .map((e) => e.toString().trim().toLowerCase())
+          .toSet();
+      final nextFollowing = override ?? followedSet.contains(myKey);
+      if (_isFollowing != nextFollowing) {
+        setState(() {
+          _isFollowing = nextFollowing;
+        });
+      }
+      return;
+    }
+    final uname = event['username']?.toString();
+    if (uname != null && uname.trim().toLowerCase() == myKey) {
       final isF = event['isFollowing'] == true;
-      if (uname != null && uname.trim().toLowerCase() == widget.brandName.trim().toLowerCase()) {
+      if (_isFollowing != isF) {
         setState(() {
           _isFollowing = isF;
         });
@@ -2185,19 +2219,16 @@ class _BrandHeaderDelegate extends SliverPersistentHeaderDelegate {
                             !displayLogo.contains('photo-1568901346375'))
                         ? CachedNetworkImage(
                             imageUrl: displayLogo,
+                            cacheKey: displayLogo,
                             width: 84,
                             height: 84,
+                            memCacheWidth: 252,
                             fit: BoxFit.cover,
-                            placeholder: (_, __) => const Center(
-                              child: SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Color(0xFFEF0028),
-                                ),
-                              ),
-                            ),
+                            fadeInDuration: Duration.zero,
+                            fadeOutDuration: Duration.zero,
+                            placeholderFadeInDuration: Duration.zero,
+                            useOldImageOnUrlChange: true,
+                            placeholder: (_, __) => const ColoredBox(color: Color(0xFFF5F5F5)),
                             errorWidget: (_, __, ___) => Image.asset(
                               'assets/icons/avatar_placeholder.png',
                               width: 84,

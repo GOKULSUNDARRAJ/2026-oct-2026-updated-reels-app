@@ -84,6 +84,9 @@ Future<void> _initNoMediaDirectories() async {
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Keep decoded shop logos and recent thumbnails pinned in RAM across tab switches
+  PaintingBinding.instance.imageCache.maximumSize = 600;
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 150 * 1024 * 1024;
   VisibilityDetectorController.instance.updateInterval = Duration.zero;
   
   // Catch any unhandled asynchronous errors globally (e.g. from third-party plugins)

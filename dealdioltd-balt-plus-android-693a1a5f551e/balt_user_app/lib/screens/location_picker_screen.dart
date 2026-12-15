@@ -10,27 +10,49 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../api_config.dart';
 import '../brand_profile_screen.dart';
 
-class _DetectedUserLocation {
+class DetectedUserLocation {
   final double lat;
   final double lng;
+  final String? area;
   final String? city;
   final String? region;
   final String? country;
+  final String? fullAddress;
   final String source;
 
-  const _DetectedUserLocation({
+  const DetectedUserLocation({
     required this.lat,
     required this.lng,
+    this.area,
     this.city,
     this.region,
     this.country,
+    this.fullAddress,
     required this.source,
   });
 
+  /// Exact neighborhood/sub-locality name (e.g. "Trustpuram, Kodambakkam" or "Kodambakkam"),
+  /// falling back to city -> region -> country.
+  String get bestExactLabel {
+    if (area != null && area!.trim().isNotEmpty) return area!.trim();
+    if (city != null && city!.trim().isNotEmpty) return city!.trim();
+    if (region != null && region!.trim().isNotEmpty) return region!.trim();
+    if (country != null && country!.trim().isNotEmpty) return country!.trim();
+    return 'Current Location';
+  }
+
   String get displayLabel {
+    final primary = bestExactLabel;
     final parts = <String>[
-      if (city != null && city!.trim().isNotEmpty) city!.trim(),
-      if (region != null && region!.trim().isNotEmpty && region!.trim().toLowerCase() != city?.trim().toLowerCase())
+      if (primary.isNotEmpty && primary != 'Current Location') primary,
+      if (city != null &&
+          city!.trim().isNotEmpty &&
+          !primary.toLowerCase().contains(city!.trim().toLowerCase()))
+        city!.trim(),
+      if (region != null &&
+          region!.trim().isNotEmpty &&
+          !primary.toLowerCase().contains(region!.trim().toLowerCase()) &&
+          region!.trim().toLowerCase() != city?.trim().toLowerCase())
         region!.trim(),
     ];
     if (parts.isNotEmpty) return parts.join(', ');
@@ -39,38 +61,136 @@ class _DetectedUserLocation {
   }
 }
 
-const MethodChannel _deviceLocationChannel = MethodChannel('balt_device_location');
+const MethodChannel baltDeviceLocationChannel = MethodChannel('balt_device_location');
 
-Future<_DetectedUserLocation?> _detectRealUserLocation() async {
-  // 1. Try real device GPS via Android LocationManager (when permission is granted)
+Future<Map<String, String?>> reverseGeocodeCoordinates(double lat, double lng) async {
+  // 1. OpenStreetMap Nominatim at zoom=18 for exact neighborhood/suburb (e.g. Trustpuram, Kodambakkam)
   try {
-    final raw = await _deviceLocationChannel
-        .invokeMethod<dynamic>('getLastKnownLocation')
-        .timeout(const Duration(seconds: 2));
+    final rev = await http
+        .get(
+          Uri.parse('https://nominatim.openstreetmap.org/reverse?lat=$lat&lon=$lng&format=json&zoom=18&addressdetails=1'),
+          headers: {'User-Agent': 'RedCherryApp/1.0'},
+        )
+        .timeout(const Duration(seconds: 4));
+    if (rev.statusCode == 200) {
+      final d = jsonDecode(rev.body);
+      final addr = d is Map ? d['address'] : null;
+      if (addr is Map) {
+        final neighbourhood = (addr['neighbourhood'] ?? addr['quarter'] ?? addr['residential'])?.toString().trim();
+        final suburb = (addr['suburb'] ?? addr['city_district'] ?? addr['town'] ?? addr['village'])?.toString().trim();
+        final city = (addr['city'] ?? addr['town'] ?? addr['municipality'] ?? addr['state_district'] ?? addr['county'] ?? addr['state'])
+            ?.toString()
+            .trim();
+        final region = addr['state']?.toString().trim();
+        final country = addr['country']?.toString().trim();
+        final displayName = d['display_name']?.toString().trim();
+
+        String? area;
+        if (neighbourhood != null && neighbourhood.isNotEmpty && suburb != null && suburb.isNotEmpty && neighbourhood.toLowerCase() != suburb.toLowerCase()) {
+          final combined = '$neighbourhood, $suburb';
+          area = combined.length <= 32 ? combined : neighbourhood;
+        } else if (neighbourhood != null && neighbourhood.isNotEmpty) {
+          area = neighbourhood;
+        } else if (suburb != null && suburb.isNotEmpty) {
+          area = suburb;
+        } else {
+          area = city;
+        }
+
+        if (area != null && area.isNotEmpty) {
+          return {
+            'area': area,
+            'city': (city != null && city.isNotEmpty) ? city : area,
+            'region': (region != null && region.isNotEmpty) ? region : null,
+            'country': (country != null && country.isNotEmpty) ? country : null,
+            'fullAddress': (displayName != null && displayName.isNotEmpty) ? displayName : null,
+          };
+        }
+      }
+    }
+  } catch (_) {}
+
+  // 2. BigDataCloud free reverse geocode fallback (check informative locality tiers too)
+  try {
+    final res = await http
+        .get(
+          Uri.parse(
+            'https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=$lat&longitude=$lng&localityLanguage=en',
+          ),
+        )
+        .timeout(const Duration(seconds: 4));
+    if (res.statusCode == 200) {
+      final d = jsonDecode(res.body);
+      if (d is Map) {
+        final rawCity = (d['city'] ?? '').toString().trim();
+        final rawLocality = (d['locality'] ?? '').toString().trim();
+        final rawRegion = (d['principalSubdivision'] ?? '').toString().trim();
+        final rawCountry = (d['countryName'] ?? '').toString().trim();
+        String? subArea;
+        final locInfo = d['localityInfo'];
+        if (locInfo is Map && locInfo['administrative'] is List) {
+          final admins = (locInfo['administrative'] as List).whereType<Map>().toList();
+          // Higher adminLevel = more specific local division / zone / ward
+          admins.sort((a, b) => ((b['adminLevel'] as num?) ?? 0).compareTo((a['adminLevel'] as num?) ?? 0));
+          for (final a in admins) {
+            final name = (a['name'] ?? '').toString().trim();
+            final lvl = (a['adminLevel'] as num?)?.toInt() ?? 0;
+            if (lvl >= 9 && name.isNotEmpty && name.toLowerCase() != rawCity.toLowerCase()) {
+              subArea = name;
+              break;
+            }
+          }
+        }
+        final city = rawCity.isNotEmpty
+            ? rawCity
+            : (rawLocality.isNotEmpty ? rawLocality : rawRegion);
+        final area = (subArea != null && subArea.isNotEmpty)
+            ? subArea
+            : (rawLocality.isNotEmpty ? rawLocality : city);
+        if (area.isNotEmpty) {
+          return {
+            'area': area,
+            'city': city.isNotEmpty ? city : area,
+            'region': rawRegion.isNotEmpty ? rawRegion : null,
+            'country': rawCountry.isNotEmpty ? rawCountry : null,
+            'fullAddress': null,
+          };
+        }
+      }
+    }
+  } catch (_) {}
+
+  return {'area': null, 'city': null, 'region': null, 'country': null, 'fullAddress': null};
+}
+
+Future<DetectedUserLocation?> detectRealUserLocation({bool preferFreshGps = true}) async {
+  // 1. Try real device GPS via Android LocationManager + native Android Geocoder (when permission is granted)
+  try {
+    final raw = await baltDeviceLocationChannel
+        .invokeMethod<dynamic>(preferFreshGps ? 'getCurrentLocation' : 'getLastKnownLocation')
+        .timeout(const Duration(seconds: 6));
     if (raw is Map) {
       final lat = (raw['lat'] as num?)?.toDouble();
       final lng = (raw['lng'] as num?)?.toDouble();
       if (lat != null && lng != null && !(lat == 0 && lng == 0)) {
-        String? city;
-        String? region;
-        String? country;
-        try {
-          final rev = await http
-              .get(
-                Uri.parse('https://nominatim.openstreetmap.org/reverse?lat=$lat&lon=$lng&format=json&zoom=10'),
-                headers: {'User-Agent': 'BaltReelsApp/1.0'},
-              )
-              .timeout(const Duration(seconds: 3));
-          if (rev.statusCode == 200) {
-            final d = jsonDecode(rev.body);
-            final addr = d is Map ? d['address'] : null;
-            if (addr is Map) {
-              city = (addr['city'] ?? addr['town'] ?? addr['suburb'] ?? addr['state_district'])?.toString();
-              region = addr['state']?.toString();
-              country = addr['country']?.toString();
-            }
+        String? area = raw['area']?.toString().trim();
+        String? city = raw['city']?.toString().trim();
+        String? region = raw['region']?.toString().trim();
+        String? country = raw['country']?.toString().trim();
+        String? fullAddress = raw['fullAddress']?.toString().trim();
+
+        // If native geocoder didn't find a sub-locality (area empty or only matches broad city),
+        // also try Nominatim zoom=18 to see if a neighborhood/suburb is available.
+        if (area == null || area.isEmpty || (city != null && area.toLowerCase() == city.toLowerCase())) {
+          final rev = await reverseGeocodeCoordinates(lat, lng);
+          if (rev['area'] != null && rev['area']!.isNotEmpty) {
+            area = rev['area'];
           }
-        } catch (_) {}
+          city = (city != null && city.isNotEmpty) ? city : rev['city'];
+          region = (region != null && region.isNotEmpty) ? region : rev['region'];
+          country = (country != null && country.isNotEmpty) ? country : rev['country'];
+          fullAddress = (fullAddress != null && fullAddress.isNotEmpty) ? fullAddress : rev['fullAddress'];
+        }
 
         try {
           final prefs = await SharedPreferences.getInstance();
@@ -78,12 +198,14 @@ Future<_DetectedUserLocation?> _detectRealUserLocation() async {
           await prefs.setDouble('smart_reels_user_lng', lng);
         } catch (_) {}
 
-        return _DetectedUserLocation(
+        return DetectedUserLocation(
           lat: lat,
           lng: lng,
-          city: city,
-          region: region,
-          country: country,
+          area: (area != null && area.isNotEmpty) ? area : null,
+          city: (city != null && city.isNotEmpty) ? city : null,
+          region: (region != null && region.isNotEmpty) ? region : null,
+          country: (country != null && country.isNotEmpty) ? country : null,
+          fullAddress: (fullAddress != null && fullAddress.isNotEmpty) ? fullAddress : null,
           source: 'gps',
         );
       }
@@ -103,7 +225,7 @@ Future<_DetectedUserLocation?> _detectRealUserLocation() async {
           await prefs.setDouble('smart_reels_user_lat', lat);
           await prefs.setDouble('smart_reels_user_lng', lng);
         } catch (_) {}
-        return _DetectedUserLocation(
+        return DetectedUserLocation(
           lat: lat,
           lng: lng,
           city: d['city']?.toString(),
@@ -128,7 +250,7 @@ Future<_DetectedUserLocation?> _detectRealUserLocation() async {
           await prefs.setDouble('smart_reels_user_lat', lat);
           await prefs.setDouble('smart_reels_user_lng', lng);
         } catch (_) {}
-        return _DetectedUserLocation(
+        return DetectedUserLocation(
           lat: lat,
           lng: lng,
           city: d['city']?.toString(),
@@ -153,7 +275,7 @@ Future<_DetectedUserLocation?> _detectRealUserLocation() async {
           await prefs.setDouble('smart_reels_user_lat', lat);
           await prefs.setDouble('smart_reels_user_lng', lng);
         } catch (_) {}
-        return _DetectedUserLocation(
+        return DetectedUserLocation(
           lat: lat,
           lng: lng,
           city: d['city']?.toString(),
@@ -172,7 +294,7 @@ Future<_DetectedUserLocation?> _detectRealUserLocation() async {
     final savedLng = prefs.getDouble('smart_reels_user_lng');
     final savedCity = prefs.getString('user_selected_city');
     if (savedLat != null && savedLng != null && !(savedLat == 0 && savedLng == 0)) {
-      return _DetectedUserLocation(
+      return DetectedUserLocation(
         lat: savedLat,
         lng: savedLng,
         city: savedCity,
@@ -183,6 +305,8 @@ Future<_DetectedUserLocation?> _detectRealUserLocation() async {
 
   return null;
 }
+
+Future<DetectedUserLocation?> _detectRealUserLocation() => detectRealUserLocation(preferFreshGps: true);
 
 class BaltMapLocationPickerScreen extends StatefulWidget {
   final String initialCity;
@@ -517,19 +641,23 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
     try {
       final detected = await _detectRealUserLocation();
       if (mounted && detected != null) {
+        final resolvedArea = detected.bestExactLabel;
         final city = detected.city;
         final region = detected.region;
         final country = detected.country;
-        final resolvedCity = (city != null && city.isNotEmpty) ? city : 'Current Location';
-        final address = [
+        final fallbackAddress = [
+          if (city != null && city.isNotEmpty && !resolvedArea.toLowerCase().contains(city.toLowerCase())) city,
           if (region != null && region.isNotEmpty) region,
           if (country != null && country.isNotEmpty) country,
         ].join(', ');
+        final displayAddress = (detected.fullAddress != null && detected.fullAddress!.isNotEmpty)
+            ? detected.fullAddress!
+            : (fallbackAddress.isNotEmpty ? '$resolvedArea, $fallbackAddress' : resolvedArea);
 
         setState(() {
           _selectedShop = null;
-          _selectedPlaceName = resolvedCity;
-          _addressText = address.isNotEmpty ? '$resolvedCity, $address' : resolvedCity;
+          _selectedPlaceName = resolvedArea;
+          _addressText = displayAddress;
           _userLat = detected.lat;
           _userLng = detected.lng;
           _gpsLat = detected.lat;
@@ -538,14 +666,14 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
         });
 
         await _saveRecentSearch({
-          'primary': resolvedCity,
-          'secondary': address.isNotEmpty ? address : 'Current Location',
+          'primary': resolvedArea,
+          'secondary': displayAddress,
           'tag': 'GPS',
           'lat': _userLat.toString(),
           'lng': _userLng.toString(),
         });
 
-        debugPrint("LOGCAT_DEBUG: [BaltMap] Location detected (${detected.source}): $resolvedCity (Lat: $_userLat, Lng: $_userLng)");
+        debugPrint("LOGCAT_DEBUG: [BaltMap] Location detected (${detected.source}): $resolvedArea (Lat: $_userLat, Lng: $_userLng)");
         if (_mapReady) {
           _mapController.move(ll.LatLng(_userLat - 0.006, _userLng), 13.5);
         }
@@ -578,17 +706,46 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
                       _mapReady = true;
                       _mapController.move(ll.LatLng(_userLat - 0.006, _userLng), 13.5);
                     },
-                    onTap: (_, point) {
+                    onTap: (_, point) async {
                       debugPrint("LOGCAT_DEBUG: [BaltMap] Map tapped at Lat: ${point.latitude}, Lng: ${point.longitude}");
                       setState(() {
                         _selectedShop = null;
                         _selectedRecentIndex = -1;
                         _userLat = point.latitude;
                         _userLng = point.longitude;
-                        _selectedPlaceName = "Selected Pin Location";
+                        _selectedPlaceName = "Locating...";
                         _addressText = "${_userLat.toStringAsFixed(4)}, ${_userLng.toStringAsFixed(4)}";
                       });
                       _mapController.move(point, 14.0);
+                      try {
+                        String? area;
+                        String? fullAddr;
+                        try {
+                          final raw = await baltDeviceLocationChannel.invokeMethod<dynamic>(
+                            'reverseGeocode',
+                            {'lat': point.latitude, 'lng': point.longitude},
+                          ).timeout(const Duration(seconds: 3));
+                          if (raw is Map) {
+                            area = (raw['area'] ?? raw['city'])?.toString().trim();
+                            fullAddr = raw['fullAddress']?.toString().trim();
+                          }
+                        } catch (_) {}
+                        if (area == null || area.isEmpty) {
+                          final rev = await reverseGeocodeCoordinates(point.latitude, point.longitude);
+                          area = rev['area'] ?? rev['city'];
+                          fullAddr = (fullAddr != null && fullAddr.isNotEmpty) ? fullAddr : rev['fullAddress'];
+                        }
+                        if (mounted &&
+                            (_userLat - point.latitude).abs() < 0.0001 &&
+                            (_userLng - point.longitude).abs() < 0.0001) {
+                          setState(() {
+                            _selectedPlaceName = (area != null && area.isNotEmpty) ? area : "Selected Location";
+                            if (fullAddr != null && fullAddr.isNotEmpty) {
+                              _addressText = fullAddr;
+                            }
+                          });
+                        }
+                      } catch (_) {}
                     },
                   ),
                   children: [

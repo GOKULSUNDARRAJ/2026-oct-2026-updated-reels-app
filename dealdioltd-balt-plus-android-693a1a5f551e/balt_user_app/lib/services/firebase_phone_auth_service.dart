@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
@@ -6,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../api_config.dart';
 import '../country_data.dart';
 import '../mydd_auth_service.dart';
+import '../widgets/home_feed_widgets.dart';
 import '../widgets/my_wallet_bottom_sheet.dart';
 
 /// Shared helper for hybrid MyDD Points + Firebase Phone OTP authentication,
@@ -182,7 +184,7 @@ class FirebasePhoneAuthService {
           ? myddResult.userName!.trim()
           : effectiveName;
 
-      await _syncReelsBackend(
+      final String? reelsJwt = await _syncReelsBackend(
         cleanMobile: cleanMobile,
         fullPhoneNumber: fullPhoneNumber,
         finalEmail: finalEmail,
@@ -194,6 +196,7 @@ class FirebasePhoneAuthService {
       await _persistMyddSession(
         prefs: prefs,
         token: token,
+        reelsBackendJwt: reelsJwt,
         refreshToken: myddResult.refreshToken,
         resolvedBaseUrl: myddResult.resolvedBaseUrl,
         resolvedCountryId: country.id,
@@ -293,7 +296,7 @@ class FirebasePhoneAuthService {
           : effectiveName;
 
       // 3. Register / Sync in Reels App Backend (/user/checkRegister)
-      await _syncReelsBackend(
+      final String? reelsJwt = await _syncReelsBackend(
         cleanMobile: cleanMobile,
         fullPhoneNumber: fullPhoneNumber,
         finalEmail: finalEmail,
@@ -315,6 +318,7 @@ class FirebasePhoneAuthService {
       await _persistMyddSession(
         prefs: prefs,
         token: finalToken,
+        reelsBackendJwt: reelsJwt,
         refreshToken: myddResult.refreshToken,
         resolvedBaseUrl: myddResult.resolvedBaseUrl,
         resolvedCountryId: resolvedCountryId,
@@ -333,7 +337,7 @@ class FirebasePhoneAuthService {
     }
   }
 
-  static Future<void> _syncReelsBackend({
+  static Future<String?> _syncReelsBackend({
     required String cleanMobile,
     required String fullPhoneNumber,
     required String finalEmail,
@@ -343,7 +347,7 @@ class FirebasePhoneAuthService {
     try {
       final devId = 'balt_user_dev_$cleanMobile';
       final mobileType = (!kIsWeb && Platform.isIOS) ? 'I' : 'A';
-      await http
+      final res = await http
           .post(
             Uri.parse('${ApiConfig.baseUrl}/user/checkRegister'),
             headers: {'Content-Type': 'application/x-www-form-urlencoded'},
@@ -361,14 +365,25 @@ class FirebasePhoneAuthService {
             },
           )
           .timeout(const Duration(seconds: 15));
+      if (res.statusCode == 200) {
+        final data = jsonDecode(res.body);
+        final jwt = (data is Map && data['response'] is Map)
+            ? (data['response']['access_token'] ?? '').toString().trim()
+            : '';
+        if (FeedPostFollowButton.isReelsBackendJwt(jwt)) {
+          return jwt;
+        }
+      }
     } catch (e) {
       debugPrint('[PhoneAuth] Reels Backend checkRegister note: $e');
     }
+    return null;
   }
 
   static Future<void> _persistMyddSession({
     required SharedPreferences prefs,
     required String token,
+    String? reelsBackendJwt,
     String? refreshToken,
     String? resolvedBaseUrl,
     required String resolvedCountryId,
@@ -381,8 +396,18 @@ class FirebasePhoneAuthService {
     required MyDDAuthResult myddResult,
   }) async {
     MyWalletBottomSheet.clearSessionCache();
-    await prefs.setString('auth_token', token);
-    await prefs.setString('jwtToken', token);
+    await FeedPostFollowButton.clearSessionCache(prefs: prefs);
+    final String effectiveBackendToken =
+        (reelsBackendJwt != null && FeedPostFollowButton.isReelsBackendJwt(reelsBackendJwt))
+            ? reelsBackendJwt
+            : token;
+    await prefs.setString('auth_token', effectiveBackendToken);
+    await prefs.setString('jwtToken', effectiveBackendToken);
+    final int? backendUid = FeedPostFollowButton.extractJwtUserId(effectiveBackendToken);
+    if (backendUid != null) {
+      await prefs.setInt('myUserId', backendUid);
+      await prefs.setString('userId', backendUid.toString());
+    }
     await prefs.setString('userEmail', finalEmail);
     await prefs.setString('userName', finalUsername);
     await prefs.setString('userMobile', fullPhoneNumber);

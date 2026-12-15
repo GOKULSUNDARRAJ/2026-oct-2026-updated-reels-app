@@ -31,8 +31,8 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
 
       // 0. Check recent in-memory toggle & local SharedPreferences immediately!
       final recentToggle = FeedPostFollowButton.getRecentLocalOverride(widget.brandName);
-      final isFollowedLocally = recentToggle ?? (prefs.getBool('following_${widget.brandName}') == true);
-      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
+      final isFollowedLocally = recentToggle ?? FeedPostFollowButton.readLocalFollow(prefs, widget.brandName);
+      final token = await FeedPostFollowButton.ensureReelsBackendJwt(prefs);
       if (mounted) {
         setState(() {
           _isFollowing = isFollowedLocally;
@@ -89,12 +89,34 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
                 _totalSwipes = _reelSwipes + _postSwipes;
               }
               final activeOverride = FeedPostFollowButton.getRecentLocalOverride(widget.brandName);
+              final bool hasValidReelsJwt = FeedPostFollowButton.isReelsBackendJwt(token);
               final bool resolvedFollowing = activeOverride ??
-                  ((token != null && shopData['isFollowing'] != null)
+                  ((hasValidReelsJwt && shopData['isFollowing'] != null)
                       ? (shopData['isFollowing'] == true)
                       : isFollowedLocally);
+              final bool changedFromLocal = resolvedFollowing != isFollowedLocally;
               _isFollowing = resolvedFollowing;
-              prefs.setBool('following_${widget.brandName}', resolvedFollowing);
+              if (hasValidReelsJwt || activeOverride != null) {
+                FeedPostFollowButton.writeLocalFollow(prefs, widget.brandName, resolvedFollowing);
+                FeedPostFollowButton.updateCachedFollowStatus(
+                  widget.brandName,
+                  resolvedFollowing,
+                  userId: _targetUserId,
+                  shopId: (shopData['shopId'] ?? _shopId)?.toString().trim(),
+                );
+                if (changedFromLocal) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    FeedPostFollowButton.globalFollowNotifier.value = {
+                      'username': widget.brandName,
+                      'isFollowing': resolvedFollowing,
+                      'targetUserId': _targetUserId,
+                      'shopId': (shopData['shopId'] ?? _shopId)?.toString().trim(),
+                      'skipRefetch': true,
+                      'ts': DateTime.now().millisecondsSinceEpoch,
+                    };
+                  });
+                }
+              }
               _createdAt = (shopData['createdAt'] ?? '').toString();
               final newShopId = (shopData['shopId'] ?? '').toString().trim();
               if (newShopId.isNotEmpty) {
@@ -270,11 +292,20 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
               final statusData = jsonDecode(statusResponse.body);
               final activeOverride = FeedPostFollowButton.getRecentLocalOverride(widget.brandName);
               final isF = activeOverride ?? (statusData['following'] == true);
-              await prefs.setBool('following_${widget.brandName}', isF);
+              await FeedPostFollowButton.writeLocalFollow(prefs, widget.brandName, isF);
+              FeedPostFollowButton.updateCachedFollowStatus(
+                widget.brandName,
+                isF,
+                userId: _targetUserId,
+                shopId: _shopId,
+              );
               FeedPostFollowButton.globalFollowNotifier.value = {
                 'username': widget.brandName,
                 'isFollowing': isF,
+                'targetUserId': _targetUserId,
+                'shopId': _shopId,
                 'skipRefetch': true,
+                'ts': DateTime.now().millisecondsSinceEpoch,
               };
               int countVal = _followersCount;
               if (statusData['followersCount'] != null) {
@@ -319,9 +350,16 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
         );
         return;
       }
-      final newFollow = !_isFollowing;
-      FeedPostFollowButton.recordLocalToggle(widget.brandName, newFollow);
-      await prefs.setBool('following_${widget.brandName}', newFollow);
+      final previousFollow = _isFollowing;
+      final previousFollowersCount = _followersCount;
+      final newFollow = !previousFollow;
+      FeedPostFollowButton.recordLocalToggle(
+        widget.brandName,
+        newFollow,
+        userId: _targetUserId,
+        shopId: _shopId,
+      );
+      await FeedPostFollowButton.writeLocalFollow(prefs, widget.brandName, newFollow);
 
       final countKey = 'follower_count_${widget.brandName}';
       final currentCount = prefs.getInt(countKey) ?? 0;
@@ -334,9 +372,101 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
       FeedPostFollowButton.globalFollowNotifier.value = {
         'username': widget.brandName,
         'isFollowing': newFollow,
+        'targetUserId': _targetUserId,
+        'shopId': _shopId,
+        'userPhoto': _logoUrl,
         'skipRefetch': true,
         'ts': DateTime.now().millisecondsSinceEpoch,
       };
+
+      if (mounted) {
+        setState(() {
+          _isFollowing = newFollow;
+          if (_isFollowing) {
+            _followersCount++;
+          } else {
+            _followersCount = (_followersCount > 0) ? _followersCount - 1 : 0;
+          }
+        });
+      }
+
+      if (_targetUserId == null && widget.brandName.trim().isNotEmpty) {
+        try {
+          final uRes = await http
+              .get(Uri.parse('${ApiConfig.baseUrl}/auth/user-by-name/${Uri.encodeComponent(widget.brandName.trim())}'))
+              .timeout(const Duration(seconds: 5));
+          if (uRes.statusCode == 200) {
+            final uData = jsonDecode(uRes.body);
+            _targetUserId = uData['id'] is int
+                ? uData['id'] as int
+                : int.tryParse(uData['id']?.toString() ?? '');
+            if ((_shopId == null || _shopId!.isEmpty) && uData['shopId'] != null) {
+              _shopId = uData['shopId'].toString().trim();
+            }
+          }
+        } catch (_) {}
+      }
+
+      bool serverOk = false;
+      final token = await FeedPostFollowButton.ensureReelsBackendJwt(prefs);
+      if (_targetUserId != null && token != null && token.isNotEmpty) {
+        final url = newFollow
+            ? '${ApiConfig.baseUrl}/auth/follow'
+            : '${ApiConfig.baseUrl}/auth/unfollow';
+
+        Future<http.Response> sendToggle(String bearer) => http
+            .post(
+              Uri.parse(url),
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer $bearer',
+              },
+              body: jsonEncode({'followingId': _targetUserId}),
+            )
+            .timeout(const Duration(seconds: 6));
+
+        var res = await sendToggle(token);
+        if (res.statusCode == 401 || res.statusCode == 403) {
+          final refreshed = await FeedPostFollowButton.ensureReelsBackendJwt(
+            prefs,
+            forceRefresh: true,
+          );
+          if (refreshed != null && refreshed.isNotEmpty) {
+            res = await sendToggle(refreshed);
+          }
+        }
+        serverOk = res.statusCode == 200;
+        if (!serverOk) {
+          debugPrint('[BrandProfile] Follow toggle HTTP ${res.statusCode}: ${res.body}');
+        }
+      }
+
+      if (!serverOk) {
+        FeedPostFollowButton.recordLocalToggle(
+          widget.brandName,
+          previousFollow,
+          userId: _targetUserId,
+          shopId: _shopId,
+        );
+        await FeedPostFollowButton.writeLocalFollow(prefs, widget.brandName, previousFollow);
+        await prefs.setInt(countKey, currentCount);
+        if (mounted) {
+          setState(() {
+            _isFollowing = previousFollow;
+            _followersCount = previousFollowersCount;
+          });
+        }
+        FeedPostFollowButton.globalFollowNotifier.value = {
+          'username': widget.brandName,
+          'isFollowing': previousFollow,
+          'targetUserId': _targetUserId,
+          'shopId': _shopId,
+          'skipRefetch': true,
+          'reverted': true,
+          'ts': DateTime.now().millisecondsSinceEpoch,
+        };
+        return;
+      }
 
       if (newFollow && widget.brandName.isNotEmpty) {
         final myUsername = prefs.getString('userName') ?? prefs.getString('username') ?? 'balt.user';
@@ -348,33 +478,6 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
           toUsername: widget.brandName,
           message: 'started following your shop.',
         );
-      }
-
-      setState(() {
-        _isFollowing = newFollow;
-        if (_isFollowing) {
-          _followersCount++;
-        } else {
-          _followersCount = (_followersCount > 0) ? _followersCount - 1 : 0;
-        }
-      });
-
-      if (_targetUserId != null) {
-        final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
-        if (token != null) {
-          final url = newFollow
-              ? '${ApiConfig.baseUrl}/auth/follow'
-              : '${ApiConfig.baseUrl}/auth/unfollow';
-
-          await http.post(
-            Uri.parse(url),
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer $token',
-            },
-            body: jsonEncode({'followingId': _targetUserId}),
-          );
-        }
       }
 
       if (_shopId != null && _shopId!.isNotEmpty) {
@@ -392,6 +495,9 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
       FeedPostFollowButton.globalFollowNotifier.value = {
         'username': widget.brandName,
         'isFollowing': newFollow,
+        'targetUserId': _targetUserId,
+        'shopId': _shopId,
+        'userPhoto': _logoUrl,
         'synced': true,
         'ts': DateTime.now().millisecondsSinceEpoch,
       };

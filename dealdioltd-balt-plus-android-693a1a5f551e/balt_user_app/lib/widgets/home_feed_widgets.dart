@@ -18,13 +18,589 @@ import '../deal_claim_bottom_sheet.dart';
 import '../screens/favourites_screen.dart';
 import '../services/reels_recommendation_service.dart';
 import '../services/deal_subscription_service.dart';
+import 'home_feed_shimmer.dart';
 import 'home_feed_utils.dart';
 import 'likes_and_plays_bottom_sheet.dart';
 
 class FeedPostLikeButton extends StatefulWidget {
   final Map<String, dynamic> post;
 
+  /// Broadcasts authoritative/optimistic like updates across Home, Reels, Profile,
+  /// Brand Profile, Saved Reels, and Likes sheets.
+  static final ValueNotifier<Map<String, dynamic>?> globalLikeNotifier =
+      ValueNotifier(null);
+
+  static final Map<String, Map<String, dynamic>> _likeStateCache = {};
+  static final Map<String, Map<String, dynamic>> _recentLocalToggles = {};
+  static final Set<String> _inFlightToggles = {};
+  static final Map<String, Future<Map<String, dynamic>?>> _inFlightFetches = {};
+  static const int _recentToggleTtlMs = 12000;
+
   const FeedPostLikeButton({Key? key, required this.post}) : super(key: key);
+
+  static String? resolvePostId(Map<String, dynamic> post) {
+    final rawServerId = post['serverId']?.toString().trim() ?? '';
+    final rawId = post['id']?.toString().trim() ?? '';
+    if (rawServerId.isNotEmpty && int.tryParse(rawServerId) != null) {
+      return rawServerId;
+    }
+    if (rawId.isNotEmpty && int.tryParse(rawId) != null) {
+      return rawId;
+    }
+    if (rawServerId.isNotEmpty) return rawServerId;
+    return rawId.isNotEmpty ? rawId : null;
+  }
+
+  static int parseLikeCount(dynamic raw) {
+    if (raw == null) return 0;
+    if (raw is int) return raw < 0 ? 0 : raw;
+    if (raw is num) {
+      final v = raw.toInt();
+      return v < 0 ? 0 : v;
+    }
+    final parsed = int.tryParse(raw.toString().trim()) ?? 0;
+    return parsed < 0 ? 0 : parsed;
+  }
+
+  static bool isLikesDisabled(Map<String, dynamic> post) {
+    final v = post['likes_disabled'];
+    return v == true || v == 1 || v == '1' || v == 'true';
+  }
+
+  static bool isToggleInFlight(String? reelId) =>
+      reelId != null && reelId.isNotEmpty && _inFlightToggles.contains(reelId);
+
+  static bool hasActiveLocalToggle(String reelId) {
+    if (_inFlightToggles.contains(reelId)) return true;
+    final rec = _recentLocalToggles[reelId];
+    if (rec == null) return false;
+    final ts = (rec['ts'] as int?) ?? 0;
+    if (DateTime.now().millisecondsSinceEpoch - ts > _recentToggleTtlMs) {
+      _recentLocalToggles.remove(reelId);
+      return false;
+    }
+    return true;
+  }
+
+  static Map<String, dynamic>? getCachedState(String? reelId) {
+    if (reelId == null || reelId.isEmpty) return null;
+    final cached = _likeStateCache[reelId];
+    return cached == null ? null : Map<String, dynamic>.from(cached);
+  }
+
+  static void _emitLikeEvent({
+    required String id,
+    required bool isLiked,
+    required int likesCount,
+    bool? likesDisabled,
+  }) {
+    globalLikeNotifier.value = {
+      'id': id,
+      'isLiked': isLiked,
+      'likesCount': likesCount,
+      if (likesDisabled != null) 'likesDisabled': likesDisabled,
+      'ts': DateTime.now().millisecondsSinceEpoch,
+    };
+  }
+
+  /// Applies authoritative server like fields onto [item] and the shared cache,
+  /// while preserving any in-flight or very recent user toggle.
+  static void syncFromServer(
+    Map<String, dynamic> item, {
+    SharedPreferences? prefs,
+    bool notify = false,
+  }) {
+    final reelId = resolvePostId(item);
+    if (reelId == null || reelId.isEmpty) return;
+
+    final int nowMs = DateTime.now().millisecondsSinceEpoch;
+    final int serverCount = parseLikeCount(
+      item['likesCount'] ?? item['likes_count'] ?? item['likes'],
+    );
+    final bool hasViewer = item['hasViewerLikeState'] == true;
+    final bool serverLiked = item['isLiked'] == true;
+
+    if (hasActiveLocalToggle(reelId)) {
+      final active = _recentLocalToggles[reelId] ?? _likeStateCache[reelId];
+      if (active != null) {
+        final bool activeLiked = active['isLiked'] == true;
+        final int activeCount = parseLikeCount(active['likesCount']);
+        item['isLiked'] = activeLiked;
+        item['likes'] = activeCount.toString();
+        item['likesCount'] = activeCount;
+        item['hasViewerLikeState'] = true;
+      }
+      return;
+    }
+
+    final existing = _likeStateCache[reelId];
+    bool effectiveLiked;
+    if (hasViewer) {
+      effectiveLiked = serverLiked && serverCount > 0;
+    } else if (existing != null && existing['authoritative'] == true) {
+      effectiveLiked = (existing['isLiked'] == true) && serverCount > 0;
+    } else {
+      final bool? localPref = prefs?.getBool('liked_reel_$reelId');
+      effectiveLiked = (serverLiked || localPref == true) && serverCount > 0;
+    }
+
+    final bool changed = existing == null ||
+        existing['isLiked'] != effectiveLiked ||
+        existing['likesCount'] != serverCount;
+
+    _likeStateCache[reelId] = {
+      'isLiked': effectiveLiked,
+      'likesCount': serverCount,
+      'authoritative': hasViewer || (existing?['authoritative'] == true),
+      'ts': nowMs,
+    };
+
+    item['likes'] = serverCount.toString();
+    item['likesCount'] = serverCount;
+    item['isLiked'] = effectiveLiked;
+    item['hasViewerLikeState'] =
+        hasViewer || (existing?['authoritative'] == true);
+
+    if (prefs != null && (hasViewer || (!effectiveLiked && prefs.getBool('liked_reel_$reelId') == true))) {
+      unawaited(prefs.setBool('liked_reel_$reelId', effectiveLiked));
+    }
+
+    if (notify && changed) {
+      _emitLikeEvent(
+        id: reelId,
+        isLiked: effectiveLiked,
+        likesCount: serverCount,
+      );
+    }
+  }
+
+  /// Syncs a live count (and optional viewer like flag) from endpoints such as
+  /// `/likers`, `/like`, or background live-settings polling.
+  static void syncServerLikeCount(
+    String reelId,
+    int count, {
+    bool? isLiked,
+    bool authoritative = false,
+    bool? likesDisabled,
+    SharedPreferences? prefs,
+  }) {
+    final cleanId = reelId.trim();
+    if (cleanId.isEmpty) return;
+    final int safeCount = count < 0 ? 0 : count;
+    if (hasActiveLocalToggle(cleanId) && likesDisabled != true) return;
+
+    final existing = _likeStateCache[cleanId];
+    bool effectiveLiked;
+    if (likesDisabled == true) {
+      effectiveLiked = false;
+    } else if (isLiked != null) {
+      effectiveLiked = isLiked && safeCount > 0;
+    } else if (existing != null) {
+      effectiveLiked = (existing['isLiked'] == true) && safeCount > 0;
+    } else {
+      effectiveLiked = false;
+    }
+
+    final bool changed = existing == null ||
+        existing['isLiked'] != effectiveLiked ||
+        existing['likesCount'] != safeCount ||
+        likesDisabled == true;
+
+    _likeStateCache[cleanId] = {
+      'isLiked': effectiveLiked,
+      'likesCount': safeCount,
+      'authoritative': authoritative || (existing?['authoritative'] == true),
+      'ts': DateTime.now().millisecondsSinceEpoch,
+    };
+
+    if (prefs != null && (authoritative || (!effectiveLiked && prefs.getBool('liked_reel_$cleanId') == true))) {
+      unawaited(prefs.setBool('liked_reel_$cleanId', effectiveLiked));
+    }
+
+    if (changed) {
+      _emitLikeEvent(
+        id: cleanId,
+        isLiked: effectiveLiked,
+        likesCount: safeCount,
+        likesDisabled: likesDisabled,
+      );
+    }
+  }
+
+  /// Fetches authoritative like count & viewer `isLiked` for a single numeric reel ID.
+  /// Used when rendering items loaded from local cache / Saved Reels / chats.
+  static Future<Map<String, dynamic>?> fetchReelLikeState(
+    String reelId, {
+    bool force = false,
+  }) {
+    final cleanId = reelId.trim();
+    if (cleanId.isEmpty || int.tryParse(cleanId) == null) {
+      return Future.value(null);
+    }
+    if (!force) {
+      final cached = _likeStateCache[cleanId];
+      if (cached != null &&
+          cached['authoritative'] == true &&
+          DateTime.now().millisecondsSinceEpoch - ((cached['ts'] as int?) ?? 0) <
+              15000) {
+        return Future.value(Map<String, dynamic>.from(cached));
+      }
+      final existing = _inFlightFetches[cleanId];
+      if (existing != null) return existing;
+    }
+
+    final future = () async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final token = await FeedPostFollowButton.ensureReelsBackendJwt(prefs);
+        final int? viewerId = FeedPostFollowButton.extractJwtUserId(token) ??
+            prefs.getInt('myUserId') ??
+            prefs.getInt('user_id') ??
+            int.tryParse(prefs.getString('userId') ?? '');
+        final String viewerUsername = (prefs.getString('userName') ??
+                prefs.getString('username') ??
+                '')
+            .trim();
+        final queryParams = <String, String>{};
+        if (viewerId != null && viewerId > 0) {
+          queryParams['viewerId'] = viewerId.toString();
+        }
+        if (viewerUsername.isNotEmpty) {
+          queryParams['viewerUsername'] = viewerUsername;
+        }
+        final uri = Uri.parse('${ApiConfig.baseUrl}/user/reels/$cleanId/like')
+            .replace(queryParameters: queryParams.isEmpty ? null : queryParams);
+        final res = await http.get(
+          uri,
+          headers: {
+            if (token != null && token.isNotEmpty)
+              'Authorization': 'Bearer $token',
+          },
+        ).timeout(const Duration(seconds: 6));
+
+        if (res.statusCode == 200) {
+          final data = jsonDecode(res.body);
+          if (data is Map) {
+            final int count =
+                parseLikeCount(data['likesCount'] ?? data['likes']);
+            final bool hasViewer = data['hasViewerLikeState'] == true;
+            final bool liked = data['isLiked'] == true;
+            final bool disabled = data['likes_disabled'] == true;
+            syncServerLikeCount(
+              cleanId,
+              count,
+              isLiked: hasViewer ? liked : null,
+              authoritative: hasViewer,
+              likesDisabled: disabled ? true : null,
+              prefs: prefs,
+            );
+            return getCachedState(cleanId);
+          }
+        }
+      } catch (e) {
+        debugPrint('Fetch reel like state error ($cleanId): $e');
+      } finally {
+        _inFlightFetches.remove(cleanId);
+      }
+      return null;
+    }();
+
+    _inFlightFetches[cleanId] = future;
+    return future;
+  }
+
+  /// Centralized, serialized like toggle shared by Home feed and ReelPlayer.
+  /// Handles optimistic UI update, valid Reels JWT, single 401/403 refresh retry,
+  /// authoritative server count reconciliation, likes_disabled check, and rollback.
+  static Future<void> toggleLike({
+    required BuildContext context,
+    required Map<String, dynamic> post,
+    required bool prevLiked,
+    required int prevCount,
+    bool? forceTargetLiked,
+  }) async {
+    if (isLikesDisabled(post)) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Likes are turned off for this post'),
+            behavior: SnackBarBehavior.floating,
+            duration: Duration(seconds: 2),
+          ),
+        );
+      }
+      return;
+    }
+
+    final bool targetLiked = forceTargetLiked ?? !prevLiked;
+    if (targetLiked == prevLiked) return;
+
+    final String? reelId = resolvePostId(post);
+    if (reelId != null && reelId.isNotEmpty && _inFlightToggles.contains(reelId)) {
+      return;
+    }
+
+    final int safePrevCount = prevCount < 0 ? 0 : prevCount;
+    final int targetCount = targetLiked
+        ? safePrevCount + 1
+        : (safePrevCount > 0 ? safePrevCount - 1 : 0);
+    final int nowMs = DateTime.now().millisecondsSinceEpoch;
+
+    post['isLiked'] = targetLiked;
+    post['likes'] = targetCount.toString();
+    post['likesCount'] = targetCount;
+    post['hasViewerLikeState'] = true;
+
+    if (reelId != null && reelId.isNotEmpty) {
+      _inFlightToggles.add(reelId);
+      _recentLocalToggles[reelId] = {
+        'isLiked': targetLiked,
+        'likesCount': targetCount,
+        'ts': nowMs,
+      };
+      _likeStateCache[reelId] = {
+        'isLiked': targetLiked,
+        'likesCount': targetCount,
+        'authoritative': true,
+        'ts': nowMs,
+      };
+      _emitLikeEvent(
+        id: reelId,
+        isLiked: targetLiked,
+        likesCount: targetCount,
+      );
+    }
+
+    ReelsRecommendationService.instance.recordReelInteraction(
+      post,
+      isLiked: targetLiked,
+    );
+
+    if (reelId == null || reelId.isEmpty) return;
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('liked_reel_$reelId', targetLiked);
+      await FavouritesManager.toggleFavourite(post, targetLiked);
+
+      if (int.tryParse(reelId) == null) {
+        // Local-only unpublished reel — keep optimistic local state only.
+        return;
+      }
+
+      final String currentUsername = (prefs.getString('userName') ??
+              prefs.getString('username') ??
+              prefs.getString('userEmail')?.split('@').first ??
+              '')
+          .trim();
+      final String currentPhoto = (prefs.getString('userPhoto') ??
+              prefs.getString('profilePhoto') ??
+              '')
+          .trim();
+
+      Future<http.Response> sendLike(String? jwt) {
+        return http
+            .post(
+              Uri.parse('${ApiConfig.baseUrl}/user/reels/$reelId/like'),
+              headers: {
+                if (jwt != null && jwt.isNotEmpty) 'Authorization': 'Bearer $jwt',
+                'Content-Type': 'application/json',
+              },
+              body: jsonEncode({
+                'action': targetLiked ? 'like' : 'unlike',
+                'isLiked': targetLiked,
+                if (currentUsername.isNotEmpty) 'username': currentUsername,
+                if (currentUsername.isNotEmpty) 'name': currentUsername,
+                if (currentPhoto.isNotEmpty) 'userPhoto': currentPhoto,
+              }),
+            )
+            .timeout(const Duration(seconds: 10));
+      }
+
+      String? token = await FeedPostFollowButton.ensureReelsBackendJwt(prefs);
+      http.Response response = await sendLike(token);
+
+      bool isDisabled403(http.Response r) {
+        if (r.statusCode != 403) return false;
+        try {
+          final d = jsonDecode(r.body);
+          if (d is Map) {
+            if (d['likesDisabled'] == true || d['likes_disabled'] == true) {
+              return true;
+            }
+            final msg = '${d['error'] ?? ''} ${d['message'] ?? ''}'.toLowerCase();
+            if (msg.contains('turned off') || msg.contains('disabled')) {
+              return true;
+            }
+          }
+        } catch (_) {}
+        return false;
+      }
+
+      if (response.statusCode == 401 ||
+          (response.statusCode == 403 && !isDisabled403(response))) {
+        final refreshed = await FeedPostFollowButton.ensureReelsBackendJwt(
+          prefs,
+          forceRefresh: true,
+        );
+        if (refreshed != null && refreshed.isNotEmpty && refreshed != token) {
+          response = await sendLike(refreshed);
+        }
+      }
+
+      if (isDisabled403(response)) {
+        post['likes_disabled'] = true;
+        post['isLiked'] = false;
+        post['likes'] = safePrevCount.toString();
+        post['likesCount'] = safePrevCount;
+        _recentLocalToggles.remove(reelId);
+        _likeStateCache[reelId] = {
+          'isLiked': false,
+          'likesCount': safePrevCount,
+          'authoritative': true,
+          'ts': DateTime.now().millisecondsSinceEpoch,
+        };
+        await prefs.setBool('liked_reel_$reelId', false);
+        await FavouritesManager.toggleFavourite(post, false);
+        _emitLikeEvent(
+          id: reelId,
+          isLiked: false,
+          likesCount: safePrevCount,
+          likesDisabled: true,
+        );
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Likes are turned off for this post'),
+              behavior: SnackBarBehavior.floating,
+              duration: Duration(seconds: 2),
+            ),
+          );
+        }
+        return;
+      }
+
+      if (response.statusCode == 200) {
+        final resData = jsonDecode(response.body);
+        final int serverLikes = (resData is Map)
+            ? parseLikeCount(
+                resData['likesCount'] ?? resData['likes'] ?? targetCount,
+              )
+            : targetCount;
+        final bool serverLiked = (resData is Map && resData['isLiked'] is bool)
+            ? resData['isLiked'] as bool
+            : targetLiked;
+        final int doneMs = DateTime.now().millisecondsSinceEpoch;
+
+        post['isLiked'] = serverLiked;
+        post['likes'] = serverLikes.toString();
+        post['likesCount'] = serverLikes;
+        post['hasViewerLikeState'] = true;
+
+        _recentLocalToggles[reelId] = {
+          'isLiked': serverLiked,
+          'likesCount': serverLikes,
+          'ts': doneMs,
+        };
+        _likeStateCache[reelId] = {
+          'isLiked': serverLiked,
+          'likesCount': serverLikes,
+          'authoritative': true,
+          'ts': doneMs,
+        };
+        if (serverLiked != targetLiked) {
+          await prefs.setBool('liked_reel_$reelId', serverLiked);
+          await FavouritesManager.toggleFavourite(post, serverLiked);
+        }
+        _emitLikeEvent(
+          id: reelId,
+          isLiked: serverLiked,
+          likesCount: serverLikes,
+        );
+
+        if (serverLiked && !prevLiked) {
+          final reelOwner =
+              (post['username'] ?? post['userName'] ?? '').toString().trim();
+          final fromName =
+              currentUsername.isNotEmpty ? currentUsername : 'Someone';
+          if (reelOwner.isNotEmpty &&
+              reelOwner.toLowerCase() != fromName.toLowerCase()) {
+            final reelThumb = post['imageUrl']?.toString() ??
+                post['thumbnailUrl']?.toString() ??
+                '';
+            unawaited(
+              NotificationStorage.createNotification(
+                type: 'like',
+                fromUsername: fromName,
+                fromUserPhoto: currentPhoto,
+                toUsername: reelOwner,
+                message: 'liked your reel.',
+                reelId: reelId,
+                reelThumbnail: reelThumb,
+              ).catchError((_) {}),
+            );
+          }
+        }
+        return;
+      }
+
+      debugPrint(
+        'Like sync failed for reel $reelId: HTTP ${response.statusCode} ${response.body}',
+      );
+      await _rollbackLike(prefs, reelId, post, prevLiked, safePrevCount);
+    } catch (e) {
+      debugPrint('Like sync error for reel $reelId: $e');
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await _rollbackLike(prefs, reelId, post, prevLiked, safePrevCount);
+      } catch (_) {}
+    } finally {
+      _inFlightToggles.remove(reelId);
+    }
+  }
+
+  static Future<void> _rollbackLike(
+    SharedPreferences prefs,
+    String reelId,
+    Map<String, dynamic> post,
+    bool prevLiked,
+    int prevCount,
+  ) async {
+    _recentLocalToggles.remove(reelId);
+    post['isLiked'] = prevLiked;
+    post['likes'] = prevCount.toString();
+    post['likesCount'] = prevCount;
+    _likeStateCache[reelId] = {
+      'isLiked': prevLiked,
+      'likesCount': prevCount,
+      'authoritative': _likeStateCache[reelId]?['authoritative'] == true,
+      'ts': DateTime.now().millisecondsSinceEpoch,
+    };
+    await prefs.setBool('liked_reel_$reelId', prevLiked);
+    await FavouritesManager.toggleFavourite(post, prevLiked);
+    _emitLikeEvent(id: reelId, isLiked: prevLiked, likesCount: prevCount);
+  }
+
+  /// Clears all cached like state on logout or account switch so liked hearts
+  /// never leak across accounts on the same device.
+  static Future<void> clearSessionCache({SharedPreferences? prefs}) async {
+    _likeStateCache.clear();
+    _recentLocalToggles.clear();
+    _inFlightToggles.clear();
+    _inFlightFetches.clear();
+    if (prefs != null) {
+      for (final k in prefs.getKeys().toList()) {
+        if (k.startsWith('liked_reel_')) {
+          await prefs.remove(k);
+        }
+      }
+      await prefs.remove('favourite_items_json');
+    }
+    globalLikeNotifier.value = {
+      'clearAll': true,
+      'ts': DateTime.now().millisecondsSinceEpoch,
+    };
+  }
 
   @override
   State<FeedPostLikeButton> createState() => _FeedPostLikeButtonState();
@@ -32,6 +608,7 @@ class FeedPostLikeButton extends StatefulWidget {
 
 class _FeedPostLikeButtonState extends State<FeedPostLikeButton>
     with SingleTickerProviderStateMixin {
+  String? _boundReelId;
   bool _isLiked = false;
   int _likesCount = 0;
   late final AnimationController _bounceController;
@@ -66,60 +643,102 @@ class _FeedPostLikeButtonState extends State<FeedPostLikeButton>
         weight: 20,
       ),
     ]).animate(_bounceController);
+    FeedPostLikeButton.globalLikeNotifier.addListener(_onGlobalLikeChanged);
     _initFromPost();
   }
 
   @override
   void dispose() {
+    FeedPostLikeButton.globalLikeNotifier.removeListener(_onGlobalLikeChanged);
     _bounceController.dispose();
     super.dispose();
   }
 
   void _initFromPost() {
-    _isLiked = widget.post['isLiked'] == true;
-    final rawLikes = widget.post['likes']?.toString() ?? '0';
-    _likesCount = int.tryParse(rawLikes) ?? 0;
-    if (_likesCount >= 6000) _likesCount = 0;
-    _loadLikedState();
+    _boundReelId = FeedPostLikeButton.resolvePostId(widget.post);
+    final cached = FeedPostLikeButton.getCachedState(_boundReelId);
+    final bool postAuthoritative = widget.post['hasViewerLikeState'] == true;
+
+    if (cached != null) {
+      _likesCount = FeedPostLikeButton.parseLikeCount(cached['likesCount']);
+      _isLiked = cached['isLiked'] == true && _likesCount > 0;
+    } else {
+      _likesCount = FeedPostLikeButton.parseLikeCount(
+        widget.post['likesCount'] ?? widget.post['likes'],
+      );
+      _isLiked = widget.post['isLiked'] == true && _likesCount > 0;
+      if (postAuthoritative && _boundReelId != null) {
+        FeedPostLikeButton.syncFromServer(widget.post);
+      }
+    }
+
+    final bool isAuth =
+        (cached != null && cached['authoritative'] == true) || postAuthoritative;
+    if (!isAuth &&
+        _boundReelId != null &&
+        int.tryParse(_boundReelId!) != null) {
+      unawaited(FeedPostLikeButton.fetchReelLikeState(_boundReelId!));
+    }
+  }
+
+  void _onGlobalLikeChanged() {
+    final event = FeedPostLikeButton.globalLikeNotifier.value;
+    if (event == null || !mounted) return;
+    if (event['clearAll'] == true) {
+      if (_isLiked) {
+        setState(() {
+          _isLiked = false;
+          widget.post['isLiked'] = false;
+        });
+      }
+      return;
+    }
+    final eventId = event['id']?.toString().trim();
+    if (eventId == null || eventId.isEmpty || eventId != _boundReelId) return;
+
+    final bool nextLiked = event['isLiked'] == true;
+    final int nextCount = FeedPostLikeButton.parseLikeCount(event['likesCount']);
+    final bool nextDisabled = event['likesDisabled'] == true;
+    if (nextLiked != _isLiked || nextCount != _likesCount || nextDisabled) {
+      setState(() {
+        _isLiked = nextLiked;
+        _likesCount = nextCount;
+        widget.post['isLiked'] = nextLiked;
+        widget.post['likes'] = nextCount.toString();
+        widget.post['likesCount'] = nextCount;
+        if (nextDisabled) widget.post['likes_disabled'] = true;
+      });
+    }
   }
 
   @override
   void didUpdateWidget(FeedPostLikeButton oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final rawLikes = widget.post['likes']?.toString() ?? '0';
-    final parsed = int.tryParse(rawLikes) ?? 0;
-    if (parsed < 6000 && parsed != _likesCount) {
-      setState(() {
-        _likesCount = parsed;
-      });
+    final nextId = FeedPostLikeButton.resolvePostId(widget.post);
+    if (nextId != _boundReelId) {
+      _initFromPost();
+      return;
     }
-    if (widget.post['isLiked'] != oldWidget.post['isLiked']) {
-      final bool nextLiked = widget.post['isLiked'] == true;
-      if (nextLiked != _isLiked) {
-        setState(() {
-          _isLiked = nextLiked;
-        });
-        _bounceController.forward(from: 0.0);
-      }
+    if (nextId != null && FeedPostLikeButton.hasActiveLocalToggle(nextId)) {
+      return;
     }
-  }
-
-  void _loadLikedState() async {
-    final postId = widget.post['id'] ?? widget.post['serverId'];
-    if (postId != null) {
-      final prefs = await SharedPreferences.getInstance();
-      final localLiked = prefs.getBool('liked_reel_$postId');
-      if (localLiked != null && mounted) {
-        setState(() {
-          _isLiked = localLiked;
-        });
-      }
+    final cached = FeedPostLikeButton.getCachedState(nextId);
+    final int nextCount = cached != null
+        ? FeedPostLikeButton.parseLikeCount(cached['likesCount'])
+        : FeedPostLikeButton.parseLikeCount(
+            widget.post['likesCount'] ?? widget.post['likes'],
+          );
+    final bool nextLiked = cached != null
+        ? (cached['isLiked'] == true && nextCount > 0)
+        : (widget.post['isLiked'] == true && nextCount > 0);
+    if (nextCount != _likesCount || nextLiked != _isLiked) {
+      _likesCount = nextCount;
+      _isLiked = nextLiked;
     }
   }
 
   void _handleLikeTap() {
-    final bool likesDisabled = widget.post['likes_disabled'] == true || widget.post['likes_disabled'] == 1 || widget.post['likes_disabled'] == 'true';
-    if (likesDisabled) {
+    if (FeedPostLikeButton.isLikesDisabled(widget.post)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Likes are turned off for this post'),
@@ -129,112 +748,28 @@ class _FeedPostLikeButtonState extends State<FeedPostLikeButton>
       );
       return;
     }
-    HapticFeedback.lightImpact();
-    setState(() {
-      _isLiked = !_isLiked;
-      if (_isLiked) {
-        _likesCount++;
-      } else {
-        if (_likesCount > 0) _likesCount--;
-      }
-    });
-    _bounceController.forward(from: 0.0);
-    widget.post['likes'] = _likesCount.toString();
-    widget.post['isLiked'] = _isLiked;
-    ReelsRecommendationService.instance.recordReelInteraction(
-      widget.post,
-      isLiked: _isLiked,
-    );
-    _syncLikeWithApi();
-  }
-
-  Future<void> _syncLikeWithApi() async {
-    final postId = widget.post['id'];
-    if (postId != null) {
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setBool('liked_reel_$postId', _isLiked);
-
-        widget.post['isLiked'] = _isLiked;
-        widget.post['likes'] = _likesCount.toString();
-
-        await FavouritesManager.toggleFavourite(widget.post, _isLiked);
-
-        final currentUsername = prefs.getString('userName') ?? prefs.getString('username') ?? 'balt.user';
-        final currentPhoto = prefs.getString('userPhoto') ?? prefs.getString('profilePhoto') ?? '';
-
-        // Create like notification for the reel owner
-        if (_isLiked) {
-          final reelOwner = widget.post['username']?.toString() ?? '';
-          debugPrint("LOGCAT_DEBUG: [HomeFeed_syncLikeWithApi] reelOwner='$reelOwner', currentUsername='$currentUsername'");
-          if (reelOwner.isNotEmpty && reelOwner != currentUsername) {
-            final reelThumb = widget.post['imageUrl']?.toString() ?? widget.post['thumbnailUrl']?.toString() ?? '';
-            debugPrint("LOGCAT_DEBUG: [HomeFeed_syncLikeWithApi] Creating like notification from='$currentUsername' to='$reelOwner'");
-            await NotificationStorage.createNotification(
-              type: 'like',
-              fromUsername: currentUsername,
-              fromUserPhoto: currentPhoto,
-              toUsername: reelOwner,
-              message: 'liked your reel.',
-              reelId: postId.toString(),
-              reelThumbnail: reelThumb,
-            );
-            debugPrint("LOGCAT_DEBUG: [HomeFeed_syncLikeWithApi] Like notification created successfully");
-          }
-        }
-
-        final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
-        final response = await http.post(
-          Uri.parse('${ApiConfig.baseUrl}/user/reels/$postId/like'),
-          headers: {
-            if (token != null) 'Authorization': 'Bearer $token',
-            'Content-Type': 'application/json',
-          },
-          body: jsonEncode({
-            'action': _isLiked ? 'like' : 'unlike',
-            'isLiked': _isLiked,
-            'username': currentUsername,
-            'userPhoto': currentPhoto,
-            'name': currentUsername,
-          }),
-        );
-
-        if (response.statusCode == 403) {
-          if (mounted) {
-            setState(() {
-              widget.post['likes_disabled'] = true;
-              _isLiked = false;
-              if (_likesCount > 0) _likesCount--;
-            });
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Likes are turned off for this post'),
-                behavior: SnackBarBehavior.floating,
-                duration: Duration(seconds: 2),
-              ),
-            );
-          }
-          return;
-        }
-
-        if (response.statusCode == 200) {
-          final resData = jsonDecode(response.body);
-          final serverLikes = resData['likes'] ?? resData['likesCount'];
-          if (serverLikes != null) {
-            final parsedServerLikes = int.tryParse(serverLikes.toString()) ?? _likesCount;
-            if (mounted) {
-              setState(() {
-                _likesCount = parsedServerLikes;
-                widget.post['likes'] = parsedServerLikes.toString();
-                widget.post['isLiked'] = _isLiked;
-              });
-            }
-          }
-        }
-      } catch (e) {
-        debugPrint('Feed post like sync error: $e');
-      }
+    final reelId = _boundReelId;
+    if (reelId != null && FeedPostLikeButton._inFlightToggles.contains(reelId)) {
+      return;
     }
+    HapticFeedback.lightImpact();
+    _bounceController.forward(from: 0.0);
+    final bool prevLiked = _isLiked;
+    final int prevCount = _likesCount;
+    if (reelId == null) {
+      setState(() {
+        _isLiked = !prevLiked;
+        _likesCount = _isLiked ? prevCount + 1 : (prevCount > 0 ? prevCount - 1 : 0);
+      });
+    }
+    unawaited(
+      FeedPostLikeButton.toggleLike(
+        context: context,
+        post: widget.post,
+        prevLiked: prevLiked,
+        prevCount: prevCount,
+      ),
+    );
   }
 
   String _formatNumber(int count) {
@@ -248,8 +783,9 @@ class _FeedPostLikeButtonState extends State<FeedPostLikeButton>
 
   @override
   Widget build(BuildContext context) {
-    final bool likesDisabled = widget.post['likes_disabled'] == true || widget.post['likes_disabled'] == 1 || widget.post['likes_disabled'] == 'true';
-    if (likesDisabled) return const SizedBox.shrink();
+    if (FeedPostLikeButton.isLikesDisabled(widget.post)) {
+      return const SizedBox.shrink();
+    }
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -265,23 +801,21 @@ class _FeedPostLikeButtonState extends State<FeedPostLikeButton>
             ),
           ),
         ),
-        if (!likesDisabled) ...[
-          const SizedBox(width: 6),
-          GestureDetector(
-            onTap: () {
-              showLikesAndPlaysBottomSheet(context, widget.post, _likesCount);
-            },
-            behavior: HitTestBehavior.opaque,
-            child: Text(
-              _formatNumber(_likesCount),
-              style: const TextStyle(
-                color: Colors.black,
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-              ),
+        const SizedBox(width: 6),
+        GestureDetector(
+          onTap: () {
+            showLikesAndPlaysBottomSheet(context, widget.post, _likesCount);
+          },
+          behavior: HitTestBehavior.opaque,
+          child: Text(
+            _formatNumber(_likesCount),
+            style: const TextStyle(
+              color: Colors.black,
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
             ),
           ),
-        ],
+        ),
       ],
     );
   }
@@ -396,20 +930,307 @@ class FeedPostFollowButton extends StatefulWidget {
   /// from the same shop never triggers a storm of duplicate HTTP calls.
   static final Map<String, Map<String, dynamic>> _followLookupCache = {};
   static final Map<String, Future<Map<String, dynamic>?>> _inFlightFollowLookups = {};
+  static Future<String?>? _inFlightJwtRefresh;
 
-  static void recordLocalToggle(String username, bool isFollowing) {
-    final key = username.trim().toLowerCase();
+  static String _normKey(String username) => username.trim().toLowerCase();
+
+  /// Decodes the JWT payload map if [token] is a syntactically valid 3-part JWT.
+  static Map<String, dynamic>? _decodeJwtPayload(String? token) {
+    if (token == null) return null;
+    final trimmed = token.trim();
+    if (trimmed.isEmpty || trimmed.startsWith('mydd_phone_')) return null;
+    final parts = trimmed.split('.');
+    if (parts.length != 3) return null;
+    try {
+      final normalized = base64Url.normalize(parts[1]);
+      final decoded = utf8.decode(base64Url.decode(normalized));
+      final map = jsonDecode(decoded);
+      return map is Map<String, dynamic> ? map : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Extracts the numeric Reels backend user ID from a Reels JWT.
+  static int? extractJwtUserId(String? token) {
+    final payload = _decodeJwtPayload(token);
+    if (payload == null) return null;
+    final rawId = payload['id'];
+    if (rawId is int) return rawId;
+    return int.tryParse(rawId?.toString() ?? '');
+  }
+
+  /// Returns true only if [token] is an unexpired Reels backend JWT (containing
+  /// numeric `id` and `role`, and not a Firebase ID token or MyDD OAuth token).
+  static bool isReelsBackendJwt(String? token) {
+    final payload = _decodeJwtPayload(token);
+    if (payload == null) return false;
+    // Firebase ID tokens contain `firebase` / `user_id`; MyDD Passport tokens contain `scopes`/`aud` without `role`.
+    if (payload.containsKey('firebase') || payload.containsKey('scopes')) return false;
+    final int? id = extractJwtUserId(token);
+    if (id == null || id <= 0) return false;
+    final role = (payload['role'] ?? '').toString().trim();
+    if (role.isEmpty) return false;
+    final exp = payload['exp'];
+    if (exp is num) {
+      final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      if (exp.toInt() <= nowSec + 30) return false;
+    }
+    return true;
+  }
+
+  /// Ensures `prefs['jwtToken']` holds a valid Reels backend JWT (signed by the
+  /// Reels API), without overwriting `mydd_access_token` / `mydd_v3_access_token`.
+  /// Phone-OTP and MyDD auto-verified logins previously stored a MyDD token in
+  /// `jwtToken`, causing `/auth/follow`, `/auth/unfollow`, and `/user/following`
+  /// to fail silently with HTTP 403.
+  static Future<String?> ensureReelsBackendJwt(
+    SharedPreferences prefs, {
+    bool forceRefresh = false,
+    String? fallbackEmail,
+    String? fallbackMobile,
+    String? fallbackName,
+  }) async {
+    final existing = (prefs.getString('jwtToken') ?? prefs.getString('auth_token') ?? '').trim();
+    if (!forceRefresh && isReelsBackendJwt(existing)) {
+      final uid = extractJwtUserId(existing);
+      if (uid != null && prefs.getInt('myUserId') != uid) {
+        await prefs.setInt('myUserId', uid);
+        await prefs.setString('userId', uid.toString());
+      }
+      return existing;
+    }
+
+    final inFlight = _inFlightJwtRefresh;
+    if (inFlight != null) return inFlight;
+
+    final future = () async {
+      try {
+        String email = (prefs.getString('userEmail') ?? fallbackEmail ?? '').trim();
+        final String rawMobile = (prefs.getString('userMobile') ??
+                prefs.getString('userPhone') ??
+                fallbackMobile ??
+                '')
+            .trim();
+        final String cleanDigits = rawMobile.replaceAll(RegExp(r'[^0-9]'), '');
+        if (email.isEmpty && cleanDigits.isNotEmpty) {
+          email = '$cleanDigits@gmail.com';
+        }
+        if (email.isEmpty) {
+          return isReelsBackendJwt(existing) ? existing : null;
+        }
+        String name = (prefs.getString('userName') ??
+                prefs.getString('username') ??
+                fallbackName ??
+                '')
+            .trim();
+        if (name.isEmpty) {
+          name = cleanDigits.isNotEmpty ? cleanDigits : email.split('@').first;
+        }
+        final String mobileType = Platform.isIOS ? 'I' : 'A';
+        final res = await http
+            .post(
+              Uri.parse('${ApiConfig.baseUrl}/user/checkRegister'),
+              headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+              body: {
+                'grant_type': 'password',
+                'client_id': 'saalai_app',
+                'email': email,
+                'password': cleanDigits.isNotEmpty
+                    ? 'BaltUser_$cleanDigits'
+                    : 'AutoSyncPassword123',
+                'userMobile': rawMobile.isNotEmpty ? rawMobile : email,
+                'deviceID': cleanDigits.isNotEmpty
+                    ? 'balt_user_dev_$cleanDigits'
+                    : 'balt_device_id_123',
+                'mobileType': mobileType,
+                'deviceToken': 'balt_device_token',
+                'name': name,
+                'referalCode': '',
+              },
+            )
+            .timeout(const Duration(seconds: 8));
+
+        if (res.statusCode == 200) {
+          final data = jsonDecode(res.body);
+          final newJwt = (data is Map && data['response'] is Map)
+              ? (data['response']['access_token'] ?? '').toString().trim()
+              : '';
+          if (isReelsBackendJwt(newJwt)) {
+            // Preserve any prior non-Reels token (e.g. MyDD OAuth token) before updating jwtToken.
+            final existingMydd = (prefs.getString('mydd_access_token') ?? '').trim();
+            if (existingMydd.isEmpty &&
+                existing.isNotEmpty &&
+                !existing.startsWith('mydd_phone_') &&
+                !isReelsBackendJwt(existing)) {
+              await prefs.setString('mydd_access_token', existing);
+            }
+            await prefs.setString('jwtToken', newJwt);
+            await prefs.setString('auth_token', newJwt);
+            final uid = extractJwtUserId(newJwt);
+            if (uid != null) {
+              await prefs.setInt('myUserId', uid);
+              await prefs.setString('userId', uid.toString());
+            }
+            debugPrint('LOGCAT_DEBUG: [AuthJWT] Refreshed valid Reels backend JWT (userId=$uid)');
+            return newJwt;
+          }
+        } else {
+          debugPrint('LOGCAT_DEBUG: [AuthJWT] /user/checkRegister returned HTTP ${res.statusCode}');
+        }
+      } catch (e) {
+        debugPrint('LOGCAT_DEBUG: [AuthJWT] ensureReelsBackendJwt error: $e');
+      } finally {
+        _inFlightJwtRefresh = null;
+      }
+      return isReelsBackendJwt(existing) ? existing : null;
+    }();
+
+    _inFlightJwtRefresh = future;
+    return future;
+  }
+
+  /// Reads local follow state case-insensitively across normalized and legacy keys.
+  static bool readLocalFollow(SharedPreferences prefs, String username) {
+    final key = _normKey(username);
+    if (key.isEmpty) return false;
+    final normVal = prefs.getBool('following_$key');
+    if (normVal != null) return normVal;
+    for (final k in prefs.getKeys()) {
+      if (k.startsWith('following_') &&
+          k.substring('following_'.length).trim().toLowerCase() == key) {
+        final v = prefs.getBool(k);
+        if (v != null) return v;
+      }
+    }
+    return false;
+  }
+
+  /// Writes local follow state to normalized lowercase key and keeps any legacy
+  /// mixed-case `following_*` key in sync (never leaving divergent duplicates).
+  static Future<void> writeLocalFollow(
+    SharedPreferences prefs,
+    String username,
+    bool isFollowing,
+  ) async {
+    final key = _normKey(username);
+    if (key.isEmpty) return;
+    final canonical = 'following_$key';
+    await prefs.setBool(canonical, isFollowing);
+    final rawKey = 'following_${username.trim()}';
+    if (rawKey != canonical && prefs.containsKey(rawKey)) {
+      await prefs.remove(rawKey);
+    }
+    for (final k in prefs.getKeys().toList()) {
+      if (k != canonical &&
+          k.startsWith('following_') &&
+          k.substring('following_'.length).trim().toLowerCase() == key) {
+        await prefs.remove(k);
+      }
+    }
+  }
+
+  /// Updates the in-memory follow lookup cache immediately so unmounted/remounted
+  /// Follow buttons never read a stale 60s cached value after another screen updates.
+  static void updateCachedFollowStatus(
+    String username,
+    bool isFollowing, {
+    int? userId,
+    String? shopId,
+  }) {
+    final key = _normKey(username);
+    if (key.isEmpty) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final existing = _followLookupCache[key];
+    _followLookupCache[key] = {
+      'userId': userId ?? existing?['userId'],
+      'shopId': (shopId != null && shopId.isNotEmpty) ? shopId : existing?['shopId'],
+      'following': isFollowing,
+      'ts': nowMs,
+    };
+  }
+
+  /// Synchronizes all local `following_*` SharedPreferences keys, in-memory cache,
+  /// and mounted Follow buttons against the authoritative server following list,
+  /// while honoring any active recent local toggle override.
+  static Future<void> syncFromServerFollowingList(
+    SharedPreferences prefs,
+    Iterable<String> followedUsernames, {
+    Map<String, int>? userIdsByLowerName,
+    Map<String, String>? shopIdsByLowerName,
+  }) async {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final serverSet = <String>{
+      for (final u in followedUsernames)
+        if (_normKey(u).isNotEmpty) _normKey(u),
+    };
+
+    final effectiveSet = <String>{};
+    final keysToEvaluate = <String>{
+      ...serverSet,
+      ..._followLookupCache.keys,
+      ..._recentLocalToggles.keys,
+      for (final k in prefs.getKeys())
+        if (k.startsWith('following_') && k.substring('following_'.length).trim().isNotEmpty)
+          k.substring('following_'.length).trim().toLowerCase(),
+    };
+
+    for (final key in keysToEvaluate) {
+      final override = getRecentLocalOverride(key);
+      final bool isFollowing = override ?? serverSet.contains(key);
+      if (isFollowing) effectiveSet.add(key);
+      await writeLocalFollow(prefs, key, isFollowing);
+      final existing = _followLookupCache[key];
+      _followLookupCache[key] = {
+        'userId': userIdsByLowerName?[key] ?? existing?['userId'],
+        'shopId': shopIdsByLowerName?[key] ?? existing?['shopId'],
+        'following': isFollowing,
+        'ts': nowMs,
+      };
+    }
+
+    globalFollowNotifier.value = {
+      'batchSync': true,
+      'followed': effectiveSet.toList(),
+      'ts': nowMs,
+    };
+  }
+
+  /// Clears all cached follow state on logout or fresh account login.
+  static Future<void> clearSessionCache({SharedPreferences? prefs}) async {
+    await FeedPostLikeButton.clearSessionCache(prefs: prefs);
+    _recentLocalToggles.clear();
+    _followLookupCache.clear();
+    _inFlightFollowLookups.clear();
+    _inFlightJwtRefresh = null;
+    if (prefs != null) {
+      for (final k in prefs.getKeys().toList()) {
+        if (k.startsWith('following_')) {
+          await prefs.remove(k);
+        }
+      }
+    }
+    globalFollowNotifier.value = {
+      'batchSync': true,
+      'followed': <String>[],
+      'ts': DateTime.now().millisecondsSinceEpoch,
+    };
+  }
+
+  static void recordLocalToggle(
+    String username,
+    bool isFollowing, {
+    int? userId,
+    String? shopId,
+  }) {
+    final key = _normKey(username);
     if (key.isEmpty) return;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     _recentLocalToggles[key] = {
       'isFollowing': isFollowing,
       'ts': nowMs,
     };
-    final existing = _followLookupCache[key];
-    if (existing != null) {
-      existing['following'] = isFollowing;
-      existing['ts'] = nowMs;
-    }
+    updateCachedFollowStatus(key, isFollowing, userId: userId, shopId: shopId);
   }
 
   static bool? getRecentLocalOverride(
@@ -426,6 +1247,22 @@ class FeedPostFollowButton extends StatefulWidget {
       return null;
     }
     return entry['isFollowing'] == true;
+  }
+
+  static int? getRecentLocalFollowTimestamp(
+    String username, {
+    int ttlMs = 10000,
+  }) {
+    final key = username.trim().toLowerCase();
+    if (key.isEmpty) return null;
+    final entry = _recentLocalToggles[key];
+    if (entry == null || entry['isFollowing'] != true) return null;
+    final int ts = (entry['ts'] as int?) ?? 0;
+    if (DateTime.now().millisecondsSinceEpoch - ts > ttlMs) {
+      _recentLocalToggles.remove(key);
+      return null;
+    }
+    return ts;
   }
 
   /// Automatically follows a shop when a user swipes/claims one of its reel/post
@@ -461,20 +1298,13 @@ class FeedPostFollowButton extends StatefulWidget {
       }
 
       // Already following -> nothing to do
-      if (prefs.getBool('following_$cleanShop') == true) {
+      if (readLocalFollow(prefs, cleanShop)) {
         return false;
-      }
-      for (final k in prefs.getKeys()) {
-        if (k.startsWith('following_') &&
-            k.substring('following_'.length).trim().toLowerCase() ==
-                cleanShop.toLowerCase() &&
-            prefs.getBool(k) == true) {
-          return false;
-        }
       }
 
       // 1. Persist local follow state & optimistic UI broadcast
-      await prefs.setBool('following_$cleanShop', true);
+      recordLocalToggle(cleanShop, true, userId: targetUserId, shopId: shopId);
+      await writeLocalFollow(prefs, cleanShop, true);
       final countKey = 'follower_count_$cleanShop';
       final currentCount = prefs.getInt(countKey) ?? 0;
       await prefs.setInt(countKey, currentCount + 1 > 0 ? currentCount + 1 : 1);
@@ -485,8 +1315,12 @@ class FeedPostFollowButton extends StatefulWidget {
       globalFollowNotifier.value = {
         'username': cleanShop,
         'isFollowing': true,
+        'targetUserId': targetUserId,
+        'shopId': shopId,
         'userPhoto': cleanPhoto,
+        'skipRefetch': true,
         'source': 'deal_swipe_auto_follow',
+        'ts': DateTime.now().millisecondsSinceEpoch,
       };
 
       // 2. Create follow notification for the shop
@@ -539,22 +1373,49 @@ class FeedPostFollowButton extends StatefulWidget {
         }
       }
 
-      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
+      String? token = await ensureReelsBackendJwt(prefs);
+      bool serverSaved = false;
       if (resolvedUserId != null && token != null && token.isNotEmpty) {
         try {
-          await http
+          Future<http.Response> sendFollow(String bearer) => http
               .post(
                 Uri.parse('${ApiConfig.baseUrl}/auth/follow'),
                 headers: {
                   'Content-Type': 'application/json',
-                  'Authorization': 'Bearer $token',
+                  'Authorization': 'Bearer $bearer',
                 },
                 body: jsonEncode({'followingId': resolvedUserId}),
               )
               .timeout(const Duration(seconds: 6));
+
+          var res = await sendFollow(token);
+          if (res.statusCode == 401 || res.statusCode == 403) {
+            final refreshed = await ensureReelsBackendJwt(prefs, forceRefresh: true);
+            if (refreshed != null && refreshed.isNotEmpty) {
+              res = await sendFollow(refreshed);
+            }
+          }
+          serverSaved = res.statusCode == 200;
+          if (!serverSaved) {
+            debugPrint('[AutoFollowOnSwipe] /auth/follow HTTP ${res.statusCode}: ${res.body}');
+          }
         } catch (e) {
           debugPrint('[AutoFollowOnSwipe] /auth/follow error: $e');
         }
+      }
+
+      if (!serverSaved) {
+        recordLocalToggle(cleanShop, false, userId: resolvedUserId, shopId: resolvedShopId);
+        await writeLocalFollow(prefs, cleanShop, false);
+        ReelsRecommendationService.instance.recordFollowChange(cleanShop, false);
+        globalFollowNotifier.value = {
+          'username': cleanShop,
+          'isFollowing': false,
+          'skipRefetch': true,
+          'source': 'deal_swipe_auto_follow_reverted',
+          'ts': DateTime.now().millisecondsSinceEpoch,
+        };
+        return false;
       }
 
       // 4. Sync MyDD follow if this shop has a linked MyDD shopId
@@ -568,9 +1429,12 @@ class FeedPostFollowButton extends StatefulWidget {
       }
 
       // 5. Re-notify after backend commit so HomeScreen fetches the committed MySQL row
+      updateCachedFollowStatus(cleanShop, true, userId: resolvedUserId, shopId: resolvedShopId);
       globalFollowNotifier.value = {
         'username': cleanShop,
         'isFollowing': true,
+        'targetUserId': resolvedUserId,
+        'shopId': resolvedShopId,
         'userPhoto': resolvedPhoto,
         'source': 'deal_swipe_auto_follow_synced',
         'syncedAt': DateTime.now().millisecondsSinceEpoch,
@@ -616,6 +1480,7 @@ class FeedPostFollowButton extends StatefulWidget {
 class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
   bool _isFollowing = false;
   bool _isMe = false;
+  bool _isToggling = false;
   int? _targetUserId;
   String? _shopId;
 
@@ -624,8 +1489,33 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
     super.initState();
     _targetUserId = widget.targetUserId;
     _shopId = widget.shopId?.trim().isNotEmpty == true ? widget.shopId!.trim() : null;
+    final key = FeedPostFollowButton._normKey(widget.targetUsername);
+    final initialOverride = FeedPostFollowButton.getRecentLocalOverride(key);
+    final initialCached = FeedPostFollowButton._followLookupCache[key]?['following'] as bool?;
+    if (initialOverride != null) {
+      _isFollowing = initialOverride;
+    } else if (initialCached != null) {
+      _isFollowing = initialCached;
+    }
     _checkFollowStatus();
     FeedPostFollowButton.globalFollowNotifier.addListener(_onGlobalFollowChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant FeedPostFollowButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.targetUsername.trim().toLowerCase() !=
+            widget.targetUsername.trim().toLowerCase() ||
+        oldWidget.targetUserId != widget.targetUserId) {
+      _isMe = false;
+      _targetUserId = widget.targetUserId;
+      _shopId = widget.shopId?.trim().isNotEmpty == true ? widget.shopId!.trim() : null;
+      final key = FeedPostFollowButton._normKey(widget.targetUsername);
+      final override = FeedPostFollowButton.getRecentLocalOverride(key);
+      final cached = FeedPostFollowButton._followLookupCache[key]?['following'] as bool?;
+      _isFollowing = override ?? cached ?? false;
+      _checkFollowStatus();
+    }
   }
 
   @override
@@ -636,10 +1526,34 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
 
   void _onGlobalFollowChanged() {
     final event = FeedPostFollowButton.globalFollowNotifier.value;
-    if (event != null && mounted) {
-      final uname = event['username']?.toString();
+    if (event == null || !mounted) return;
+    final myKey = FeedPostFollowButton._normKey(widget.targetUsername);
+    if (myKey.isEmpty) return;
+
+    if (event['batchSync'] == true && event['followed'] is List) {
+      final override = FeedPostFollowButton.getRecentLocalOverride(myKey);
+      final followedSet = (event['followed'] as List)
+          .map((e) => e.toString().trim().toLowerCase())
+          .toSet();
+      final bool nextFollowing = override ?? followedSet.contains(myKey);
+      if (_isFollowing != nextFollowing) {
+        setState(() {
+          _isFollowing = nextFollowing;
+        });
+      }
+      return;
+    }
+
+    final uname = event['username']?.toString();
+    if (uname != null && FeedPostFollowButton._normKey(uname) == myKey) {
       final isF = event['isFollowing'] == true;
-      if (uname != null && uname.trim().toLowerCase() == widget.targetUsername.trim().toLowerCase()) {
+      if (event['targetUserId'] is int) {
+        _targetUserId ??= event['targetUserId'] as int;
+      }
+      if (event['shopId'] != null && event['shopId'].toString().trim().isNotEmpty) {
+        _shopId ??= event['shopId'].toString().trim();
+      }
+      if (_isFollowing != isF) {
         setState(() {
           _isFollowing = isF;
         });
@@ -648,36 +1562,44 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
   }
 
   Future<void> _checkFollowStatus() async {
+    final expectedKey = FeedPostFollowButton._normKey(widget.targetUsername);
     final prefs = await SharedPreferences.getInstance();
     final currentUsername = prefs.getString('userName') ?? prefs.getString('username') ?? '';
     if (currentUsername.isNotEmpty && widget.targetUsername.isNotEmpty &&
-        currentUsername.trim().toLowerCase() == widget.targetUsername.trim().toLowerCase()) {
-      if (mounted) setState(() => _isMe = true);
+        currentUsername.trim().toLowerCase() == expectedKey) {
+      if (mounted && FeedPostFollowButton._normKey(widget.targetUsername) == expectedKey) {
+        setState(() => _isMe = true);
+      }
       return;
     }
     final recentOverride = FeedPostFollowButton.getRecentLocalOverride(widget.targetUsername);
-    final isFollowedLocally = recentOverride ?? (prefs.getBool('following_${widget.targetUsername}') == true);
-    if (mounted) {
+    final isFollowedLocally = recentOverride ?? FeedPostFollowButton.readLocalFollow(prefs, widget.targetUsername);
+    if (mounted &&
+        FeedPostFollowButton._normKey(widget.targetUsername) == expectedKey &&
+        _isFollowing != isFollowedLocally) {
       setState(() {
         _isFollowing = isFollowedLocally;
       });
     }
 
     try {
-      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
       final rawName = widget.targetUsername.trim();
       if (rawName.isNotEmpty) {
         final cacheKey = rawName.toLowerCase();
         final nowMs = DateTime.now().millisecondsSinceEpoch;
         final cached = FeedPostFollowButton._followLookupCache[cacheKey];
-        if (cached != null && (nowMs - ((cached['ts'] as int?) ?? 0)) < 60000) {
+        if (cached != null &&
+            cached['following'] is bool &&
+            (nowMs - ((cached['ts'] as int?) ?? 0)) < 60000) {
           _targetUserId ??= cached['userId'] as int?;
           if ((_shopId == null || _shopId!.isEmpty) && cached['shopId'] != null) {
             _shopId = cached['shopId'].toString();
           }
           final activeOverride = FeedPostFollowButton.getRecentLocalOverride(widget.targetUsername);
-          final cachedFollowing = activeOverride ?? (cached['following'] as bool?);
-          if (cachedFollowing != null && mounted && _isFollowing != cachedFollowing) {
+          final cachedFollowing = activeOverride ?? (cached['following'] as bool);
+          if (mounted &&
+              FeedPostFollowButton._normKey(widget.targetUsername) == expectedKey &&
+              _isFollowing != cachedFollowing) {
             setState(() {
               _isFollowing = cachedFollowing;
             });
@@ -685,12 +1607,13 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
           return;
         }
 
+        final token = await FeedPostFollowButton.ensureReelsBackendJwt(prefs);
         final future = FeedPostFollowButton._inFlightFollowLookups.putIfAbsent(
           cacheKey,
           () async {
             try {
-              int? resolvedId = _targetUserId;
-              String? resolvedShop = _shopId;
+              int? resolvedId = _targetUserId ?? (cached?['userId'] as int?);
+              String? resolvedShop = _shopId ?? cached?['shopId']?.toString();
               if (resolvedId == null) {
                 final userResponse = await http
                     .get(
@@ -710,12 +1633,22 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
 
               bool? isF;
               if (resolvedId != null && token != null && token.isNotEmpty) {
-                final statusResponse = await http
+                Future<http.Response> fetchStatus(String bearer) => http
                     .get(
                       Uri.parse('${ApiConfig.baseUrl}/auth/follow-status/$resolvedId'),
-                      headers: {'Authorization': 'Bearer $token'},
+                      headers: {'Authorization': 'Bearer $bearer'},
                     )
                     .timeout(const Duration(seconds: 4));
+                var statusResponse = await fetchStatus(token);
+                if (statusResponse.statusCode == 401 || statusResponse.statusCode == 403) {
+                  final refreshed = await FeedPostFollowButton.ensureReelsBackendJwt(
+                    prefs,
+                    forceRefresh: true,
+                  );
+                  if (refreshed != null && refreshed.isNotEmpty) {
+                    statusResponse = await fetchStatus(refreshed);
+                  }
+                }
                 if (statusResponse.statusCode == 200) {
                   final statusData = jsonDecode(statusResponse.body);
                   isF = statusData['following'] == true;
@@ -727,7 +1660,9 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
                 'following': isF,
                 'ts': DateTime.now().millisecondsSinceEpoch,
               };
-              FeedPostFollowButton._followLookupCache[cacheKey] = result;
+              if (isF is bool) {
+                FeedPostFollowButton._followLookupCache[cacheKey] = result;
+              }
               return result;
             } catch (_) {
               return null;
@@ -738,7 +1673,7 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
         );
 
         final result = await future;
-        if (result != null) {
+        if (result != null && FeedPostFollowButton._normKey(widget.targetUsername) == expectedKey) {
           _targetUserId ??= result['userId'] as int?;
           if ((_shopId == null || _shopId!.isEmpty) && result['shopId'] != null) {
             _shopId = result['shopId'].toString();
@@ -746,7 +1681,7 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
           if (result['following'] is bool) {
             final activeOverride = FeedPostFollowButton.getRecentLocalOverride(widget.targetUsername);
             final bool isF = activeOverride ?? (result['following'] as bool);
-            await prefs.setBool('following_${widget.targetUsername}', isF);
+            await FeedPostFollowButton.writeLocalFollow(prefs, widget.targetUsername, isF);
             if (mounted && _isFollowing != isF) {
               setState(() {
                 _isFollowing = isF;
@@ -759,66 +1694,91 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
   }
 
   Future<void> _toggleFollow() async {
+    if (_isToggling) return;
+    _isToggling = true;
     widget.onFollowTap?.call();
-    final newStatus = !_isFollowing;
-    debugPrint("LOGCAT_DEBUG: [_toggleFollow] called, newStatus=$newStatus, targetUsername='${widget.targetUsername}'");
-    FeedPostFollowButton.recordLocalToggle(widget.targetUsername, newStatus);
-    setState(() {
-      _isFollowing = newStatus;
-    });
+    final targetName = widget.targetUsername.trim();
+    final previousStatus = _isFollowing;
+    final newStatus = !previousStatus;
+    debugPrint("LOGCAT_DEBUG: [_toggleFollow] called, newStatus=$newStatus, targetUsername='$targetName'");
+    FeedPostFollowButton.recordLocalToggle(
+      targetName,
+      newStatus,
+      userId: _targetUserId,
+      shopId: _shopId,
+    );
+    if (mounted) {
+      setState(() {
+        _isFollowing = newStatus;
+      });
+    }
     ReelsRecommendationService.instance.recordFollowChange(
-      widget.targetUsername,
+      targetName,
       newStatus,
     );
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('following_${widget.targetUsername}', newStatus);
+    await FeedPostFollowButton.writeLocalFollow(prefs, targetName, newStatus);
 
-    final countKey = 'follower_count_${widget.targetUsername}';
-    final currentCount = prefs.getInt(countKey) ?? 0;
+    final countKey = 'follower_count_$targetName';
+    final previousCount = prefs.getInt(countKey) ?? 0;
     if (newStatus) {
-      await prefs.setInt(countKey, currentCount + 1 > 0 ? currentCount + 1 : 1);
+      await prefs.setInt(countKey, previousCount + 1 > 0 ? previousCount + 1 : 1);
     } else {
-      await prefs.setInt(countKey, currentCount > 0 ? currentCount - 1 : 0);
+      await prefs.setInt(countKey, previousCount > 0 ? previousCount - 1 : 0);
     }
 
     // Optimistically update UI & Home followed-shops bar immediately WITHOUT firing
     // a racing GET /user/following before POST /auth/follow or /unfollow completes.
     FeedPostFollowButton.globalFollowNotifier.value = {
-      'username': widget.targetUsername,
+      'username': targetName,
       'isFollowing': newStatus,
+      'targetUserId': _targetUserId,
+      'shopId': _shopId,
       'userPhoto': widget.userPhoto,
       'skipRefetch': true,
       'ts': DateTime.now().millisecondsSinceEpoch,
     };
 
-    // Create follow notification BEFORE the API call (so it works even if API fails)
-    if (newStatus && widget.targetUsername.isNotEmpty) {
-      final myUsername = prefs.getString('userName') ?? prefs.getString('username') ?? 'balt.user';
-      final myPhoto = prefs.getString('userPhoto') ?? prefs.getString('profilePhoto') ?? '';
-      debugPrint("LOGCAT_DEBUG: [_toggleFollow] Creating follow notification from='$myUsername' to='${widget.targetUsername}'");
-      await NotificationStorage.createNotification(
-        type: 'follow',
-        fromUsername: myUsername,
-        fromUserPhoto: myPhoto,
-        toUsername: widget.targetUsername,
-        message: 'started following your shop.',
+    Future<void> revertOptimistic(String reason) async {
+      debugPrint("LOGCAT_DEBUG: [_toggleFollow] Reverting '$targetName' -> $previousStatus ($reason)");
+      FeedPostFollowButton.recordLocalToggle(
+        targetName,
+        previousStatus,
+        userId: _targetUserId,
+        shopId: _shopId,
       );
-      debugPrint("LOGCAT_DEBUG: [_toggleFollow] Follow notification created successfully");
-    } else {
-      debugPrint("LOGCAT_DEBUG: [_toggleFollow] Skipped notification: newStatus=$newStatus, targetUsername='${widget.targetUsername}'");
+      await FeedPostFollowButton.writeLocalFollow(prefs, targetName, previousStatus);
+      await prefs.setInt(countKey, previousCount);
+      ReelsRecommendationService.instance.recordFollowChange(targetName, previousStatus);
+      if (mounted) {
+        setState(() {
+          _isFollowing = previousStatus;
+        });
+      }
+      FeedPostFollowButton.globalFollowNotifier.value = {
+        'username': targetName,
+        'isFollowing': previousStatus,
+        'targetUserId': _targetUserId,
+        'shopId': _shopId,
+        'userPhoto': widget.userPhoto,
+        'skipRefetch': true,
+        'reverted': true,
+        'ts': DateTime.now().millisecondsSinceEpoch,
+      };
     }
 
     try {
-      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
-      debugPrint("LOGCAT_DEBUG: [_toggleFollow] token=${token != null ? 'exists' : 'null'}, _targetUserId=$_targetUserId");
-      if (_targetUserId == null && widget.targetUsername.isNotEmpty) {
-        final userResponse = await http.get(
-          Uri.parse('${ApiConfig.baseUrl}/auth/user-by-name/${Uri.encodeComponent(widget.targetUsername)}'),
-        );
+      String? token = await FeedPostFollowButton.ensureReelsBackendJwt(prefs);
+      if (_targetUserId == null && targetName.isNotEmpty) {
+        final userResponse = await http
+            .get(
+              Uri.parse('${ApiConfig.baseUrl}/auth/user-by-name/${Uri.encodeComponent(targetName)}'),
+            )
+            .timeout(const Duration(seconds: 5));
         if (userResponse.statusCode == 200) {
           final userData = jsonDecode(userResponse.body);
           _targetUserId = userData['id'] is int
-              ? userData['id']
+              ? userData['id'] as int
               : int.tryParse(userData['id']?.toString() ?? '');
           if ((_shopId == null || _shopId!.isEmpty) && userData['shopId'] != null) {
             _shopId = userData['shopId'].toString().trim();
@@ -826,18 +1786,62 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
         }
       }
 
-      if (_targetUserId != null && token != null) {
-        final url = newStatus
-            ? '${ApiConfig.baseUrl}/auth/follow'
-            : '${ApiConfig.baseUrl}/auth/unfollow';
+      debugPrint("LOGCAT_DEBUG: [_toggleFollow] hasJwt=${token != null}, _targetUserId=$_targetUserId");
+      if (_targetUserId == null || token == null || token.isEmpty) {
+        await revertOptimistic('missing targetUserId or Reels JWT');
+        return;
+      }
 
-        await http.post(
-          Uri.parse(url),
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer $token',
-          },
-          body: jsonEncode({'followingId': _targetUserId}),
+      final url = newStatus
+          ? '${ApiConfig.baseUrl}/auth/follow'
+          : '${ApiConfig.baseUrl}/auth/unfollow';
+
+      Future<http.Response> sendToggle(String bearer) => http
+          .post(
+            Uri.parse(url),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $bearer',
+            },
+            body: jsonEncode({'followingId': _targetUserId}),
+          )
+          .timeout(const Duration(seconds: 6));
+
+      var response = await sendToggle(token);
+      if (response.statusCode == 401 || response.statusCode == 403) {
+        final refreshed = await FeedPostFollowButton.ensureReelsBackendJwt(
+          prefs,
+          forceRefresh: true,
+        );
+        if (refreshed != null && refreshed.isNotEmpty) {
+          response = await sendToggle(refreshed);
+        }
+      }
+
+      if (response.statusCode != 200) {
+        await revertOptimistic('HTTP ${response.statusCode}: ${response.body}');
+        return;
+      }
+
+      debugPrint("LOGCAT_DEBUG: [_toggleFollow] Persisted $newStatus for '$targetName' (id=$_targetUserId)");
+      FeedPostFollowButton.recordLocalToggle(
+        targetName,
+        newStatus,
+        userId: _targetUserId,
+        shopId: _shopId,
+      );
+
+      if (newStatus && targetName.isNotEmpty) {
+        final myUsername = prefs.getString('userName') ?? prefs.getString('username') ?? 'balt.user';
+        final myPhoto = prefs.getString('userPhoto') ?? prefs.getString('profilePhoto') ?? '';
+        unawaited(
+          NotificationStorage.createNotification(
+            type: 'follow',
+            fromUsername: myUsername,
+            fromUserPhoto: myPhoto,
+            toUsername: targetName,
+            message: 'started following your shop.',
+          ).catchError((_) {}),
         );
       }
 
@@ -851,17 +1855,20 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
 
       // Now that server state is persisted, trigger a clean refresh across HomeScreen
       FeedPostFollowButton.globalFollowNotifier.value = {
-        'username': widget.targetUsername,
+        'username': targetName,
         'isFollowing': newStatus,
+        'targetUserId': _targetUserId,
+        'shopId': _shopId,
         'userPhoto': widget.userPhoto,
         'synced': true,
         'ts': DateTime.now().millisecondsSinceEpoch,
       };
     } catch (e) {
-      debugPrint("LOGCAT_DEBUG: [_toggleFollow] Follow toggle error: $e");
+      await revertOptimistic('exception: $e');
+    } finally {
+      _isToggling = false;
     }
   }
-
   @override
   Widget build(BuildContext context) {
     if (_isMe) return const SizedBox.shrink();
@@ -1295,16 +2302,21 @@ class _DealCardOverlayState extends State<DealCardOverlay> {
 
 class ProfileThumbnailPlaceholder extends StatelessWidget {
   final double iconSize;
-  const ProfileThumbnailPlaceholder({Key? key, this.iconSize = 34}) : super(key: key);
+  final bool isLight;
+  const ProfileThumbnailPlaceholder({
+    Key? key,
+    this.iconSize = 34,
+    this.isLight = false,
+  }) : super(key: key);
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: const Color(0xFF1E1E22),
+      color: isLight ? const Color(0xFFF3F4F6) : const Color(0xFF1E1E22),
       child: Center(
         child: Icon(
           Icons.image_outlined,
-          color: const Color(0xFF5A5A64),
+          color: isLight ? const Color(0xFF9CA3AF) : const Color(0xFF5A5A64),
           size: iconSize,
         ),
       ),
@@ -1316,11 +2328,13 @@ class ProfileThumbnailPlaceholder extends StatelessWidget {
 class VideoThumbnailTile extends StatefulWidget {
   final String videoUrl;
   final String? fallbackImageUrl;
+  final bool isLight;
 
   const VideoThumbnailTile({
     Key? key,
     required this.videoUrl,
     this.fallbackImageUrl,
+    this.isLight = false,
   }) : super(key: key);
 
   @override
@@ -1331,6 +2345,8 @@ class _VideoThumbnailTileState extends State<VideoThumbnailTile> {
   static int _activeDecoders = 0;
   VideoPlayerController? _controller;
   bool _isInitialized = false;
+  bool _isLoading = true;
+  int _loadToken = 0;
   File? _cachedImageFile;
   File? _cachedVideoFile;
 
@@ -1340,137 +2356,168 @@ class _VideoThumbnailTileState extends State<VideoThumbnailTile> {
     _checkLocalCacheAndInit();
   }
 
+  @override
+  void didUpdateWidget(covariant VideoThumbnailTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.videoUrl.trim() != oldWidget.videoUrl.trim() ||
+        (widget.fallbackImageUrl ?? '').trim() !=
+            (oldWidget.fallbackImageUrl ?? '').trim()) {
+      _loadToken++;
+      _controller?.dispose();
+      _controller = null;
+      _isInitialized = false;
+      _cachedImageFile = null;
+      _cachedVideoFile = null;
+      _isLoading = true;
+      _checkLocalCacheAndInit();
+    }
+  }
+
   Future<void> _checkLocalCacheAndInit() async {
+    final int token = ++_loadToken;
     final vUrl = widget.videoUrl.trim();
     final fallback = (widget.fallbackImageUrl ?? '').trim();
 
     debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Starting init for url: $vUrl (fallback: $fallback)");
 
-    // 1. Check local persistent thumbnail cache in SharedPreferences / Disk
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final localThumbPath = prefs.getString('local_thumb_${vUrl.hashCode}');
-      if (localThumbPath != null && localThumbPath.isNotEmpty) {
-        final file = File(localThumbPath);
-        if (file.existsSync()) {
-          debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Found local persistent image thumbnail: $localThumbPath");
-          if (mounted) {
-            setState(() {
-              _cachedImageFile = file;
-            });
-          }
-          return;
-        }
-      }
-    } catch (e) {
-      debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] SharedPreferences check error: $e");
-    }
-
-    // 2. Check if fallback image is cached locally via ReelsCacheManager
-    if (fallback.isNotEmpty && fallback.startsWith('http') && !fallback.contains('photo-1568901346375') && !fallback.contains('8e84d22af5a169fc')) {
+      // 1. Check local persistent thumbnail cache in SharedPreferences / Disk
       try {
-        final cacheFile = await ReelsCacheManager.instance.getSingleFile(fallback);
-        if (cacheFile.existsSync() && mounted) {
-          debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Loaded fallback image from cache: ${cacheFile.path}");
-          setState(() {
-            _cachedImageFile = cacheFile;
-          });
-          return;
-        }
-      } catch (e) {
-        debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Fallback cache error: $e");
-      }
-    }
-
-    if (vUrl.isEmpty) {
-      debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Video URL is empty, skipping video init");
-      return;
-    }
-
-    // 3. Limit active hardware decoders to 2 max to prevent Android MediaCodec resource exhaustion!
-    if (_activeDecoders >= 2) {
-      debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Decoder limit reached ($_activeDecoders/2). Queuing $vUrl...");
-    }
-    while (_activeDecoders >= 2) {
-      await Future.delayed(const Duration(milliseconds: 150));
-      if (!mounted) return;
-    }
-
-    _activeDecoders++;
-    debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Active decoders count: $_activeDecoders/2. Initializing video: $vUrl");
-
-    try {
-      if (vUrl.startsWith('http')) {
-        final fileInfo = await ReelsCacheManager.instance.getFileFromCache(vUrl);
-        if (fileInfo != null && fileInfo.file.existsSync()) {
-          debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Video is pre-cached on disk: ${fileInfo.file.path}");
-          _cachedVideoFile = fileInfo.file;
-        } else {
-          debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Streaming frame over network: $vUrl");
-          _controller = VideoPlayerController.networkUrl(Uri.parse(vUrl));
-          ReelsCacheManager.instance.getSingleFile(vUrl).catchError((_) => null);
-        }
-      } else {
-        final f = File(vUrl);
-        if (f.existsSync()) {
-          debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Local video file found: ${f.path}");
-          _cachedVideoFile = f;
-        }
-      }
-
-      // If local video file is available on disk, extract JPEG thumbnail using FFmpeg (0 ExoPlayer decoders!)
-      final diskVideoFile = _cachedVideoFile ?? (!vUrl.startsWith('http') ? File(vUrl) : null);
-      if (diskVideoFile != null && diskVideoFile.existsSync()) {
-        try {
-          final tempDir = await getTemporaryDirectory();
-          final extractedThumbPath = '${tempDir.path}/ffmpeg_thumb_${vUrl.hashCode}.jpg';
-          final extractedFile = File(extractedThumbPath);
-          if (!extractedFile.existsSync()) {
-            final ffmpegCmd = "-y -ss 00:00:00.500 -i \"${diskVideoFile.path}\" -vframes 1 -q:v 2 \"$extractedThumbPath\"";
-            await FFmpegKit.execute(ffmpegCmd);
-          }
-          if (extractedFile.existsSync()) {
-            final prefs = await SharedPreferences.getInstance();
-            await prefs.setString('local_thumb_${vUrl.hashCode}', extractedThumbPath);
-            debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Extracted FFmpeg JPEG thumbnail: $extractedThumbPath");
-            if (mounted) {
+        final prefs = await SharedPreferences.getInstance();
+        if (!mounted || token != _loadToken) return;
+        final localThumbPath = prefs.getString('local_thumb_${vUrl.hashCode}');
+        if (localThumbPath != null && localThumbPath.isNotEmpty) {
+          final file = File(localThumbPath);
+          if (file.existsSync()) {
+            debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Found local persistent image thumbnail: $localThumbPath");
+            if (mounted && token == _loadToken) {
               setState(() {
-                _cachedImageFile = extractedFile;
+                _cachedImageFile = file;
+                _isLoading = false;
               });
             }
             return;
           }
-        } catch (ffmpegErr) {
-          debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] FFmpeg extraction error: $ffmpegErr");
+        }
+      } catch (e) {
+        debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] SharedPreferences check error: $e");
+      }
+
+      // 2. Check if fallback image is cached locally via ReelsCacheManager
+      if (fallback.isNotEmpty && fallback.startsWith('http') && !isGenericMediaUrl(fallback)) {
+        try {
+          final cacheFile = await ReelsCacheManager.instance.getSingleFile(fallback);
+          if (cacheFile.existsSync() && mounted && token == _loadToken) {
+            debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Loaded fallback image from cache: ${cacheFile.path}");
+            setState(() {
+              _cachedImageFile = cacheFile;
+              _isLoading = false;
+            });
+            return;
+          }
+        } catch (e) {
+          debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Fallback cache error: $e");
         }
       }
 
-      if (_controller != null) {
-        await _controller!.initialize().timeout(const Duration(seconds: 4));
-        await _controller!.seekTo(const Duration(milliseconds: 500));
-        await _controller!.pause();
-        if (mounted) {
-          debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Video frame successfully initialized & paused for $vUrl");
+      if (vUrl.isEmpty) {
+        debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Video URL is empty, skipping video init");
+        return;
+      }
+
+      // 3. Limit active hardware decoders to 2 max to prevent Android MediaCodec resource exhaustion!
+      if (_activeDecoders >= 2) {
+        debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Decoder limit reached ($_activeDecoders/2). Queuing $vUrl...");
+      }
+      while (_activeDecoders >= 2) {
+        await Future.delayed(const Duration(milliseconds: 150));
+        if (!mounted || token != _loadToken) return;
+      }
+
+      _activeDecoders++;
+      debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Active decoders count: $_activeDecoders/2. Initializing video: $vUrl");
+
+      try {
+        if (vUrl.startsWith('http')) {
+          final fileInfo = await ReelsCacheManager.instance.getFileFromCache(vUrl);
+          if (!mounted || token != _loadToken) return;
+          if (fileInfo != null && fileInfo.file.existsSync()) {
+            debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Video is pre-cached on disk: ${fileInfo.file.path}");
+            _cachedVideoFile = fileInfo.file;
+          } else {
+            debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Streaming frame over network: $vUrl");
+            _controller = VideoPlayerController.networkUrl(Uri.parse(vUrl));
+            ReelsCacheManager.instance.getSingleFile(vUrl).catchError((_) => null);
+          }
+        } else {
+          final f = File(vUrl);
+          if (f.existsSync()) {
+            debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Local video file found: ${f.path}");
+            _cachedVideoFile = f;
+          }
+        }
+
+        // If local video file is available on disk, extract JPEG thumbnail using FFmpeg (0 ExoPlayer decoders!)
+        final diskVideoFile = _cachedVideoFile ?? (!vUrl.startsWith('http') ? File(vUrl) : null);
+        if (diskVideoFile != null && diskVideoFile.existsSync()) {
+          try {
+            final tempDir = await getTemporaryDirectory();
+            final extractedThumbPath = '${tempDir.path}/ffmpeg_thumb_${vUrl.hashCode}.jpg';
+            final extractedFile = File(extractedThumbPath);
+            if (!extractedFile.existsSync()) {
+              final ffmpegCmd = "-y -ss 00:00:00.500 -i \"${diskVideoFile.path}\" -vframes 1 -q:v 2 \"$extractedThumbPath\"";
+              await FFmpegKit.execute(ffmpegCmd);
+            }
+            if (extractedFile.existsSync()) {
+              final prefs = await SharedPreferences.getInstance();
+              await prefs.setString('local_thumb_${vUrl.hashCode}', extractedThumbPath);
+              debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Extracted FFmpeg JPEG thumbnail: $extractedThumbPath");
+              if (mounted && token == _loadToken) {
+                setState(() {
+                  _cachedImageFile = extractedFile;
+                  _isLoading = false;
+                });
+              }
+              return;
+            }
+          } catch (ffmpegErr) {
+            debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] FFmpeg extraction error: $ffmpegErr");
+          }
+        }
+
+        if (_controller != null) {
+          await _controller!.initialize().timeout(const Duration(seconds: 4));
+          await _controller!.seekTo(const Duration(milliseconds: 500));
+          await _controller!.pause();
+          if (mounted && token == _loadToken) {
+            debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Video frame successfully initialized & paused for $vUrl");
+            setState(() {
+              _isInitialized = true;
+              _isLoading = false;
+            });
+          }
+        }
+      } catch (e) {
+        debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] ERROR initializing video thumbnail for $vUrl: $e");
+        if (mounted && token == _loadToken) {
           setState(() {
-            _isInitialized = true;
+            _isInitialized = false;
           });
         }
-      }
-    } catch (e) {
-      debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] ERROR initializing video thumbnail for $vUrl: $e");
-      if (mounted) {
-        setState(() {
-          _isInitialized = false;
-        });
+      } finally {
+        _activeDecoders = (_activeDecoders - 1).clamp(0, 999);
+        debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Released decoder slot. Active decoders remaining: $_activeDecoders");
       }
     } finally {
-      _activeDecoders = (_activeDecoders - 1).clamp(0, 999);
-      debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Released decoder slot. Active decoders remaining: $_activeDecoders");
+      if (mounted && token == _loadToken && _isLoading) {
+        setState(() => _isLoading = false);
+      }
     }
   }
 
   @override
   void dispose() {
+    _loadToken++;
     _controller?.dispose();
     super.dispose();
   }
@@ -1496,21 +2543,26 @@ class _VideoThumbnailTileState extends State<VideoThumbnailTile> {
     }
 
     final fallback = (widget.fallbackImageUrl ?? '').trim();
-    final bool hasValidFallback = fallback.isNotEmpty &&
-        fallback.startsWith('http') &&
-        !fallback.contains('photo-1568901346375') &&
-        !fallback.contains('8e84d22af5a169fc');
+    final bool hasValidFallback =
+        fallback.isNotEmpty && fallback.startsWith('http') && !isGenericMediaUrl(fallback);
 
     if (hasValidFallback) {
       return CachedNetworkImage(
         imageUrl: fallback,
         fit: BoxFit.cover,
-        placeholder: (context, url) => const ProfileThumbnailPlaceholder(),
-        errorWidget: (context, url, error) => const ProfileThumbnailPlaceholder(),
+        fadeInDuration: const Duration(milliseconds: 180),
+        placeholder: (context, url) => DarkShimmerBox(isLight: widget.isLight),
+        errorWidget: (context, url, error) => _isLoading
+            ? DarkShimmerBox(isLight: widget.isLight)
+            : ProfileThumbnailPlaceholder(isLight: widget.isLight),
       );
     }
 
-    return const ProfileThumbnailPlaceholder();
+    if (_isLoading) {
+      return DarkShimmerBox(isLight: widget.isLight);
+    }
+
+    return ProfileThumbnailPlaceholder(isLight: widget.isLight);
   }
 }
 

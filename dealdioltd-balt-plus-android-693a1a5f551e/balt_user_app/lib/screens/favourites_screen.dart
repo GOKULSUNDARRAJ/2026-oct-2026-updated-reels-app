@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'profile_reels_player_screen.dart';
+import '../widgets/home_feed_shimmer.dart';
 import '../widgets/home_feed_utils.dart';
 import '../widgets/home_feed_widgets.dart';
 class FavouritesManager {
@@ -182,28 +184,31 @@ class _FavouritesScreenState extends State<FavouritesScreen> with SingleTickerPr
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: Colors.white,
       appBar: AppBar(
-        backgroundColor: Colors.black,
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.white,
+        systemOverlayStyle: SystemUiOverlayStyle.dark,
         elevation: 0,
         title: const Text(
           'Favourites',
           style: TextStyle(
-            color: Colors.white,
+            color: Colors.black,
             fontWeight: FontWeight.bold,
             fontSize: 20,
           ),
         ),
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.white),
+          icon: const Icon(Icons.arrow_back, color: Colors.black),
           onPressed: () => Navigator.pop(context),
         ),
         bottom: TabBar(
           controller: _tabController,
-          indicatorColor: const Color(0xFFFFB800),
-          indicatorWeight: 3,
-          labelColor: Colors.white,
-          unselectedLabelColor: Colors.white54,
+          indicatorColor: const Color(0xFFEF0028),
+          indicatorWeight: 2.5,
+          dividerColor: const Color(0xFFE5E7EB),
+          labelColor: Colors.black,
+          unselectedLabelColor: Colors.black54,
           labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
           tabs: [
             Tab(text: 'All (${_allFavourites.length})'),
@@ -231,7 +236,7 @@ class _FavouritesScreenState extends State<FavouritesScreen> with SingleTickerPr
         ),
       ),
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator(color: Color(0xFFFFB800)))
+          ? const SavedReelsGridShimmer(isLight: true)
           : TabBarView(
               controller: _tabController,
               children: [
@@ -253,22 +258,22 @@ class _FavouritesScreenState extends State<FavouritesScreen> with SingleTickerPr
             children: [
               Container(
                 padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
+                decoration: const BoxDecoration(
                   shape: BoxShape.circle,
-                  color: Colors.white.withOpacity(0.06),
+                  color: Color(0xFFF3F4F6),
                 ),
-                child: const Icon(Icons.favorite_border, color: Colors.white38, size: 56),
+                child: const Icon(Icons.favorite_border, color: Colors.black38, size: 56),
               ),
               const SizedBox(height: 18),
               Text(
                 emptyTitle,
-                style: const TextStyle(color: Colors.white70, fontSize: 18, fontWeight: FontWeight.bold),
+                style: const TextStyle(color: Colors.black87, fontSize: 18, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 8),
               Text(
                 emptySubtitle,
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.white38, fontSize: 13),
+                style: const TextStyle(color: Colors.black54, fontSize: 13),
               ),
             ],
           ),
@@ -278,7 +283,8 @@ class _FavouritesScreenState extends State<FavouritesScreen> with SingleTickerPr
 
     return RefreshIndicator(
       onRefresh: _loadFavourites,
-      color: const Color(0xFFFFB800),
+      color: const Color(0xFFEF0028),
+      backgroundColor: Colors.white,
       child: GridView.builder(
         padding: const EdgeInsets.all(4.0),
         physics: const AlwaysScrollableScrollPhysics(),
@@ -294,8 +300,8 @@ class _FavouritesScreenState extends State<FavouritesScreen> with SingleTickerPr
           final rawImageUrl = resolveImagePath(item);
           final rawVideoUrl = (item['videoUrl'] ?? item['dealVideo'] ?? item['mediaUrl'] ?? item['localVideoPath'] ?? '').toString().trim();
           final cleanImg = rawImageUrl.startsWith('file://') ? rawImageUrl.replaceFirst('file://', '') : rawImageUrl;
-          final bool isHttpImg = cleanImg.startsWith('http');
-          final bool isLocalImg = cleanImg.isNotEmpty && !isHttpImg && File(cleanImg).existsSync();
+          final bool isHttpImg = cleanImg.startsWith('http') && (!isGenericMediaUrl(cleanImg) || rawVideoUrl.isEmpty);
+          final bool isLocalImg = cleanImg.isNotEmpty && !cleanImg.startsWith('http') && File(cleanImg).existsSync();
           final bool isImage = checkIsImageMedia(item);
 
           Widget thumbnailWidget;
@@ -303,24 +309,37 @@ class _FavouritesScreenState extends State<FavouritesScreen> with SingleTickerPr
             thumbnailWidget = CachedNetworkImage(
               imageUrl: cleanImg,
               fit: BoxFit.cover,
-              placeholder: (_, __) => Container(color: Colors.grey[900]),
+              fadeInDuration: const Duration(milliseconds: 180),
+              placeholder: (_, __) => const DarkShimmerBox(isLight: true),
               errorWidget: (_, __, ___) {
                 if (rawVideoUrl.isNotEmpty) {
-                  return VideoThumbnailTile(videoUrl: rawVideoUrl, fallbackImageUrl: cleanImg);
+                  return VideoThumbnailTile(
+                    videoUrl: rawVideoUrl,
+                    fallbackImageUrl: null,
+                    isLight: true,
+                  );
                 }
-                return Container(color: Colors.grey[900]);
+                return const ProfileThumbnailPlaceholder(isLight: true);
               },
             );
           } else if (isLocalImg) {
             thumbnailWidget = Image.file(
               File(cleanImg),
               fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => Container(color: Colors.grey[900]),
+              frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+                if (wasSynchronouslyLoaded || frame != null) return child;
+                return const DarkShimmerBox(isLight: true);
+              },
+              errorBuilder: (_, __, ___) => const ProfileThumbnailPlaceholder(isLight: true),
             );
           } else if (rawVideoUrl.isNotEmpty) {
-            thumbnailWidget = VideoThumbnailTile(videoUrl: rawVideoUrl, fallbackImageUrl: cleanImg);
+            thumbnailWidget = VideoThumbnailTile(
+              videoUrl: rawVideoUrl,
+              fallbackImageUrl: cleanImg.startsWith('http') && !isGenericMediaUrl(cleanImg) ? cleanImg : null,
+              isLight: true,
+            );
           } else {
-            thumbnailWidget = Container(color: Colors.grey[900]);
+            thumbnailWidget = const ProfileThumbnailPlaceholder(isLight: true);
           }
 
           final String rawLikes = item['likes']?.toString() ?? '1';

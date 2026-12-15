@@ -248,14 +248,14 @@ class _ReelCommentsBottomSheetState extends State<ReelCommentsBottomSheet> {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF22252B),
+        backgroundColor: Colors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        title: const Text('Delete Comment', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold)),
-        content: const Text('Are you sure you want to delete this comment?', style: TextStyle(color: Colors.white70, fontSize: 14)),
+        title: const Text('Delete Comment', style: TextStyle(color: Colors.black, fontSize: 17, fontWeight: FontWeight.bold)),
+        content: const Text('Are you sure you want to delete this comment?', style: TextStyle(color: Colors.black87, fontSize: 14)),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel', style: TextStyle(color: Colors.white54)),
+            child: const Text('Cancel', style: TextStyle(color: Colors.black54)),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFEF4444)),
@@ -322,7 +322,7 @@ class _ReelCommentsBottomSheetState extends State<ReelCommentsBottomSheet> {
       height: MediaQuery.of(context).size.height * 0.78,
       margin: EdgeInsets.only(bottom: bottomInset),
       decoration: const BoxDecoration(
-        color: Color(0xFF16181B), // Dark background matching screenshot
+        color: Colors.white,
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       child: Column(
@@ -333,7 +333,7 @@ class _ReelCommentsBottomSheetState extends State<ReelCommentsBottomSheet> {
             width: 38,
             height: 4,
             decoration: BoxDecoration(
-              color: Colors.white24,
+              color: const Color(0xFFD1D5DB),
               borderRadius: BorderRadius.circular(2),
             ),
           ),
@@ -342,13 +342,13 @@ class _ReelCommentsBottomSheetState extends State<ReelCommentsBottomSheet> {
           // 2. Threaded Comments List View
           Expanded(
             child: _isLoading
-                ? const Center(child: CircularProgressIndicator(color: Colors.white38))
+                ? const Center(child: CircularProgressIndicator(color: Color(0xFFEF0028), strokeWidth: 2.5))
                 : (topLevelComments.isEmpty
                     ? const Center(
                         child: Text(
                           'No comments yet.\nBe the first to comment!',
                           textAlign: TextAlign.center,
-                          style: TextStyle(color: Colors.white38, fontSize: 14),
+                          style: TextStyle(color: Colors.black54, fontSize: 14),
                         ),
                       )
                     : ListView.builder(
@@ -382,9 +382,14 @@ class _ReelCommentsBottomSheetState extends State<ReelCommentsBottomSheet> {
           // 3. Quick Emoji Reactions Bar
           if (!isCommentsDisabled)
             Container(
-              height: 42,
+              height: 44,
               padding: const EdgeInsets.symmetric(horizontal: 16.0),
-              color: const Color(0xFF16181B),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                border: Border(
+                  top: BorderSide(color: Color(0xFFE5E7EB), width: 0.8),
+                ),
+              ),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: ['❤️', '🙌', '🔥', '👏', '😢', '😍', '😮', '😂'].map((emoji) {
@@ -403,12 +408,12 @@ class _ReelCommentsBottomSheetState extends State<ReelCommentsBottomSheet> {
           if (_replyToUsername != null && !isCommentsDisabled)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 6.0),
-              color: const Color(0xFF22252B),
+              color: const Color(0xFFF3F4F6),
               child: Row(
                 children: [
                   Text(
                     'Replying to @$_replyToUsername',
-                    style: const TextStyle(color: Color(0xFF4F98FF), fontSize: 13, fontWeight: FontWeight.w600),
+                    style: const TextStyle(color: Color(0xFF2563EB), fontSize: 13, fontWeight: FontWeight.w600),
                   ),
                   const Spacer(),
                   GestureDetector(
@@ -418,7 +423,7 @@ class _ReelCommentsBottomSheetState extends State<ReelCommentsBottomSheet> {
                         _replyToUsername = null;
                       });
                     },
-                    child: const Icon(Icons.close, color: Colors.white54, size: 18),
+                    child: const Icon(Icons.close, color: Colors.black54, size: 18),
                   ),
                 ],
               ),
@@ -431,33 +436,38 @@ class _ReelCommentsBottomSheetState extends State<ReelCommentsBottomSheet> {
                 ? Container(
                     width: double.infinity,
                     padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 16.0),
-                    color: const Color(0xFF16181B),
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      border: Border(
+                        top: BorderSide(color: Color(0xFFE5E7EB), width: 0.8),
+                      ),
+                    ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: const [
-                        Icon(Icons.comments_disabled_outlined, color: Colors.white54, size: 20),
+                        Icon(Icons.comments_disabled_outlined, color: Colors.black54, size: 20),
                         SizedBox(width: 8),
                         Text(
                           'Comments are turned off for this post',
-                          style: TextStyle(color: Colors.white54, fontSize: 14, fontWeight: FontWeight.w500),
+                          style: TextStyle(color: Colors.black54, fontSize: 14, fontWeight: FontWeight.w500),
                         ),
                       ],
                     ),
                   )
                 : Container(
                     padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 8.0),
-                    color: const Color(0xFF16181B),
+                    color: Colors.white,
                     child: Row(
                       children: [
                         // Current User Circle Avatar
                         CircleAvatar(
                           radius: 18,
-                          backgroundColor: Colors.grey[800],
+                          backgroundColor: const Color(0xFFE5E7EB),
                           backgroundImage: _currentUserPhoto.isNotEmpty && _currentUserPhoto.startsWith('http')
                               ? NetworkImage(_currentUserPhoto)
                               : null,
                           child: _currentUserPhoto.isEmpty || !_currentUserPhoto.startsWith('http')
-                              ? const Icon(Icons.person, color: Colors.white70, size: 18)
+                              ? const Icon(Icons.person, color: Colors.black54, size: 18)
                               : null,
                         ),
                         const SizedBox(width: 10),
@@ -468,8 +478,9 @@ class _ReelCommentsBottomSheetState extends State<ReelCommentsBottomSheet> {
                             height: 44,
                             padding: const EdgeInsets.symmetric(horizontal: 14.0),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF2C2F36), // Input pill background from screenshot
+                              color: const Color(0xFFF3F4F6),
                               borderRadius: BorderRadius.circular(22),
+                              border: Border.all(color: const Color(0xFFE5E7EB)),
                             ),
                             child: Row(
                               children: [
@@ -477,20 +488,18 @@ class _ReelCommentsBottomSheetState extends State<ReelCommentsBottomSheet> {
                                   child: TextField(
                                     controller: _commentController,
                                     focusNode: _focusNode,
-                                    style: const TextStyle(color: Colors.white, fontSize: 14),
+                                    cursorColor: const Color(0xFFEF0028),
+                                    style: const TextStyle(color: Colors.black87, fontSize: 14),
                                     decoration: InputDecoration(
                                       hintText: _replyToUsername != null ? 'Add a reply...' : 'What do you think of this?',
-                                      hintStyle: const TextStyle(color: Colors.white38, fontSize: 14),
+                                      hintStyle: const TextStyle(color: Colors.black45, fontSize: 14),
                                       border: InputBorder.none,
                                       isDense: true,
                                     ),
                                     onSubmitted: (val) => _postComment(val),
                                   ),
                                 ),
-                                const Icon(Icons.image_outlined, color: Colors.white54, size: 22),
-                                const SizedBox(width: 10),
-                                const Icon(Icons.sentiment_satisfied_alt, color: Colors.white54, size: 22),
-                                const SizedBox(width: 6),
+                                const SizedBox(width: 8),
                                 GestureDetector(
                                   onTap: () => _postComment(_commentController.text),
                                   child: const Icon(Icons.send_rounded, color: Color(0xFFEF0028), size: 22),
@@ -545,12 +554,12 @@ class _ReelCommentsBottomSheetState extends State<ReelCommentsBottomSheet> {
           // Avatar
           CircleAvatar(
             radius: isReply ? 16 : 18,
-            backgroundColor: Colors.grey[800],
+            backgroundColor: const Color(0xFFE5E7EB),
             backgroundImage: userPhoto.isNotEmpty && userPhoto.startsWith('http')
                 ? NetworkImage(userPhoto)
                 : null,
             child: userPhoto.isEmpty || !userPhoto.startsWith('http')
-                ? Icon(Icons.person, color: Colors.white70, size: isReply ? 14 : 16)
+                ? Icon(Icons.person, color: Colors.black54, size: isReply ? 14 : 16)
                 : null,
           ),
           const SizedBox(width: 10),
@@ -566,7 +575,7 @@ class _ReelCommentsBottomSheetState extends State<ReelCommentsBottomSheet> {
                     Text(
                       username,
                       style: const TextStyle(
-                        color: Colors.white,
+                        color: Colors.black,
                         fontWeight: FontWeight.bold,
                         fontSize: 14,
                       ),
@@ -574,28 +583,28 @@ class _ReelCommentsBottomSheetState extends State<ReelCommentsBottomSheet> {
                     const SizedBox(width: 6),
                     const Text(
                       '3h',
-                      style: TextStyle(color: Colors.white38, fontSize: 12),
+                      style: TextStyle(color: Colors.black45, fontSize: 12),
                     ),
                     if (isAuthor) ...[
                       const SizedBox(width: 6),
                       const Text(
                         '• Author',
-                        style: TextStyle(color: Colors.white54, fontSize: 12, fontWeight: FontWeight.w600),
+                        style: TextStyle(color: Colors.black54, fontSize: 12, fontWeight: FontWeight.w600),
                       ),
                     ],
                   ],
                 ),
                 const SizedBox(height: 3),
 
-                // Comment Text (with soft blue @mention styling matching screenshot)
+                // Comment Text (with blue @mention styling)
                 RichText(
                   text: TextSpan(
-                    style: const TextStyle(color: Colors.white, fontSize: 14, height: 1.3),
+                    style: const TextStyle(color: Colors.black87, fontSize: 14, height: 1.3),
                     children: [
                       if (mentionPart.isNotEmpty)
                         TextSpan(
                           text: '$mentionPart ',
-                          style: const TextStyle(color: Color(0xFF4F98FF), fontWeight: FontWeight.w600),
+                          style: const TextStyle(color: Color(0xFF2563EB), fontWeight: FontWeight.w600),
                         ),
                       TextSpan(text: restText),
                     ],
@@ -614,13 +623,13 @@ class _ReelCommentsBottomSheetState extends State<ReelCommentsBottomSheet> {
                         },
                         child: const Text(
                           'Reply',
-                          style: TextStyle(color: Colors.white54, fontSize: 12, fontWeight: FontWeight.bold),
+                          style: TextStyle(color: Colors.black54, fontSize: 12, fontWeight: FontWeight.bold),
                         ),
                       ),
                       const SizedBox(width: 16),
                       const Text(
                         'See translation',
-                        style: TextStyle(color: Colors.white38, fontSize: 12),
+                        style: TextStyle(color: Colors.black45, fontSize: 12),
                       ),
                     ],
                     if (canDelete) ...[
@@ -648,14 +657,14 @@ class _ReelCommentsBottomSheetState extends State<ReelCommentsBottomSheet> {
                 children: [
                   Icon(
                     isLiked ? Icons.favorite : Icons.favorite_border,
-                    color: isLiked ? Colors.redAccent : Colors.white38,
+                    color: isLiked ? const Color(0xFFFF2D55) : Colors.black45,
                     size: 16,
                   ),
                   if (likesCount > 0) ...[
                     const SizedBox(height: 2),
                     Text(
                       '$likesCount',
-                      style: const TextStyle(color: Colors.white38, fontSize: 11),
+                      style: const TextStyle(color: Colors.black54, fontSize: 11),
                     ),
                   ],
                 ],

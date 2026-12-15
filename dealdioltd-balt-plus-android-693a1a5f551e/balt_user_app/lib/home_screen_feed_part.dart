@@ -97,6 +97,7 @@ extension _HomeScreenFeedPart on _HomeScreenState {
 
     try {
       final prefs = await SharedPreferences.getInstance();
+      await FeedPostFollowButton.clearSessionCache(prefs: prefs);
       await prefs.clear();
       await ReelsCacheManager.instance.emptyCache();
       await FirebaseAuth.instance.signOut();
@@ -441,9 +442,30 @@ extension _HomeScreenFeedPart on _HomeScreenState {
   Future<void> _syncLiveReelSettings() async {
     if (!mounted) return;
     try {
-      final res = await http
-          .get(Uri.parse('${ApiConfig.baseUrl}/user/reels?limit=50&smartFeed=false'))
-          .timeout(const Duration(seconds: 4));
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token') ?? '';
+      final viewerId = _myUserId ??
+          FeedPostFollowButton.extractJwtUserId(token) ??
+          prefs.getInt('myUserId') ??
+          prefs.getInt('user_id');
+      final viewerUsername = (_profileName.isNotEmpty
+              ? _profileName
+              : (prefs.getString('userName') ?? prefs.getString('username') ?? ''))
+          .trim();
+      final queryParams = <String, String>{
+        'limit': '50',
+        'smartFeed': 'false',
+        if (viewerId != null && viewerId > 0) 'viewerId': viewerId.toString(),
+        if (viewerUsername.isNotEmpty) 'viewerUsername': viewerUsername,
+      };
+      final uri = Uri.parse('${ApiConfig.baseUrl}/user/reels')
+          .replace(queryParameters: queryParams);
+      final res = await http.get(
+        uri,
+        headers: {
+          if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+        },
+      ).timeout(const Duration(seconds: 4));
       if (res.statusCode != 200 || !mounted) return;
       final decoded = jsonDecode(res.body);
       if (decoded is! List) return;
@@ -458,6 +480,24 @@ extension _HomeScreenFeedPart on _HomeScreenState {
         final bool cDis = toBool(raw['comments_disabled']);
         final bool lDis = toBool(raw['likes_disabled']);
         final bool sDis = toBool(raw['shares_disabled']);
+        final bool hasLikesField =
+            raw.containsKey('likesCount') || raw.containsKey('likes');
+        final int serverLikes = FeedPostLikeButton.parseLikeCount(
+          raw['likesCount'] ?? raw['likes'],
+        );
+        final bool hasViewer = raw['hasViewerLikeState'] == true;
+        final bool serverLiked = raw['isLiked'] == true;
+
+        if (hasLikesField) {
+          FeedPostLikeButton.syncServerLikeCount(
+            sId,
+            serverLikes,
+            isLiked: hasViewer ? serverLiked : null,
+            authoritative: hasViewer,
+            likesDisabled: lDis ? true : null,
+            prefs: prefs,
+          );
+        }
 
         void syncInList(List<Map<String, dynamic>> list) {
           for (final item in list) {
@@ -701,6 +741,7 @@ extension _HomeScreenFeedPart on _HomeScreenState {
           _isLoadingFollowingRestaurants = false;
           if (mounted) {
             setState(() {});
+            _precacheBrandLogos(_followingRestaurants);
           }
         }
         ReelsRecommendationService.instance.syncFollowedShops(
@@ -1020,9 +1061,23 @@ extension _HomeScreenFeedPart on _HomeScreenState {
       final int apiStartMs = DateTime.now().millisecondsSinceEpoch;
       try {
         if (isShop && myShopName.isNotEmpty) {
-          final shopUrl = '${ApiConfig.baseUrl}/user/reels?limit=$feedPageSize&offset=$_reelsOffset&username=${Uri.encodeComponent(myShopName)}';
-          debugPrint("LOGCAT_DEBUG: [HomeScreen] GET shop specific reels: $shopUrl");
-          final shopResponse = await http.get(Uri.parse(shopUrl)).timeout(const Duration(seconds: 10));
+          final token = await FeedPostFollowButton.ensureReelsBackendJwt(prefs);
+          final shopUri = Uri.parse('${ApiConfig.baseUrl}/user/reels').replace(
+            queryParameters: {
+              'limit': '$feedPageSize',
+              'offset': '$_reelsOffset',
+              'username': myShopName,
+              if (myUid != null && myUid.isNotEmpty) 'viewerId': myUid,
+              if (myShopName.isNotEmpty) 'viewerUsername': myShopName,
+            },
+          );
+          debugPrint("LOGCAT_DEBUG: [HomeScreen] GET shop specific reels: $shopUri");
+          final shopResponse = await http.get(
+            shopUri,
+            headers: {
+              if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+            },
+          ).timeout(const Duration(seconds: 10));
           ReelsRecommendationService.instance.metrics.recordApiLatency(
             DateTime.now().millisecondsSinceEpoch - apiStartMs,
           );
@@ -1040,11 +1095,13 @@ extension _HomeScreenFeedPart on _HomeScreenState {
               ...followedNames,
             ]);
           }
+          final token = await FeedPostFollowButton.ensureReelsBackendJwt(prefs);
+          final resolvedUid = FeedPostFollowButton.extractJwtUserId(token)?.toString() ?? myUid;
           final queryParams = ReelsRecommendationService.instance.buildFeedQueryParameters(
             limit: feedPageSize,
             offset: _reelsOffset,
             cursor: loadMore ? _nextFeedCursor : null,
-            viewerId: myUid,
+            viewerId: resolvedUid,
             viewerUsername: myShopName,
             viewerEmail: myEmail,
             isRefresh: isRefresh,
@@ -1052,7 +1109,6 @@ extension _HomeScreenFeedPart on _HomeScreenState {
           final globalUri = Uri.parse('${ApiConfig.baseUrl}/user/reels').replace(
             queryParameters: queryParams,
           );
-          final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token') ?? prefs.getString('jwt_token');
           final headers = <String, String>{
             if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
           };
@@ -1202,7 +1258,6 @@ extension _HomeScreenFeedPart on _HomeScreenState {
         final rawVideo = (videoUrl ?? '').toString().trim();
         final bool hasValidVideo = rawVideo.isNotEmpty && (rawVideo.startsWith('http') || (item['isLocal'] == true && File(rawVideo).existsSync()));
         final isPost = rawType == 'POST' || rawType == 'POSE' || rawType == 'PHOTO';
-        final isLocallyLiked = itemId != null && prefs.getBool('liked_reel_$itemId') == true;
 
         final audioUrl = item['audioUrl'] ?? item['audioPath'] ?? item['audio'] ?? item['musicUrl'];
         final audioPath = item['audioPath'] ?? item['audioUrl'] ?? item['audio'] ?? item['musicUrl'];
@@ -1261,13 +1316,15 @@ extension _HomeScreenFeedPart on _HomeScreenState {
           'hasBurnedInText': item['hasBurnedInText'],
           'trimStartMs': item['trimStartMs'],
           'trimEndMs': item['trimEndMs'],
-          'likes': item['likesCount'] ?? item['likes'] ?? '0',
+          'likes': (item['likesCount'] ?? item['likes'] ?? '0').toString(),
+          'likesCount': FeedPostLikeButton.parseLikeCount(item['likesCount'] ?? item['likes']),
           'comments': item['commentsCount'] ?? item['comments'] ?? '0',
           'shares': item['sharesCount'] ?? item['shares'] ?? '0',
           'views': item['viewsCount'] ?? item['views'] ?? '0',
           'swipes': item['swipesCount'] ?? item['swipes_count'] ?? item['swipes'] ?? '0',
           'swipeCount': int.tryParse((item['swipesCount'] ?? item['swipes_count'] ?? item['swipes'] ?? '0').toString()) ?? 0,
-          'isLiked': item['isLiked'] == true || item['productFavourite'] == 1 || isLocallyLiked,
+          'isLiked': item['isLiked'] == true || item['productFavourite'] == 1,
+          'hasViewerLikeState': item['hasViewerLikeState'] == true,
           'userPhoto': item['userPhoto'] ?? item['productAgentImage'],
           'location': item['location'],
           'dealTitle': item['dealTitle'],
@@ -1299,6 +1356,7 @@ extension _HomeScreenFeedPart on _HomeScreenState {
           'isNewShop': item['isNewShop'],
         });
         SwipeTrackerService.syncServerItemSwipe(apiItems.last);
+        FeedPostLikeButton.syncFromServer(apiItems.last, prefs: prefs, notify: true);
       }
 
       final localReelsStrings = prefs.getStringList('local_shared_reels') ?? [];
@@ -1400,6 +1458,7 @@ extension _HomeScreenFeedPart on _HomeScreenState {
                 final existing = _homeFeedData.firstWhere((e) => _isSamePost(e, item), orElse: () => {});
                 if (existing.isNotEmpty) {
                   existing['likes'] = item['likes'] ?? existing['likes'];
+                  existing['likesCount'] = item['likesCount'] ?? existing['likesCount'];
                   existing['comments'] = item['comments'] ?? existing['comments'];
                   existing['views'] = item['views'] ?? existing['views'];
                   existing['shares'] = item['shares'] ?? existing['shares'];
@@ -1407,7 +1466,11 @@ extension _HomeScreenFeedPart on _HomeScreenState {
                   if (item['comments_disabled'] != null) existing['comments_disabled'] = item['comments_disabled'];
                   if (item['likes_disabled'] != null) existing['likes_disabled'] = item['likes_disabled'];
                   if (item['shares_disabled'] != null) existing['shares_disabled'] = item['shares_disabled'];
-                  if (item['isLiked'] == true) existing['isLiked'] = true;
+                  if (item['hasViewerLikeState'] == true) {
+                    existing['isLiked'] = item['isLiked'] == true;
+                    existing['hasViewerLikeState'] = true;
+                  }
+                  FeedPostLikeButton.syncFromServer(existing);
                 }
               }
             }
@@ -1446,6 +1509,7 @@ extension _HomeScreenFeedPart on _HomeScreenState {
                 l['isLocal'] = false;
                 if (matchingApi['id'] != null) l['serverId'] = matchingApi['id'].toString();
                 l['likes'] = matchingApi['likes'] ?? l['likes'] ?? '0';
+                l['likesCount'] = matchingApi['likesCount'] ?? l['likesCount'];
                 l['comments'] = matchingApi['comments'] ?? l['comments'] ?? '0';
                 l['views'] = matchingApi['views'] ?? l['views'] ?? '0';
                 l['shares'] = matchingApi['shares'] ?? l['shares'] ?? '0';
@@ -1453,7 +1517,11 @@ extension _HomeScreenFeedPart on _HomeScreenState {
                 if (matchingApi['comments_disabled'] != null) l['comments_disabled'] = matchingApi['comments_disabled'];
                 if (matchingApi['likes_disabled'] != null) l['likes_disabled'] = matchingApi['likes_disabled'];
                 if (matchingApi['shares_disabled'] != null) l['shares_disabled'] = matchingApi['shares_disabled'];
-                if (matchingApi['isLiked'] == true) l['isLiked'] = true;
+                if (matchingApi['hasViewerLikeState'] == true) {
+                  l['isLiked'] = matchingApi['isLiked'] == true;
+                  l['hasViewerLikeState'] = true;
+                }
+                FeedPostLikeButton.syncFromServer(l);
                 localReelsChanged = true;
               }
             }
@@ -1502,6 +1570,7 @@ extension _HomeScreenFeedPart on _HomeScreenState {
                   localItem['imageUrl'] = a['imageUrl'];
                 }
                 localItem['likes'] = a['likes'] ?? localItem['likes'] ?? '0';
+                localItem['likesCount'] = a['likesCount'] ?? localItem['likesCount'];
                 localItem['views'] = a['views'] ?? localItem['views'] ?? '0';
                 localItem['comments'] = a['comments'] ?? localItem['comments'] ?? '0';
                 localItem['shares'] = a['shares'] ?? localItem['shares'] ?? '0';
@@ -1509,7 +1578,11 @@ extension _HomeScreenFeedPart on _HomeScreenState {
                 if (a['comments_disabled'] != null) localItem['comments_disabled'] = a['comments_disabled'];
                 if (a['likes_disabled'] != null) localItem['likes_disabled'] = a['likes_disabled'];
                 if (a['shares_disabled'] != null) localItem['shares_disabled'] = a['shares_disabled'];
-                if (a['isLiked'] == true) localItem['isLiked'] = true;
+                if (a['hasViewerLikeState'] == true) {
+                  localItem['isLiked'] = a['isLiked'] == true;
+                  localItem['hasViewerLikeState'] = true;
+                }
+                FeedPostLikeButton.syncFromServer(localItem);
                 localItem['isLocal'] = false;
                 if (a['textClips'] != null && (a['textClips'] as List).isNotEmpty) {
                   localItem['textClips'] = a['textClips'];
@@ -1859,17 +1932,28 @@ extension _HomeScreenFeedPart on _HomeScreenState {
       child: Row(
         children: [
           GestureDetector(
+            behavior: HitTestBehavior.opaque,
             onTap: _showLocationSelectorBottomSheet,
             child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
                 const Icon(Icons.location_on, color: Color(0xFFEF0028), size: 24),
                 const SizedBox(width: 4),
-                Text(
-                  _currentCity,
-                  style: GoogleFonts.inter(
-                    color: Colors.black,
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 150),
+                  child: Text(
+                    (() {
+                      final primary = _currentCity.split(',').first.trim();
+                      final base = primary.isNotEmpty ? primary : _currentCity.trim();
+                      return base.length > 13 ? '${base.substring(0, 13).trimRight()}...' : base;
+                    })(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.inter(
+                      color: Colors.black,
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 2),
@@ -1990,6 +2074,7 @@ extension _HomeScreenFeedPart on _HomeScreenState {
                         ),
                       )
                     : ListView.builder(
+                        key: const PageStorageKey<String>('home_brand_stories_scroll'),
                         scrollDirection: Axis.horizontal,
                         padding: const EdgeInsets.only(right: 12.0),
                         physics: const BouncingScrollPhysics(),
@@ -2023,18 +2108,21 @@ extension _HomeScreenFeedPart on _HomeScreenState {
                           final restId = rest['id'] is int ? rest['id'] as int : int.tryParse(rest['id']?.toString() ?? '');
                           final restShopId = rest['shopId']?.toString();
                           final restRewardEnabled = rest['isRewardEnabled'] != false && rest['isRewardEnabled'] != 0;
-                          return _buildBrandStory(
-                            name,
-                            logo,
-                            bio,
-                            category,
-                            phone,
-                            website,
-                            email,
-                            coverImage: restCover,
-                            targetUserId: restId,
-                            shopId: restShopId,
-                            isRewardEnabled: restRewardEnabled,
+                          return KeyedSubtree(
+                            key: ValueKey('followed_shop_${name.toLowerCase()}'),
+                            child: _buildBrandStory(
+                              name,
+                              logo,
+                              bio,
+                              category,
+                              phone,
+                              website,
+                              email,
+                              coverImage: restCover,
+                              targetUserId: restId,
+                              shopId: restShopId,
+                              isRewardEnabled: restRewardEnabled,
+                            ),
                           );
                         },
                       ),
@@ -2054,6 +2142,8 @@ extension _HomeScreenFeedPart on _HomeScreenState {
       child: RefreshIndicator(
         color: _showInlineWallet ? const Color(0xFF4C2A7C) : const Color(0xFFEF0028),
         onRefresh: () async {
+          _manualCitySelectedAt = null;
+          unawaited(_detectCurrentLocation(requestPermissionIfNeeded: false, isAutoRefresh: false));
           if (_showInlineWallet) {
             await _inlineWalletKey.currentState?.refreshWallet();
           } else if (_showInlineDeals) {

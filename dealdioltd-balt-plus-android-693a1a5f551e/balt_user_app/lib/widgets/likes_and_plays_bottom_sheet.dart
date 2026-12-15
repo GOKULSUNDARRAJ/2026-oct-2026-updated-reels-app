@@ -10,6 +10,7 @@ import 'package:share_plus/share_plus.dart';
 import '../api_config.dart';
 import '../brand_profile_screen.dart';
 import 'home_feed_utils.dart';
+import 'home_feed_widgets.dart';
 
 void showLikesAndPlaysBottomSheet(BuildContext context, Map<String, dynamic> reelData, int likesCount) {
 
@@ -45,10 +46,12 @@ class _LikesAndPlaysBottomSheetState extends State<LikesAndPlaysBottomSheet> {
   List<Map<String, dynamic>> _allLikers = [];
   List<Map<String, dynamic>> _filteredLikers = [];
   bool _isLoading = true;
+  late int _displayLikesCount;
 
   @override
   void initState() {
     super.initState();
+    _displayLikesCount = widget.likesCount < 0 ? 0 : widget.likesCount;
     _fetchLikers();
     _searchController.addListener(_onSearchChanged);
   }
@@ -75,8 +78,8 @@ class _LikesAndPlaysBottomSheetState extends State<LikesAndPlaysBottomSheet> {
   }
 
   Future<void> _fetchLikers() async {
-    final reelId = widget.reelData['id'];
-    if (reelId != null) {
+    final reelId = FeedPostLikeButton.resolvePostId(widget.reelData);
+    if (reelId != null && reelId.isNotEmpty) {
       try {
         final url = '${ApiConfig.baseUrl}/user/reels/$reelId/likers';
         final response = await http.get(Uri.parse(url));
@@ -86,12 +89,19 @@ class _LikesAndPlaysBottomSheetState extends State<LikesAndPlaysBottomSheet> {
             'username': item['username'] ?? 'balt.user',
             'name': item['name'] ?? item['username'] ?? 'Balt User',
             'userPhoto': item['userPhoto'] ?? '',
+            'role': item['role'] ?? 'user',
+            'user_id': item['user_id'],
           }).toList();
+
+          widget.reelData['likes'] = list.length.toString();
+          widget.reelData['likesCount'] = list.length;
+          FeedPostLikeButton.syncServerLikeCount(reelId, list.length);
 
           if (mounted) {
             setState(() {
               _allLikers = list;
               _filteredLikers = list;
+              _displayLikesCount = list.length;
               _isLoading = false;
             });
             return;
@@ -151,7 +161,7 @@ class _LikesAndPlaysBottomSheetState extends State<LikesAndPlaysBottomSheet> {
               const Icon(Icons.favorite_border, color: Colors.white, size: 18),
               const SizedBox(width: 6),
               Text(
-                '${widget.likesCount}',
+                '$_displayLikesCount',
                 style: const TextStyle(
                   color: Colors.white,
                   fontSize: 15,

@@ -26,10 +26,8 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 import 'reel_text_overlay.dart';
 import '../audio_cache_manager.dart';
-import '../screens/favourites_screen.dart';
 import 'post_options_bottom_sheet.dart';
 import 'rotating_location_time_subtitle.dart';
-import '../notification_model.dart';
 import '../services/reels_recommendation_service.dart';
 import '../services/deal_subscription_service.dart';
 
@@ -237,6 +235,8 @@ class _ReelPlayerState extends State<ReelPlayer> {
     }
   }
 
+  String? _boundLikeReelId;
+
   @override
   void initState() {
     super.initState();
@@ -244,11 +244,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
       _focusStartTime = DateTime.now();
       ReelsRecommendationService.instance.markReelSeen(widget.reelData);
     }
-    _isLiked = widget.reelData['isLiked'] == true;
-    final rawLikes = widget.reelData['likes']?.toString() ?? '0';
-    _likesCount = int.tryParse(rawLikes) ?? 0;
-    if (_likesCount >= 6000) _likesCount = 0;
-    _loadLikedState();
+    _initLikeStateFromReel();
     _loadSavedState();
     SwipeTrackerService.loadItemSwipeCount(widget.reelData);
     _swipePollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
@@ -257,6 +253,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
       }
     });
     HomeScreen.globalPostSettingsNotifier.addListener(_handleGlobalSettingsChange);
+    FeedPostLikeButton.globalLikeNotifier.addListener(_handleGlobalLikeChange);
 
     final rawClips = widget.reelData['videoClips'] as List<dynamic>?;
     if (rawClips != null && rawClips.isNotEmpty) {
@@ -402,26 +399,67 @@ class _ReelPlayerState extends State<ReelPlayer> {
     }
   }
 
-  void _loadLikedState() async {
-    final reelId = widget.reelData['id'];
-    if (reelId != null) {
-      final prefs = await SharedPreferences.getInstance();
-      final isLiked = prefs.getBool('liked_reel_$reelId') ?? false;
-      if (mounted) {
+  void _initLikeStateFromReel() {
+    _boundLikeReelId = FeedPostLikeButton.resolvePostId(widget.reelData);
+    final cached = FeedPostLikeButton.getCachedState(_boundLikeReelId);
+    final bool postAuthoritative = widget.reelData['hasViewerLikeState'] == true;
+
+    if (cached != null) {
+      _likesCount = FeedPostLikeButton.parseLikeCount(cached['likesCount']);
+      _isLiked = cached['isLiked'] == true && _likesCount > 0;
+    } else {
+      _likesCount = FeedPostLikeButton.parseLikeCount(
+        widget.reelData['likesCount'] ?? widget.reelData['likes'],
+      );
+      _isLiked = widget.reelData['isLiked'] == true && _likesCount > 0;
+      if (postAuthoritative && _boundLikeReelId != null) {
+        FeedPostLikeButton.syncFromServer(widget.reelData);
+      }
+    }
+
+    final bool isAuth =
+        (cached != null && cached['authoritative'] == true) || postAuthoritative;
+    if (!isAuth &&
+        _boundLikeReelId != null &&
+        int.tryParse(_boundLikeReelId!) != null) {
+      unawaited(FeedPostLikeButton.fetchReelLikeState(_boundLikeReelId!));
+    }
+  }
+
+  void _handleGlobalLikeChange() {
+    final event = FeedPostLikeButton.globalLikeNotifier.value;
+    if (event == null || !mounted) return;
+    if (event['clearAll'] == true) {
+      if (_isLiked) {
         setState(() {
-          _isLiked = isLiked;
+          _isLiked = false;
+          widget.reelData['isLiked'] = false;
         });
       }
+      return;
+    }
+    final eventId = event['id']?.toString().trim();
+    if (eventId == null || eventId.isEmpty || eventId != _boundLikeReelId) return;
+
+    final bool nextLiked = event['isLiked'] == true;
+    final int nextCount = FeedPostLikeButton.parseLikeCount(event['likesCount']);
+    final bool nextDisabled = event['likesDisabled'] == true;
+    if (nextLiked != _isLiked || nextCount != _likesCount || nextDisabled) {
+      setState(() {
+        _isLiked = nextLiked;
+        _likesCount = nextCount;
+        widget.reelData['isLiked'] = nextLiked;
+        widget.reelData['likes'] = nextCount.toString();
+        widget.reelData['likesCount'] = nextCount;
+        if (nextDisabled) widget.reelData['likes_disabled'] = true;
+      });
     }
   }
 
   void _handleDoubleTapLike() {
-    final bool likesDisabled = widget.reelData['likes_disabled'] == true ||
-        widget.reelData['likes_disabled'] == 1 ||
-        widget.reelData['likes_disabled'] == 'true';
-    if (!likesDisabled) {
+    if (!FeedPostLikeButton.isLikesDisabled(widget.reelData)) {
       if (!_isLiked) {
-        _toggleLike();
+        _toggleLike(forceTargetLiked: true);
       } else {
         setState(() {
           _likeButtonBounceVersion++;
@@ -449,8 +487,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
   }
 
   void _handleHeartTap() {
-    final bool likesDisabled = widget.reelData['likes_disabled'] == true || widget.reelData['likes_disabled'] == 1 || widget.reelData['likes_disabled'] == 'true';
-    if (likesDisabled) {
+    if (FeedPostLikeButton.isLikesDisabled(widget.reelData)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Likes are turned off for this post'),
@@ -464,84 +501,30 @@ class _ReelPlayerState extends State<ReelPlayer> {
     _toggleLike();
   }
 
-  void _toggleLike() {
+  void _toggleLike({bool? forceTargetLiked}) {
+    final bool prevLiked = _isLiked;
+    final int prevCount = _likesCount;
+    final bool targetLiked = forceTargetLiked ?? !prevLiked;
+    if (targetLiked == prevLiked) return;
+    if (FeedPostLikeButton.isToggleInFlight(_boundLikeReelId)) return;
+
     setState(() {
-      _isLiked = !_isLiked;
       _likeButtonBounceVersion++;
-      if (_isLiked) {
-        _likesCount++;
-      } else {
-        if (_likesCount > 0) _likesCount--;
+      if (_boundLikeReelId == null) {
+        _isLiked = targetLiked;
+        _likesCount = targetLiked ? prevCount + 1 : (prevCount > 0 ? prevCount - 1 : 0);
       }
     });
-    ReelsRecommendationService.instance.recordReelInteraction(
-      widget.reelData,
-      isLiked: _isLiked,
+
+    unawaited(
+      FeedPostLikeButton.toggleLike(
+        context: context,
+        post: widget.reelData,
+        prevLiked: prevLiked,
+        prevCount: prevCount,
+        forceTargetLiked: forceTargetLiked,
+      ),
     );
-    _syncLikeWithApi();
-  }
-
-  Future<void> _syncLikeWithApi() async {
-    final reelId = widget.reelData['id'];
-    if (reelId != null) {
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setBool('liked_reel_$reelId', _isLiked);
-
-        widget.reelData['isLiked'] = _isLiked;
-        widget.reelData['likes'] = _likesCount.toString();
-
-        await FavouritesManager.toggleFavourite(widget.reelData, _isLiked);
-        
-        if (_isLiked) {
-          final reelOwner = (widget.reelData['username'] ?? widget.reelData['userName'] ?? '').toString().trim();
-          final currentUsername = (prefs.getString('userName') ?? prefs.getString('username') ?? 'balt.user').trim();
-          final currentPhoto = prefs.getString('userPhoto') ?? prefs.getString('profilePhoto') ?? '';
-          if (reelOwner.isNotEmpty && reelOwner.toLowerCase() != currentUsername.toLowerCase()) {
-            final reelThumb = widget.reelData['imageUrl']?.toString() ?? widget.reelData['thumbnailUrl']?.toString() ?? '';
-            NotificationStorage.createNotification(
-              type: 'like',
-              fromUsername: currentUsername,
-              fromUserPhoto: currentPhoto,
-              toUsername: reelOwner,
-              message: 'liked your reel.',
-              reelId: reelId.toString(),
-              reelThumbnail: reelThumb,
-            );
-          }
-        }
-
-        final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
-        final response = await http.post(
-          Uri.parse('${ApiConfig.baseUrl}/user/reels/$reelId/like'),
-          headers: {
-            if (token != null) 'Authorization': 'Bearer $token',
-            'Content-Type': 'application/json',
-          },
-          body: jsonEncode({'action': _isLiked ? 'like' : 'unlike'}),
-        );
-
-        if (response.statusCode == 403) {
-          if (mounted) {
-            setState(() {
-              widget.reelData['likes_disabled'] = true;
-              _isLiked = false;
-              if (_likesCount > 0) _likesCount--;
-            });
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Likes are turned off for this post'),
-                behavior: SnackBarBehavior.floating,
-                duration: Duration(seconds: 2),
-              ),
-            );
-          }
-          return;
-        }
-      } catch (e) {
-        debugPrint('Like sync error: $e');
-      }
-    }
   }
 
   String _formatNumber(int count) {
@@ -1736,6 +1719,13 @@ class _ReelPlayerState extends State<ReelPlayer> {
     if (reelId == null) return;
     try {
       http.post(Uri.parse('${ApiConfig.baseUrl}/user/reels/$reelId/view')).catchError((_) {});
+      final resolvedId = FeedPostLikeButton.resolvePostId(widget.reelData);
+      if (resolvedId != null && int.tryParse(resolvedId) != null) {
+        final cached = FeedPostLikeButton.getCachedState(resolvedId);
+        if (cached == null || cached['authoritative'] != true) {
+          unawaited(FeedPostLikeButton.fetchReelLikeState(resolvedId));
+        }
+      }
     } catch (e) {
       debugPrint('Sync error: $e');
     }
@@ -1744,13 +1734,21 @@ class _ReelPlayerState extends State<ReelPlayer> {
   @override
   void didUpdateWidget(covariant ReelPlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final rawLikes = widget.reelData['likes']?.toString() ?? '0';
-    final parsedLikes = int.tryParse(rawLikes) ?? 0;
-    if (parsedLikes < 6000 && parsedLikes != _likesCount) {
-      _likesCount = parsedLikes;
-    }
-    if (widget.reelData['isLiked'] != oldWidget.reelData['isLiked']) {
-      _isLiked = widget.reelData['isLiked'] == true;
+    final nextLikeId = FeedPostLikeButton.resolvePostId(widget.reelData);
+    if (nextLikeId != _boundLikeReelId) {
+      _initLikeStateFromReel();
+    } else if (nextLikeId == null || !FeedPostLikeButton.hasActiveLocalToggle(nextLikeId)) {
+      final cached = FeedPostLikeButton.getCachedState(nextLikeId);
+      final int nextCount = cached != null
+          ? FeedPostLikeButton.parseLikeCount(cached['likesCount'])
+          : FeedPostLikeButton.parseLikeCount(
+              widget.reelData['likesCount'] ?? widget.reelData['likes'],
+            );
+      final bool nextLiked = cached != null
+          ? (cached['isLiked'] == true && nextCount > 0)
+          : (widget.reelData['isLiked'] == true && nextCount > 0);
+      if (nextCount != _likesCount) _likesCount = nextCount;
+      if (nextLiked != _isLiked) _isLiked = nextLiked;
     }
     final wasPending = !checkIsFinalComposited(oldWidget.reelData);
     final isNowFinal = checkIsFinalComposited(widget.reelData);
@@ -1820,6 +1818,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
     _flushFocusWatch();
     _swipePollTimer?.cancel();
     HomeScreen.globalPostSettingsNotifier.removeListener(_handleGlobalSettingsChange);
+    FeedPostLikeButton.globalLikeNotifier.removeListener(_handleGlobalLikeChange);
     _audioPosSub?.cancel();
     _audioPosSub = null;
     _dealHideTimer?.cancel();
@@ -2848,7 +2847,11 @@ return const ColorFilter.mode(Color(0x339400D3), BlendMode.color);
 
                       // Follow Button
                       FeedPostFollowButton(
+                        key: ValueKey('reel_follow_${widget.reelData['id']}_${widget.reelData['username'] ?? ''}'),
                         targetUsername: widget.reelData['username'] ?? 'balt.user',
+                        targetUserId: widget.reelData['userId'] is int
+                            ? widget.reelData['userId'] as int
+                            : int.tryParse((widget.reelData['userId'] ?? '').toString()),
                         isDarkTheme: true,
                       ),
                     ],

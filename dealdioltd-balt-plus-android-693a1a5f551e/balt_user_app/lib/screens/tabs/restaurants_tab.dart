@@ -515,21 +515,32 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
             child: Row(
               children: [
                 GestureDetector(
+                  behavior: HitTestBehavior.opaque,
                   onTap: _showLocationSelectorBottomSheet,
                   child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.location_on, color: Color(0xFFEF0028), size: 28),
-                      const SizedBox(width: 6),
-                      Text(
-                        _currentCity,
-                        style: const TextStyle(
-                          color: Colors.black,
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
+                      const Icon(Icons.location_on, color: Color(0xFFEF0028), size: 24),
+                      const SizedBox(width: 4),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 150),
+                        child: Text(
+                          (() {
+                            final primary = _currentCity.split(',').first.trim();
+                            final base = primary.isNotEmpty ? primary : _currentCity.trim();
+                            return base.length > 13 ? '${base.substring(0, 13).trimRight()}...' : base;
+                          })(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.black,
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                       ),
-                      const SizedBox(width: 4),
-                      const Icon(Icons.keyboard_arrow_down, color: Colors.black, size: 24),
+                      const SizedBox(width: 2),
+                      const Icon(Icons.keyboard_arrow_down, color: Colors.black, size: 22),
                     ],
                   ),
                 ),
@@ -825,9 +836,16 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
                                 child: showLogoImg
                                     ? CachedNetworkImage(
                                         imageUrl: resolvedLogo,
+                                        cacheKey: resolvedLogo,
                                         width: 52,
                                         height: 52,
+                                        memCacheWidth: 252,
                                         fit: BoxFit.cover,
+                                        fadeInDuration: Duration.zero,
+                                        fadeOutDuration: Duration.zero,
+                                        placeholderFadeInDuration: Duration.zero,
+                                        useOldImageOnUrlChange: true,
+                                        placeholder: (_, __) => const ColoredBox(color: Color(0xFFF1F5F9)),
                                         errorWidget: (_, __, ___) => Image.asset(
                                           'assets/icons/avatar_placeholder.png',
                                           width: 52,

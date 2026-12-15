@@ -3,7 +3,15 @@ import 'package:flutter/material.dart';
 /// Shared sweeping gradient shimmer wrapper (zero external dependencies)
 class _ShimmerSweep extends StatefulWidget {
   final Widget child;
-  const _ShimmerSweep({required this.child});
+  final List<Color> colors;
+  const _ShimmerSweep({
+    required this.child,
+    this.colors = const [
+      Color(0xFFECEEF2),
+      Color(0xFFF8F9FB),
+      Color(0xFFECEEF2),
+    ],
+  });
 
   @override
   State<_ShimmerSweep> createState() => _ShimmerSweepState();
@@ -40,11 +48,7 @@ class _ShimmerSweepState extends State<_ShimmerSweep> with SingleTickerProviderS
             return LinearGradient(
               begin: Alignment(-1.0 + slide, -0.2),
               end: Alignment(1.0 + slide, 0.2),
-              colors: const [
-                Color(0xFFECEEF2),
-                Color(0xFFF8F9FB),
-                Color(0xFFECEEF2),
-              ],
+              colors: widget.colors,
               stops: const [0.15, 0.5, 0.85],
             ).createShader(bounds);
           },
@@ -184,6 +188,137 @@ class HomeFeedCardShimmer extends StatelessWidget {
 
         const Divider(height: 6, thickness: 6, color: Color(0xFFF3F4F6)),
       ],
+    );
+  }
+}
+
+/// Lightweight sweeping shimmer tile (no ShaderMask saveLayer overhead)
+class DarkShimmerBox extends StatefulWidget {
+  final double? width;
+  final double? height;
+  final double borderRadius;
+  final bool isLight;
+
+  const DarkShimmerBox({
+    super.key,
+    this.width,
+    this.height,
+    this.borderRadius = 0,
+    this.isLight = false,
+  });
+
+  @override
+  State<DarkShimmerBox> createState() => _DarkShimmerBoxState();
+}
+
+class _DarkShimmerBoxState extends State<DarkShimmerBox>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1250),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = widget.isLight
+        ? const [
+            Color(0xFFECEEF2),
+            Color(0xFFF8F9FB),
+            Color(0xFFECEEF2),
+          ]
+        : const [
+            Color(0xFF1A1A1E),
+            Color(0xFF303038),
+            Color(0xFF1A1A1E),
+          ];
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        final slide = (_controller.value * 2.6) - 1.3;
+        return Container(
+          width: widget.width,
+          height: widget.height,
+          decoration: BoxDecoration(
+            borderRadius: widget.borderRadius > 0
+                ? BorderRadius.circular(widget.borderRadius)
+                : null,
+            gradient: LinearGradient(
+              begin: Alignment(-1.0 + slide, -0.25),
+              end: Alignment(1.0 + slide, 0.25),
+              colors: colors,
+              stops: const [0.15, 0.5, 0.85],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// 3-column shimmer grid skeleton for Saved Reels / Favourites while loading
+class SavedReelsGridShimmer extends StatelessWidget {
+  final int itemCount;
+  final int crossAxisCount;
+  final double spacing;
+  final double childAspectRatio;
+  final EdgeInsetsGeometry padding;
+  final bool shrinkWrap;
+  final bool isLight;
+
+  const SavedReelsGridShimmer({
+    super.key,
+    this.itemCount = 18,
+    this.crossAxisCount = 3,
+    this.spacing = 3.0,
+    this.childAspectRatio = 1.0,
+    this.padding = const EdgeInsets.all(4.0),
+    this.shrinkWrap = false,
+    this.isLight = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final baseColor = isLight ? const Color(0xFFECEEF2) : const Color(0xFF1A1A1E);
+    final colors = isLight
+        ? const [
+            Color(0xFFECEEF2),
+            Color(0xFFF8F9FB),
+            Color(0xFFECEEF2),
+          ]
+        : const [
+            Color(0xFF1A1A1E),
+            Color(0xFF303038),
+            Color(0xFF1A1A1E),
+          ];
+    return _ShimmerSweep(
+      colors: colors,
+      child: GridView.builder(
+        shrinkWrap: shrinkWrap,
+        physics: const NeverScrollableScrollPhysics(),
+        padding: padding,
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: crossAxisCount,
+          crossAxisSpacing: spacing,
+          mainAxisSpacing: spacing,
+          childAspectRatio: childAspectRatio,
+        ),
+        itemCount: itemCount,
+        itemBuilder: (_, __) => DecoratedBox(
+          decoration: BoxDecoration(color: baseColor),
+        ),
+      ),
     );
   }
 }
