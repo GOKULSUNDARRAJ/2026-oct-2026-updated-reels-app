@@ -32,11 +32,12 @@ import 'notification_screen.dart';
 import 'deal_claim_bottom_sheet.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
-import 'package:google_fonts/google_fonts.dart' hide Config;
 import 'widgets/reel_upload_progress_banner.dart';
 import 'widgets/reel_text_overlay.dart';
 import 'services/reel_upload_manager.dart';
 import 'services/reels_recommendation_service.dart';
+import 'services/instagram_sync_service.dart';
+import 'screens/instagram_sync_screen.dart';
 import 'audio_cache_manager.dart';
 
 // Modular Sub-Screens and Widgets
@@ -45,6 +46,10 @@ import 'screens/customer_edit_profile_screen.dart';
 import 'screens/saved_reels_screen.dart';
 import 'screens/favourites_screen.dart';
 import 'screens/location_picker_screen.dart';
+import 'screens/my_deals_screen.dart';
+import 'screens/my_rewards_screen.dart';
+import 'widgets/inline_spar_deals_feed.dart';
+import 'widgets/home_feed_shimmer.dart';
 import 'screens/profile_image_crop_screen.dart';
 import 'screens/profile_reels_player_screen.dart';
 import 'screens/my_dd_card_screen.dart';
@@ -110,6 +115,33 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _activeNavIndex = 0;
   bool _isAddPageOpen = false;
   final List<int> _tabHistory = [0];
+  final ScrollController _homeFeedScrollController = ScrollController();
+
+  Future<void> _scrollHomeFeedToTop() async {
+    if (!_homeFeedScrollController.hasClients) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _homeFeedScrollController.hasClients && _homeFeedScrollController.offset > 2) {
+          unawaited(_scrollHomeFeedToTop());
+        }
+      });
+      return;
+    }
+    final currentOffset = _homeFeedScrollController.offset;
+    if (currentOffset <= 2) return;
+
+    FeedVideoManager.stopAll();
+    try {
+      if (currentOffset > 2400) {
+        _homeFeedScrollController.jumpTo(1200);
+      }
+      if (!mounted || !_homeFeedScrollController.hasClients) return;
+      await _homeFeedScrollController.animateTo(
+        0,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOutCubic,
+      );
+    } catch (_) {}
+  }
 
   void _switchTab(int index) {
     if (_activeNavIndex == index) {
@@ -117,7 +149,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _fetchRestaurants();
         _pollChatAndNotificationsOnce();
       }
-      if (index == 0) _fetchFeedFromApi(loadMore: false, isRefresh: true);
+      if (index == 0) {
+        if (_homeFeedScrollController.hasClients && _homeFeedScrollController.offset > 2) {
+          unawaited(_scrollHomeFeedToTop());
+        } else {
+          _fetchFeedFromApi(loadMore: false, isRefresh: true);
+        }
+      }
       return;
     }
     ReelAudioManager.stopAll();
@@ -215,6 +253,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _searchCategoryIndex = 0;
   final TextEditingController _searchController = TextEditingController();
   int _unreadNotificationCount = 0;
+  bool _showInlineDeals = false;
+  final InlineSparDealsController _inlineDealsController = InlineSparDealsController();
   bool _hidePostArrowFor5Sec = false;
   Timer? _postArrowHideTimer;
 
@@ -395,7 +435,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ),
                 child: const Icon(
                   Icons.movie_outlined,
-                  color: Color(0xFFE9610B),
+                  color: Color(0xFFEF0028),
                   size: 38,
                 ),
               ),
@@ -421,7 +461,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ).then((_) => _loadDraftsData());
                 },
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFFE9610B),
+                  backgroundColor: const Color(0xFFEF0028),
                   foregroundColor: Colors.white,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
                   padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 10),
@@ -567,7 +607,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFE9610B),
+                            color: const Color(0xFFEF0028),
                             borderRadius: BorderRadius.circular(4),
                           ),
                           child: const Text(
@@ -622,6 +662,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     NotificationService().init();
     NotificationService.notificationTapNotifier.addListener(_handleNotificationTap);
     _refreshNotificationCount();
+    InstagramSyncService.instance.initGlobalListeners(() => context);
+    unawaited(InstagramSyncService.instance.fetchStatus());
 
     // Canonical session & feed initialization for App Startup, Auth Restoration, and Fresh Login
     _initializeAuthenticatedSession();
@@ -1086,7 +1128,29 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           } catch (_) {}
         }
 
+        bool isUnpublishedItem(Map<dynamic, dynamic> m) {
+          final status = (m['status'] ?? '').toString().trim().toLowerCase();
+          if (status == 'unpublished_by_admin' ||
+              status == 'unpublished_by_shop' ||
+              status == 'unpublished' ||
+              status == 'removed' ||
+              status == 'deleted') {
+            return true;
+          }
+          if (m.containsKey('isPublished') && (m['isPublished'] == false || m['isPublished'] == 0 || m['isPublished'] == '0')) {
+            return true;
+          }
+          if (m.containsKey('adminPublished') && (m['adminPublished'] == false || m['adminPublished'] == 0 || m['adminPublished'] == '0')) {
+            return true;
+          }
+          if (m.containsKey('shopPublished') && (m['shopPublished'] == false || m['shopPublished'] == 0 || m['shopPublished'] == '0')) {
+            return true;
+          }
+          return false;
+        }
+
         for (final item in rawMedia) {
+          if (item is Map && isUnpublishedItem(item)) continue;
           final itemId = item['id']?.toString().trim();
           final rawMediaUrl = (item['mediaUrl'] ?? item['url'] ?? item['fileUrl'] ?? item['mediaPath'] ?? item['image'] ?? item['coverImage'] ?? item['thumbnailUrl'] ?? item['thumbnail'] ?? item['customCoverPath'] ?? item['coverUrl'] ?? '').toString().trim();
           final videoUrl = (item['videoUrl'] ?? item['dealVideo'] ?? (rawMediaUrl.endsWith('.mp4') ? rawMediaUrl : '')).toString().trim();
@@ -1148,13 +1212,32 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           }
         }
 
-        // Also add any local unpublished/pending reels for this user
+        bool isPendingLocalUpload(Map<dynamic, dynamic> m) {
+          if (m['isLocal'] != true) return false;
+          final sid = (m['serverId'] ?? '').toString().trim();
+          final id = (m['id'] ?? '').toString().trim();
+          if (RegExp(r'^\d+$').hasMatch(sid) || RegExp(r'^\d+$').hasMatch(id)) return false;
+          final vid = (m['videoUrl'] ?? '').toString().trim();
+          if (vid.startsWith('http://') || vid.startsWith('https://')) return false;
+          return true;
+        }
+
+        // Only keep genuinely in-flight local uploads; never resurrect server-deleted/unpublished items
         final nameLower = name.trim().toLowerCase();
         final emailLower = (_profileEmail.isNotEmpty ? _profileEmail : (prefs.getString('userEmail') ?? '')).trim().toLowerCase();
+        final List<String> prunedLocalSaved = [];
+        bool prunedAny = false;
         for (final l in localSavedItems) {
-          if (isDeletedItem(l)) continue;
           final u = (l['username'] ?? l['userName'] ?? '').toString().trim().toLowerCase();
           final bool isMyItem = nameLower.isEmpty || u == nameLower || u.replaceAll(' ', '') == nameLower.replaceAll(' ', '') || (emailLower.isNotEmpty && (u == emailLower || u == emailLower.split('@').first));
+          final bool onServer = parsedPosts.any((p) => _isSamePost(p, l)) || parsedReels.any((r) => _isSamePost(r, l));
+          final bool isPending = isPendingLocalUpload(l);
+          if (isMyItem && !onServer && !isPending) {
+            prunedAny = true;
+            continue;
+          }
+          prunedLocalSaved.add(jsonEncode(l));
+          if (isDeletedItem(l) || isUnpublishedItem(l) || !isPending) continue;
           if (isMyItem) {
             final rawType = (l['type'] ?? 'REEL').toString().toUpperCase();
             final lVid = (l['videoUrl'] ?? l['localVideoPath'] ?? '').toString().trim();
@@ -1170,6 +1253,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               }
             }
           }
+        }
+        if (prunedAny) {
+          prefs.setStringList('local_shared_reels', prunedLocalSaved);
         }
 
         final uniqueReels = _deduplicateMediaList(parsedReels);
@@ -1420,8 +1506,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     HomeScreen.globalPostSettingsNotifier.removeListener(_handleGlobalPostSettingsChange);
     FeedPostFollowButton.globalFollowNotifier.removeListener(_handleGlobalFollowStateChange);
     ReelsRecommendationService.instance.signalsChangedNotifier.removeListener(_handleRecommendationSignalsChanged);
+    _homeFeedScrollController.dispose();
     _feedPageController.dispose();
     _restaurantSearchController.dispose();
+    _inlineDealsController.dispose();
     FeedVideoManager.disposeAllPooledControllers();
     super.dispose();
   }
@@ -1537,7 +1625,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             _activeNavIndex == 2 ||
             _activeNavIndex == 3 ||
             _activeNavIndex == 4);
-    final Color activeColor = isWhiteTheme ? const Color(0xFFE9610B) : Colors.white;
+    final Color activeColor = isWhiteTheme ? const Color(0xFFEF0028) : Colors.white;
     final Color inactiveColor = isWhiteTheme ? Colors.black54 : Colors.white.withOpacity(0.5);
     final Color barBg = isWhiteTheme ? Colors.white : Colors.black;
 

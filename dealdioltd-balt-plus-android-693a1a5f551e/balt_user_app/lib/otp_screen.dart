@@ -60,6 +60,7 @@ class _OtpScreenState extends State<OtpScreen> {
 
   String? _verificationId;
   int? _resendToken;
+  MyDDAuthResult? _activeMyddResult;
 
   bool _isVerifying = false;
   bool _isResending = false;
@@ -81,6 +82,7 @@ class _OtpScreenState extends State<OtpScreen> {
 
     _verificationId = widget.verificationId;
     _resendToken = widget.resendToken;
+    _activeMyddResult = widget.myddAuthResult;
     _startResendTimer();
 
     for (final node in _focusNodes) {
@@ -263,7 +265,8 @@ class _OtpScreenState extends State<OtpScreen> {
   }
 
   Future<void> _verifyMyddLocalSmsOtp(String otpCode) async {
-    final pendingToken = (widget.myddAuthResult?.accessToken ?? '').trim();
+    final activeResult = _activeMyddResult ?? widget.myddAuthResult;
+    final pendingToken = (activeResult?.accessToken ?? '').trim();
     if (pendingToken.isEmpty) {
       setState(() {
         _isVerifying = false;
@@ -276,7 +279,7 @@ class _OtpScreenState extends State<OtpScreen> {
       final verifyRes = await MyDDAuthService.verifyLocalSmsOtp(
         accessToken: pendingToken,
         verificationCode: otpCode,
-        preferredBaseUrl: widget.myddAuthResult?.resolvedBaseUrl,
+        preferredBaseUrl: activeResult?.resolvedBaseUrl,
       );
 
       if (!mounted) return;
@@ -286,6 +289,11 @@ class _OtpScreenState extends State<OtpScreen> {
           _isVerifying = false;
           _errorMessage = verifyRes.errorMessage ??
               'Invalid verification code. Please try again.';
+          if (verifyRes.errorType == '401') {
+            _canResend = true;
+            _secondsRemaining = 0;
+            _timer?.cancel();
+          }
         });
         _clearOtpFields(focusFirst: true);
         return;
@@ -294,9 +302,9 @@ class _OtpScreenState extends State<OtpScreen> {
       final completed = await FirebasePhoneAuthService.completeLocalSmsSignIn(
         verifiedResult: verifyRes,
         accessToken: pendingToken,
-        refreshToken: widget.myddAuthResult?.refreshToken,
+        refreshToken: activeResult?.refreshToken,
         resolvedBaseUrl:
-            verifyRes.resolvedBaseUrl ?? widget.myddAuthResult?.resolvedBaseUrl,
+            verifyRes.resolvedBaseUrl ?? activeResult?.resolvedBaseUrl,
         country: widget.country,
         cleanMobile: widget.cleanMobile,
         fullPhoneNumber: widget.fullPhoneNumber,
@@ -392,11 +400,68 @@ class _OtpScreenState extends State<OtpScreen> {
     });
 
     if (widget.mode == OtpVerificationMode.myddLocalSms) {
-      final pendingToken = (widget.myddAuthResult?.accessToken ?? '').trim();
-      final msg = await MyDDAuthService.resendLocalSmsOtp(
-        accessToken: pendingToken,
-        preferredBaseUrl: widget.myddAuthResult?.resolvedBaseUrl,
-      );
+      final activeResult = _activeMyddResult ?? widget.myddAuthResult;
+      final pendingToken = (activeResult?.accessToken ?? '').trim();
+      String? msg;
+      if (pendingToken.isNotEmpty) {
+        msg = await MyDDAuthService.resendLocalSmsOtp(
+          accessToken: pendingToken,
+          preferredBaseUrl: activeResult?.resolvedBaseUrl,
+        );
+      }
+
+      // If the pending token expired/was invalidated (e.g. HTTP 401), re-initiate
+      // checkRegisterV1 to obtain a fresh pending OTP session.
+      if (msg == null) {
+        final refreshed = await MyDDAuthService.loginWithPhone(
+          mobile: widget.cleanMobile,
+          countryCode: widget.country.code,
+          countryId: widget.country.id,
+          forceCountryId: true,
+          name: widget.enteredName,
+          referralCode: widget.referralCode,
+          verificationId: '',
+        );
+        if (!mounted) return;
+        if (refreshed.success && (refreshed.accessToken ?? '').isNotEmpty) {
+          _activeMyddResult = refreshed;
+          final bool isAlreadyVerified =
+              (refreshed.errorType == '201' || refreshed.errorType == '200') &&
+                  (refreshed.userId ?? '').trim().isNotEmpty;
+          if (isAlreadyVerified) {
+            final completed =
+                await FirebasePhoneAuthService.completeAutoVerifiedMyddSignIn(
+              myddResult: refreshed,
+              country: widget.country,
+              cleanMobile: widget.cleanMobile,
+              fullPhoneNumber: widget.fullPhoneNumber,
+              enteredName: widget.enteredName,
+              referralCode: widget.referralCode,
+              smsType: refreshed.smsType ?? '1',
+              loginProvider: 'mydd_verified_device',
+            );
+            if (!mounted) return;
+            setState(() => _isResending = false);
+            if (completed) {
+              TextInput.finishAutofillContext();
+              Navigator.of(context).pushAndRemoveUntil(
+                MaterialPageRoute(builder: (_) => const HomeScreen()),
+                (route) => false,
+              );
+            }
+            return;
+          }
+          msg = 'A new verification code has been sent.';
+        } else if (refreshed.errorMessage != null &&
+            refreshed.errorMessage!.trim().isNotEmpty) {
+          setState(() {
+            _isResending = false;
+            _errorMessage = refreshed.errorMessage;
+          });
+          return;
+        }
+      }
+
       if (!mounted) return;
       setState(() => _isResending = false);
       if (msg != null) {
@@ -561,9 +626,10 @@ class _OtpScreenState extends State<OtpScreen> {
 
               const SizedBox(height: 10),
 
-              RichText(
-                text: TextSpan(
+              Text.rich(
+                TextSpan(
                   style: const TextStyle(
+                    fontFamily: 'Inter',
                     fontSize: 15,
                     color: _subtleGrey,
                     height: 1.45,
@@ -672,7 +738,11 @@ class _OtpScreenState extends State<OtpScreen> {
                               ),
                               cursorColor: _accentRed,
                               decoration: const InputDecoration(
+                                filled: false,
                                 border: InputBorder.none,
+                                enabledBorder: InputBorder.none,
+                                focusedBorder: InputBorder.none,
+                                disabledBorder: InputBorder.none,
                                 isDense: true,
                                 contentPadding: EdgeInsets.zero,
                               ),
@@ -810,9 +880,10 @@ class _OtpScreenState extends State<OtpScreen> {
                           ),
                         ],
                       )
-                    : RichText(
-                        text: TextSpan(
+                    : Text.rich(
+                        TextSpan(
                           style: const TextStyle(
+                            fontFamily: 'Inter',
                             fontSize: 14.5,
                             color: _primaryDark,
                             fontWeight: FontWeight.w500,

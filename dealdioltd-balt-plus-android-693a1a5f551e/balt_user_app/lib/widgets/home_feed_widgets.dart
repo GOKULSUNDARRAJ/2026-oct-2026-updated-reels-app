@@ -4,7 +4,6 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 import 'package:cached_network_image/cached_network_image.dart';
@@ -18,6 +17,7 @@ import '../deal_claim_bottom_sheet.dart';
 import '../screens/favourites_screen.dart';
 import '../services/reels_recommendation_service.dart';
 import '../services/deal_subscription_service.dart';
+import '../services/saved_reels_service.dart';
 import 'home_feed_shimmer.dart';
 import 'home_feed_utils.dart';
 import 'likes_and_plays_bottom_sheet.dart';
@@ -836,19 +836,38 @@ class _FeedPostSaveButtonState extends State<FeedPostSaveButton> {
   @override
   void initState() {
     super.initState();
+    _isSaved = SavedReelsService.isSavedSync(widget.post);
+    SavedReelsService.versionNotifier.addListener(_onSavedStateChanged);
     _loadSavedState();
   }
 
+  @override
+  void didUpdateWidget(covariant FeedPostSaveButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (SavedReelsService.resolveReelId(oldWidget.post) !=
+        SavedReelsService.resolveReelId(widget.post)) {
+      _isSaved = SavedReelsService.isSavedSync(widget.post);
+      _loadSavedState();
+    }
+  }
+
+  @override
+  void dispose() {
+    SavedReelsService.versionNotifier.removeListener(_onSavedStateChanged);
+    super.dispose();
+  }
+
+  void _onSavedStateChanged() {
+    final synced = SavedReelsService.isSavedSync(widget.post);
+    if (mounted && synced != _isSaved) {
+      setState(() => _isSaved = synced);
+    }
+  }
+
   void _loadSavedState() async {
-    final postId = widget.post['id'];
-    if (postId != null) {
-      final prefs = await SharedPreferences.getInstance();
-      final localSaved = prefs.getBool('saved_reel_$postId') == true;
-      if (mounted) {
-        setState(() {
-          _isSaved = localSaved;
-        });
-      }
+    final synced = SavedReelsService.isSavedSync(widget.post);
+    if (mounted && synced != _isSaved) {
+      setState(() => _isSaved = synced);
     }
   }
 
@@ -856,44 +875,23 @@ class _FeedPostSaveButtonState extends State<FeedPostSaveButton> {
     final postId = widget.post['id'];
     if (postId == null) return;
 
+    final bool nextSaved = !_isSaved;
     setState(() {
-      _isSaved = !_isSaved;
+      _isSaved = nextSaved;
     });
     ReelsRecommendationService.instance.recordReelInteraction(
       widget.post,
       isLiked: widget.post['isLiked'] == true,
-      isSaved: _isSaved,
+      isSaved: nextSaved,
     );
 
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool('saved_reel_$postId', _isSaved);
-
-      final savedJson = prefs.getString('saved_reels_json');
-      List<Map<String, dynamic>> currentSaved = [];
-      if (savedJson != null && savedJson.isNotEmpty) {
-        try {
-          final List<dynamic> decoded = jsonDecode(savedJson);
-          currentSaved = List<Map<String, dynamic>>.from(decoded);
-        } catch (_) {}
-      }
-
-      final existingIndex = currentSaved.indexWhere((r) => r['id'].toString() == postId.toString());
-      if (_isSaved) {
-        if (existingIndex < 0) {
-          currentSaved.add(widget.post);
-        }
-      } else {
-        if (existingIndex >= 0) {
-          currentSaved.removeAt(existingIndex);
-        }
-      }
-      await prefs.setString('saved_reels_json', jsonEncode(currentSaved));
+      await SavedReelsService.toggleSave(widget.post, isSaved: nextSaved);
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(_isSaved ? 'Post saved to profile!' : 'Post removed from saved!'),
+            content: Text(nextSaved ? 'Post saved to profile!' : 'Post removed from saved!'),
             duration: const Duration(seconds: 1),
             behavior: SnackBarBehavior.floating,
           ),
@@ -1071,6 +1069,22 @@ class FeedPostFollowButton extends StatefulWidget {
             if (uid != null) {
               await prefs.setInt('myUserId', uid);
               await prefs.setString('userId', uid.toString());
+            }
+            final dynamic rawUser = data['response']['user'];
+            if (rawUser is Map) {
+              final canonicalName = (rawUser['username'] ?? '').toString().trim();
+              final canonicalEmail = (rawUser['email'] ?? '').toString().trim();
+              final canonicalPhoto = (rawUser['userPhoto'] ?? '').toString().trim();
+              if (canonicalName.isNotEmpty) {
+                await prefs.setString('userName', canonicalName);
+                await prefs.setString('username', canonicalName);
+              }
+              if (canonicalEmail.isNotEmpty) {
+                await prefs.setString('userEmail', canonicalEmail);
+              }
+              if (canonicalPhoto.isNotEmpty) {
+                await prefs.setString('userPhoto', canonicalPhoto);
+              }
             }
             debugPrint('LOGCAT_DEBUG: [AuthJWT] Refreshed valid Reels backend JWT (userId=$uid)');
             return newJwt;
@@ -2239,7 +2253,9 @@ class _DealCardOverlayState extends State<DealCardOverlay> {
                       // Description Text
                       Text(
                         isLocked
-                            ? 'You have used ${subStatus.freeLimit} free deal swipes. Tap to unlock full deal details with the £2/month Unlimited Pass.'
+                            ? (subStatus.freeSwipesTrialEnabled
+                                ? 'You have used ${subStatus.effectiveTrialLimit} free deal swipes. Tap to unlock full deal details with the £2/month Unlimited Pass.'
+                                : 'Paid Mode is active. Tap to unlock full deal details with the £2/month Unlimited Pass.')
                             : description,
                         style: const TextStyle(
                           color: Color(0xFF3A4A3A),

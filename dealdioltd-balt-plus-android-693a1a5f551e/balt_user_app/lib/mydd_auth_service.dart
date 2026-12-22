@@ -43,18 +43,80 @@ class MyDDAuthResult {
 
 /// Service connecting Reels App to MyDD Points native API
 /// Reference native app: dealdioltd-dd-point-android-f82a30d4054d
-/// - Live Play Store BASE_URL: https://www.dealdio.com/ddapp_v3/
-/// - Fallback: https://dealdio.com/ddapp_v3_test/
+/// - Default BASE_URL: https://dealdio.com/ddapp_v3_test/
+/// - Dynamically configurable from Reels Super Admin -> Settings -> MyDD Points API Base URL
 /// - UrlConstant.URL_CHECK_REGISTER: checkRegisterV1
 /// - KeyConstant: client_id=dealDio, client_secret=de@lDiONgR, grant_type=password
 class MyDDAuthService {
-  static const String baseUrl = 'https://www.dealdio.com/ddapp_v3/';
-  static const List<String> _baseUrls = [
-    'https://www.dealdio.com/ddapp_v3/',
-    'https://dealdio.com/ddapp_v3_test/',
-    'https://dealdio.com/ddapp_v3/',
-    'https://www.dealdio.com/ddapp_v2/',
-  ];
+  static const String defaultBaseUrl = 'https://dealdio.com/ddapp_v3_test/';
+  static const String _adminBaseUrlPrefsKey = 'admin_mydd_base_url_v1';
+
+  static String _configuredBaseUrl = defaultBaseUrl;
+
+  /// Active MyDD Points API base URL (remotely configurable from Super Admin).
+  static String get baseUrl => _configuredBaseUrl;
+
+  static List<String> get _baseUrls => [_configuredBaseUrl];
+
+  static String _normalizeBaseUrl(String? raw) {
+    String s = (raw ?? '').trim();
+    if (s.isEmpty) return defaultBaseUrl;
+    if (!s.startsWith('http://') && !s.startsWith('https://')) {
+      s = 'https://$s';
+    }
+    final uri = Uri.tryParse(s);
+    if (uri == null || !uri.hasAuthority) return defaultBaseUrl;
+    if (!s.endsWith('/')) s = '$s/';
+    return s;
+  }
+
+  /// Loads cached Super Admin MyDD Base URL on cold startup before any MyDD call.
+  /// If a previous session token was saved for a different MyDD host/path, clears
+  /// the stale token so the app cleanly authenticates against the configured server.
+  static Future<void> initConfiguredBaseUrl() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cached = prefs.getString(_adminBaseUrlPrefsKey);
+      final normalized = _normalizeBaseUrl(cached);
+      _configuredBaseUrl = normalized;
+      await _reconcileSessionBaseUrl(prefs, normalized);
+      debugPrint('[MyDDAuth] Initialized MyDD baseUrl: $_configuredBaseUrl');
+    } catch (e) {
+      debugPrint('[MyDDAuth] initConfiguredBaseUrl warning: $e');
+    }
+  }
+
+  /// Applies & persists the live Super Admin MyDD Base URL from `/api/monetization/config`.
+  static Future<void> applyConfiguredBaseUrl(String? rawUrl) async {
+    final normalized = _normalizeBaseUrl(rawUrl);
+    final changed = normalized != _configuredBaseUrl;
+    _configuredBaseUrl = normalized;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_adminBaseUrlPrefsKey, normalized);
+      await _reconcileSessionBaseUrl(prefs, normalized);
+      if (changed) {
+        clearRateLimitState();
+        debugPrint('[MyDDAuth] Updated MyDD baseUrl from Super Admin: $_configuredBaseUrl');
+      }
+    } catch (e) {
+      debugPrint('[MyDDAuth] applyConfiguredBaseUrl warning: $e');
+    }
+  }
+
+  static Future<void> _reconcileSessionBaseUrl(
+    SharedPreferences prefs,
+    String activeBase,
+  ) async {
+    final prevSessionBase = (prefs.getString('mydd_v3_base_url') ?? '').trim();
+    if (prevSessionBase.isNotEmpty && _normalizeBaseUrl(prevSessionBase) != activeBase) {
+      await prefs.setString('mydd_v3_base_url', activeBase);
+      await prefs.remove('mydd_v3_access_token');
+      await prefs.remove('mydd_access_token');
+      await prefs.remove('mydd_refresh_token');
+      debugPrint('[MyDDAuth] Cleared stale MyDD tokens after server switch ($prevSessionBase -> $activeBase)');
+    }
+  }
 
   static const String _endpoint = 'checkRegisterV1';
   static const String _clientId = 'dealDio';
@@ -110,24 +172,7 @@ class MyDDAuthService {
   }
 
   static Future<List<String>> _orderedWalletBaseUrls() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final saved = (prefs.getString('mydd_v3_base_url') ?? '').trim();
-      final list = <String>[];
-      if (saved.isNotEmpty) list.add(saved);
-      for (final u in const [
-        'https://www.dealdio.com/ddapp_v3/',
-        'https://dealdio.com/ddapp_v3_test/',
-      ]) {
-        if (!list.contains(u)) list.add(u);
-      }
-      return list;
-    } catch (_) {
-      return const [
-        'https://www.dealdio.com/ddapp_v3/',
-        'https://dealdio.com/ddapp_v3_test/',
-      ];
-    }
+    return [baseUrl];
   }
 
   /// Helper to split a phone string like "+449944510661" or "+919944510661" into
@@ -197,17 +242,15 @@ class MyDDAuthService {
         : await _getOrCreateStableDeviceId();
     final fcmToken = await _getLiveFcmToken();
     final mobileType = (!kIsWeb && Platform.isIOS) ? 'I' : 'A';
-    final effectiveName = (name != null && name.trim().isNotEmpty)
-        ? name.trim()
+    final submittedName = (name ?? '').trim();
+    final effectiveName = submittedName.isNotEmpty
+        ? submittedName
         : 'User_${cleanMobile.length > 4 ? cleanMobile.substring(cleanMobile.length - 4) : cleanMobile}';
 
     String? lastErrorMessage;
 
-    // Match live Play Store MyDD Points v8.8 primary URL first; only fall back on network/5xx errors.
-    const authBaseUrls = [
-      'https://www.dealdio.com/ddapp_v3/',
-      'https://dealdio.com/ddapp_v3_test/',
-    ];
+    // Strictly use the Super Admin configured MyDD Points API base URL.
+    final authBaseUrls = [baseUrl];
 
     for (final baseUrl in authBaseUrls) {
       try {
@@ -215,6 +258,7 @@ class MyDDAuthService {
         debugPrint('[MyDDAuth] Attempting Phone Login at: $url for mobile: $cleanMobile, countryId: $resolvedCountryId, deviceID: $devId');
 
         // Match CheckRegistrationTask.java + VerifyNumber.kt exactly
+        // Send empty name/userName when not entered so MyDD preserves existing userName.
         final req = http.MultipartRequest('POST', url);
         req.headers['Accept'] = 'application/json';
         req.headers['User-Agent'] = 'okhttp/4.9.0';
@@ -231,8 +275,8 @@ class MyDDAuthService {
           'device_token': fcmToken,
           'device_mode': '1',
           'password': '',
-          'name': effectiveName,
-          'userName': effectiveName,
+          'name': submittedName,
+          'userName': submittedName,
           'referalCode': referralCode?.trim() ?? '',
           'userEmail': '',
           'email': '',
@@ -385,6 +429,13 @@ class MyDDAuthService {
             rawResponse: parsed,
           );
         }
+      } else if (response.statusCode == 401) {
+        return MyDDAuthResult(
+          success: false,
+          errorType: '401',
+          errorMessage:
+              'Verification session expired. Please tap Resend to get a new code.',
+        );
       }
     } catch (e) {
       debugPrint('[MyDDAuth] verifyLocalSmsOtp error: $e');
@@ -1032,44 +1083,46 @@ class MyDDAuthService {
     Future<Map<String, dynamic>?> attempt(String? tok) async {
       final cleanToken = tok?.replaceFirst(RegExp(r'^Bearer\s+', caseSensitive: false), '').trim();
       for (final baseUrl in _baseUrls) {
-        try {
-          final url = Uri.parse('${baseUrl}getAgentDetailsV4');
-          final response = await http.post(
-            url,
-            headers: {
-              'Content-Type': 'application/x-www-form-urlencoded',
-              'Accept': 'application/json',
-              if (cleanToken != null && cleanToken.isNotEmpty) 'Authorization': 'Bearer $cleanToken',
-            },
-            body: {
-              'agentId': agentId.trim(),
-              'latitude': latStr,
-              'long': lngStr,
-            },
-          ).timeout(const Duration(seconds: 8));
+        for (final endpoint in const ['getAgentDetailsV4', 'getAgentDetailsV3']) {
+          try {
+            final url = Uri.parse('$baseUrl$endpoint');
+            final response = await http.post(
+              url,
+              headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+                'Accept': 'application/json',
+                if (cleanToken != null && cleanToken.isNotEmpty) 'Authorization': 'Bearer $cleanToken',
+              },
+              body: {
+                'agentId': agentId.trim(),
+                'latitude': latStr,
+                'long': lngStr,
+              },
+            ).timeout(const Duration(seconds: 8));
 
-          if (response.statusCode == 401 || response.statusCode == 403) {
-            debugPrint('[MyDDAuth] fetchAgentDetailsV4 auth ${response.statusCode} on $baseUrl');
-            return null;
-          }
+            if (response.statusCode == 401 || response.statusCode == 403) {
+              debugPrint('[MyDDAuth] $endpoint auth ${response.statusCode} on $baseUrl');
+              return null;
+            }
 
-          if (response.statusCode == 200 || response.statusCode == 201) {
-            final dynamic parsed = jsonDecode(response.body);
-            if (parsed is Map<String, dynamic>) {
-              final dynamic res = parsed['response'];
-              if (res is Map<String, dynamic>) {
-                final details = res['agentDetails'];
-                if (details is List && details.isNotEmpty) {
-                  final first = details[0];
-                  if (first is Map<String, dynamic>) {
-                    return first;
+            if (response.statusCode == 200 || response.statusCode == 201) {
+              final dynamic parsed = jsonDecode(response.body);
+              if (parsed is Map<String, dynamic>) {
+                final dynamic res = parsed['response'];
+                if (res is Map<String, dynamic>) {
+                  final details = res['agentDetails'];
+                  if (details is List && details.isNotEmpty) {
+                    final first = details[0];
+                    if (first is Map<String, dynamic>) {
+                      return first;
+                    }
                   }
                 }
               }
             }
+          } catch (e) {
+            debugPrint('[MyDDAuth] $endpoint error on $baseUrl: $e');
           }
-        } catch (e) {
-          debugPrint('[MyDDAuth] fetchAgentDetailsV4 error on $baseUrl: $e');
         }
       }
       return null;
@@ -1416,20 +1469,27 @@ class MyDDAuthService {
           final agentId = agent['agentId']?.toString() ?? '';
           if (agentId.isEmpty) return;
           try {
-            final detRes = await http.post(
-              Uri.parse('${base}getAgentDetailsV4'),
-              headers: {
-                'Content-Type': 'application/x-www-form-urlencoded',
-                'Accept': 'application/json',
-              },
-              body: {
-                'agentId': agentId,
-                'latitude': latStr,
-                'long': lngStr,
-              },
-            ).timeout(const Duration(seconds: 6));
+            http.Response? detRes;
+            for (final ep in const ['getAgentDetailsV4', 'getAgentDetailsV3']) {
+              final candidate = await http.post(
+                Uri.parse('$base$ep'),
+                headers: {
+                  'Content-Type': 'application/x-www-form-urlencoded',
+                  'Accept': 'application/json',
+                },
+                body: {
+                  'agentId': agentId,
+                  'latitude': latStr,
+                  'long': lngStr,
+                },
+              ).timeout(const Duration(seconds: 6));
+              if (candidate.statusCode == 200 || candidate.statusCode == 201) {
+                detRes = candidate;
+                break;
+              }
+            }
 
-            if (detRes.statusCode == 200 || detRes.statusCode == 201) {
+            if (detRes != null && (detRes.statusCode == 200 || detRes.statusCode == 201)) {
               final detParsed = jsonDecode(detRes.body);
               final detailsList = (detParsed is Map && detParsed['response'] is Map)
                   ? detParsed['response']['agentDetails']
@@ -1867,8 +1927,7 @@ class MyDDAuthService {
   static Future<String?> _tryRefreshWithRefreshToken(SharedPreferences prefs) async {
     final refreshToken = (prefs.getString('mydd_refresh_token') ?? '').trim();
     if (refreshToken.isEmpty) return null;
-    final savedBase = (prefs.getString('mydd_v3_base_url') ?? '').trim();
-    final targetBase = savedBase.isNotEmpty ? savedBase : baseUrl;
+    final targetBase = baseUrl;
     try {
       final url = Uri.parse('${targetBase}refreshToken');
       final response = await http.post(

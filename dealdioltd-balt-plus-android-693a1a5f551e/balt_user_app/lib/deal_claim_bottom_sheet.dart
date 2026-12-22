@@ -6,6 +6,7 @@ import 'dart:math';
 import 'dart:ui';
 import 'brand_profile_screen.dart';
 import 'services/deal_subscription_service.dart';
+import 'services/saved_reels_service.dart';
 import 'widgets/deal_subscription_bottom_sheet.dart';
 import 'widgets/home_feed_utils.dart';
 import 'widgets/home_feed_widgets.dart';
@@ -28,6 +29,15 @@ class DealClaimStateTracker {
     return _syncedSwipedDealsCount > localCount ? _syncedSwipedDealsCount : localCount;
   }
 
+  /// Clears all in-memory claim state (MUST be called on Logout & Account Switch).
+  static void clearSessionCache() {
+    _loadedUser = '';
+    _claimedKeys.clear();
+    _usedSwipesByKey.clear();
+    _syncedSwipedDealsCount = 0;
+    versionNotifier.value++;
+  }
+
   static void updateSyncedSwipedDealsCount(int count) {
     if (count != _syncedSwipedDealsCount) {
       _syncedSwipedDealsCount = count;
@@ -35,11 +45,17 @@ class DealClaimStateTracker {
     }
   }
 
+  static Future<String> resolveCurrentUserKey([SharedPreferences? prefs]) async {
+    final identity = await UserAccountIdentity.resolve(prefs);
+    return identity.userKey;
+  }
+
   static Future<List<Map<String, dynamic>>> loadLocalSwipedDeals() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final currentUser = (prefs.getString('userName') ?? 'guest').trim();
-      final raw = prefs.getString('swiped_reel_deals_v1_$currentUser');
+      final currentUser = await resolveCurrentUserKey(prefs);
+      if (currentUser == 'guest') return <Map<String, dynamic>>[];
+      final raw = prefs.getString('swiped_reel_deals_v2_$currentUser');
       if (raw == null || raw.isEmpty) return <Map<String, dynamic>>[];
       final decoded = jsonDecode(raw);
       if (decoded is! List) return <Map<String, dynamic>>[];
@@ -59,8 +75,9 @@ class DealClaimStateTracker {
   ) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final currentUser = (prefs.getString('userName') ?? 'guest').trim();
-      final key = 'swiped_reel_deals_v1_$currentUser';
+      final currentUser = await resolveCurrentUserKey(prefs);
+      if (currentUser == 'guest') return;
+      final key = 'swiped_reel_deals_v2_$currentUser';
       final existing = await loadLocalSwipedDeals();
       final dealKey = resolveDealKey(dealData);
       final sourceMap = dealData['sourceItem'] is Map
@@ -129,24 +146,30 @@ class DealClaimStateTracker {
   static Future<void> init({bool force = false}) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final currentUser = prefs.getString('userName') ?? 'guest';
+      final currentUser = await resolveCurrentUserKey(prefs);
       if (!force && _loadedUser == currentUser && (_claimedKeys.isNotEmpty || _usedSwipesByKey.isNotEmpty)) {
         return;
       }
+      final bool accountChanged = _loadedUser != currentUser;
       _loadedUser = currentUser;
       _claimedKeys.clear();
       _usedSwipesByKey.clear();
+      if (accountChanged || force) {
+        _syncedSwipedDealsCount = 0;
+      }
 
-      final claimedList = prefs.getStringList('claimed_deals_$currentUser') ?? [];
-      _claimedKeys.addAll(claimedList);
+      if (currentUser != 'guest') {
+        final claimedList = prefs.getStringList('claimed_deals_v2_$currentUser') ?? [];
+        _claimedKeys.addAll(claimedList);
 
-      final countPrefix = 'claimed_count_${currentUser}_';
-      for (final key in prefs.getKeys()) {
-        if (key.startsWith(countPrefix)) {
-          final dealKey = key.substring(countPrefix.length);
-          final count = prefs.getInt(key) ?? 0;
-          if (count > 0) {
-            _usedSwipesByKey[dealKey] = count;
+        final countPrefix = 'claimed_count_v2_${currentUser}_';
+        for (final key in prefs.getKeys()) {
+          if (key.startsWith(countPrefix)) {
+            final dealKey = key.substring(countPrefix.length);
+            final count = prefs.getInt(key) ?? 0;
+            if (count > 0) {
+              _usedSwipesByKey[dealKey] = count;
+            }
           }
         }
       }
@@ -245,10 +268,14 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
   Future<void> _checkAlreadyClaimed() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final currentUser = prefs.getString('userName') ?? 'guest';
-      final claimedList = prefs.getStringList('claimed_deals_$currentUser') ?? [];
-      final countKey = 'claimed_count_${currentUser}_$_dealUniqueKey';
-      int used = prefs.getInt(countKey) ?? (claimedList.contains(_dealUniqueKey) ? _maxSwipes : 0);
+      final currentUser = await DealClaimStateTracker.resolveCurrentUserKey(prefs);
+      final claimedList = currentUser == 'guest'
+          ? <String>[]
+          : (prefs.getStringList('claimed_deals_v2_$currentUser') ?? []);
+      final countKey = 'claimed_count_v2_${currentUser}_$_dealUniqueKey';
+      int used = currentUser == 'guest'
+          ? 0
+          : (prefs.getInt(countKey) ?? (claimedList.contains(_dealUniqueKey) ? _maxSwipes : 0));
       if (used > _maxSwipes) used = _maxSwipes;
       DealClaimStateTracker.markClaimProgress(_dealUniqueKey, used, _maxSwipes);
       if (mounted) {
@@ -263,14 +290,16 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
   Future<void> _markDealClaimed() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final currentUser = prefs.getString('userName') ?? 'guest';
-      final countKey = 'claimed_count_${currentUser}_$_dealUniqueKey';
+      final currentUser = await DealClaimStateTracker.resolveCurrentUserKey(prefs);
+      final countKey = 'claimed_count_v2_${currentUser}_$_dealUniqueKey';
       final nextUsed = (_usedSwipes + 1).clamp(1, _maxSwipes);
-      await prefs.setInt(countKey, nextUsed);
+      if (currentUser != 'guest') {
+        await prefs.setInt(countKey, nextUsed);
+      }
       _usedSwipes = nextUsed;
 
-      if (_usedSwipes >= _maxSwipes) {
-        final key = 'claimed_deals_$currentUser';
+      if (_usedSwipes >= _maxSwipes && currentUser != 'guest') {
+        final key = 'claimed_deals_v2_$currentUser';
         final claimedList = List<String>.from(prefs.getStringList(key) ?? []);
         if (!claimedList.contains(_dealUniqueKey)) {
           claimedList.add(_dealUniqueKey);
@@ -917,7 +946,9 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
                                         Text(
-                                          '${subStatus.freeLimit} Free Deal Swipes Completed',
+                                          subStatus.freeSwipesTrialEnabled
+                                              ? '${subStatus.effectiveTrialLimit} Free Deal Swipes Completed'
+                                              : 'Paid Mode · Subscription Required',
                                           style: const TextStyle(
                                             color: Color(0xFF99001A),
                                             fontSize: 13,
@@ -926,7 +957,9 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                                         ),
                                         const SizedBox(height: 4),
                                         Text(
-                                          'You have used your first ${subStatus.freeLimit} free deal swipes. Swipe below to subscribe for 1 month (£2) and unlock unlimited deal swipes & full offer details.',
+                                          subStatus.freeSwipesTrialEnabled
+                                              ? 'You have used your first ${subStatus.effectiveTrialLimit} free deal swipes. Swipe below to subscribe for 1 month (£2) and unlock unlimited deal swipes & full offer details.'
+                                              : 'Paid Mode is currently active. Swipe below to subscribe for 1 month (£2) and unlock unlimited deal swipes & full offer details.',
                                           style: const TextStyle(
                                             color: Color(0xFFC40020),
                                             fontSize: 12,

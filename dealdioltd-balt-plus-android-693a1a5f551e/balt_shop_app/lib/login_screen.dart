@@ -35,7 +35,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   // Theme Constants matching reference mockup (media_1787327849209.png)
   static const Color _primaryDark = Color(0xFF1E232C);
-  static const Color _accentCyan = Color(0xFF35C2C1);
+  static const Color _accentCyan = Color(0xFFEF0028);
   static const Color _inputFill = Color(0xFFF7F8F9);
   static const Color _inputBorder = Color(0xFFE8ECF4);
   static const Color _hintGrey = Color(0xFF8391A1);
@@ -133,7 +133,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   // -------------------------------------------------------------
-  // LOGIN FLOW (Strictly for Registered Shop Owners in Insta Shop)
+  // LOGIN FLOW (Strictly for Registered Shop Owners in Cherry Shop)
   // -------------------------------------------------------------
   Future<void> _login() async {
     final String email = _emailController.text.trim();
@@ -242,7 +242,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF35C2C1),
+                    color: const Color(0xFFEF0028),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: const Text(
@@ -335,7 +335,7 @@ class _LoginScreenState extends State<LoginScreen> {
       });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Access denied: Only registered Shop accounts can log in to Insta Shop.'),
+          content: Text('Access denied: Only registered Shop accounts can log in to Cherry Shop.'),
           backgroundColor: Colors.redAccent,
         ),
       );
@@ -742,39 +742,7 @@ class _LoginScreenState extends State<LoginScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const SizedBox(height: 12),
-
-              // 1. Top Back Button (<)
-              GestureDetector(
-                onTap: () {
-                  if (_isSignUp) {
-                    _switchMode(false);
-                  } else if (Navigator.canPop(context)) {
-                    Navigator.pop(context);
-                  }
-                },
-                behavior: HitTestBehavior.opaque,
-                child: Container(
-                  width: 41,
-                  height: 41,
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: _inputBorder, width: 1.0),
-                  ),
-                  alignment: Alignment.center,
-                  child: const Padding(
-                    padding: EdgeInsets.only(left: 6.0),
-                    child: Icon(
-                      Icons.arrow_back_ios,
-                      size: 18,
-                      color: _primaryDark,
-                    ),
-                  ),
-                ),
-              ),
-
-              const SizedBox(height: 32),
+              const SizedBox(height: 36),
 
               // 2. Large Welcome Title Heading
               Text(

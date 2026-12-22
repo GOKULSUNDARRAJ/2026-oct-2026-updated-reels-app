@@ -84,6 +84,9 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
   ScrollController? _innerScrollController;
   int _lastTabIndex = 0;
   Timer? _swipePollTimer;
+  bool _isPollingStats = false;
+  int? _lastServerPostsCount;
+  int? _lastServerReelsCount;
   bool _isFollowing = false;
   bool _isOwner = false;
   int? _targetUserId;
@@ -247,10 +250,9 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
     _fetchBrandMedia();
     _refreshSwipeStats();
     if (_hasRewardsTab) {
-      _shopDeals = _getDefaultShopDeals();
       _fetchShopRewards();
     }
-    _swipePollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+    _swipePollTimer = Timer.periodic(const Duration(seconds: 15), (_) {
       _pollShopSwipeStats();
     });
     FeedPostFollowButton.globalFollowNotifier.addListener(_onGlobalFollowChanged);
@@ -262,7 +264,8 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
   List<Map<String, dynamic>> _shopSwipedUsers = [];
 
   Future<void> _pollShopSwipeStats() async {
-    if (!mounted) return;
+    if (!mounted || _isPollingStats) return;
+    _isPollingStats = true;
     try {
       final shopIdentifier = (_targetUserId != null)
           ? _targetUserId.toString()
@@ -290,39 +293,48 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
             ? (shopData['isRewardEnabled'] != false && shopData['isRewardEnabled'] != 0)
             : null;
 
+        final bool serverMediaCountChanged =
+            (_lastServerPostsCount != null && newPostsCount != _lastServerPostsCount) ||
+            (_lastServerReelsCount != null && newReelsCount != _lastServerReelsCount);
+        _lastServerPostsCount = newPostsCount;
+        _lastServerReelsCount = newReelsCount;
+
+        final bool rewardConfigChanged =
+            (pollShopId != null && pollShopId.isNotEmpty && pollShopId != _shopId) ||
+            (pollRewardEnabled != null && pollRewardEnabled != _isRewardEnabled);
+
         if (newReelSwipes != _reelSwipes ||
             newPostSwipes != _postSwipes ||
             newTotalSwipes != _totalSwipes ||
-            newPostsCount != _postsCount ||
-            newReelsCount != _reelsCount ||
             newFollowersCount != _followersCount ||
             newDdFollowersCount != _ddFollowersCount ||
             newDdVisitCount != _ddVisitCount ||
             parsedUsers.length != _shopSwipedUsers.length ||
-            (pollShopId != null && pollShopId.isNotEmpty && pollShopId != _shopId) ||
-            (pollRewardEnabled != null && pollRewardEnabled != _isRewardEnabled)) {
+            rewardConfigChanged) {
           setState(() {
             _reelSwipes = newReelSwipes;
             _postSwipes = newPostSwipes;
             _totalSwipes = newTotalSwipes;
-            _postsCount = newPostsCount;
-            _reelsCount = newReelsCount;
             _followersCount = newFollowersCount;
             _ddFollowersCount = newDdFollowersCount;
             _ddVisitCount = newDdVisitCount;
             _shopSwipedUsers = parsedUsers;
             if (pollShopId != null && pollShopId.isNotEmpty) _shopId = pollShopId;
             if (pollRewardEnabled != null) _isRewardEnabled = pollRewardEnabled;
-            _syncTabController();
+            if (rewardConfigChanged) _syncTabController();
           });
-          if (_hasRewardsTab && _shopDeals.isEmpty && !_isLoadingRewards) {
-            _shopDeals = _getDefaultShopDeals();
+          if (rewardConfigChanged && _hasRewardsTab && _shopDeals.isEmpty && !_isLoadingRewards) {
             _fetchShopRewards();
           }
-          _fetchBrandMedia(isUserRefresh: true);
+        }
+        if (serverMediaCountChanged) {
+          _fetchBrandMedia(isUserRefresh: false, silent: true);
         }
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _isPollingStats = false;
+    }
   }
 
   Future<void> _refreshSwipeStats() async {
@@ -420,10 +432,10 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
                   width: 52,
                   height: 52,
                   decoration: BoxDecoration(
-                    color: const Color(0xFFF05123).withOpacity(0.16),
+                    color: const Color(0xFFEF0028).withOpacity(0.16),
                     shape: BoxShape.circle,
                   ),
-                  child: const Icon(Icons.swipe_rounded, color: Color(0xFFF05123), size: 28),
+                  child: const Icon(Icons.swipe_rounded, color: Color(0xFFEF0028), size: 28),
                 ),
                 const SizedBox(height: 10),
                 const Text(
@@ -569,7 +581,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
                                   gradient: const LinearGradient(
-                                    colors: [Color(0xFFF05123), Color(0xFFFF8C00)],
+                                    colors: [Color(0xFFEF0028), Color(0xFFFF3355)],
                                   ),
                                   border: Border.all(color: Colors.white24, width: 1.2),
                                 ),
@@ -625,9 +637,9 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFFF05123).withOpacity(0.18),
+                                  color: const Color(0xFFEF0028).withOpacity(0.18),
                                   borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(color: const Color(0xFFF05123).withOpacity(0.45)),
+                                  border: Border.all(color: const Color(0xFFEF0028).withOpacity(0.45)),
                                 ),
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
@@ -801,23 +813,42 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
         return false;
       }
 
+      bool isUnpublishedCached(Map<String, dynamic> m) {
+        final st = (m['status'] ?? '').toString().trim().toLowerCase();
+        if (st == 'unpublished_by_admin' || st == 'unpublished_by_shop' || st == 'unpublished' || st == 'removed' || st == 'deleted') return true;
+        if (m.containsKey('isPublished') && (m['isPublished'] == false || m['isPublished'] == 0 || m['isPublished'] == '0')) return true;
+        if (m.containsKey('adminPublished') && (m['adminPublished'] == false || m['adminPublished'] == 0 || m['adminPublished'] == '0')) return true;
+        if (m.containsKey('shopPublished') && (m['shopPublished'] == false || m['shopPublished'] == 0 || m['shopPublished'] == '0')) return true;
+        return false;
+      }
+
       List<Map<String, dynamic>> cachedReels = [];
       List<Map<String, dynamic>> cachedPosts = [];
 
       if (cachedReelsJson != null && cachedReelsJson.isNotEmpty) {
         final List<dynamic> dec = jsonDecode(cachedReelsJson);
-        cachedReels = dec.map((e) => Map<String, dynamic>.from(e as Map)).where((m) => !isDeleted(m)).toList();
+        cachedReels = dec.map((e) => Map<String, dynamic>.from(e as Map)).where((m) => !isDeleted(m) && !isUnpublishedCached(m)).toList();
       }
       if (cachedPostsJson != null && cachedPostsJson.isNotEmpty) {
         final List<dynamic> dec = jsonDecode(cachedPostsJson);
-        cachedPosts = dec.map((e) => Map<String, dynamic>.from(e as Map)).where((m) => !isDeleted(m)).toList();
+        cachedPosts = dec.map((e) => Map<String, dynamic>.from(e as Map)).where((m) => !isDeleted(m) && !isUnpublishedCached(m)).toList();
+      }
+
+      bool isPendingLocalUpload(Map<dynamic, dynamic> m) {
+        if (m['isLocal'] != true) return false;
+        final sid = (m['serverId'] ?? '').toString().trim();
+        final id = (m['id'] ?? '').toString().trim();
+        if (RegExp(r'^\d+$').hasMatch(sid) || RegExp(r'^\d+$').hasMatch(id)) return false;
+        final vid = (m['videoUrl'] ?? '').toString().trim();
+        if (vid.startsWith('http://') || vid.startsWith('https://')) return false;
+        return true;
       }
 
       final localSaved = prefs.getStringList('local_shared_reels') ?? [];
       for (final s in localSaved) {
         try {
           final m = jsonDecode(s) as Map<String, dynamic>;
-          if (isDeleted(m)) continue;
+          if (isDeleted(m) || isUnpublishedCached(m) || !isPendingLocalUpload(m)) continue;
           final u = (m['username'] ?? m['userName'] ?? '').toString().trim().toLowerCase();
           if (u == brandKey) {
             final isPost = m['type'] == 'POST' || m['type'] == 'PHOTO' || m['type'] == 'IMAGE';
@@ -853,14 +884,14 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
     }
   }
 
-  Future<void> _fetchBrandMedia({bool isUserRefresh = false}) async {
+  Future<void> _fetchBrandMedia({bool isUserRefresh = false, bool silent = false}) async {
     final int requestId = ++_fetchRequestId;
     final String cleanBrand = widget.brandName.trim();
     final String brandKey = cleanBrand.toLowerCase();
 
-    debugPrint("LOGCAT_DEBUG: [BrandProfile] Starting fetch reels for '$cleanBrand', reqId=$requestId, shopId=$_targetUserId, isRefresh=$isUserRefresh");
+    debugPrint("LOGCAT_DEBUG: [BrandProfile] Starting fetch reels for '$cleanBrand', reqId=$requestId, shopId=$_targetUserId, isRefresh=$isUserRefresh, silent=$silent");
 
-    if (_userReels.isEmpty && _userPosts.isEmpty) {
+    if (!silent && _userReels.isEmpty && _userPosts.isEmpty) {
       if (mounted) {
         setState(() {
           _isLoadingMedia = true;
@@ -946,8 +977,30 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
           } catch (_) {}
         }
 
+      bool isUnpublishedItem(Map<dynamic, dynamic> m) {
+        final status = (m['status'] ?? '').toString().trim().toLowerCase();
+        if (status == 'unpublished_by_admin' ||
+            status == 'unpublished_by_shop' ||
+            status == 'unpublished' ||
+            status == 'removed' ||
+            status == 'deleted') {
+          return true;
+        }
+        if (m.containsKey('isPublished') && (m['isPublished'] == false || m['isPublished'] == 0 || m['isPublished'] == '0')) {
+          return true;
+        }
+        if (m.containsKey('adminPublished') && (m['adminPublished'] == false || m['adminPublished'] == 0 || m['adminPublished'] == '0')) {
+          return true;
+        }
+        if (m.containsKey('shopPublished') && (m['shopPublished'] == false || m['shopPublished'] == 0 || m['shopPublished'] == '0')) {
+          return true;
+        }
+        return false;
+      }
+
         for (final item in rawMedia) {
           if (item is! Map) continue;
+          if (isUnpublishedItem(item)) continue;
           final itemId = item['id']?.toString().trim();
           if (itemId != null && itemId.isNotEmpty && deletedIds.contains(itemId)) continue;
           if (isDeleted(Map<String, dynamic>.from(item))) continue;
@@ -1011,10 +1064,29 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
           }
         }
 
-        // Also add any local unpublished/pending reels for this brand (avoid duplicates)
+        bool isPendingLocalUpload(Map<dynamic, dynamic> m) {
+          if (m['isLocal'] != true) return false;
+          final sid = (m['serverId'] ?? '').toString().trim();
+          final id = (m['id'] ?? '').toString().trim();
+          if (RegExp(r'^\d+$').hasMatch(sid) || RegExp(r'^\d+$').hasMatch(id)) return false;
+          final vid = (m['videoUrl'] ?? '').toString().trim();
+          if (vid.startsWith('http://') || vid.startsWith('https://')) return false;
+          return true;
+        }
+
+        // Only keep genuinely in-flight local uploads; prune & never resurrect server-unpublished/deleted items
+        final List<String> survivingLocal = [];
+        bool prunedStale = false;
         for (final l in localSavedItems) {
-          if (isDeleted(l)) continue;
           final u = (l['username'] ?? l['userName'] ?? '').toString().trim().toLowerCase();
+          final bool onServer = parsedPosts.any((p) => _isSamePost(p, l)) || parsedReels.any((r) => _isSamePost(r, l));
+          final bool isPending = isPendingLocalUpload(l);
+          if (u == brandKey && !onServer && !isPending) {
+            prunedStale = true;
+            continue;
+          }
+          survivingLocal.add(jsonEncode(l));
+          if (isDeleted(l) || isUnpublishedItem(l) || !isPending) continue;
           if (u == brandKey) {
             stripExpiredDealFields(l);
             final rawType = (l['type'] ?? 'REEL').toString().toUpperCase();
@@ -1031,6 +1103,9 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
               }
             }
           }
+        }
+        if (prunedStale) {
+          prefs.setStringList('local_shared_reels', survivingLocal);
         }
 
         final uniqueReels = _deduplicateMediaList(parsedReels);
@@ -1156,7 +1231,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
     return Scaffold(
       backgroundColor: Colors.white,
       body: RefreshIndicator(
-        color: const Color(0xFFE9610B),
+        color: const Color(0xFFEF0028),
         onRefresh: () async {
           await Future.wait([
             _fetchBrandMedia(isUserRefresh: true),
@@ -1313,7 +1388,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
                             onTap: _openInMaps,
                             child: Row(
                               children: [
-                                const Icon(Icons.location_on_outlined, size: 16, color: Color(0xFFE9610B)),
+                                const Icon(Icons.location_on_outlined, size: 16, color: Color(0xFFEF0028)),
                                 const SizedBox(width: 4),
                                 Expanded(
                                   child: Text(
@@ -1348,7 +1423,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
                                       Row(
                                         mainAxisAlignment: MainAxisAlignment.center,
                                         children: [
-                                          const Icon(Icons.swipe_vertical_rounded, size: 16, color: Color(0xFFE9610B)),
+                                          const Icon(Icons.swipe_vertical_rounded, size: 16, color: Color(0xFFEF0028)),
                                           const SizedBox(width: 5),
                                           Text(
                                             '$_totalSwipes',
@@ -1440,124 +1515,33 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
                         ),
                         const SizedBox(height: 12),
 
-                        // Follow and Message Buttons OR Edit Profile & Wallet for Owner
-                        if (_isOwner && !widget.showBackButton)
-                          Row(
-                            children: [
-                              Expanded(
-                                child: ElevatedButton.icon(
-                                  onPressed: widget.onEditProfile,
-                                  icon: const Icon(Icons.edit, size: 16, color: Colors.white),
-                                  label: const Text(
-                                    'Edit Profile',
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      color: Colors.white,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: const Color(0xFFE9610B),
-                                    padding: const EdgeInsets.symmetric(vertical: 11),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    elevation: 0,
-                                  ),
+                        // Edit Profile button for Owner (Follow & Message removed in Shop App)
+                        if (_isOwner && !widget.showBackButton) ...[
+                          SizedBox(
+                            width: double.infinity,
+                            child: ElevatedButton.icon(
+                              onPressed: widget.onEditProfile,
+                              icon: const Icon(Icons.edit, size: 16, color: Colors.white),
+                              label: const Text(
+                                'Edit Profile',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.bold,
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              _buildQuickAction(
-                                Icons.account_balance_wallet_outlined,
-                                'My Wallet',
-                                () => showMyWalletBottomSheet(context),
-                              ),
-                              const SizedBox(width: 8),
-                              _buildQuickAction(
-                                Icons.qr_code_2_rounded,
-                                'QR code',
-                                () => showMyDdQrBottomSheet(context),
-                              ),
-                            ],
-                          )
-                        else
-                          Row(
-                            children: [
-                              Expanded(
-                                child: OutlinedButton(
-                                  onPressed: _isLoading ? null : _toggleFollow,
-                                  style: OutlinedButton.styleFrom(
-                                    side: BorderSide(
-                                      color: _isFollowing ? Colors.black12 : const Color(0xFFE9610B),
-                                    ),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    padding: const EdgeInsets.symmetric(vertical: 11),
-                                    backgroundColor: _isFollowing ? Colors.white : const Color(0xFFE9610B),
-                                  ),
-                                  child: _isLoading
-                                      ? const SizedBox(
-                                          height: 18,
-                                          width: 18,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                            valueColor: AlwaysStoppedAnimation<Color>(Colors.grey),
-                                          ),
-                                        )
-                                      : Row(
-                                          mainAxisAlignment: MainAxisAlignment.center,
-                                          children: [
-                                            Icon(
-                                              _isFollowing ? Icons.check_rounded : Icons.person_add_rounded,
-                                              size: 16,
-                                              color: _isFollowing ? Colors.black87 : Colors.white,
-                                            ),
-                                            const SizedBox(width: 6),
-                                            Text(
-                                              _isFollowing ? 'Following' : 'Follow',
-                                              style: TextStyle(
-                                                color: _isFollowing ? Colors.black87 : Colors.white,
-                                                fontWeight: FontWeight.bold,
-                                                fontSize: 14,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFFEF0028),
+                                padding: const EdgeInsets.symmetric(vertical: 11),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
                                 ),
+                                elevation: 0,
                               ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: OutlinedButton(
-                                  onPressed: _handleMessageTap,
-                                  style: OutlinedButton.styleFrom(
-                                    side: const BorderSide(color: Colors.black12),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    padding: const EdgeInsets.symmetric(vertical: 11),
-                                    backgroundColor: const Color(0xFFF9FAFB),
-                                  ),
-                                  child: const Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Icon(Icons.chat_bubble_outline_rounded, size: 16, color: Colors.black87),
-                                      SizedBox(width: 6),
-                                      Text(
-                                        'Message',
-                                        style: TextStyle(
-                                          color: Colors.black87,
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 14,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
+                            ),
                           ),
-                        const SizedBox(height: 10),
+                          const SizedBox(height: 10),
+                        ],
 
                         // Quick Action Bar for Shop (Call, Website, Directions, Share) - NO Wallet / QR code on shop page
                         Row(
@@ -1590,9 +1574,9 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
                 TabBar(
                   controller: _tabController,
                   isScrollable: false,
-                  indicatorColor: const Color(0xFFE9610B),
+                  indicatorColor: const Color(0xFFEF0028),
                   indicatorWeight: 2.5,
-                  labelColor: const Color(0xFFE9610B),
+                  labelColor: const Color(0xFFEF0028),
                   unselectedLabelColor: Colors.black54,
                   labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                   unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.normal, fontSize: 13),
@@ -1732,7 +1716,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
 
   Widget _buildMediaGrid(List<Map<String, dynamic>> mediaList, {required bool isReelTab}) {
     if (_isLoadingMedia && mediaList.isEmpty) {
-      return const Center(child: CircularProgressIndicator(color: Color(0xFFE9610B)));
+      return const Center(child: CircularProgressIndicator(color: Color(0xFFEF0028)));
     }
 
     if (_hasMediaError && mediaList.isEmpty) {
@@ -1752,7 +1736,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
                 ),
                 child: const Icon(
                   Icons.wifi_off_rounded,
-                  color: Color(0xFFE9610B),
+                  color: Color(0xFFEF0028),
                   size: 34,
                 ),
               ),
@@ -1779,7 +1763,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
                 icon: const Icon(Icons.refresh, size: 18, color: Colors.white),
                 label: const Text('Retry', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFFE9610B),
+                  backgroundColor: const Color(0xFFEF0028),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
                 ),
@@ -1808,7 +1792,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
                 ),
                 child: Icon(
                   isReelTab ? Icons.videocam_outlined : Icons.grid_on_rounded,
-                  color: const Color(0xFFE9610B),
+                  color: const Color(0xFFEF0028),
                   size: 26,
                 ),
               ),
@@ -1846,7 +1830,7 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
                     style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
                   ),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFE9610B),
+                    backgroundColor: const Color(0xFFEF0028),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
                     padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
                     elevation: 0,
@@ -2163,7 +2147,7 @@ class _BrandHeaderDelegate extends SliverPersistentHeaderDelegate {
                                   child: SizedBox(
                                     width: 24,
                                     height: 24,
-                                    child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFE9610B)),
+                                    child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFEF0028)),
                                   ),
                                 ),
                               ),
@@ -2261,7 +2245,7 @@ class _BrandHeaderDelegate extends SliverPersistentHeaderDelegate {
                       children: [
                         Text(
                           '$totalSwipes',
-                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFFE9610B)),
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFFEF0028)),
                         ),
                         const SizedBox(height: 2),
                         const Text('Swipes', style: TextStyle(fontSize: 11.5, color: Colors.black54)),
@@ -2282,24 +2266,6 @@ class _BrandHeaderDelegate extends SliverPersistentHeaderDelegate {
                                     : '$followersCount',
                                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.black),
                               ),
-                              if (ddFollowersCount > 0) ...[
-                                const SizedBox(width: 3),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFE9610B).withOpacity(0.12),
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                  child: const Text(
-                                    'DD',
-                                    style: TextStyle(
-                                      fontSize: 9,
-                                      fontWeight: FontWeight.bold,
-                                      color: Color(0xFFE9610B),
-                                    ),
-                                  ),
-                                ),
-                              ],
                             ],
                           ),
                           const SizedBox(height: 2),
@@ -2348,7 +2314,7 @@ class _BrandHeaderDelegate extends SliverPersistentHeaderDelegate {
                                 height: 20,
                                 child: CircularProgressIndicator(
                                   strokeWidth: 2,
-                                  color: Color(0xFFE9610B),
+                                  color: Color(0xFFEF0028),
                                 ),
                               ),
                             ),
@@ -2661,7 +2627,7 @@ class _InAppWebViewScreenState extends State<InAppWebViewScreen> {
                   child: LinearProgressIndicator(
                     value: _progress / 100.0,
                     backgroundColor: const Color(0xFFF1F5F9),
-                    valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFFFF6D00)),
+                    valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFFEF0028)),
                     minHeight: 2.5,
                   ),
                 )

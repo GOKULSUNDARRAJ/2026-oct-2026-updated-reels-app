@@ -587,8 +587,12 @@ class RenderManager {
       if (clipRot.abs() > 0.001) {
         videoFilter += ',rotate=${clipRot.toStringAsFixed(4)}:c=black:ow=trunc(rotw(${clipRot.toStringAsFixed(4)})/2)*2:oh=trunc(roth(${clipRot.toStringAsFixed(4)})/2)*2';
       }
-      videoFilter += ',pad=w=trunc(max(720\\,iw)/2)*2:h=trunc(max(1280\\,ih)/2)*2:x=trunc(((ow-iw)/2+(${exportDx.round()}))/2)*2:y=trunc(((oh-ih)/2+(${exportDy.round()}))/2)*2:color=black';
-      videoFilter += ',crop=720:1280:trunc((iw-720)/4)*2:trunc((ih-1280)/4)*2,setsar=1,fps=30,settb=AVTB,format=yuv420p';
+      final int dxInt = exportDx.round();
+      final int dyInt = exportDy.round();
+      final int padMarginX = dxInt.abs() * 2 + 4;
+      final int padMarginY = dyInt.abs() * 2 + 4;
+      videoFilter += ',pad=w=trunc((max(720\\,iw)+$padMarginX)/2)*2:h=trunc((max(1280\\,ih)+$padMarginY)/2)*2:x=trunc((ow-iw)/4)*2:y=trunc((oh-ih)/4)*2:color=black';
+      videoFilter += ',crop=720:1280:max(0\\,min(iw-720\\,trunc(((iw-720)/2-($dxInt))/2)*2)):max(0\\,min(ih-1280\\,trunc(((ih-1280)/2-($dyInt))/2)*2)),setsar=1,fps=30,settb=AVTB,format=yuv420p';
     } else if (!clip.isFitMode) {
       videoFilter += 'scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,setsar=1,fps=30,settb=AVTB,format=yuv420p';
     } else {

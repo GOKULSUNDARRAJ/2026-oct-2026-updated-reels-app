@@ -1128,8 +1128,8 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                           begin: Alignment.topLeft,
                           end: Alignment.bottomRight,
                           colors: [
-                            Color(0xFF5A200B),
-                            Color(0xFF2C0F06),
+                            Color(0xFF5A0A18),
+                            Color(0xFF2C040C),
                           ],
                         ),
                       ),
@@ -1147,7 +1147,7 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                                     const Color(0xFFF1AE3E).withOpacity(0.35),
                                 border: Border.all(
                                   color:
-                                      const Color(0xFFBC4C23).withOpacity(0.4),
+                                      const Color(0xFFC41634).withOpacity(0.4),
                                   width: 14,
                                 ),
                               ),
@@ -1173,7 +1173,7 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                                     child: Text(
                                       preview['badge']!,
                                       style: const TextStyle(
-                                        color: Color(0xFF301807),
+                                        color: Color(0xFF33060E),
                                         fontSize: 10.5,
                                         fontWeight: FontWeight.bold,
                                         letterSpacing: 0.4,
@@ -1219,7 +1219,7 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                               Text(
                                 preview['priceLine']!,
                                 style: const TextStyle(
-                                  color: Color(0xFFF0D8C8),
+                                  color: Color(0xFFF5C6CE),
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -1259,7 +1259,7 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                                 height: 36,
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
-                                  color: const Color(0xFFFAF5EF),
+                                  color: const Color(0xFFFFF5F7),
                                   border: Border.all(color: Colors.grey[200]!),
                                   image: widget.shopPhotoUrl.startsWith('http')
                                       ? DecorationImage(
@@ -1275,7 +1275,7 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                                     : const Center(
                                         child: Icon(
                                           Icons.soup_kitchen_outlined,
-                                          color: Color(0xFFB34B22),
+                                          color: Color(0xFFB8122E),
                                           size: 20,
                                         ),
                                       ),
@@ -1321,16 +1321,16 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                               vertical: 9,
                             ),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFFFF7ED),
+                              color: const Color(0xFFFFF0F2),
                               borderRadius: BorderRadius.circular(12),
                               border:
-                                  Border.all(color: const Color(0xFFFED7AA)),
+                                  Border.all(color: const Color(0xFFFFB3C0)),
                             ),
                             child: Row(
                               children: [
                                 const Icon(
                                   Icons.storefront_rounded,
-                                  color: Color(0xFFEA580C),
+                                  color: Color(0xFFEF0028),
                                   size: 18,
                                 ),
                                 const SizedBox(width: 8),
@@ -1343,7 +1343,7 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                                         ? 'Swipe only in front of the shop to claim (1-time swipe only)'
                                         : 'Swipe only in front of the shop to claim (Can swipe ${_selectedOfferType == 'Buy 1 Get 1 Free' ? _maxRedemptions : _selectedSwipeLimit} times)',
                                     style: const TextStyle(
-                                      color: Color(0xFF9A3412),
+                                      color: Color(0xFF99001A),
                                       fontSize: 11.5,
                                       fontWeight: FontWeight.w600,
                                     ),

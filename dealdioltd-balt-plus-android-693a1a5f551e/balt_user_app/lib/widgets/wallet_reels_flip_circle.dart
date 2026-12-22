@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../theme/app_theme.dart';
 import 'home_feed_utils.dart';
 
 /// Static round circle pinned to the left of the Home stories bar.
@@ -90,18 +91,19 @@ class _WalletReelsFlipCircleState extends State<WalletReelsFlipCircle>
     super.dispose();
   }
 
-  Widget _buildCircleFace({required bool showBackReels}) {
+  Widget _buildCircleFace(BuildContext context, {required bool showBackReels}) {
+    final HnfAppColors hnf = HnfAppColors.of(context);
     final List<Color> gradientColors = showBackReels
-        ? const [Color(0xFFFF3355), Color(0xFFEF0028)]
+        ? [hnf.primaryBright, hnf.primary]
         : const [Color(0xFF5B3194), Color(0xFF2E1065)];
 
     final Color borderColor =
-        showBackReels ? const Color(0xFFFFB3C0) : const Color(0xFFDDD6FE);
+        showBackReels ? hnf.primaryBorderTint : const Color(0xFFDDD6FE);
     final Color shadowColor = showBackReels
-        ? const Color(0xFFEF0028).withValues(alpha: 0.28)
+        ? hnf.primary.withValues(alpha: 0.28)
         : const Color(0xFF2E1065).withValues(alpha: 0.28);
     final Color badgeIconColor =
-        showBackReels ? const Color(0xFFEF0028) : const Color(0xFF4C2A7C);
+        showBackReels ? hnf.primary : const Color(0xFF4C2A7C);
 
     return Stack(
       clipBehavior: Clip.none,
@@ -147,9 +149,9 @@ class _WalletReelsFlipCircleState extends State<WalletReelsFlipCircle>
             width: 24,
             height: 24,
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: hnf.surfaceCard,
               shape: BoxShape.circle,
-              border: Border.all(color: const Color(0xFFE2E8F0), width: 1.0),
+              border: Border.all(color: hnf.borderStrong, width: 1.0),
               boxShadow: [
                 BoxShadow(
                   color: Colors.black.withValues(alpha: 0.08),
@@ -172,6 +174,8 @@ class _WalletReelsFlipCircleState extends State<WalletReelsFlipCircle>
 
   @override
   Widget build(BuildContext context) {
+    final HnfAppColors hnf = HnfAppColors.of(context);
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () {
@@ -194,7 +198,7 @@ class _WalletReelsFlipCircleState extends State<WalletReelsFlipCircle>
                 (bounceVal * 0.04);
             final double bounceDy = -bounceVal * 1.8;
 
-            Widget face = _buildCircleFace(showBackReels: showBackReels);
+            Widget face = _buildCircleFace(context, showBackReels: showBackReels);
             if (showBackReels) {
               // Counter-rotate back face so icon & badge are never mirrored
               face = Transform(
@@ -225,18 +229,19 @@ class _WalletReelsFlipCircleState extends State<WalletReelsFlipCircle>
                 ),
                 const SizedBox(height: 6),
                 SizedBox(
-                  width: 75,
+                  width: 78,
                   child: Text(
                     showBackReels ? 'Reels' : 'My Wallet',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.center,
                     style: TextStyle(
+                      fontFamily: kAppFontFamily,
                       color: showBackReels
-                          ? const Color(0xFFEF0028)
-                          : const Color(0xFF2E1065),
+                          ? hnf.primary
+                          : (isDark ? const Color(0xFFC4B5FD) : const Color(0xFF2E1065)),
                       fontSize: 12,
-                      fontWeight: FontWeight.bold,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
                 ),

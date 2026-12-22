@@ -493,7 +493,7 @@ class _ReelCommentsBottomSheetState extends State<ReelCommentsBottomSheet> {
                                 const SizedBox(width: 6),
                                 GestureDetector(
                                   onTap: () => _postComment(_commentController.text),
-                                  child: const Icon(Icons.send_rounded, color: Color(0xFFE9610B), size: 22),
+                                  child: const Icon(Icons.send_rounded, color: Color(0xFFEF0028), size: 22),
                                 ),
                               ],
                             ),
@@ -588,14 +588,14 @@ class _ReelCommentsBottomSheetState extends State<ReelCommentsBottomSheet> {
                 const SizedBox(height: 3),
 
                 // Comment Text (with soft blue @mention styling matching screenshot)
-                RichText(
-                  text: TextSpan(
-                    style: const TextStyle(color: Colors.white, fontSize: 14, height: 1.3),
+                Text.rich(
+                  TextSpan(
+                    style: const TextStyle(fontFamily: 'Inter', color: Colors.white, fontSize: 14, height: 1.3),
                     children: [
                       if (mentionPart.isNotEmpty)
                         TextSpan(
                           text: '$mentionPart ',
-                          style: const TextStyle(color: Color(0xFF4F98FF), fontWeight: FontWeight.w600),
+                          style: const TextStyle(fontFamily: 'Inter', color: Color(0xFF4F98FF), fontWeight: FontWeight.w600),
                         ),
                       TextSpan(text: restText),
                     ],

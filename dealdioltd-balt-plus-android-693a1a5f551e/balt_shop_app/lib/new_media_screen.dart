@@ -9,10 +9,13 @@ import 'edit_reel_screen.dart';
 import 'edit_post_screen.dart';
 import 'publish_post_screen.dart';
 import 'instagram_camera_screen.dart';
+import 'ai_generation_screen.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'services/template_service.dart';
+import 'services/instagram_sync_service.dart';
+import 'screens/instagram_sync_screen.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'login_screen.dart';
 
@@ -28,11 +31,12 @@ class NewMediaScreen extends StatefulWidget {
 class _NewMediaScreenState extends State<NewMediaScreen> {
   static List<AssetEntity> _staticAssetsCache = [];
   final ScrollController _scrollController = ScrollController();
-  late String _activeMode; // 'POST' or 'REEL'
+  late String _activeMode; // 'AI EDIT', 'POST', or 'REEL'
   bool _isMultipleSelect = false;
   final List<int> _selectedIndices = [];
   List<AssetEntity> _assets = [];
   bool _hasPermission = false;
+  bool _isLoadingAssets = true;
   bool _isShopOwner = true;
   
   AssetPathEntity? _recentPath;
@@ -46,6 +50,8 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
     _activeMode = widget.initialMode;
     if (_staticAssetsCache.isNotEmpty) {
       _assets = List.from(_staticAssetsCache);
+      _hasPermission = true;
+      _isLoadingAssets = false;
     }
     _scrollController.addListener(_onScroll);
     _checkRole();
@@ -70,16 +76,21 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
     });
   }
 
-  Future<void> _requestAssets() async {
+  Future<void> _requestAssets({bool showShimmer = false}) async {
+    if ((showShimmer || _assets.isEmpty) && mounted) {
+      setState(() {
+        _isLoadingAssets = true;
+      });
+    }
     try {
       final PermissionState ps = await PhotoManager.requestPermissionExtend();
-      if (ps.isAuth) {
+      if (ps.isAuth || ps.hasAccess) {
         if (mounted) {
           setState(() {
             _hasPermission = true;
           });
         }
-        
+
         final filterOption = FilterOptionGroup(
           orders: [
             const OrderOption(
@@ -90,44 +101,54 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
         );
 
         final List<AssetPathEntity> paths = await PhotoManager.getAssetPathList(
-          type: RequestType.all,
+          type: RequestType.common,
           onlyAll: true,
           filterOption: filterOption,
         );
-        
+
         if (paths.isNotEmpty) {
           _recentPath = paths.first;
           _currentPage = 0;
           _hasMoreAssets = true;
-          
+
           final List<AssetEntity> freshAssets = await _recentPath!.getAssetListPaged(
             page: 0,
             size: 200,
           );
-          
+
           _staticAssetsCache = List.from(freshAssets);
           if (mounted) {
             setState(() {
               _assets = List.from(freshAssets);
+              _isLoadingAssets = false;
             });
           }
         } else {
+          _staticAssetsCache = [];
           if (mounted) {
             setState(() {
               _assets = [];
+              _isLoadingAssets = false;
             });
           }
         }
       } else {
+        _staticAssetsCache = [];
         if (mounted) {
           setState(() {
             _hasPermission = false;
             _assets = [];
+            _isLoadingAssets = false;
           });
         }
       }
     } catch (e) {
       debugPrint('Error loading assets: $e');
+      if (mounted) {
+        setState(() {
+          _isLoadingAssets = false;
+        });
+      }
     }
   }
 
@@ -163,62 +184,76 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
     return '$m:${s.toString().padLeft(2, '0')}';
   }
 
-  // Mock Gallery data
-  final List<Map<String, dynamic>> _mockGalleryData = [
-    {
-      'type': 'camera', // First item is camera trigger
-    },
-    {
-      'type': 'image',
-      'url': 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=500',
-    },
-    {
-      'type': 'video',
-      'duration': '0:05',
-      'url': 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=500',
-    },
-    {
-      'type': 'video',
-      'duration': '0:07',
-      'url': 'https://images.unsplash.com/photo-1506744038136-46273834b3fb?w=500',
-    },
-    {
-      'type': 'image',
-      'url': 'https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?w=500',
-    },
-    {
-      'type': 'image',
-      'url': 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=500',
-    },
-    {
-      'type': 'video',
-      'duration': '0:12',
-      'url': 'https://images.unsplash.com/photo-1501854140801-50d01698950b?w=500',
-    },
-    {
-      'type': 'image',
-      'url': 'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=500',
-    },
-    {
-      'type': 'image',
-      'url': 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=500',
-    },
-    {
-      'type': 'video',
-      'duration': '0:15',
-      'url': 'https://images.unsplash.com/photo-1447752875215-b2761acb3c5d?w=500',
-    },
-    {
-      'type': 'image',
-      'url': 'https://images.unsplash.com/photo-1470071459604-3b5ec3a7fe05?w=500',
-    },
-    {
-      'type': 'image',
-      'url': 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=500',
-    },
-  ];
-
   final ImagePicker _picker = ImagePicker();
+
+  Future<void> _openAIGenerationPage({
+    String? mediaPath,
+    bool isVideo = false,
+    Uint8List? thumbnailBytes,
+    int durationSeconds = 5,
+  }) async {
+    final List<VideoClip> initialClips = [];
+    if (mediaPath != null && mediaPath.isNotEmpty) {
+      final int safeSec = durationSeconds > 0 ? durationSeconds : 5;
+      final Duration clipDur = Duration(seconds: safeSec);
+      initialClips.add(
+        VideoClip(
+          id: 'ai_src_${DateTime.now().millisecondsSinceEpoch}',
+          mediaPath: mediaPath,
+          thumbnailBytes: thumbnailBytes,
+          sourceDuration: clipDur,
+          trimStart: Duration.zero,
+          trimEnd: clipDur,
+          isVideo: isVideo,
+        ),
+      );
+    }
+
+    final result = await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => AIGenerationScreen(
+          videoClips: initialClips,
+          textClips: const [],
+          selectedStickers: const [],
+          stickerPositions: const [],
+        ),
+      ),
+    );
+
+    if (!mounted || result is! Map) return;
+    final dynamic rawClips = result['clips'];
+    if (rawClips is List && rawClips.isNotEmpty) {
+      final VideoClip? finalClip =
+          rawClips.last is VideoClip ? rawClips.last as VideoClip : null;
+      if (finalClip != null &&
+          finalClip.mediaPath != null &&
+          finalClip.mediaPath!.isNotEmpty) {
+        if (finalClip.isVideo) {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => EditReelScreen(
+                isVideo: true,
+                mediaPath: finalClip.mediaPath,
+                thumbnailBytes: finalClip.thumbnailBytes,
+              ),
+            ),
+          );
+        } else {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => EditPostScreen(
+                mediaPath: finalClip.mediaPath,
+                thumbnailBytes: finalClip.thumbnailBytes,
+              ),
+            ),
+          );
+        }
+      }
+    }
+  }
 
   Future<void> _pickFromStorage() async {
     try {
@@ -229,7 +264,12 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
             media.path.toLowerCase().endsWith('.mkv') ||
             media.path.toLowerCase().endsWith('.avi') ||
             media.path.toLowerCase().endsWith('.webm');
-        if (_activeMode == 'REEL') {
+        if (_activeMode == 'AI EDIT') {
+          await _openAIGenerationPage(
+            mediaPath: media.path,
+            isVideo: isVideo,
+          );
+        } else if (_activeMode == 'REEL') {
           Navigator.push(
             context,
             MaterialPageRoute(
@@ -261,7 +301,9 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => InstagramCameraScreen(initialMode: _activeMode),
+        builder: (context) => InstagramCameraScreen(
+          initialMode: _activeMode == 'AI EDIT' ? 'REEL' : _activeMode,
+        ),
       ),
     );
   }
@@ -831,7 +873,14 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
       final File? file = await asset.file;
       final Uint8List? thumb = await asset.thumbnailData;
       if (file != null && mounted) {
-        if (_activeMode == 'REEL') {
+        if (_activeMode == 'AI EDIT') {
+          await _openAIGenerationPage(
+            mediaPath: file.path,
+            isVideo: asset.type == AssetType.video,
+            thumbnailBytes: thumb,
+            durationSeconds: asset.type == AssetType.video ? asset.duration : 5,
+          );
+        } else if (_activeMode == 'REEL') {
           Navigator.push(
             context,
             MaterialPageRoute(
@@ -856,15 +905,21 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
       }
     } else {
       final String path = item['url'] ?? item['path'] ?? '';
-      if (_activeMode == 'REEL') {
+      final bool isVid = item['type'] == 'video' ||
+          path.toLowerCase().endsWith('.mp4') ||
+          path.toLowerCase().endsWith('.mov') ||
+          path.toLowerCase().endsWith('.webm');
+      if (_activeMode == 'AI EDIT') {
+        await _openAIGenerationPage(
+          mediaPath: path.isNotEmpty ? path : null,
+          isVideo: isVid,
+        );
+      } else if (_activeMode == 'REEL') {
         Navigator.push(
           context,
           MaterialPageRoute(
             builder: (context) => EditReelScreen(
-              isVideo: item['type'] == 'video' ||
-                  path.toLowerCase().endsWith('.mp4') ||
-                  path.toLowerCase().endsWith('.mov') ||
-                  path.toLowerCase().endsWith('.webm'),
+              isVideo: isVid,
               mediaPath: path.startsWith('/') ? path : null,
               mockUrl: path.startsWith('http') ? path : null,
             ),
@@ -897,7 +952,14 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
       final File? file = await asset.file;
       final Uint8List? thumb = await asset.thumbnailData;
       if (file != null && mounted) {
-        if (_activeMode == 'REEL') {
+        if (_activeMode == 'AI EDIT') {
+          await _openAIGenerationPage(
+            mediaPath: file.path,
+            isVideo: asset.type == AssetType.video,
+            thumbnailBytes: thumb,
+            durationSeconds: asset.type == AssetType.video ? asset.duration : 5,
+          );
+        } else if (_activeMode == 'REEL') {
           Navigator.push(
             context,
             MaterialPageRoute(
@@ -926,39 +988,21 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
   @override
   Widget build(BuildContext context) {
     final List<Map<String, dynamic>> displayItems = [];
-    
-    // Always add camera first
+
+    // Always add camera first when showing real media grid
     displayItems.add({'type': 'camera'});
-    
-    if (_assets.isNotEmpty) {
-      // Add real assets
-      for (var asset in _assets) {
-        if (_activeMode == 'POST' && asset.type != AssetType.image) continue;
-        displayItems.add({
-          'type': asset.type == AssetType.video ? 'video' : 'image',
-          'asset': asset,
-          'url': '',
-          'duration': asset.type == AssetType.video ? _formatDurationSeconds(asset.duration) : '',
-        });
-      }
-      
-      // If we are in REEL mode, and the real gallery has NO videos, let's inject the mock videos so the user can test!
-      final bool hasRealVideo = _assets.any((asset) => asset.type == AssetType.video);
-      if (_activeMode == 'REEL' && !hasRealVideo) {
-        for (var mockItem in _mockGalleryData) {
-          if (mockItem['type'] == 'video') {
-            displayItems.add(mockItem);
-          }
-        }
-      }
-    } else {
-      // Use mock fallback
-      for (var mockItem in _mockGalleryData) {
-        if (mockItem['type'] == 'camera') continue;
-        if (_activeMode == 'POST' && mockItem['type'] != 'image') continue;
-        displayItems.add(mockItem);
-      }
+
+    for (final asset in _assets) {
+      if (_activeMode == 'POST' && asset.type != AssetType.image) continue;
+      if (asset.type != AssetType.image && asset.type != AssetType.video) continue;
+      displayItems.add({
+        'type': asset.type == AssetType.video ? 'video' : 'image',
+        'asset': asset,
+        'duration': asset.type == AssetType.video ? _formatDurationSeconds(asset.duration) : '',
+      });
     }
+
+    final bool hasMediaItems = displayItems.length > 1;
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -970,69 +1014,114 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
               children: [
                 // 1. Top Header Bar
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      IconButton(
-                        icon: Icon(
-                          widget.isStandaloneAdmin ? Icons.logout_rounded : Icons.close_rounded,
-                          color: Colors.white,
-                          size: 26,
-                        ),
-                        onPressed: () async {
-                          if (widget.isStandaloneAdmin) {
-                            final confirm = await showDialog<bool>(
-                              context: context,
-                              builder: (ctx) => AlertDialog(
-                                backgroundColor: const Color(0xFF212124),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                                title: const Text('Logout', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                                content: const Text('Are you sure you want to log out from admin?', style: TextStyle(color: Colors.white70)),
-                                actions: [
-                                  TextButton(
-                                    onPressed: () => Navigator.pop(ctx, false),
-                                    child: const Text('Cancel', style: TextStyle(color: Colors.white60)),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  child: SizedBox(
+                    height: 36,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: IconButton(
+                            icon: Icon(
+                              widget.isStandaloneAdmin ? Icons.logout_rounded : Icons.close_rounded,
+                              color: Colors.white,
+                              size: 26,
+                            ),
+                            onPressed: () async {
+                              if (widget.isStandaloneAdmin) {
+                                final confirm = await showDialog<bool>(
+                                  context: context,
+                                  builder: (ctx) => AlertDialog(
+                                    backgroundColor: const Color(0xFF212124),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                                    title: const Text('Logout', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                                    content: const Text('Are you sure you want to log out from admin?', style: TextStyle(color: Colors.white70)),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () => Navigator.pop(ctx, false),
+                                        child: const Text('Cancel', style: TextStyle(color: Colors.white60)),
+                                      ),
+                                      TextButton(
+                                        onPressed: () => Navigator.pop(ctx, true),
+                                        child: const Text('Logout', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+                                      ),
+                                    ],
                                   ),
-                                  TextButton(
-                                    onPressed: () => Navigator.pop(ctx, true),
-                                    child: const Text('Logout', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+                                );
+                                if (confirm == true) {
+                                  final prefs = await SharedPreferences.getInstance();
+                                  await prefs.clear();
+                                  if (context.mounted) {
+                                    Navigator.pushAndRemoveUntil(
+                                      context,
+                                      MaterialPageRoute(builder: (_) => const LoginScreen()),
+                                      (route) => false,
+                                    );
+                                  }
+                                }
+                              } else {
+                                Navigator.pop(context);
+                              }
+                            },
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(),
+                          ),
+                        ),
+                        Text(
+                          _activeMode == 'REEL'
+                              ? 'New reel'
+                              : (_activeMode == 'AI EDIT' ? 'AI Edit' : 'New post'),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: GestureDetector(
+                            onTap: () => _openAIGenerationPage(),
+                            behavior: HitTestBehavior.opaque,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              decoration: BoxDecoration(
+                                gradient: const LinearGradient(
+                                  colors: [Color(0xFF7C3AED), Color(0xFFEF0028)],
+                                ),
+                                borderRadius: BorderRadius.circular(18),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: const Color(0xFF7C3AED).withValues(alpha: 0.35),
+                                    blurRadius: 8,
+                                    offset: const Offset(0, 2),
                                   ),
                                 ],
                               ),
-                            );
-                            if (confirm == true) {
-                              final prefs = await SharedPreferences.getInstance();
-                              await prefs.clear();
-                              if (context.mounted) {
-                                Navigator.pushAndRemoveUntil(
-                                  context,
-                                  MaterialPageRoute(builder: (_) => const LoginScreen()),
-                                  (route) => false,
-                                );
-                              }
-                            }
-                          } else {
-                            Navigator.pop(context);
-                          }
-                        },
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(),
-                      ),
-                      Text(
-                        _activeMode == 'REEL' ? 'New reel' : 'New post',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w900,
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.auto_awesome, color: Colors.white, size: 15),
+                                  SizedBox(width: 4),
+                                  Text(
+                                    'AI Edit',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 28), // Spacer to keep title centered
-                    ],
+                      ],
+                    ),
                   ),
                 ),
 
-                // 2. Drafts & Templates Row (Only visible in REEL mode)
+                // 2. Drafts, Templates & Instagram Row (Only visible in REEL mode)
                 if (_activeMode == 'REEL')
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -1041,30 +1130,58 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
                         Expanded(
                           child: ElevatedButton.icon(
                             onPressed: _showDraftsSheet,
-                            icon: const Icon(Icons.grid_view_rounded, size: 18),
-                            label: const Text('Drafts'),
+                            icon: const Icon(Icons.grid_view_rounded, size: 17),
+                            label: const Text('Drafts', overflow: TextOverflow.ellipsis),
                             style: ElevatedButton.styleFrom(
                               backgroundColor: const Color(0xFF1C1C1E),
                               foregroundColor: Colors.white,
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                              padding: const EdgeInsets.symmetric(vertical: 14),
+                              padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 6),
                               elevation: 0,
                             ),
                           ),
                         ),
-                        const SizedBox(width: 12),
+                        const SizedBox(width: 8),
                         Expanded(
                           child: ElevatedButton.icon(
                             onPressed: _showTemplatesSheet,
-                            icon: const Icon(Icons.copy_rounded, size: 18),
-                            label: const Text('Templates'),
+                            icon: const Icon(Icons.copy_rounded, size: 17),
+                            label: const Text('Templates', overflow: TextOverflow.ellipsis),
                             style: ElevatedButton.styleFrom(
                               backgroundColor: const Color(0xFF1C1C1E),
                               foregroundColor: Colors.white,
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                              padding: const EdgeInsets.symmetric(vertical: 14),
+                              padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 6),
                               elevation: 0,
                             ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: ValueListenableBuilder<int>(
+                            valueListenable: InstagramSyncService.instance.pendingCountNotifier,
+                            builder: (context, igCount, _) {
+                              return ElevatedButton.icon(
+                                onPressed: () {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(builder: (_) => const InstagramSyncScreen()),
+                                  );
+                                },
+                                icon: const Icon(Icons.camera_alt_rounded, size: 17, color: Color(0xFFFD1D1D)),
+                                label: Text(
+                                  igCount > 0 ? 'IG ($igCount)' : 'Instagram',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF1C1C1E),
+                                  foregroundColor: Colors.white,
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                  padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 6),
+                                  elevation: 0,
+                                ),
+                              );
+                            },
                           ),
                         ),
                       ],
@@ -1098,131 +1215,139 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
                   ),
                 ),
 
-                // 4. Media Grid
+                // 4. Media Grid / Shimmer Loader / Empty State
                 Expanded(
-                  child: GridView.builder(
-                    controller: _scrollController,
-                    padding: const EdgeInsets.symmetric(horizontal: 1),
-                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 3,
-                      crossAxisSpacing: 1,
-                      mainAxisSpacing: 1,
-                    ),
-                    itemCount: displayItems.length,
-                    itemBuilder: (context, index) {
-                      final item = displayItems[index];
-                      final bool isSelected = _selectedIndices.contains(index);
-
-                      if (item['type'] == 'camera') {
-                        return GestureDetector(
-                          onTap: _openCameraCapture,
-                          child: Container(
-                            color: const Color(0xFF1C1C1E),
-                            child: const Center(
-                              child: Icon(
-                                Icons.camera_alt_outlined,
-                                color: Colors.white,
-                                size: 32,
-                              ),
-                            ),
+                  child: _isLoadingAssets
+                      ? GridView.builder(
+                          physics: const NeverScrollableScrollPhysics(),
+                          padding: const EdgeInsets.symmetric(horizontal: 1),
+                          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 3,
+                            crossAxisSpacing: 1,
+                            mainAxisSpacing: 1,
                           ),
-                        );
-                      }
+                          itemCount: 15,
+                          itemBuilder: (context, index) {
+                            if (index == 0) {
+                              return GestureDetector(
+                                onTap: _openCameraCapture,
+                                child: Container(
+                                  color: const Color(0xFF1C1C1E),
+                                  child: const Center(
+                                    child: Icon(
+                                      Icons.camera_alt_outlined,
+                                      color: Colors.white,
+                                      size: 32,
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }
+                            return const _MediaGridShimmerTile();
+                          },
+                        )
+                      : !hasMediaItems
+                          ? _buildEmptyGalleryState()
+                          : GridView.builder(
+                              controller: _scrollController,
+                              padding: const EdgeInsets.only(left: 1, right: 1, bottom: 90),
+                              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: 3,
+                                crossAxisSpacing: 1,
+                                mainAxisSpacing: 1,
+                              ),
+                              itemCount: displayItems.length,
+                              itemBuilder: (context, index) {
+                                final item = displayItems[index];
+                                final bool isSelected = _selectedIndices.contains(index);
 
-                      final AssetEntity? entity = item['asset'];
-
-                      return GestureDetector(
-                        onTap: () {
-                          if (entity != null) {
-                            _handleAssetTap(entity, index);
-                          } else {
-                            _handleItemTap(index, item);
-                          }
-                        },
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            if (entity != null)
-                              FutureBuilder<dynamic>(
-                                future: entity.thumbnailData,
-                                builder: (context, snap) {
-                                  if (snap.connectionState == ConnectionState.done && snap.data != null) {
-                                    return Image.memory(
-                                      snap.data as dynamic,
-                                      fit: BoxFit.cover,
-                                    );
-                                  }
-                                  return Container(
-                                    color: const Color(0xFF1C1C1E),
-                                    child: const Center(
-                                      child: SizedBox(
-                                        width: 16,
-                                        height: 16,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 1.5,
-                                          valueColor: AlwaysStoppedAnimation<Color>(Colors.white24),
+                                if (item['type'] == 'camera') {
+                                  return GestureDetector(
+                                    onTap: _openCameraCapture,
+                                    child: Container(
+                                      color: const Color(0xFF1C1C1E),
+                                      child: const Center(
+                                        child: Icon(
+                                          Icons.camera_alt_outlined,
+                                          color: Colors.white,
+                                          size: 32,
                                         ),
                                       ),
                                     ),
                                   );
-                                },
-                              )
-                            else
-                              Image.network(
-                                item['url'] ?? '',
-                                fit: BoxFit.cover,
-                              ),
-                            if (isSelected) Container(color: Colors.black26),
-                            if (item['type'] == 'video')
-                              Positioned(
-                                bottom: 6,
-                                right: 6,
-                                child: Text(
-                                  item['duration'] ?? '',
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.bold,
-                                    shadows: [Shadow(color: Colors.black, blurRadius: 4)],
-                                  ),
-                                ),
-                              ),
-                            if (_isMultipleSelect)
-                              Positioned(
-                                top: 8,
-                                right: 8,
-                                child: Container(
-                                  width: 22,
-                                  height: 22,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    border: Border.all(color: Colors.white, width: 1.5),
-                                    color: isSelected ? Colors.blue : Colors.transparent,
-                                  ),
-                                  child: isSelected
-                                      ? Center(
+                                }
+
+                                final AssetEntity? entity = item['asset'] as AssetEntity?;
+                                if (entity == null) return const SizedBox.shrink();
+
+                                return GestureDetector(
+                                  onTap: () => _handleAssetTap(entity, index),
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      FutureBuilder<Uint8List?>(
+                                        future: entity.thumbnailDataWithSize(const ThumbnailSize.square(300)),
+                                        builder: (context, snap) {
+                                          if (snap.connectionState == ConnectionState.done && snap.data != null) {
+                                            return Image.memory(
+                                              snap.data!,
+                                              fit: BoxFit.cover,
+                                            );
+                                          }
+                                          return const _MediaGridShimmerTile();
+                                        },
+                                      ),
+                                      if (isSelected) Container(color: Colors.black26),
+                                      if (item['type'] == 'video')
+                                        Positioned(
+                                          bottom: 6,
+                                          right: 6,
                                           child: Text(
-                                            '${_selectedIndices.indexOf(index) + 1}',
+                                            item['duration'] ?? '',
                                             style: const TextStyle(
                                               color: Colors.white,
                                               fontSize: 11,
                                               fontWeight: FontWeight.bold,
+                                              shadows: [Shadow(color: Colors.black, blurRadius: 4)],
                                             ),
                                           ),
-                                        )
-                                      : null,
-                                ),
-                              ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
+                                        ),
+                                      if (_isMultipleSelect)
+                                        Positioned(
+                                          top: 8,
+                                          right: 8,
+                                          child: Container(
+                                            width: 22,
+                                            height: 22,
+                                            decoration: BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              border: Border.all(color: Colors.white, width: 1.5),
+                                              color: isSelected ? Colors.blue : Colors.transparent,
+                                            ),
+                                            child: isSelected
+                                                ? Center(
+                                                    child: Text(
+                                                      '${_selectedIndices.indexOf(index) + 1}',
+                                                      style: const TextStyle(
+                                                        color: Colors.white,
+                                                        fontSize: 11,
+                                                        fontWeight: FontWeight.bold,
+                                                      ),
+                                                    ),
+                                                  )
+                                                : null,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
                 ),
               ],
             ),
 
-            // 5. Bottom Segmented Selector Pill (POST / REEL)
+            // 5. Bottom Segmented Selector Pill (AI EDIT / POST / REEL)
             if (!widget.isStandaloneAdmin)
               Positioned(
                 bottom: 24,
@@ -1246,6 +1371,8 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        _buildModeButton('AI EDIT'),
+                        const SizedBox(width: 4),
                         _buildModeButton('POST'),
                         const SizedBox(width: 4),
                         _buildModeButton('REEL'),
@@ -1260,8 +1387,120 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
     );
   }
 
+  Widget _buildEmptyGalleryState() {
+    final bool showsVideosAndPhotos = _activeMode == 'REEL' || _activeMode == 'AI EDIT';
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(32, 24, 32, 100),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 72,
+              height: 72,
+              decoration: BoxDecoration(
+                color: const Color(0xFF1C1C1E),
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white12),
+              ),
+              child: Icon(
+                !_hasPermission
+                    ? Icons.lock_outline_rounded
+                    : (_activeMode == 'AI EDIT'
+                        ? Icons.auto_awesome
+                        : (showsVideosAndPhotos
+                            ? Icons.video_library_outlined
+                            : Icons.photo_library_outlined)),
+                color: Colors.white54,
+                size: 34,
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              !_hasPermission
+                  ? 'Gallery access required'
+                  : (showsVideosAndPhotos ? 'No photos or videos found' : 'No photos found'),
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 17,
+                fontWeight: FontWeight.bold,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              !_hasPermission
+                  ? 'Allow gallery permission to load your device photos and videos, or capture directly with the camera.'
+                  : (showsVideosAndPhotos
+                      ? 'Your gallery is empty. Record with your camera or browse files.'
+                      : 'No photos available in your gallery yet. Take a photo with your camera or browse files.'),
+              style: const TextStyle(
+                color: Colors.white54,
+                fontSize: 13.5,
+                height: 1.4,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 22),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              alignment: WrapAlignment.center,
+              children: [
+                if (!_hasPermission)
+                  ElevatedButton.icon(
+                    onPressed: () async {
+                      final ps = await PhotoManager.requestPermissionExtend();
+                      if (ps.isAuth || ps.hasAccess) {
+                        _requestAssets(showShimmer: true);
+                      } else {
+                        await PhotoManager.openSetting();
+                      }
+                    },
+                    icon: const Icon(Icons.photo_library_rounded, size: 18),
+                    label: const Text('Allow Access'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      foregroundColor: Colors.black,
+                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                    ),
+                  ),
+                ElevatedButton.icon(
+                  onPressed: _openCameraCapture,
+                  icon: const Icon(Icons.camera_alt_outlined, size: 18),
+                  label: const Text('Open Camera'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF1C1C1E),
+                    foregroundColor: Colors.white,
+                    side: const BorderSide(color: Colors.white24),
+                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                  ),
+                ),
+                ElevatedButton.icon(
+                  onPressed: _pickFromStorage,
+                  icon: const Icon(Icons.folder_open_rounded, size: 18),
+                  label: const Text('Browse Files'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF1C1C1E),
+                    foregroundColor: Colors.white,
+                    side: const BorderSide(color: Colors.white24),
+                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildModeButton(String mode) {
     final bool isActive = _activeMode == mode;
+    final bool isAiTab = mode == 'AI EDIT';
     return GestureDetector(
       onTap: () {
         setState(() {
@@ -1271,19 +1510,32 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
         _requestAssets();
       },
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+        padding: EdgeInsets.symmetric(horizontal: isAiTab ? 16 : 20, vertical: 8),
         decoration: BoxDecoration(
-          color: isActive ? Colors.white.withOpacity(0.08) : Colors.transparent,
+          color: isActive ? Colors.white.withOpacity(0.12) : Colors.transparent,
           borderRadius: BorderRadius.circular(20),
         ),
-        child: Text(
-          mode,
-          style: TextStyle(
-            color: isActive ? Colors.white : Colors.white70,
-            fontSize: 13,
-            fontWeight: isActive ? FontWeight.w900 : FontWeight.bold,
-            letterSpacing: 1.2,
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (isAiTab) ...[
+              Icon(
+                Icons.auto_awesome,
+                size: 14,
+                color: isActive ? const Color(0xFFC084FC) : Colors.white70,
+              ),
+              const SizedBox(width: 5),
+            ],
+            Text(
+              mode,
+              style: TextStyle(
+                color: isActive ? Colors.white : Colors.white70,
+                fontSize: 13,
+                fontWeight: isActive ? FontWeight.w900 : FontWeight.bold,
+                letterSpacing: 1.0,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -1584,23 +1836,64 @@ class _TemplateGridThumbnailState extends State<TemplateGridThumbnail> {
     }
 
     if (_isLoading) {
-      return Container(
-        color: const Color(0xFF2C2C2E),
-        child: const Center(
-          child: SizedBox(
-            width: 20,
-            height: 20,
-            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white30),
-          ),
-        ),
-      );
+      return const _MediaGridShimmerTile();
     }
-
     return Container(
       color: const Color(0xFF2C2C2E),
       child: const Center(
         child: Icon(Icons.movie_outlined, color: Colors.white38, size: 28),
       ),
+    );
+  }
+}
+
+/// Smooth animated dark shimmer placeholder tile for gallery, drafts, and templates.
+class _MediaGridShimmerTile extends StatefulWidget {
+  const _MediaGridShimmerTile();
+
+  @override
+  State<_MediaGridShimmerTile> createState() => _MediaGridShimmerTileState();
+}
+
+class _MediaGridShimmerTileState extends State<_MediaGridShimmerTile>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1200),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        final double slide = (_controller.value * 2.4) - 1.2;
+        return Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment(slide - 0.8, -0.3),
+              end: Alignment(slide + 0.8, 0.3),
+              colors: const [
+                Color(0xFF1A1A1D),
+                Color(0xFF2C2C32),
+                Color(0xFF1A1A1D),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

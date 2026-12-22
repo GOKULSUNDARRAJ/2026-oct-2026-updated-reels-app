@@ -1840,10 +1840,10 @@ class SwipeTrackerService {
                   width: 52,
                   height: 52,
                   decoration: BoxDecoration(
-                    color: const Color(0xFFF05123).withOpacity(0.16),
+                    color: const Color(0xFFEF0028).withOpacity(0.16),
                     shape: BoxShape.circle,
                   ),
-                  child: const Icon(Icons.swipe_rounded, color: Color(0xFFF05123), size: 28),
+                  child: const Icon(Icons.swipe_rounded, color: Color(0xFFEF0028), size: 28),
                 ),
                 const SizedBox(height: 10),
                 Text(
@@ -1913,9 +1913,9 @@ class SwipeTrackerService {
                     width: double.infinity,
                     padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF05123).withOpacity(0.12),
+                      color: const Color(0xFFEF0028).withOpacity(0.12),
                       borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: const Color(0xFFF05123).withOpacity(0.3)),
+                      border: Border.all(color: const Color(0xFFEF0028).withOpacity(0.3)),
                     ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -2019,7 +2019,7 @@ class SwipeTrackerService {
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
                                   gradient: const LinearGradient(
-                                    colors: [Color(0xFFF05123), Color(0xFFFF8C00)],
+                                    colors: [Color(0xFFEF0028), Color(0xFFFF3355)],
                                   ),
                                   border: Border.all(color: Colors.white24, width: 1.2),
                                 ),
@@ -2085,9 +2085,9 @@ class SwipeTrackerService {
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFFF05123).withOpacity(0.18),
+                                  color: const Color(0xFFEF0028).withOpacity(0.18),
                                   borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(color: const Color(0xFFF05123).withOpacity(0.45)),
+                                  border: Border.all(color: const Color(0xFFEF0028).withOpacity(0.45)),
                                 ),
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,

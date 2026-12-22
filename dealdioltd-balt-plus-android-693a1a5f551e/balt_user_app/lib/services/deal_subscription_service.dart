@@ -12,6 +12,9 @@ class DealSubscriptionStatus {
   static const int planDurationDays = 30;
 
   final String userKey;
+  final String packageMode; // 'paid' | 'free'
+  final bool freeSwipesTrialEnabled;
+  final int freeSwipesTrialLimit;
   final int freeLimit;
   final int freeSwipesUsed;
   final int totalDealSwipes;
@@ -27,6 +30,9 @@ class DealSubscriptionStatus {
 
   const DealSubscriptionStatus({
     this.userKey = 'guest',
+    this.packageMode = 'paid',
+    this.freeSwipesTrialEnabled = true,
+    this.freeSwipesTrialLimit = defaultFreeLimit,
     this.freeLimit = defaultFreeLimit,
     this.freeSwipesUsed = 0,
     this.totalDealSwipes = 0,
@@ -41,18 +47,28 @@ class DealSubscriptionStatus {
     this.cancelledAt,
   });
 
+  bool get isFreeMode => packageMode.toLowerCase() == 'free';
+
   bool get hasValidActiveSubscription {
     if (!isSubscribed) return false;
     if (subscriptionExpiresAt == null) return true;
     return subscriptionExpiresAt!.isAfter(DateTime.now());
   }
 
-  int get remainingFreeSwipes =>
-      (freeLimit - freeSwipesUsed).clamp(0, freeLimit);
+  int get effectiveTrialLimit =>
+      freeSwipesTrialLimit > 0 ? freeSwipesTrialLimit : defaultFreeLimit;
 
-  /// True once the user has used all 100 free deal swipes and has no active subscription.
+  int get remainingFreeSwipes => freeSwipesTrialEnabled
+      ? (effectiveTrialLimit - freeSwipesUsed).clamp(0, effectiveTrialLimit)
+      : 0;
+
+  bool get inFreeTrial =>
+      freeSwipesTrialEnabled && freeSwipesUsed < effectiveTrialLimit;
+
+  /// Locked ONLY when not subscribed, +100 free swipes trial is disabled or finished,
+  /// AND Admin selected Paid Mode. When Free Mode is enabled, users are never locked.
   bool get isLocked =>
-      !hasValidActiveSubscription && freeSwipesUsed >= freeLimit;
+      !hasValidActiveSubscription && !inFreeTrial && !isFreeMode;
 
   int get daysRemaining {
     if (!hasValidActiveSubscription || subscriptionExpiresAt == null) return 0;
@@ -61,11 +77,15 @@ class DealSubscriptionStatus {
     return (diffMs / (1000 * 60 * 60 * 24)).ceil();
   }
 
-  double get freeUsageProgress =>
-      freeLimit > 0 ? (freeSwipesUsed / freeLimit).clamp(0.0, 1.0) : 1.0;
+  double get freeUsageProgress => freeSwipesTrialEnabled && effectiveTrialLimit > 0
+      ? (freeSwipesUsed / effectiveTrialLimit).clamp(0.0, 1.0)
+      : 1.0;
 
   DealSubscriptionStatus copyWith({
     String? userKey,
+    String? packageMode,
+    bool? freeSwipesTrialEnabled,
+    int? freeSwipesTrialLimit,
     int? freeLimit,
     int? freeSwipesUsed,
     int? totalDealSwipes,
@@ -79,9 +99,17 @@ class DealSubscriptionStatus {
     String? stripeSubscriptionId,
     DateTime? cancelledAt,
   }) {
+    final nextTrialEnabled =
+        freeSwipesTrialEnabled ?? this.freeSwipesTrialEnabled;
+    final nextTrialLimit = freeSwipesTrialLimit ?? this.freeSwipesTrialLimit;
+    final nextFreeLimit =
+        freeLimit ?? (nextTrialEnabled ? nextTrialLimit : 0);
     return DealSubscriptionStatus(
       userKey: userKey ?? this.userKey,
-      freeLimit: freeLimit ?? this.freeLimit,
+      packageMode: packageMode ?? this.packageMode,
+      freeSwipesTrialEnabled: nextTrialEnabled,
+      freeSwipesTrialLimit: nextTrialLimit,
+      freeLimit: nextFreeLimit,
       freeSwipesUsed: freeSwipesUsed ?? this.freeSwipesUsed,
       totalDealSwipes: totalDealSwipes ?? this.totalDealSwipes,
       isSubscribed: isSubscribed ?? this.isSubscribed,
@@ -98,7 +126,10 @@ class DealSubscriptionStatus {
 
   Map<String, dynamic> toJson() => {
         'userKey': userKey,
-        'freeLimit': freeLimit,
+        'packageMode': packageMode,
+        'freeSwipesTrialEnabled': freeSwipesTrialEnabled,
+        'freeSwipesTrialLimit': freeSwipesTrialLimit,
+        'freeLimit': freeSwipesTrialEnabled ? effectiveTrialLimit : 0,
         'freeSwipesUsed': freeSwipesUsed,
         'totalDealSwipes': totalDealSwipes,
         'isSubscribed': hasValidActiveSubscription,
@@ -127,11 +158,31 @@ class DealSubscriptionStatus {
         (expiresAt == null || expiresAt.isAfter(DateTime.now()));
     final int used = (json['freeSwipesUsed'] as num?)?.toInt() ?? 0;
     final int total = (json['totalDealSwipes'] as num?)?.toInt() ?? used;
-    final int limit = (json['freeLimit'] as num?)?.toInt() ?? defaultFreeLimit;
+    final rawMode = (json['packageMode'] ?? json['dealPackageMode'] ?? 'paid')
+        .toString()
+        .trim()
+        .toLowerCase();
+    final String mode = rawMode == 'free' ? 'free' : 'paid';
+    final rawTrialEnabled = json['freeSwipesTrialEnabled'];
+    final bool trialEnabled = rawTrialEnabled == null
+        ? true
+        : (rawTrialEnabled is bool
+            ? rawTrialEnabled
+            : rawTrialEnabled.toString().toLowerCase() != 'false' &&
+                rawTrialEnabled.toString() != '0');
+    final int parsedTrialLimit =
+        (json['freeSwipesTrialLimit'] as num?)?.toInt() ??
+            ((json['freeLimit'] as num?)?.toInt() ?? defaultFreeLimit);
+    final int trialLimit =
+        parsedTrialLimit > 0 ? parsedTrialLimit : defaultFreeLimit;
+    final int effectiveLimit = trialEnabled ? trialLimit : 0;
 
     return DealSubscriptionStatus(
       userKey: (json['userKey'] ?? 'guest').toString(),
-      freeLimit: limit > 0 ? limit : defaultFreeLimit,
+      packageMode: mode,
+      freeSwipesTrialEnabled: trialEnabled,
+      freeSwipesTrialLimit: trialLimit,
+      freeLimit: effectiveLimit,
       freeSwipesUsed: used < 0 ? 0 : used,
       totalDealSwipes: total < used ? used : total,
       isSubscribed: active,
@@ -170,20 +221,60 @@ class DealSubscriptionService {
   int get remainingFreeSwipes => currentStatus.remainingFreeSwipes;
 
   bool _isSyncing = false;
+  bool _pendingRefresh = false;
+
+  void resetSession() {
+    _isSyncing = false;
+    _pendingRefresh = false;
+    final cur = statusNotifier.value;
+    statusNotifier.value = DealSubscriptionStatus(
+      packageMode: cur.packageMode,
+      freeSwipesTrialEnabled: cur.freeSwipesTrialEnabled,
+      freeSwipesTrialLimit: cur.freeSwipesTrialLimit,
+      freeLimit: cur.freeSwipesTrialEnabled ? cur.effectiveTrialLimit : 0,
+    );
+  }
+
+  /// Applies live Super Admin Package Mode (`paid` / `free`) and `+100 Free Swipes`
+  /// trial policy immediately whenever `/monetization/config` refreshes.
+  void applyPolicyFromConfig({
+    required String packageMode,
+    required bool freeSwipesTrialEnabled,
+    required int freeSwipesTrialLimit,
+  }) {
+    final normalizedMode =
+        packageMode.trim().toLowerCase() == 'free' ? 'free' : 'paid';
+    final normalizedLimit =
+        freeSwipesTrialLimit > 0 ? freeSwipesTrialLimit : DealSubscriptionStatus.defaultFreeLimit;
+    final cur = statusNotifier.value;
+    final updated = cur.copyWith(
+      packageMode: normalizedMode,
+      freeSwipesTrialEnabled: freeSwipesTrialEnabled,
+      freeSwipesTrialLimit: normalizedLimit,
+      freeLimit: freeSwipesTrialEnabled ? normalizedLimit : 0,
+    );
+    statusNotifier.value = updated;
+    if (updated.userKey != 'guest') {
+      unawaited(_saveLocalCache(updated));
+    }
+  }
 
   Future<Map<String, String>> _resolveUserIdentity() async {
     final prefs = await SharedPreferences.getInstance();
     final email = (prefs.getString('userEmail') ?? '').trim().toLowerCase();
     final phone = (prefs.getString('userPhone') ??
+            prefs.getString('userMobile') ??
             prefs.getString('mydd_mobile') ??
             prefs.getString('mobile') ??
             '')
         .trim();
     final username =
         (prefs.getString('userName') ?? prefs.getString('username') ?? '').trim();
-    final userId =
-        (prefs.getInt('user_id')?.toString() ?? prefs.getString('userId') ?? '')
-            .trim();
+    final userId = (prefs.getInt('myUserId')?.toString() ??
+            prefs.getInt('user_id')?.toString() ??
+            prefs.getString('userId') ??
+            '')
+        .trim();
 
     String userKey = '';
     if (email.isNotEmpty) {
@@ -225,8 +316,11 @@ class DealSubscriptionService {
       final raw = prefs.getString('$_cachePrefix$userKey');
       if (raw != null && raw.isNotEmpty) {
         final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        final cur = statusNotifier.value;
         final cached = DealSubscriptionStatus.fromJson(decoded).copyWith(
-          freeLimit: DealSubscriptionStatus.defaultFreeLimit,
+          packageMode: cur.packageMode,
+          freeSwipesTrialEnabled: cur.freeSwipesTrialEnabled,
+          freeSwipesTrialLimit: cur.freeSwipesTrialLimit,
         );
         statusNotifier.value = cached;
         return;
@@ -243,8 +337,13 @@ class DealSubscriptionService {
           }
         }
       }
+      final cur = statusNotifier.value;
       final initial = DealSubscriptionStatus(
         userKey: userKey,
+        packageMode: cur.packageMode,
+        freeSwipesTrialEnabled: cur.freeSwipesTrialEnabled,
+        freeSwipesTrialLimit: cur.freeSwipesTrialLimit,
+        freeLimit: cur.freeSwipesTrialEnabled ? cur.effectiveTrialLimit : 0,
         freeSwipesUsed: historicalCount,
         totalDealSwipes: historicalCount,
       );
@@ -266,7 +365,10 @@ class DealSubscriptionService {
   }
 
   Future<DealSubscriptionStatus> refreshFromServer() async {
-    if (_isSyncing) return currentStatus;
+    if (_isSyncing) {
+      _pendingRefresh = true;
+      return currentStatus;
+    }
     _isSyncing = true;
     try {
       final identity = await _resolveUserIdentity();
@@ -288,11 +390,13 @@ class DealSubscriptionService {
         final remote = DealSubscriptionStatus.fromJson(data);
         final local = currentStatus;
 
-        // If local and remote are for the same user, take the authoritative remote status
-        // while never dropping a just-completed local swipe that hasn't synced yet.
+        // Take the authoritative remote status immediately (including Admin resets like 100 -> 0).
         final bool sameUser = local.userKey == remote.userKey;
         final merged = DealSubscriptionStatus(
           userKey: remote.userKey,
+          packageMode: remote.packageMode,
+          freeSwipesTrialEnabled: remote.freeSwipesTrialEnabled,
+          freeSwipesTrialLimit: remote.freeSwipesTrialLimit,
           freeLimit: remote.freeLimit,
           freeSwipesUsed: remote.freeSwipesUsed,
           totalDealSwipes: sameUser
@@ -318,6 +422,10 @@ class DealSubscriptionService {
       debugPrint('DealSubscriptionService.refreshFromServer error: $e');
     } finally {
       _isSyncing = false;
+      if (_pendingRefresh) {
+        _pendingRefresh = false;
+        unawaited(refreshFromServer());
+      }
     }
     return currentStatus;
   }
@@ -331,11 +439,14 @@ class DealSubscriptionService {
     }
 
     final current = currentStatus;
+    final bool shouldCountTrial = !current.hasValidActiveSubscription &&
+        current.freeSwipesTrialEnabled &&
+        current.freeSwipesUsed < current.effectiveTrialLimit;
     final optimistic = current.copyWith(
       userKey: userKey,
-      freeSwipesUsed: current.hasValidActiveSubscription
-          ? current.freeSwipesUsed
-          : current.freeSwipesUsed + 1,
+      freeSwipesUsed: shouldCountTrial
+          ? current.freeSwipesUsed + 1
+          : current.freeSwipesUsed,
       totalDealSwipes: current.totalDealSwipes + 1,
     );
     statusNotifier.value = optimistic;
@@ -402,13 +513,21 @@ class DealSubscriptionService {
     }
 
     // Offline fallback activation so UX never breaks if network briefly drops
+    // (stacks +30 days onto existing expiry when already active, matching backend).
     final now = DateTime.now();
-    final expiresAt = now.add(const Duration(days: DealSubscriptionStatus.planDurationDays));
+    final currentExpiry = currentStatus.subscriptionExpiresAt;
+    final baseTime = (currentStatus.hasValidActiveSubscription &&
+            currentExpiry != null &&
+            currentExpiry.isAfter(now))
+        ? currentExpiry
+        : now;
+    final expiresAt =
+        baseTime.add(const Duration(days: DealSubscriptionStatus.planDurationDays));
     final fallbackActive = currentStatus.copyWith(
       userKey: userKey,
       isSubscribed: true,
       subscriptionStatus: 'active',
-      subscriptionStartedAt: now,
+      subscriptionStartedAt: currentStatus.subscriptionStartedAt ?? now,
       subscriptionExpiresAt: expiresAt,
       paymentMethod: paymentMethod,
     );

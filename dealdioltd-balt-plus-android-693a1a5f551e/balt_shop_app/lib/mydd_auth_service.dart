@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'api_config.dart';
 
 /// Result model representing the outcome of a MyDD Points authentication attempt.
 class MyDDAuthResult {
@@ -32,35 +33,159 @@ class MyDDAuthResult {
   });
 }
 
-/// Service connecting Reels App to MyDD Points native authentication API
+/// Service connecting Shop App to MyDD Points native API
 /// Reference native app: dealdioltd-dd-point-android-f82a30d4054d
-/// - UrlConstant.BASE_URL: https://dealdio.com/ddapp_v3/ & https://dealdio.com/ddapp_v3_test/
+/// - Default BASE_URL: https://dealdio.com/ddapp_v3_test/
+/// - Dynamically synced from Reels Super Admin -> Settings -> MyDD Points API Base URL
 /// - UrlConstant.URL_CHECK_REGISTER: checkRegisterV1
 /// - KeyConstant: client_id=dealDio, client_secret=de@lDiONgR, grant_type=password
 class MyDDAuthService {
-  static const List<String> _baseUrls = [
-    'https://dealdio.com/ddapp_v3_test/',
-    'https://dealdio.com/ddapp_v3/',
-    'https://www.dealdio.com/ddapp_v3/',
-    'https://www.dealdio.com/ddapp_v2/',
-  ];
+  static const String defaultBaseUrl = 'https://dealdio.com/ddapp_v3_test/';
+  static const String _adminBaseUrlPrefsKey = 'admin_mydd_base_url_v1';
+
+  static String _configuredBaseUrl = defaultBaseUrl;
+
+  /// Active MyDD Points API base URL (remotely configurable from Super Admin Settings).
+  static String get baseUrl => _configuredBaseUrl;
+
+  static List<String> get _baseUrls => [_configuredBaseUrl];
+
+  static String _normalizeBaseUrl(String? raw) {
+    String s = (raw ?? '').trim();
+    if (s.isEmpty) return defaultBaseUrl;
+    if (!s.startsWith('http://') && !s.startsWith('https://')) {
+      s = 'https://$s';
+    }
+    final uri = Uri.tryParse(s);
+    if (uri == null || !uri.hasAuthority) return defaultBaseUrl;
+    if (!s.endsWith('/')) s = '$s/';
+    return s;
+  }
+
+  /// Loads cached Super Admin MyDD Base URL on cold startup before any MyDD call.
+  static Future<void> initConfiguredBaseUrl() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cached = prefs.getString(_adminBaseUrlPrefsKey);
+      final normalized = _normalizeBaseUrl(cached);
+      _configuredBaseUrl = normalized;
+      await _reconcileSessionBaseUrl(prefs, normalized);
+      debugPrint('[MyDDAuth] Initialized Shop MyDD baseUrl: $_configuredBaseUrl');
+    } catch (e) {
+      debugPrint('[MyDDAuth] initConfiguredBaseUrl warning: $e');
+    }
+  }
+
+  /// Applies & persists the live Super Admin MyDD Base URL from `/api/monetization/config`.
+  static Future<void> applyConfiguredBaseUrl(String? rawUrl) async {
+    final normalized = _normalizeBaseUrl(rawUrl);
+    final changed = normalized != _configuredBaseUrl;
+    _configuredBaseUrl = normalized;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_adminBaseUrlPrefsKey, normalized);
+      await _reconcileSessionBaseUrl(prefs, normalized);
+      if (changed) {
+        debugPrint('[MyDDAuth] Updated Shop MyDD baseUrl from Super Admin: $_configuredBaseUrl');
+      }
+    } catch (e) {
+      debugPrint('[MyDDAuth] applyConfiguredBaseUrl warning: $e');
+    }
+  }
+
+  /// Fetches live `myddBaseUrl` from Reels Super Admin Settings (`GET /api/monetization/config`).
+  static Future<void> syncConfiguredBaseUrlFromAdmin() async {
+    try {
+      final res = await http
+          .get(Uri.parse('${ApiConfig.baseUrl}/monetization/config'))
+          .timeout(const Duration(seconds: 6));
+      if (res.statusCode == 200) {
+        final decoded = jsonDecode(res.body);
+        if (decoded is Map) {
+          final rawUrl = (decoded['myddBaseUrl'] ?? decoded['mydd_base_url'] ?? '').toString().trim();
+          if (rawUrl.isNotEmpty) {
+            await applyConfiguredBaseUrl(rawUrl);
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('[MyDDAuth] syncConfiguredBaseUrlFromAdmin warning: $e');
+    }
+  }
+
+  static Future<void> _reconcileSessionBaseUrl(
+    SharedPreferences prefs,
+    String activeBase,
+  ) async {
+    final prevSessionBase = (prefs.getString('mydd_v3_base_url') ?? '').trim();
+    if (prevSessionBase.isNotEmpty && _normalizeBaseUrl(prevSessionBase) != activeBase) {
+      await prefs.setString('mydd_v3_base_url', activeBase);
+      await prefs.remove('mydd_v3_access_token');
+      await prefs.remove('mydd_access_token');
+      await prefs.remove('mydd_refresh_token');
+      debugPrint('[MyDDAuth] Cleared stale MyDD tokens after server switch ($prevSessionBase -> $activeBase)');
+    }
+  }
 
   static const String _endpoint = 'checkRegisterV1';
   static const String _clientId = 'dealDio';
   static const String _clientSecret = 'de@lDiONgR';
   static const String _grantType = 'password';
 
-  /// Authenticate or register user with phone number and optional verificationId / referralCode against MyDD Points API
+  /// Helper to split a phone string like "+449944510661" or "+919944510661" into
+  /// (localMobile, countryId) matching SPAR / MyDD country IDs.
+  static Map<String, String> _normalizeMobileAndCountry(String rawMobile, String? rawCountryCode, String fallbackCountryId) {
+    String cleaned = rawMobile.replaceAll(RegExp(r'[\s\-()]+'), '').trim();
+    String resolvedCountryId = fallbackCountryId;
+
+    if (cleaned.startsWith('+44')) {
+      cleaned = cleaned.substring(3);
+      resolvedCountryId = '228';
+    } else if (cleaned.startsWith('0044')) {
+      cleaned = cleaned.substring(4);
+      resolvedCountryId = '228';
+    } else if (cleaned.startsWith('+91')) {
+      cleaned = cleaned.substring(3);
+      resolvedCountryId = '97';
+    } else if (cleaned.startsWith('0091')) {
+      cleaned = cleaned.substring(4);
+      resolvedCountryId = '97';
+    } else if (cleaned.startsWith('+94')) {
+      cleaned = cleaned.substring(3);
+      resolvedCountryId = '203';
+    } else if (cleaned.startsWith('0094')) {
+      cleaned = cleaned.substring(4);
+      resolvedCountryId = '203';
+    } else if (cleaned.startsWith('+1')) {
+      cleaned = cleaned.substring(2);
+      resolvedCountryId = '229';
+    } else if (cleaned.startsWith('+')) {
+      cleaned = cleaned.substring(1);
+    } else if (rawCountryCode != null && rawCountryCode.trim().isNotEmpty) {
+      final cc = rawCountryCode.replaceAll('+', '').trim();
+      if (cc == '44') resolvedCountryId = '228';
+      if (cc == '91') resolvedCountryId = '97';
+      if (cc == '94') resolvedCountryId = '203';
+      if (cc == '1') resolvedCountryId = '229';
+    }
+
+    return {'mobile': cleaned, 'countryId': resolvedCountryId};
+  }
+
+  /// Authenticate or register user with phone number and optional verificationId / referralCode against SPAR / MyDD Points API
   static Future<MyDDAuthResult> loginWithPhone({
     required String mobile,
     required String countryCode,
     String countryId = '228',
+    bool forceCountryId = false,
     String? name,
     String? referralCode,
     String? verificationId,
     String? deviceId,
   }) async {
-    final cleanMobile = mobile.replaceAll(RegExp(r'[\s\-()]+'), '').trim();
+    final norm = _normalizeMobileAndCountry(mobile, countryCode, countryId);
+    final cleanMobile = norm['mobile']!;
+    final resolvedCountryId = forceCountryId ? countryId : norm['countryId']!;
     final devId = deviceId ?? 'balt_user_dev_${DateTime.now().millisecondsSinceEpoch}';
     final effectiveName = (name != null && name.trim().isNotEmpty)
         ? name.trim()
@@ -71,35 +196,36 @@ class MyDDAuthService {
     for (final baseUrl in _baseUrls) {
       try {
         final url = Uri.parse('$baseUrl$_endpoint');
-        debugPrint('[MyDDAuth] Attempting Phone Login at: $url for mobile: $cleanMobile, countryId: $countryId');
+        debugPrint('[MyDDAuth] Attempting Phone Login at: $url for mobile: $cleanMobile, countryId: $resolvedCountryId');
 
-        final response = await http.post(
-          url,
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-            'Accept': 'application/json',
-          },
-          body: {
-            'grant_type': _grantType,
-            'client_id': _clientId,
-            'client_secret': _clientSecret,
-            'userCountry': countryId,
-            'userMobile': cleanMobile,
-            'deviceID': devId,
-            'mobileType': 'A',
-            'userType': '1',
-            'device_token': '',
-            'device_mode': '1',
-            'password': '',
-            'name': effectiveName,
-            'userName': effectiveName,
-            'email': '$cleanMobile@gmail.com',
-            'postEmail': '$cleanMobile@gmail.com',
-            'referalCode': referralCode?.trim() ?? '',
-            'verificationID': verificationId ?? '',
-            'socialLoginInputToken': '',
-          },
-        ).timeout(const Duration(seconds: 4));
+        // Match CheckRegistrationTask.java exactly (multipart/form-data, empty email/password for userType=1, non-empty device_token)
+        final req = http.MultipartRequest('POST', url);
+        req.headers['Accept'] = 'application/json';
+        req.headers['User-Agent'] = 'okhttp/4.9.0';
+        req.fields.addAll({
+          'inputToken': '',
+          'grant_type': _grantType,
+          'client_id': _clientId,
+          'client_secret': _clientSecret,
+          'userCountry': resolvedCountryId,
+          'userMobile': cleanMobile,
+          'deviceID': devId,
+          'mobileType': 'A',
+          'userType': '1',
+          'device_token': 'fcm_balt_device_token',
+          'device_mode': '1',
+          'password': '',
+          'name': effectiveName,
+          'userName': effectiveName,
+          'referalCode': referralCode?.trim() ?? '',
+          'userEmail': '',
+          'email': '',
+          'userfile': '',
+          'verificationID': verificationId ?? '',
+        });
+
+        final streamed = await req.send().timeout(const Duration(seconds: 10));
+        final response = await http.Response.fromStream(streamed);
 
         debugPrint('[MyDDAuth] Phone Login status: ${response.statusCode}, response: ${response.body}');
 
@@ -115,7 +241,7 @@ class MyDDAuthService {
             final String? errorType = parsed['error_type']?.toString();
             final dynamic responseData = parsed['response'];
 
-            final bool isSuccess = (statusTrue || errorType == '200' || errorType == '201') &&
+            final bool isSuccess = (statusTrue || errorType == '200' || errorType == '201' || errorType == '202') &&
                 responseData is Map<String, dynamic> &&
                 (responseData['access_token'] != null || responseData['userId'] != null);
 
@@ -148,7 +274,7 @@ class MyDDAuthService {
 
     return MyDDAuthResult(
       success: false,
-      errorMessage: lastErrorMessage ?? 'Phone verification failed on MyDD Points. Please try again.',
+      errorMessage: lastErrorMessage ?? 'Phone verification failed. Please try again.',
     );
   }
 
@@ -190,7 +316,10 @@ class MyDDAuthService {
             'userType': '1',
             'device_token': '',
             'device_mode': '1',
+            'userEmail': cleanInput,
+            'inputToken': '',
             'socialLoginInputToken': '',
+            'userfile': '',
             'referalCode': '',
             'verificationID': '',
           },
@@ -367,65 +496,21 @@ class MyDDAuthService {
     return null;
   }
 
-  /// Fetch user wallet stores and point list from MyDD Points API (getMyPointListV3)
-  /// Reference: ActivityStorePoints.kt & LoadInterface.kt
+  /// Fetch user wallet stores / reward vouchers from MyDD Points API (getMyPointListV3)
+  /// Reference: ActivityStorePoints.kt (`type = '1'`) & MyVouchersFragment.kt (`type = '2'`)
   static Future<Map<String, dynamic>?> fetchWalletStorePoints({
     required String accessToken,
-    String latitude = '51.5074',
-    String longitude = '-0.1278',
+    String latitude = '13.0827',
+    String longitude = '80.2707',
     int offset = 0,
-    int count = 20,
+    int count = 10,
+    String type = '1',
   }) async {
-    final cleanToken = accessToken.replaceFirst(RegExp(r'^Bearer\s+', caseSensitive: false), '').trim();
-    for (final baseUrl in _baseUrls) {
-      try {
-        final url = Uri.parse('${baseUrl}getMyPointListV3');
-        final response = await http.post(
-          url,
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-            'Accept': 'application/json',
-            'Authorization': 'Bearer $cleanToken',
-          },
-          body: {
-            'latitude': latitude,
-            'long': longitude,
-            'offset': offset.toString(),
-            'count': count.toString(),
-            'catId': '0',
-            'categoryIds': '0',
-            'type': '1',
-          },
-        ).timeout(const Duration(seconds: 4));
-
-        if (response.statusCode == 200 || response.statusCode == 201) {
-          final dynamic parsed = jsonDecode(response.body);
-          if (parsed is Map<String, dynamic>) {
-            final dynamic res = parsed['response'];
-            if (res is Map<String, dynamic>) {
-              return res;
-            }
-          }
-        }
-      } catch (e) {
-        debugPrint('[MyDDAuth] fetchWalletStorePoints error on $baseUrl: $e');
-      }
-    }
-    return null;
-  }
-
-  /// Fetch user points history log from MyDD Points API (secure/getMyPointsHistory)
-  /// Reference: HistoryPointsFragment.kt, HistoryVoucherFragment.kt, LoadInterface.kt
-  static Future<Map<String, dynamic>?> fetchPointsHistory({
-    required String accessToken,
-    int offset = 0,
-    int count = 20,
-  }) async {
-    final cleanToken = accessToken.replaceFirst(RegExp(r'^Bearer\s+', caseSensitive: false), '').trim();
-    for (final baseUrl in _baseUrls) {
-      for (final endpoint in ['secure/getMyPointsHistory', 'getMyPointsHistory']) {
+    Future<Map<String, dynamic>?> attempt(String tok) async {
+      final cleanToken = tok.replaceFirst(RegExp(r'^Bearer\s+', caseSensitive: false), '').trim();
+      for (final baseUrl in _baseUrls) {
         try {
-          final url = Uri.parse('$baseUrl$endpoint');
+          final url = Uri.parse('${baseUrl}getMyPointListV3');
           final response = await http.post(
             url,
             headers: {
@@ -434,10 +519,15 @@ class MyDDAuthService {
               'Authorization': 'Bearer $cleanToken',
             },
             body: {
+              'latitude': latitude,
+              'long': longitude,
               'offset': offset.toString(),
               'count': count.toString(),
+              'catId': '0',
+              'categoryIds': '0',
+              'type': type,
             },
-          ).timeout(const Duration(seconds: 4));
+          ).timeout(const Duration(seconds: 10));
 
           if (response.statusCode == 200 || response.statusCode == 201) {
             final dynamic parsed = jsonDecode(response.body);
@@ -449,9 +539,72 @@ class MyDDAuthService {
             }
           }
         } catch (e) {
-          debugPrint('[MyDDAuth] fetchPointsHistory error on $baseUrl$endpoint: $e');
+          debugPrint('[MyDDAuth] fetchWalletStorePoints error on $baseUrl: $e');
         }
       }
+      return null;
+    }
+
+    final first = await attempt(accessToken);
+    if (first != null) return first;
+
+    // If cached token expired or was from an old backend, refresh against SPAR base URL and retry once
+    final refreshed = await ensureValidAccessToken(forceRefresh: true);
+    if (refreshed != null && refreshed.isNotEmpty && refreshed != accessToken) {
+      return await attempt(refreshed);
+    }
+    return null;
+  }
+
+  /// Fetch user points history log from SPAR / MyDD Points API (secure/getMyPointsHistory)
+  /// Reference: HistoryPointsFragment.kt, HistoryVoucherFragment.kt, LoadInterface.kt
+  static Future<Map<String, dynamic>?> fetchPointsHistory({
+    required String accessToken,
+    int offset = 0,
+    int count = 20,
+  }) async {
+    Future<Map<String, dynamic>?> attempt(String tok) async {
+      final cleanToken = tok.replaceFirst(RegExp(r'^Bearer\s+', caseSensitive: false), '').trim();
+      for (final baseUrl in _baseUrls) {
+        for (final endpoint in ['secure/getMyPointsHistory', 'getMyPointsHistory']) {
+          try {
+            final url = Uri.parse('$baseUrl$endpoint');
+            final response = await http.post(
+              url,
+              headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+                'Accept': 'application/json',
+                'Authorization': 'Bearer $cleanToken',
+              },
+              body: {
+                'offset': offset.toString(),
+                'count': count.toString(),
+              },
+            ).timeout(const Duration(seconds: 12));
+
+            if (response.statusCode == 200 || response.statusCode == 201) {
+              final dynamic parsed = jsonDecode(response.body);
+              if (parsed is Map<String, dynamic>) {
+                final dynamic res = parsed['response'];
+                if (res is Map<String, dynamic>) {
+                  return res;
+                }
+              }
+            }
+          } catch (e) {
+            debugPrint('[MyDDAuth] fetchPointsHistory error on $baseUrl$endpoint: $e');
+          }
+        }
+      }
+      return null;
+    }
+
+    final first = await attempt(accessToken);
+    if (first != null) return first;
+
+    final refreshed = await ensureValidAccessToken(forceRefresh: true);
+    if (refreshed != null && refreshed.isNotEmpty && refreshed != accessToken) {
+      return await attempt(refreshed);
     }
     return null;
   }
@@ -735,32 +888,650 @@ class MyDDAuthService {
     return null;
   }
 
-  /// Helper to ensure a live MyDD access token is available
-  static Future<String?> ensureValidAccessToken() async {
-    final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('mydd_access_token') ??
-        prefs.getString('accessToken') ??
-        prefs.getString('access_token') ??
-        prefs.getString('jwtToken') ??
-        prefs.getString('auth_token');
-    if (token != null && token.isNotEmpty && !token.startsWith('mydd_phone_')) {
-      return token;
+  /// Fetch all deal categories (latest, favourite, daily, signup, promotion)
+  /// Reference: SPAR Rewards NewMyDealsActivity.kt -> secure/getAllTenDealsV1
+  static Future<Map<String, List<Map<String, dynamic>>>> fetchAllTenDeals({
+    String? latitude,
+    String? longitude,
+    String? accessToken,
+  }) async {
+    final emptyResult = <String, List<Map<String, dynamic>>>{
+      'latest': [],
+      'favourite': [],
+      'daily': [],
+      'signup': [],
+      'promotions': [],
+    };
+
+    Future<Map<String, List<Map<String, dynamic>>>?> attempt(String? tok) async {
+      final cleanToken = tok?.replaceFirst(RegExp(r'^Bearer\s+', caseSensitive: false), '').trim();
+      for (final baseUrl in _baseUrls) {
+        for (final endpoint in ['secure/getAllTenDealsV1', 'getAllTenDealsV1']) {
+          try {
+            final url = Uri.parse('$baseUrl$endpoint');
+            final headers = <String, String>{
+              'Content-Type': 'application/x-www-form-urlencoded',
+              'Accept': 'application/json',
+              if (cleanToken != null && cleanToken.isNotEmpty) 'Authorization': 'Bearer $cleanToken',
+            };
+            final response = await http.post(
+              url,
+              headers: headers,
+              body: {
+                'latitude': (latitude != null && latitude.isNotEmpty) ? latitude : '13.0827',
+                'long': (longitude != null && longitude.isNotEmpty) ? longitude : '80.2707',
+              },
+            ).timeout(const Duration(seconds: 10));
+
+            if (response.statusCode == 200 || response.statusCode == 201) {
+              final dynamic parsed = jsonDecode(response.body);
+              if (parsed is Map<String, dynamic>) {
+                final dynamic res = parsed['response'];
+                if (res is Map<String, dynamic>) {
+                  List<Map<String, dynamic>> parseList(dynamic raw) {
+                    if (raw is List) {
+                      return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+                    }
+                    return [];
+                  }
+
+                  final latest = parseList(res['latestDealsList'] ?? res['latestDeals']);
+                  final fav = parseList(res['favouriteDealsList'] ?? res['favouriteDeals']);
+                  final daily = parseList(res['dailyDealsList'] ?? res['dailyDeals']);
+                  final signup = parseList(res['signupDealsList'] ?? res['signupDeals']);
+                  final promo = parseList(res['promotionDealsList'] ?? res['promotionDeals']);
+
+                  if (latest.isNotEmpty || fav.isNotEmpty || daily.isNotEmpty || signup.isNotEmpty || promo.isNotEmpty) {
+                    return {
+                      'latest': latest,
+                      'favourite': fav,
+                      'daily': daily,
+                      'signup': signup,
+                      'promotions': promo,
+                    };
+                  }
+                }
+              }
+            }
+          } catch (e) {
+            debugPrint('[MyDDAuth] fetchAllTenDeals error on $baseUrl$endpoint: $e');
+          }
+        }
+      }
+      return null;
     }
-    final mobile = prefs.getString('userMobile') ?? prefs.getString('userPhone') ?? '';
-    final countryCode = prefs.getString('userCountryCode') ?? '+44';
+
+    final token = accessToken ?? await ensureValidAccessToken();
+    final first = await attempt(token);
+    if (first != null) return first;
+
+    final refreshed = await ensureValidAccessToken(forceRefresh: true);
+    if (refreshed != null && refreshed.isNotEmpty && refreshed != token) {
+      final second = await attempt(refreshed);
+      if (second != null) return second;
+    }
+    return emptyResult;
+  }
+
+  /// Toggle favourite status for a deal on MyDD Points API (secure/updateFavouriteDeal)
+  /// Toggle favourite/like state for a deal on SPAR / MyDD API (secure/updateFavouriteDeal)
+  /// Reference: LatestProductDetails.kt & LoadInterface.kt
+  /// Server-side toggle: POST secure/updateFavouriteDeal with form field `dealId`
+  static Future<bool> toggleFavouriteDeal({
+    required String dealId,
+    String? accessToken,
+  }) async {
+    final cleanDealId = dealId.replaceFirst(RegExp(r'^(dd_|reel_|makkal_deal_)'), '').trim();
+    if (cleanDealId.isEmpty) return false;
+
+    Future<bool> attempt(String tok) async {
+      final cleanToken = tok.replaceFirst(RegExp(r'^Bearer\s+', caseSensitive: false), '').trim();
+      for (final baseUrl in _baseUrls) {
+        try {
+          final url = Uri.parse('${baseUrl}secure/updateFavouriteDeal');
+          final response = await http.post(
+            url,
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded',
+              'Accept': 'application/json',
+              'Authorization': 'Bearer $cleanToken',
+            },
+            body: {'dealId': cleanDealId},
+          ).timeout(const Duration(seconds: 10));
+
+          if (response.statusCode == 200 || response.statusCode == 201) {
+            try {
+              final dynamic parsed = jsonDecode(response.body);
+              if (parsed is Map<String, dynamic>) {
+                final errType = parsed['error_type']?.toString() ?? '';
+                final status = parsed['status'] == true ||
+                    parsed['status']?.toString().toLowerCase() == 'true';
+                if (status || errType == '200') {
+                  return true;
+                }
+                continue;
+              }
+            } catch (_) {}
+            return true;
+          }
+        } catch (e) {
+          debugPrint('[MyDDAuth] toggleFavouriteDeal error on $baseUrl: $e');
+        }
+      }
+      return false;
+    }
+
+    final token = (accessToken != null && accessToken.isNotEmpty)
+        ? accessToken
+        : await ensureValidAccessToken();
+    if (token != null && token.isNotEmpty) {
+      if (await attempt(token)) return true;
+    }
+
+    final refreshed = await ensureValidAccessToken(forceRefresh: true);
+    if (refreshed != null && refreshed.isNotEmpty && refreshed != token) {
+      return await attempt(refreshed);
+    }
+    return false;
+  }
+
+  /// Fetch ALL live SPAR deals without the 10-item cap via POST getAllDealsV1
+  /// Reference: LatestDeals.kt (`dealType = "2"`, `agentIds = "0"`, `categoryIds = "0"`)
+  static Future<List<Map<String, dynamic>>> fetchAllDealsV1({
+    String? latitude,
+    String? longitude,
+    String dealType = '2',
+    int offset = 0,
+    int count = 100,
+    String? accessToken,
+  }) async {
+    final latStr = (latitude != null && latitude.isNotEmpty && latitude != '0.0') ? latitude : '13.0827';
+    final lngStr = (longitude != null && longitude.isNotEmpty && longitude != '0.0') ? longitude : '80.2707';
+
+    final token = (accessToken != null && accessToken.isNotEmpty)
+        ? accessToken
+        : await ensureValidAccessToken();
+    final cleanToken = token?.replaceFirst(RegExp(r'^Bearer\s+', caseSensitive: false), '').trim();
+
+    for (final baseUrl in _baseUrls) {
+      try {
+        final response = await http.post(
+          Uri.parse('${baseUrl}getAllDealsV1'),
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'Accept': 'application/json',
+            if (cleanToken != null && cleanToken.isNotEmpty) 'Authorization': 'Bearer $cleanToken',
+          },
+          body: {
+            'agentIds': '0',
+            'latitude': latStr,
+            'long': lngStr,
+            'offset': offset.toString(),
+            'count': count.toString(),
+            'categoryIds': '0',
+            'dealType': dealType,
+          },
+        ).timeout(const Duration(seconds: 10));
+
+        if (response.statusCode == 200 || response.statusCode == 201) {
+          final dynamic parsed = jsonDecode(response.body);
+          if (parsed is Map<String, dynamic> && parsed['response'] is Map) {
+            final res = parsed['response'] as Map;
+            final rawList = res['dealsList'] ?? res['latestDealsList'] ?? res['productList'];
+            if (rawList is List) {
+              return rawList.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+            }
+          }
+        }
+      } catch (e) {
+        debugPrint('[MyDDAuth] fetchAllDealsV1 error on $baseUrl: $e');
+      }
+    }
+    return <Map<String, dynamic>>[];
+  }
+
+  /// Fetch user's live favourite/liked deals from SPAR / MyDD API (secure/getMyFavouriteDeals)
+  /// Reference: LoadInterface.kt
+  static Future<List<Map<String, dynamic>>> fetchMyFavouriteDeals({
+    String? latitude,
+    String? longitude,
+    int offset = 0,
+    int count = 50,
+    String? accessToken,
+  }) async {
+    final latStr = (latitude != null && latitude.isNotEmpty && latitude != '0.0') ? latitude : '13.0827';
+    final lngStr = (longitude != null && longitude.isNotEmpty && longitude != '0.0') ? longitude : '80.2707';
+
+    Future<List<Map<String, dynamic>>?> attempt(String tok) async {
+      final cleanToken = tok.replaceFirst(RegExp(r'^Bearer\s+', caseSensitive: false), '').trim();
+      for (final baseUrl in _baseUrls) {
+        try {
+          final url = Uri.parse('${baseUrl}secure/getMyFavouriteDeals');
+          final response = await http.post(
+            url,
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded',
+              'Accept': 'application/json',
+              'Authorization': 'Bearer $cleanToken',
+            },
+            body: {
+              'latitude': latStr,
+              'long': lngStr,
+              'offset': offset.toString(),
+              'count': count.toString(),
+            },
+          ).timeout(const Duration(seconds: 10));
+
+          if (response.statusCode == 200 || response.statusCode == 201) {
+            final dynamic parsed = jsonDecode(response.body);
+            if (parsed is Map<String, dynamic>) {
+              final dynamic res = parsed['response'];
+              if (res is Map<String, dynamic>) {
+                final rawList = res['favouriteProductList'] ?? res['favouriteDealsList'] ?? res['dealsList'];
+                if (rawList is List) {
+                  return rawList.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+                }
+                return <Map<String, dynamic>>[];
+              }
+            }
+          }
+        } catch (e) {
+          debugPrint('[MyDDAuth] fetchMyFavouriteDeals error on $baseUrl: $e');
+        }
+      }
+      return null;
+    }
+
+    final token = (accessToken != null && accessToken.isNotEmpty)
+        ? accessToken
+        : await ensureValidAccessToken();
+    if (token != null && token.isNotEmpty) {
+      final first = await attempt(token);
+      if (first != null) return first;
+    }
+
+    final refreshed = await ensureValidAccessToken(forceRefresh: true);
+    if (refreshed != null && refreshed.isNotEmpty && refreshed != token) {
+      final second = await attempt(refreshed);
+      if (second != null) return second;
+    }
+    return <Map<String, dynamic>>[];
+  }
+
+  /// Fetch live deals across SPAR / MyDD merchants via getAllMerchantsList + getAgentDetailsV3
+  /// Works even without an authenticated Bearer token (public endpoints on SPAR base URL).
+  static Future<List<Map<String, dynamic>>> fetchLiveMerchantDeals({
+    String? latitude,
+    String? longitude,
+  }) async {
+    final latStr = (latitude != null && latitude.isNotEmpty && latitude != '0.0') ? latitude : '13.0827';
+    final lngStr = (longitude != null && longitude.isNotEmpty && longitude != '0.0') ? longitude : '80.2707';
+
+    final List<Map<String, dynamic>> allDeals = [];
+    final Set<String> seenDealIds = {};
+
+    for (final base in _baseUrls) {
+      try {
+        final merchantsRes = await http.post(
+          Uri.parse('${base}getAllMerchantsList'),
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'Accept': 'application/json',
+          },
+          body: {
+            'latitude': latStr,
+            'long': lngStr,
+            'offset': '0',
+            'count': '30',
+            'categoryId': '0',
+          },
+        ).timeout(const Duration(seconds: 6));
+
+        if (merchantsRes.statusCode != 200 && merchantsRes.statusCode != 201) continue;
+        final parsed = jsonDecode(merchantsRes.body);
+        final rawAgents = (parsed is Map && parsed['response'] is Map)
+            ? parsed['response']['agentList']
+            : null;
+        if (rawAgents is! List || rawAgents.isEmpty) continue;
+
+        final agents = rawAgents.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+
+        // Prioritize stores with deals enabled or Thalawathugoda / flagship branches first
+        agents.sort((a, b) {
+          final aHas = a['agentDealEnabled']?.toString() == '1' || a['dealButtonEnable']?.toString() == 'true' ? 1 : 0;
+          final bHas = b['agentDealEnabled']?.toString() == '1' || b['dealButtonEnable']?.toString() == 'true' ? 1 : 0;
+          if (aHas != bHas) return bHas.compareTo(aHas);
+          final aThala = (a['agentCompanyName']?.toString().toLowerCase().contains('thalaw') ?? false) ? 1 : 0;
+          final bThala = (b['agentCompanyName']?.toString().toLowerCase().contains('thalaw') ?? false) ? 1 : 0;
+          return bThala.compareTo(aThala);
+        });
+
+        final targetAgents = agents.take(15).toList();
+        await Future.wait(targetAgents.map((agent) async {
+          final agentId = agent['agentId']?.toString() ?? '';
+          if (agentId.isEmpty) return;
+          try {
+            final detRes = await http.post(
+              Uri.parse('${base}getAgentDetailsV3'),
+              headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+                'Accept': 'application/json',
+              },
+              body: {
+                'agentId': agentId,
+                'latitude': latStr,
+                'long': lngStr,
+              },
+            ).timeout(const Duration(seconds: 6));
+
+            if (detRes.statusCode == 200 || detRes.statusCode == 201) {
+              final detParsed = jsonDecode(detRes.body);
+              final detailsList = (detParsed is Map && detParsed['response'] is Map)
+                  ? detParsed['response']['agentDetails']
+                  : null;
+              if (detailsList is List && detailsList.isNotEmpty && detailsList[0] is Map) {
+                final detail = Map<String, dynamic>.from(detailsList[0] as Map);
+                final dealsList = detail['dealsList'];
+                if (dealsList is List && dealsList.isNotEmpty) {
+                  final agentLogo = (agent['agentImage'] ?? detail['agentImage'] ?? '').toString().trim();
+                  final agentDist = (agent['agentDistance'] ?? detail['agentDistance'] ?? '').toString().trim();
+                  final agentName = (detail['agentCompanyName'] ?? agent['agentCompanyName'] ?? '').toString().trim();
+                  final agentAddr = (detail['agentAddress'] ?? agent['agentAddress'] ?? '').toString().trim();
+
+                  for (final rawDeal in dealsList) {
+                    if (rawDeal is! Map) continue;
+                    final deal = Map<String, dynamic>.from(rawDeal);
+                    final dId = (deal['dealId'] ?? deal['productId'] ?? '').toString().trim();
+                    final key = dId.isNotEmpty ? dId : '${deal['dealName']}_$agentId';
+                    if (seenDealIds.contains(key)) continue;
+                    seenDealIds.add(key);
+
+                    if ((deal['agentImage'] ?? '').toString().trim().isEmpty && agentLogo.isNotEmpty) {
+                      deal['agentImage'] = agentLogo;
+                      deal['productAgentImage'] = agentLogo;
+                    }
+                    if ((deal['agentName'] ?? '').toString().trim().isEmpty && agentName.isNotEmpty) {
+                      deal['agentName'] = agentName;
+                      deal['productAgentName'] = agentName;
+                    }
+                    if ((deal['agentAddress'] ?? '').toString().trim().isEmpty && agentAddr.isNotEmpty) {
+                      deal['agentAddress'] = agentAddr;
+                    }
+                    final rawD = (deal['agentDistance'] ?? deal['productDistance'] ?? '').toString().trim();
+                    if (rawD.isEmpty && agentDist.isNotEmpty) {
+                      deal['agentDistance'] = agentDist;
+                      deal['productDistance'] = agentDist;
+                    } else if (rawD.isNotEmpty && RegExp(r'^\d+(\.\d+)?$').hasMatch(rawD)) {
+                      deal['agentDistance'] = '${rawD}km';
+                      deal['productDistance'] = '${rawD}km';
+                    }
+                    allDeals.add(deal);
+                  }
+                }
+              }
+            }
+          } catch (_) {}
+        }));
+
+        if (allDeals.isNotEmpty) {
+          return allDeals;
+        }
+      } catch (e) {
+        debugPrint('[MyDDAuth] fetchLiveMerchantDeals error on $base: $e');
+      }
+    }
+
+    return allDeals;
+  }
+
+  /// Fetch full product/deal details from SPAR / MyDD API (getProductDetailsV1)
+  /// Reference: LatestProductDetails.kt & LoadInterface.kt
+  static Future<Map<String, dynamic>?> fetchProductDetails({
+    required String productId,
+    required String agentId,
+    String? latitude,
+    String? longitude,
+    String? accessToken,
+  }) async {
+    final cleanProductId = productId.replaceFirst(RegExp(r'^(dd_|reel_|makkal_deal_)'), '').trim();
+    if (cleanProductId.isEmpty) return null;
+
+    final prefs = await SharedPreferences.getInstance();
+    final savedLat = prefs.getDouble('smart_reels_user_lat');
+    final savedLng = prefs.getDouble('smart_reels_user_lng');
+    final latStr = (latitude != null && latitude.isNotEmpty)
+        ? latitude
+        : ((savedLat != null && savedLat != 0) ? savedLat.toString() : '13.0827');
+    final lngStr = (longitude != null && longitude.isNotEmpty)
+        ? longitude
+        : ((savedLng != null && savedLng != 0) ? savedLng.toString() : '80.2707');
+
+    final token = accessToken ?? await ensureValidAccessToken();
+    final cleanToken = token?.replaceFirst(RegExp(r'^Bearer\s+', caseSensitive: false), '').trim();
+
+    for (final base in _baseUrls) {
+      try {
+        final response = await http.post(
+          Uri.parse('${base}getProductDetailsV1'),
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'Accept': 'application/json',
+            if (cleanToken != null && cleanToken.isNotEmpty) 'Authorization': 'Bearer $cleanToken',
+          },
+          body: {
+            'productId': cleanProductId,
+            'agentId': agentId.trim(),
+            'latitude': latStr,
+            'long': lngStr,
+          },
+        ).timeout(const Duration(seconds: 8));
+
+        if (response.statusCode == 200 || response.statusCode == 201) {
+          final parsed = jsonDecode(response.body);
+          if (parsed is Map<String, dynamic> && parsed['response'] is Map) {
+            final res = Map<String, dynamic>.from(parsed['response'] as Map);
+            final detailsList = res['productDetails'];
+            if (detailsList is List && detailsList.isNotEmpty && detailsList[0] is Map) {
+              final detail = Map<String, dynamic>.from(detailsList[0] as Map);
+              final related = (res['dealsList'] is List)
+                  ? (res['dealsList'] as List)
+                      .whereType<Map>()
+                      .map((e) => Map<String, dynamic>.from(e))
+                      .toList()
+                  : <Map<String, dynamic>>[];
+              return {
+                'productDetails': detail,
+                'dealsList': related,
+              };
+            }
+          }
+        }
+      } catch (e) {
+        debugPrint('[MyDDAuth] fetchProductDetails error on $base: $e');
+      }
+    }
+    return null;
+  }
+
+  /// Fetch user's Visit Deals from MyDD Points API (getVisitDeals)
+  /// Reference: VisitDealsFragment.kt & LoadInterface.kt
+  static Future<List<Map<String, dynamic>>> fetchVisitDeals({
+    String? latitude,
+    String? longitude,
+    int offset = 0,
+    int count = 20,
+    String agentId = '',
+    String? accessToken,
+  }) async {
+    final latStr = (latitude != null && latitude.isNotEmpty && latitude != '0.0') ? latitude : '13.0827';
+    final lngStr = (longitude != null && longitude.isNotEmpty && longitude != '0.0') ? longitude : '80.2707';
+
+    Future<List<Map<String, dynamic>>?> attempt(String tok) async {
+      final cleanToken = tok.replaceFirst(RegExp(r'^Bearer\s+', caseSensitive: false), '').trim();
+      for (final baseUrl in _baseUrls) {
+        try {
+          final url = Uri.parse('${baseUrl}getVisitDeals');
+          final response = await http.post(
+            url,
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded',
+              'Accept': 'application/json',
+              'Authorization': 'Bearer $cleanToken',
+            },
+            body: {
+              'latitude': latStr,
+              'long': lngStr,
+              'offset': offset.toString(),
+              'count': count.toString(),
+              'agentId': agentId,
+            },
+          ).timeout(const Duration(seconds: 10));
+
+          if (response.statusCode == 200 || response.statusCode == 201) {
+            final dynamic parsed = jsonDecode(response.body);
+            if (parsed is Map<String, dynamic>) {
+              final dynamic res = parsed['response'];
+              if (res is Map<String, dynamic>) {
+                final rawList = res['freeDealsList'] ?? res['visitDealsList'] ?? res['dealsList'];
+                if (rawList is List) {
+                  return rawList.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+                }
+                return <Map<String, dynamic>>[];
+              }
+            }
+          }
+        } catch (e) {
+          debugPrint('[MyDDAuth] fetchVisitDeals error on $baseUrl: $e');
+        }
+      }
+      return null;
+    }
+
+    final token = (accessToken != null && accessToken.isNotEmpty)
+        ? accessToken
+        : await ensureValidAccessToken();
+    if (token != null && token.isNotEmpty) {
+      final first = await attempt(token);
+      if (first != null) return first;
+    }
+
+    final refreshed = await ensureValidAccessToken(forceRefresh: true);
+    if (refreshed != null && refreshed.isNotEmpty && refreshed != token) {
+      final second = await attempt(refreshed);
+      if (second != null) return second;
+    }
+    return <Map<String, dynamic>>[];
+  }
+
+  /// Fetch friend referral details from SPAR / MyDD API
+  /// Reference: Refer_FriendActivity.kt & LoadInterface.kt
+  /// - Store-specific referral: POST secure/getAgentRecommendFriend (with agentId)
+  /// - General referral fallback: POST secure/getReferFriend
+  static Future<Map<String, dynamic>?> fetchReferFriend({
+    String? agentId,
+    String? accessToken,
+  }) async {
+    Future<Map<String, dynamic>?> attempt(String tok) async {
+      final cleanToken = tok.replaceFirst(RegExp(r'^Bearer\s+', caseSensitive: false), '').trim();
+      final cleanAgentId = (agentId ?? '').trim();
+
+      final endpoints = <MapEntry<String, Map<String, String>>>[
+        if (cleanAgentId.isNotEmpty)
+          MapEntry('secure/getAgentRecommendFriend', {'agentId': cleanAgentId}),
+        const MapEntry('secure/getReferFriend', {}),
+      ];
+
+      for (final ep in endpoints) {
+        for (final baseUrl in _baseUrls) {
+          try {
+            final url = Uri.parse('$baseUrl${ep.key}');
+            final response = await http.post(
+              url,
+              headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+                'Accept': 'application/json',
+                'Authorization': 'Bearer $cleanToken',
+              },
+              body: ep.value.isEmpty ? null : ep.value,
+            ).timeout(const Duration(seconds: 10));
+
+            if (response.statusCode == 200 || response.statusCode == 201) {
+              final dynamic parsed = jsonDecode(response.body);
+              if (parsed is Map<String, dynamic>) {
+                final dynamic res = parsed['response'];
+                if (res is Map<String, dynamic>) {
+                  final dynamic list = res['userRefer'];
+                  if (list is List && list.isNotEmpty && list.first is Map) {
+                    final item = Map<String, dynamic>.from(list.first as Map);
+                    item['_sourceEndpoint'] = ep.key;
+                    return item;
+                  }
+                }
+              }
+            }
+          } catch (e) {
+            debugPrint('[MyDDAuth] fetchReferFriend error on $baseUrl${ep.key}: $e');
+          }
+        }
+      }
+      return null;
+    }
+
+    final token = (accessToken != null && accessToken.isNotEmpty)
+        ? accessToken
+        : await ensureValidAccessToken();
+    if (token != null && token.isNotEmpty) {
+      final first = await attempt(token);
+      if (first != null) return first;
+    }
+
+    final refreshed = await ensureValidAccessToken(forceRefresh: true);
+    if (refreshed != null && refreshed.isNotEmpty && refreshed != token) {
+      return await attempt(refreshed);
+    }
+    return null;
+  }
+
+  /// Helper to ensure a live MyDD Points OAuth access token is available.
+  /// Stored under dedicated key `mydd_v3_access_token` so tokens always match MyDD's base URL.
+  static Future<String?> ensureValidAccessToken({bool forceRefresh = false}) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!forceRefresh) {
+      final cachedToken = prefs.getString('mydd_v3_access_token');
+      if (cachedToken != null &&
+          cachedToken.isNotEmpty &&
+          !cachedToken.startsWith('mydd_phone_')) {
+        return cachedToken;
+      }
+    }
+
+    final mobile = prefs.getString('userMobile') ??
+        prefs.getString('userPhone') ??
+        prefs.getString('phoneNumber') ??
+        '';
+    final savedCountryCode = prefs.getString('userCountryCode') ?? '';
+    final effectiveCountryCode = savedCountryCode.isNotEmpty
+        ? savedCountryCode
+        : (mobile.trim().startsWith('+91') ? '+91' : (mobile.trim().startsWith('+44') ? '+44' : '+91'));
+    final fallbackCountryId = effectiveCountryCode.contains('44') ? '228' : '97';
+
     if (mobile.isNotEmpty) {
       try {
         final res = await loginWithPhone(
           mobile: mobile,
-          countryCode: countryCode,
+          countryCode: effectiveCountryCode,
+          countryId: fallbackCountryId,
           name: prefs.getString('userName') ?? 'Reels Member',
-        ).timeout(const Duration(seconds: 4));
+        ).timeout(const Duration(seconds: 10));
         if (res.accessToken != null && res.accessToken!.isNotEmpty) {
+          await prefs.setString('mydd_v3_access_token', res.accessToken!);
           await prefs.setString('mydd_access_token', res.accessToken!);
           return res.accessToken;
         }
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('[MyDDAuth] ensureValidAccessToken loginWithPhone error: $e');
+      }
     }
-    return prefs.getString('auth_token');
+    return prefs.getString('mydd_v3_access_token');
   }
 }

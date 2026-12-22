@@ -483,7 +483,11 @@ class ReelUploadManager {
       final bool hasMultipleClips = task.videoClips != null && task.videoClips!.length > 1;
       final bool hasTextOverlays = task.textClips != null && task.textClips!.isNotEmpty;
       final bool hasStickers = task.stickers != null && task.stickers!.isNotEmpty;
-      final bool isPureImagePost = task.isPostMode || !task.isVideo;
+      final bool isPureImagePost = task.isPostMode;
+      final bool sourceIsStaticImage = actualPathToUpload.toLowerCase().endsWith('.jpg') ||
+          actualPathToUpload.toLowerCase().endsWith('.jpeg') ||
+          actualPathToUpload.toLowerCase().endsWith('.png') ||
+          actualPathToUpload.toLowerCase().endsWith('.webp');
       final bool hasTransformOrFilter = task.videoClips != null && task.videoClips!.any((c) {
         final sc = (c['scale'] as num?)?.toDouble() ?? 1.0;
         final rot = (c['rotation'] as num?)?.toDouble() ?? 0.0;
@@ -493,10 +497,11 @@ class ReelUploadManager {
         final speed = (c['speed'] as num?)?.toDouble() ?? 1.0;
         final trimStart = (c['trimStartMs'] as num?)?.toInt() ?? 0;
         final isFit = !isPureImagePost && (c['isFitMode'] == true);
-        return (sc - 1.0).abs() > 0.01 || rot.abs() > 0.01 || ox.abs() > 0.5 || oy.abs() > 0.5 || (filt != null && filt != 'Normal' && filt != 'No effect') || (speed - 1.0).abs() > 0.01 || trimStart > 0 || isFit;
+        final isCoverCrop = !isPureImagePost && (c['isFitMode'] == false);
+        return (sc - 1.0).abs() > 0.01 || rot.abs() > 0.01 || ox.abs() > 0.5 || oy.abs() > 0.5 || (filt != null && filt != 'Normal' && filt != 'No effect') || (speed - 1.0).abs() > 0.01 || trimStart > 0 || isFit || isCoverCrop;
       });
       final bool hasGlobalFilter = task.filterName != null && task.filterName != 'Normal' && task.filterName != 'No effect';
-      final bool needsRenderEngine = !isPureImagePost && (hasMultipleClips || hasTextOverlays || hasStickers || hasTransformOrFilter || hasGlobalFilter);
+      final bool needsRenderEngine = !isPureImagePost && (sourceIsStaticImage || hasMultipleClips || hasTextOverlays || hasStickers || hasTransformOrFilter || hasGlobalFilter);
 
       if (needsRenderEngine) {
         if (RenderManager.instance.isFinalReady && RenderManager.instance.preparedFinalPath != null) {
@@ -515,7 +520,9 @@ class ReelUploadManager {
         if (!File(actualPathToUpload).existsSync() || actualPathToUpload == task.mediaPath) {
           if (hasMultipleClips) {
             actualPathToUpload = await _concatVideoClipsFallback(task);
-          } else if (hasTransformOrFilter || hasGlobalFilter || hasTextOverlays) {
+          } else if (sourceIsStaticImage && hasSelectedMusic(task)) {
+            actualPathToUpload = await _renderImageWithMusic(task, actualPathToUpload);
+          } else if (sourceIsStaticImage || hasTransformOrFilter || hasGlobalFilter || hasTextOverlays) {
             actualPathToUpload = await _renderSingleClipTransformFallback(task);
           }
         }
@@ -693,7 +700,15 @@ class ReelUploadManager {
 
         final thumbUploadFuture = () async {
           String? coverToUpload = task.customCoverPath;
-          if ((coverToUpload == null || !File(coverToUpload).existsSync()) && (task.isVideo || isRenderedVideo) && actualPathToUpload.isNotEmpty && File(actualPathToUpload).existsSync()) {
+          final bool isCoverJustRawSource = coverToUpload != null &&
+              (coverToUpload == task.mediaPath ||
+                  (task.videoClips != null &&
+                      task.videoClips!.isNotEmpty &&
+                      coverToUpload == task.videoClips!.first['mediaPath']?.toString()));
+          if ((coverToUpload == null || !File(coverToUpload).existsSync() || (isRenderedVideo && isCoverJustRawSource)) &&
+              (task.isVideo || isRenderedVideo) &&
+              actualPathToUpload.isNotEmpty &&
+              File(actualPathToUpload).existsSync()) {
             try {
               final tempDir = await getTemporaryDirectory();
               final autoThumbPath = '${tempDir.path}/auto_thumb_${cleanShopName}_$timestamp.jpg';
@@ -804,7 +819,7 @@ class ReelUploadManager {
       final newFeedItem = {
         'id': task.feedItemId,
         'isLocal': true,
-        'type': task.isPostMode ? 'POST' : (isActualVideo ? 'REEL' : 'POST'),
+        'type': task.isPostMode ? 'POST' : 'REEL',
         'videoUrl': isActualVideo ? uploadedMediaUrl : null,
         'localVideoPath': isActualVideo ? (actualPathToUpload.isNotEmpty ? actualPathToUpload : uploadedMediaUrl) : null,
         'localImagePath': isActualVideo ? null : (task.mediaPath.isNotEmpty ? task.mediaPath : actualPathToUpload),
@@ -1122,8 +1137,8 @@ class ReelUploadManager {
       }
 
       if (resolvedMusicPath == null || !File(resolvedMusicPath).existsSync()) {
-        debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] Could not resolve music file for image reel, falling back to raw image");
-        return imagePath;
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] Could not resolve music file for image reel, rendering 9:16 silent MP4 fallback");
+        return await _renderSingleClipTransformFallback(task);
       }
 
       final String compositedOutputFile = '${tempDir.path}/final_composited_image_${task.feedItemId}_${DateTime.now().millisecondsSinceEpoch}.mp4';
@@ -1139,13 +1154,22 @@ class ReelUploadManager {
       final double exportDx = ox * 2.0;
       final double exportDy = oy * 2.0;
 
-      String vFilter = 'scale=trunc(iw/2)*2:trunc(ih/2)*2';
+      final bool clipFitMode = c?['isFitMode'] != false;
+      String vFilter = clipFitMode
+          ? 'scale=720:1280:force_original_aspect_ratio=decrease,scale=w=trunc(iw/2)*2:h=trunc(ih/2)*2'
+          : 'scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,scale=w=trunc(iw/2)*2:h=trunc(ih/2)*2';
       if ((targetSc - 1.0).abs() > 0.01) {
         vFilter += ',scale=w=trunc(iw*${targetSc.toStringAsFixed(3)}/2)*2:h=trunc(ih*${targetSc.toStringAsFixed(3)}/2)*2';
       }
       if (clipRot.abs() > 0.001) {
-        vFilter += ',rotate=${clipRot.toStringAsFixed(4)}:c=black:ow=rotw(${clipRot.toStringAsFixed(4)}):oh=roth(${clipRot.toStringAsFixed(4)})';
+        vFilter += ',rotate=${clipRot.toStringAsFixed(4)}:c=black:ow=trunc(rotw(${clipRot.toStringAsFixed(4)})/2)*2:oh=trunc(roth(${clipRot.toStringAsFixed(4)})/2)*2';
       }
+      final int dxInt = exportDx.round();
+      final int dyInt = exportDy.round();
+      final int padMarginX = dxInt.abs() * 2 + 4;
+      final int padMarginY = dyInt.abs() * 2 + 4;
+      vFilter += ',pad=w=trunc((max(720\\,iw)+$padMarginX)/2)*2:h=trunc((max(1280\\,ih)+$padMarginY)/2)*2:x=trunc((ow-iw)/4)*2:y=trunc((oh-ih)/4)*2:color=black';
+      vFilter += ',crop=720:1280:max(0\\,min(iw-720\\,trunc(((iw-720)/2-($dxInt))/2)*2)):max(0\\,min(ih-1280\\,trunc(((ih-1280)/2-($dyInt))/2)*2))';
 
       if (filt != null && filt != 'Normal' && filt != 'No effect') {
         final n = filt.toLowerCase();
@@ -1161,14 +1185,14 @@ class ReelUploadManager {
           vFilter += ',eq=saturation=0.8:contrast=1.1';
         }
       }
-      vFilter += ',fps=30,settb=AVTB,format=yuv420p';
+      vFilter += ',setsar=1,fps=30,settb=AVTB,format=yuv420p';
 
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] MODE = FINAL_RENDER");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] Rendering image to video with vFilter = $vFilter");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] Adding selected music");
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] outputFile = $compositedOutputFile");
 
-      final ffmpegCmd = '-y -loop 1 -framerate 30 -t $durationSec -i "$imagePath" -ss $musicStartSec -t $durationSec -i "$resolvedMusicPath" -filter_complex "[0:v]$vFilter[v];[1:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=$musicVolume[a]" -map "[v]" -map "[a]" -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -b:a 192k -ar 44100 -ac 2 -shortest "$compositedOutputFile"';
+      final ffmpegCmd = '-y -loop 1 -framerate 30 -t $durationSec -i "$imagePath" -ss $musicStartSec -t $durationSec -i "$resolvedMusicPath" -filter_complex "[0:v]$vFilter[v];[1:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=$musicVolume[a]" -map "[v]" -map "[a]" -c:v libx264 -preset ultrafast -pix_fmt yuv420p -movflags +faststart -c:a aac -b:a 192k -ar 44100 -ac 2 -shortest "$compositedOutputFile"';
 
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] Executing FFmpeg command: $ffmpegCmd");
       final session = await FFmpegKit.execute(ffmpegCmd);
@@ -1187,12 +1211,12 @@ class ReelUploadManager {
         debugPrint('[MusicTrim] finalRenderStartMs = $musicStartMs');
         return compositedOutputFile;
       } else {
-        debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] FFmpeg rendering returned code $returnCode, falling back to raw image");
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] FFmpeg rendering returned code $returnCode, falling back to 9:16 silent MP4");
       }
     } catch (e) {
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ImageMusic] Error rendering image with music: $e");
     }
-    return imagePath;
+    return await _renderSingleClipTransformFallback(task);
   }
 
   Future<String> _renderSingleImageTransform(UploadTaskInfo task) async {
@@ -1294,8 +1318,12 @@ class ReelUploadManager {
       if (clipRot.abs() > 0.001) {
         vFilter += ',rotate=${clipRot.toStringAsFixed(4)}:c=black:ow=trunc(rotw(${clipRot.toStringAsFixed(4)})/2)*2:oh=trunc(roth(${clipRot.toStringAsFixed(4)})/2)*2';
       }
-      vFilter += ',pad=w=trunc(max(720\\,iw)/2)*2:h=trunc(max(1280\\,ih)/2)*2:x=trunc(((ow-iw)/2+(${exportDx.round()}))/2)*2:y=trunc(((oh-ih)/2+(${exportDy.round()}))/2)*2:color=black';
-      vFilter += ',crop=720:1280:trunc((iw-720)/4)*2:trunc((ih-1280)/4)*2';
+      final int dxInt = exportDx.round();
+      final int dyInt = exportDy.round();
+      final int padMarginX = dxInt.abs() * 2 + 4;
+      final int padMarginY = dyInt.abs() * 2 + 4;
+      vFilter += ',pad=w=trunc((max(720\\,iw)+$padMarginX)/2)*2:h=trunc((max(1280\\,ih)+$padMarginY)/2)*2:x=trunc((ow-iw)/4)*2:y=trunc((oh-ih)/4)*2:color=black';
+      vFilter += ',crop=720:1280:max(0\\,min(iw-720\\,trunc(((iw-720)/2-($dxInt))/2)*2)):max(0\\,min(ih-1280\\,trunc(((ih-1280)/2-($dyInt))/2)*2))';
       
       if (filt != null && filt != 'Normal' && filt != 'No effect') {
         final n = filt.toLowerCase();
@@ -1315,7 +1343,7 @@ class ReelUploadManager {
 
       String cmd;
       if (isImage) {
-        cmd = '-y -threads 2 -loop 1 -framerate 30 -t ${effectiveDurSec.toStringAsFixed(3)} -i "$p" -f lavfi -t ${effectiveDurSec.toStringAsFixed(3)} -i anullsrc=r=44100:cl=stereo -map 0:v -map 1:a -vf "$vFilter" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -preset ultrafast -crf 23 "$outputFile"';
+        cmd = '-y -threads 2 -loop 1 -framerate 30 -t ${effectiveDurSec.toStringAsFixed(3)} -i "$p" -f lavfi -t ${effectiveDurSec.toStringAsFixed(3)} -i anullsrc=r=44100:cl=stereo -map 0:v -map 1:a -vf "$vFilter" -c:v libx264 -c:a aac -b:a 128k -ar 44100 -ac 2 -pix_fmt yuv420p -movflags +faststart -preset ultrafast -crf 23 "$outputFile"';
       } else {
         String timeArg = '';
         if (trimStartSec > 0) {
@@ -1404,8 +1432,12 @@ class ReelUploadManager {
           if (clipRot.abs() > 0.001) {
             vFilter += ',rotate=${clipRot.toStringAsFixed(4)}:c=black:ow=trunc(rotw(${clipRot.toStringAsFixed(4)})/2)*2:oh=trunc(roth(${clipRot.toStringAsFixed(4)})/2)*2';
           }
-          vFilter += ',pad=w=trunc(max(720\\,iw)/2)*2:h=trunc(max(1280\\,ih)/2)*2:x=trunc(((ow-iw)/2+(${exportDx.round()}))/2)*2:y=trunc(((oh-ih)/2+(${exportDy.round()}))/2)*2:color=black';
-          vFilter += ',crop=720:1280:trunc((iw-720)/4)*2:trunc((ih-1280)/4)*2';
+          final int dxInt = exportDx.round();
+          final int dyInt = exportDy.round();
+          final int padMarginX = dxInt.abs() * 2 + 4;
+          final int padMarginY = dyInt.abs() * 2 + 4;
+          vFilter += ',pad=w=trunc((max(720\\,iw)+$padMarginX)/2)*2:h=trunc((max(1280\\,ih)+$padMarginY)/2)*2:x=trunc((ow-iw)/4)*2:y=trunc((oh-ih)/4)*2:color=black';
+          vFilter += ',crop=720:1280:max(0\\,min(iw-720\\,trunc(((iw-720)/2-($dxInt))/2)*2)):max(0\\,min(ih-1280\\,trunc(((ih-1280)/2-($dyInt))/2)*2))';
           
           if (filt != null && filt != 'Normal' && filt != 'No effect') {
             final n = filt.toLowerCase();

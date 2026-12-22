@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart' hide Config;
 import 'package:http/http.dart' as http;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -12,6 +11,8 @@ import 'home_screen.dart';
 import 'mydd_auth_service.dart';
 import 'screens/product_detail_screen.dart';
 import 'screens/my_deals_screen.dart';
+import 'theme/app_theme.dart';
+import 'theme/responsive_layout.dart';
 
 class _UnifiedNotification {
   final bool isMydd;
@@ -525,7 +526,7 @@ class _NotificationScreenState extends State<NotificationScreen>
                         children: [
                           Text(
                             title.isNotEmpty ? title : 'Notification',
-                            style: GoogleFonts.inter(
+                            style: TextStyle(fontFamily: 'Inter', 
                               color: const Color(0xFF0A1123),
                               fontSize: 16,
                               fontWeight: FontWeight.w700,
@@ -534,7 +535,7 @@ class _NotificationScreenState extends State<NotificationScreen>
                           const SizedBox(height: 2),
                           Text(
                             '$storeName • $timeText',
-                            style: GoogleFonts.inter(
+                            style: TextStyle(fontFamily: 'Inter', 
                               color: const Color(0xFF6B7280),
                               fontSize: 12,
                               fontWeight: FontWeight.w500,
@@ -549,7 +550,7 @@ class _NotificationScreenState extends State<NotificationScreen>
                   const SizedBox(height: 16),
                   Text(
                     desc,
-                    style: GoogleFonts.inter(
+                    style: TextStyle(fontFamily: 'Inter', 
                       color: const Color(0xFF374151),
                       fontSize: 14,
                       height: 1.5,
@@ -601,7 +602,7 @@ class _NotificationScreenState extends State<NotificationScreen>
                         ),
                         child: Text(
                           'Close',
-                          style: GoogleFonts.inter(fontWeight: FontWeight.w600),
+                          style: TextStyle(fontFamily: 'Inter', fontWeight: FontWeight.w600),
                         ),
                       ),
                     ),
@@ -766,85 +767,94 @@ class _NotificationScreenState extends State<NotificationScreen>
   @override
   Widget build(BuildContext context) {
     final visible = _getVisibleNotifications();
+    final HnfAppColors hnf = HnfAppColors.of(context);
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8F9FB),
+      backgroundColor: hnf.surfaceSubtle,
       appBar: AppBar(
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.white,
+        backgroundColor: hnf.surface,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
-        bottom: const PreferredSize(
-          preferredSize: Size.fromHeight(1),
-          child: Divider(height: 1, color: Color(0xFFE5E7EB)),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Divider(height: 1, color: HnfAppColors.of(context).border),
         ),
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.black),
+          icon: Icon(Icons.arrow_back, color: HnfAppColors.of(context).ink),
           onPressed: () => Navigator.pop(context),
         ),
         title: Text(
           'Notifications',
-          style: GoogleFonts.inter(
-            color: const Color(0xFF0A1123),
+          style: TextStyle(
+            fontFamily: kAppFontFamily,
+            color: HnfAppColors.of(context).ink,
             fontSize: 21,
-            fontWeight: FontWeight.bold,
+            fontWeight: FontWeight.w700,
           ),
         ),
         centerTitle: false,
       ),
-      body: _isLoading && visible.isEmpty
-          ? _buildShimmerList()
-          : visible.isEmpty
-              ? RefreshIndicator(
-                  onRefresh: _loadNotifications,
-                  color: const Color(0xFFEF0028),
-                  child: ListView(
-                    physics: const AlwaysScrollableScrollPhysics(
-                      parent: BouncingScrollPhysics(),
-                    ),
-                    children: [
-                      SizedBox(height: MediaQuery.of(context).size.height * 0.24),
-                      Center(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 32),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                Icons.notifications_none_outlined,
-                                size: 76,
-                                color: Colors.grey[300],
-                              ),
-                              const SizedBox(height: 16),
-                              Text(
-                                'No notifications yet',
-                                style: GoogleFonts.inter(
-                                  color: Colors.grey[600],
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w600,
+      body: ResponsiveConstrainedBody(
+        maxWidth: 720.0,
+        child: _isLoading && visible.isEmpty
+            ? _buildShimmerList()
+            : visible.isEmpty
+                ? RefreshIndicator(
+                    onRefresh: _loadNotifications,
+                    color: HnfAppColors.of(context).primary,
+                    child: ListView(
+                      physics: ResponsiveLayout.scrollPhysics(
+                        context,
+                        alwaysScrollable: true,
+                      ),
+                      children: [
+                        SizedBox(height: MediaQuery.of(context).size.height * 0.24),
+                        Center(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 32),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  Icons.notifications_none_outlined,
+                                  size: 76,
+                                  color: HnfAppColors.of(context).borderStrong,
                                 ),
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                'New activity, offers, and alerts will appear here.',
-                                textAlign: TextAlign.center,
-                                style: GoogleFonts.inter(
-                                  color: Colors.grey[400],
-                                  fontSize: 13.5,
-                                  height: 1.4,
+                                const SizedBox(height: 16),
+                                Text(
+                                  'No notifications yet',
+                                  style: TextStyle(
+                                    fontFamily: kAppFontFamily,
+                                    color: HnfAppColors.of(context).inkSecondary,
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
-                              ),
-                            ],
+                                const SizedBox(height: 8),
+                                Text(
+                                  'New activity, offers, and alerts will appear here.',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontFamily: kAppFontFamily,
+                                    color: HnfAppColors.of(context).inkMuted,
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w400,
+                                    height: 1.4,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
+                  )
+                : RefreshIndicator(
+                    onRefresh: _loadNotifications,
+                    color: HnfAppColors.of(context).primary,
+                    child: _buildNotificationList(visible),
                   ),
-                )
-              : RefreshIndicator(
-                  onRefresh: _loadNotifications,
-                  color: const Color(0xFFEF0028),
-                  child: _buildNotificationList(visible),
-                ),
+      ),
     );
   }
 
@@ -959,7 +969,7 @@ class _NotificationScreenState extends State<NotificationScreen>
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
               child: Text(
                 section,
-                style: GoogleFonts.inter(
+                style: TextStyle(fontFamily: 'Inter', 
                   color: const Color(0xFF0A1123),
                   fontSize: 15,
                   fontWeight: FontWeight.w700,
@@ -1026,7 +1036,7 @@ class _NotificationScreenState extends State<NotificationScreen>
                     Expanded(
                       child: Text(
                         title.isNotEmpty ? title : 'Notification',
-                        style: GoogleFonts.inter(
+                        style: TextStyle(fontFamily: 'Inter', 
                           color: const Color(0xFF0A1123),
                           fontSize: 14.5,
                           fontWeight: FontWeight.w700,
@@ -1042,7 +1052,7 @@ class _NotificationScreenState extends State<NotificationScreen>
                   const SizedBox(height: 8),
                   Text(
                     description,
-                    style: GoogleFonts.inter(
+                    style: TextStyle(fontFamily: 'Inter', 
                       color: const Color(0xFF4B5563),
                       fontSize: 13,
                       fontWeight: FontWeight.w500,
@@ -1066,7 +1076,7 @@ class _NotificationScreenState extends State<NotificationScreen>
                         storeName,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.inter(
+                        style: TextStyle(fontFamily: 'Inter', 
                           color: const Color(0xFF0A1123),
                           fontSize: 11.5,
                           fontWeight: FontWeight.w600,
@@ -1076,7 +1086,7 @@ class _NotificationScreenState extends State<NotificationScreen>
                     const SizedBox(width: 8),
                     Text(
                       timeLabel,
-                      style: GoogleFonts.inter(
+                      style: TextStyle(fontFamily: 'Inter', 
                         color: const Color(0xFFEF0028),
                         fontSize: 11.5,
                         fontWeight: FontWeight.w600,
@@ -1194,33 +1204,36 @@ class _NotificationScreenState extends State<NotificationScreen>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      RichText(
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        text: TextSpan(
+                      Text.rich(
+                        TextSpan(
+                          style: const TextStyle(fontFamily: 'Inter'),
                           children: [
                             TextSpan(
                               text: item.fromUsername,
-                              style: GoogleFonts.inter(
-                                color: const Color(0xFF0A1123),
+                              style: const TextStyle(
+                                fontFamily: 'Inter',
+                                color: Color(0xFF0A1123),
                                 fontSize: 14,
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
                             TextSpan(
                               text: ' ${item.message}',
-                              style: GoogleFonts.inter(
-                                color: const Color(0xFF374151),
+                              style: const TextStyle(
+                                fontFamily: 'Inter',
+                                color: Color(0xFF374151),
                                 fontSize: 13.5,
                               ),
                             ),
                           ],
                         ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                       ),
                       const SizedBox(height: 5),
                       Text(
                         _timeAgo(item.timestamp),
-                        style: GoogleFonts.inter(
+                        style: TextStyle(fontFamily: 'Inter', 
                           color: const Color(0xFFEF0028),
                           fontSize: 11.5,
                           fontWeight: FontWeight.w600,

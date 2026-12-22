@@ -771,16 +771,6 @@ extension EditReelTimelinePart on _EditReelScreenState {
           },
         ),
         _buildToolButton(Icons.emoji_emotions_outlined, 'Stickers', onTap: _openStickersDialog),
-        _buildToolButton(
-          Icons.chat_bubble_outline_rounded,
-          'AI Chat',
-          onTap: _openAIChatEditor,
-        ),
-        _buildToolButton(
-          Icons.auto_awesome,
-          'AI Gen/Edit',
-          onTap: _openAIGenerationScreen,
-        ),
         _buildToolButton(Icons.color_lens_outlined, 'Filters', onTap: _openFiltersDialog),
       ];
     }

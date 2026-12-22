@@ -75,6 +75,8 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
               if ((shopData['status'] ?? '').toString().isNotEmpty) _shopStatus = shopData['status'].toString();
               _isVerified = shopData['isVerified'] == true || shopData['isVerified'] == 1;
               if (shopData['followersCount'] != null) _followersCount = (shopData['followersCount'] as num).toInt();
+              if (shopData['ddFollowersCount'] != null) _ddFollowersCount = (shopData['ddFollowersCount'] as num).toInt();
+              if (shopData['ddVisitCount'] != null) _ddVisitCount = (shopData['ddVisitCount'] as num).toInt();
               if (shopData['followingCount'] != null) _followingCount = (shopData['followingCount'] as num).toInt();
               if (shopData['postsCount'] != null) _postsCount = (shopData['postsCount'] as num).toInt();
               if (shopData['reelsCount'] != null) _reelsCount = (shopData['reelsCount'] as num).toInt();
@@ -303,7 +305,7 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text("Owners cannot follow their own restaurant."),
-            backgroundColor: Colors.orangeAccent,
+            backgroundColor: Color(0xFFEF0028),
           ),
         );
         return;
@@ -420,7 +422,7 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
             ),
             ElevatedButton(
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFE9610B),
+                backgroundColor: const Color(0xFFEF0028),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
               ),
               onPressed: () async {
@@ -502,13 +504,13 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFE9610B).withOpacity(0.12),
+                          color: const Color(0xFFEF0028).withOpacity(0.12),
                           borderRadius: BorderRadius.circular(12),
                         ),
                         child: Text(
                           '${_followersCount + _ddFollowersCount} Total',
                           style: const TextStyle(
-                            color: Color(0xFFE9610B),
+                            color: Color(0xFFEF0028),
                             fontSize: 12,
                             fontWeight: FontWeight.bold,
                           ),
@@ -554,7 +556,7 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
                   }(),
                   builder: (context, snapshot) {
                     if (snapshot.connectionState == ConnectionState.waiting) {
-                      return const Center(child: CircularProgressIndicator(color: Color(0xFFE9610B)));
+                      return const Center(child: CircularProgressIndicator(color: Color(0xFFEF0028)));
                     }
                     final list = snapshot.data ?? [];
                     final bool showDdRow = (type == 'followers' && _ddFollowersCount > 0);
@@ -581,7 +583,7 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
                               height: 44,
                               decoration: const BoxDecoration(
                                 gradient: LinearGradient(
-                                  colors: [Color(0xFFE9610B), Color(0xFFFF9800)],
+                                  colors: [Color(0xFFEF0028), Color(0xFFEF0028)],
                                   begin: Alignment.topLeft,
                                   end: Alignment.bottomRight,
                                 ),
@@ -592,7 +594,7 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
                             title: Row(
                               children: [
                                 const Text(
-                                  'MyDD Point Followers',
+                                  'Store Followers',
                                   style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
                                 ),
                                 if (_shopId != null && _shopId!.isNotEmpty) ...[
@@ -600,7 +602,7 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                     decoration: BoxDecoration(
-                                      color: const Color(0xFFE9610B).withOpacity(0.12),
+                                      color: const Color(0xFFEF0028).withOpacity(0.12),
                                       borderRadius: BorderRadius.circular(6),
                                     ),
                                     child: Text(
@@ -608,7 +610,7 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
                                       style: const TextStyle(
                                         fontSize: 10,
                                         fontWeight: FontWeight.bold,
-                                        color: Color(0xFFE9610B),
+                                        color: Color(0xFFEF0028),
                                       ),
                                     ),
                                   ),
@@ -616,7 +618,7 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
                               ],
                             ),
                             subtitle: Text(
-                              '$_ddFollowersCount members following on DD Point',
+                              '$_ddFollowersCount members following this store',
                               style: const TextStyle(color: Colors.black54),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -624,13 +626,13 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
                             trailing: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFE9610B).withOpacity(0.1),
+                                color: const Color(0xFFEF0028).withOpacity(0.1),
                                 borderRadius: BorderRadius.circular(12),
                               ),
                               child: Text(
                                 '$_ddFollowersCount',
                                 style: const TextStyle(
-                                  color: Color(0xFFE9610B),
+                                  color: Color(0xFFEF0028),
                                   fontWeight: FontWeight.bold,
                                   fontSize: 12.5,
                                 ),
@@ -854,7 +856,7 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
         children: [
           Row(
             children: [
-              Icon(icon, size: 18, color: const Color(0xFFE9610B)),
+              Icon(icon, size: 18, color: const Color(0xFFEF0028)),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -899,13 +901,13 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             decoration: BoxDecoration(
-              color: const Color(0xFFE9610B).withOpacity(0.1),
+              color: const Color(0xFFEF0028).withOpacity(0.1),
               borderRadius: BorderRadius.circular(8),
             ),
             child: Text(
               actionTitle,
               style: const TextStyle(
-                color: Color(0xFFE9610B),
+                color: Color(0xFFEF0028),
                 fontSize: 12,
                 fontWeight: FontWeight.bold,
               ),
@@ -931,7 +933,7 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 18, color: const Color(0xFFE9610B)),
+              Icon(icon, size: 18, color: const Color(0xFFEF0028)),
               const SizedBox(height: 3),
               Text(
                 label,
@@ -1079,18 +1081,18 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFE9610B).withOpacity(0.1),
+                      color: const Color(0xFFEF0028).withOpacity(0.1),
                       borderRadius: BorderRadius.circular(6),
                     ),
                     child: const Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.directions, size: 14, color: Color(0xFFE9610B)),
+                        Icon(Icons.directions, size: 14, color: Color(0xFFEF0028)),
                         SizedBox(width: 4),
                         Text(
                           'Directions',
                           style: TextStyle(
-                            color: Color(0xFFE9610B),
+                            color: Color(0xFFEF0028),
                             fontWeight: FontWeight.bold,
                             fontSize: 12,
                           ),
@@ -1176,9 +1178,9 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
                               : const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                           decoration: isToday
                               ? BoxDecoration(
-                                  color: const Color(0xFFE9610B).withOpacity(0.09),
+                                  color: const Color(0xFFEF0028).withOpacity(0.09),
                                   borderRadius: BorderRadius.circular(6),
-                                  border: Border.all(color: const Color(0xFFE9610B).withOpacity(0.2)),
+                                  border: Border.all(color: const Color(0xFFEF0028).withOpacity(0.2)),
                                 )
                               : null,
                           child: Row(
@@ -1191,7 +1193,7 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
                                     style: TextStyle(
                                       fontSize: 13,
                                       fontWeight: isToday ? FontWeight.bold : FontWeight.w600,
-                                      color: isToday ? const Color(0xFFE9610B) : const Color(0xFF334155),
+                                      color: isToday ? const Color(0xFFEF0028) : const Color(0xFF334155),
                                     ),
                                   ),
                                   if (isToday) ...[
@@ -1199,7 +1201,7 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
                                     Container(
                                       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
                                       decoration: BoxDecoration(
-                                        color: const Color(0xFFE9610B),
+                                        color: const Color(0xFFEF0028),
                                         borderRadius: BorderRadius.circular(4),
                                       ),
                                       child: const Text(
@@ -1360,7 +1362,7 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
           final parsedDeals = rawDeals.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
           setState(() {
             _shopRewardsData = data;
-            _shopDeals = parsedDeals.isNotEmpty ? parsedDeals : _getDefaultShopDeals();
+            _shopDeals = parsedDeals;
             _ddFollowersCount = ddFollowers;
             _ddVisitCount = ddVisits;
             _isLoadingRewards = false;
@@ -1426,19 +1428,17 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
         child: Padding(
           padding: EdgeInsets.all(32.0),
           child: CircularProgressIndicator(
-            valueColor: AlwaysStoppedAnimation<Color>(Color(0xFFE9610B)),
+            valueColor: AlwaysStoppedAnimation<Color>(Color(0xFFEF0028)),
           ),
         ),
       );
     }
 
-    final List<Map<String, dynamic>> displayDeals = _shopDeals.isNotEmpty
-        ? _shopDeals
-        : _getDefaultShopDeals();
+    final List<Map<String, dynamic>> displayDeals = _shopDeals;
 
     if (displayDeals.isEmpty) {
       return RefreshIndicator(
-        color: const Color(0xFFE9610B),
+        color: const Color(0xFFEF0028),
         onRefresh: _fetchShopRewards,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
@@ -1455,7 +1455,7 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
                 ),
                 child: const Icon(
                   Icons.local_offer_outlined,
-                  color: Color(0xFFE9610B),
+                  color: Color(0xFFEF0028),
                   size: 30,
                 ),
               ),
@@ -1485,7 +1485,7 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
     }
 
     return RefreshIndicator(
-      color: const Color(0xFFE9610B),
+      color: const Color(0xFFEF0028),
       onRefresh: _fetchShopRewards,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
@@ -1700,7 +1700,7 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
                 style: const TextStyle(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w600,
-                  color: Color(0xFFEA580C),
+                  color: Color(0xFFEF0028),
                 ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -1733,74 +1733,5 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
       }
     } catch (_) {}
     return trimmed;
-  }
-
-  List<Map<String, dynamic>> _getDefaultShopDeals() {
-    return [
-      {
-        'dealId': 'makkal_deal_munchee',
-        'productId': '677050',
-        'dealName': 'MUNCHEE SUPER CREAM CRACKER 190G',
-        'dealImage': 'https://m.media-amazon.com/images/I/71RNJ4NIXGL.jpg',
-        'dealDescription': 'Munchee Super Cream Cracker 190g',
-        'productPrice': '200',
-        'productDiscountPercentage': '30',
-        'productFinalPrice': '140',
-        'productCurrency': 'Rs',
-        'dealExpiredDate': '277 days left',
-        'dealAvailability': '27.10.2026 - 31.07.2027',
-        'agentName': 'SPAR Supermarket - Thalawathugoda',
-        'agentDistance': '685.14km',
-        'source': 'shop_catalog',
-      },
-      {
-        'dealId': 'makkal_deal_1',
-        'productId': '677051',
-        'dealName': 'STEUARTS ORIGINAL BOPF TEA 400G',
-        'dealImage': 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_800/agent/banner/1669644441922.jpg',
-        'dealDescription': 'Finest Ceylon BOPF Black Tea from Steuarts. Pure Ceylon richness in every cup.',
-        'productPrice': '650',
-        'productDiscountPercentage': '29',
-        'productFinalPrice': '460',
-        'productCurrency': 'Rs',
-        'dealExpiredDate': '277 days left',
-        'dealAvailability': '27.10.2026 - 31.07.2027',
-        'agentName': 'SPAR Supermarket - Thalawathugoda',
-        'agentDistance': '685.14km',
-        'source': 'shop_catalog',
-      },
-      {
-        'dealId': 'makkal_deal_2',
-        'productId': '677052',
-        'dealName': 'MAGGI COCONUT MILK POWDER 300G',
-        'dealImage': 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_800/agent/banner/1669644546349.jpg',
-        'dealDescription': 'Authentic Sri Lankan Coconut Milk Powder for curries, desserts and cooking.',
-        'productPrice': '750',
-        'productDiscountPercentage': '15',
-        'productFinalPrice': '640',
-        'productCurrency': 'Rs',
-        'dealExpiredDate': '277 days left',
-        'dealAvailability': '27.10.2026 - 31.07.2027',
-        'agentName': 'SPAR Supermarket - Thalawathugoda',
-        'agentDistance': '685.14km',
-        'source': 'shop_catalog',
-      },
-      {
-        'dealId': 'makkal_deal_3',
-        'productId': '677053',
-        'dealName': 'CEYLON SPICES & CURRY POWDER COMBO',
-        'dealImage': 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_800/agent/banner/1669644615949.jpg',
-        'dealDescription': 'Roasted curry powder and selected spices combo for aromatic traditional curry.',
-        'productPrice': '1600',
-        'productDiscountPercentage': '31',
-        'productFinalPrice': '1100',
-        'productCurrency': 'Rs',
-        'dealExpiredDate': '277 days left',
-        'dealAvailability': '27.10.2026 - 31.07.2027',
-        'agentName': 'SPAR Supermarket - Thalawathugoda',
-        'agentDistance': '685.14km',
-        'source': 'shop_catalog',
-      },
-    ];
   }
 }

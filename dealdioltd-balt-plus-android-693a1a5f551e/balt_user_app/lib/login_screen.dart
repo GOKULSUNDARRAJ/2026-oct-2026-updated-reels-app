@@ -280,14 +280,51 @@ class _LoginScreenState extends State<LoginScreen> {
     if (!mounted) return;
 
     // 1. MyDD LocalSMS OTP flow (smsType == "1", e.g., India +91 / Sri Lanka +94)
-    // MyDD server already dispatched the 4-digit SMS OTP and issued a pending token
-    // that activates upon POST secure/numberVerification.
+    // MyDD checkRegisterV1 returns:
+    // - error_type == "202": new/unverified device; MyDD sent a 4-digit SMS OTP and
+    //   issued a pending token that activates upon POST secure/numberVerification.
+    // - error_type == "201" (with userId): device is ALREADY verified by MyDD and the
+    //   issued token is already active (matches SignUpActivity.kt:748-776). Passing a
+    //   "201" token to secure/numberVerification is rejected with 401 by MyDD because
+    //   that endpoint only accepts pending "202" tokens.
     if (myddResult != null &&
         myddResult.success &&
         myddResult.smsType == '1' &&
         (myddResult.accessToken ?? '').isNotEmpty) {
+      final bool isAlreadyVerifiedDevice =
+          (myddResult.errorType == '201' || myddResult.errorType == '200') &&
+              (myddResult.userId ?? '').trim().isNotEmpty;
+
+      if (isAlreadyVerifiedDevice) {
+        debugPrint(
+          '[PhoneAuth] MyDD returned smsType=1 with error_type=${myddResult.errorType} '
+          '(userId=${myddResult.userId}) — device already verified by MyDD. Completing sign-in.',
+        );
+        final completed =
+            await FirebasePhoneAuthService.completeAutoVerifiedMyddSignIn(
+          myddResult: myddResult,
+          country: country,
+          cleanMobile: cleanMobile,
+          fullPhoneNumber: fullPhoneNumber,
+          enteredName: enteredName,
+          referralCode: referralCode,
+          smsType: '1',
+          loginProvider: 'mydd_verified_device',
+        );
+        if (!mounted) return;
+        if (completed) {
+          Navigator.of(context).pushAndRemoveUntil(
+            MaterialPageRoute(builder: (_) => const HomeScreen()),
+            (route) => false,
+          );
+        } else {
+          setState(() => _isLoading = false);
+        }
+        return;
+      }
+
       debugPrint(
-        '[PhoneAuth] MyDD returned smsType=1 (LocalSMS). Navigating to 4-digit OtpScreen.',
+        '[PhoneAuth] MyDD returned smsType=1 with error_type=${myddResult.errorType} (pending OTP). Navigating to 4-digit OtpScreen.',
       );
       setState(() {
         _isLoading = false;
@@ -682,9 +719,10 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: RichText(
-                      text: TextSpan(
+                    child: Text.rich(
+                      TextSpan(
                         style: const TextStyle(
+                          fontFamily: 'Inter',
                           color: _subtleGrey,
                           fontSize: 13,
                         ),

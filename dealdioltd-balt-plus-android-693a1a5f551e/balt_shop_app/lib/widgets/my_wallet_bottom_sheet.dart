@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../mydd_auth_service.dart';
+import '../screens/invite_friends_screen.dart';
+import '../screens/my_deals_screen.dart';
 import '../screens/product_detail_screen.dart';
 
 part 'my_wallet_components_part.dart';
@@ -24,6 +26,22 @@ void showMyWalletBottomSheet(BuildContext context) {
   );
 }
 
+/// Opens the SPAR Points & Voucher History bottom sheet directly (e.g. from Profile menu)
+void showPointsHistoryBottomSheet(BuildContext context, {String? effectiveToken}) {
+  showModalBottomSheet(
+    context: context,
+    backgroundColor: const Color(0xFFF7F6FB),
+    isScrollControlled: true,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    ),
+    builder: (ctx) => FractionallySizedBox(
+      heightFactor: 0.94,
+      child: PointsHistorySheet(effectiveToken: effectiveToken),
+    ),
+  );
+}
+
 /// Model representing product deals / offers matching DD Point app
 class WalletDealItem {
   final String dealId;
@@ -38,7 +56,7 @@ class WalletDealItem {
   final String dealExpiredDate;
   final String agentId;
   final String agentName;
-  final bool isFavourite;
+  bool isFavourite;
   final String badgeText;
 
   WalletDealItem({
@@ -235,7 +253,52 @@ class WalletGiftCardItem {
   }
 }
 
-/// Model representing each store's wallet & points card matching DD Point functionality
+/// Model representing each voucher returned in getMyPointListV3 -> voucherList
+class WalletVoucherItem {
+  final String voucherId;
+  final String voucherUUID;
+  final String voucherPrice;
+  final String currency;
+  final String voucherText; // e.g. "Credit Balance", "Voucher"
+  final String voucherRedeemedText; // e.g. "Expire on 23:59 21 Jul 27"
+  final String voucherColorCode; // e.g. "#1fb56f", "#e82528"
+  final bool redeemEnabled;
+
+  const WalletVoucherItem({
+    required this.voucherId,
+    this.voucherUUID = '',
+    required this.voucherPrice,
+    this.currency = 'Rs',
+    this.voucherText = 'Credit Balance',
+    this.voucherRedeemedText = '',
+    this.voucherColorCode = '#1fb56f',
+    this.redeemEnabled = true,
+  });
+
+  String get formattedAmount => '$currency$voucherPrice';
+
+  factory WalletVoucherItem.fromJson(Map<String, dynamic> json, {String defaultCurrency = 'Rs'}) {
+    final curr = (json['currency']?.toString().trim().isNotEmpty ?? false)
+        ? json['currency'].toString().trim()
+        : defaultCurrency;
+    return WalletVoucherItem(
+      voucherId: json['voucherId']?.toString() ?? '',
+      voucherUUID: json['voucherUUID']?.toString() ?? '',
+      voucherPrice: json['voucherPrice']?.toString().trim() ?? '0',
+      currency: curr,
+      voucherText: (json['voucherText']?.toString().trim().isNotEmpty ?? false)
+          ? json['voucherText'].toString().trim()
+          : 'Credit Balance',
+      voucherRedeemedText: json['voucherRedeemedText']?.toString().trim() ?? '',
+      voucherColorCode: (json['voucherColorCode']?.toString().trim().isNotEmpty ?? false)
+          ? json['voucherColorCode'].toString().trim()
+          : '#1fb56f',
+      redeemEnabled: json['voucherRedeemEnabled']?.toString() == '1',
+    );
+  }
+}
+
+/// Model representing each store's wallet & points card matching SPAR / MyDD Point getMyPointListV3
 class WalletStoreItem {
   final String agentId;
   final String agentCompanyName;
@@ -243,10 +306,11 @@ class WalletStoreItem {
   final String distance;
   final int userEarnedPoints;
   final int targetPoints;
-  final String conversionRule; // e.g. "1,000 points = £10.00"
-  final String earningRule; // e.g. "Earn 20 points for every £1 spend"
+  final String conversionRule; // e.g. "1000 points = Rs100"
+  final String earningRule; // e.g. "Spend Rs100 - Earn 4 Points = Rs0.4"
+  final String minimumSpend; // e.g. "Minimum Spend Rs0"
   final String statusTag; // "Standard Points", "Double Points", etc.
-  final String availableBalance; // e.g. "£2.50"
+  final String availableBalance; // e.g. "Rs100"
   final String currency;
   final String? voucherId;
   final String? voucherUUID;
@@ -256,6 +320,7 @@ class WalletStoreItem {
   final bool charityEnabled;
   final String recommendFriendText; // "Recommend a friend get £0.5 voucher"
   final bool recommendEnabled;
+  final List<WalletVoucherItem> vouchers;
   final List<WalletDealItem> deals;
   final List<WalletGiftCardItem> giftCards;
 
@@ -268,17 +333,19 @@ class WalletStoreItem {
     required this.targetPoints,
     required this.conversionRule,
     required this.earningRule,
+    this.minimumSpend = '',
     this.statusTag = 'Standard Points',
     required this.availableBalance,
-    this.currency = '£',
+    this.currency = 'Rs',
     this.voucherId,
     this.voucherUUID,
     this.redeemEnabled = true,
     this.notificationCount = 0,
     this.charityName = '',
     this.charityEnabled = false,
-    this.recommendFriendText = 'Recommend a friend get £0.5 voucher',
+    this.recommendFriendText = '',
     this.recommendEnabled = true,
+    this.vouchers = const [],
     this.deals = const [],
     this.giftCards = const [],
   });
@@ -289,39 +356,69 @@ class WalletStoreItem {
     List<WalletDealItem>? categoryDeals,
   }) {
     final agentId = json['agentId']?.toString() ?? '';
-    final agentCompanyName = json['agentCompanyName']?.toString() ??
-        json['name']?.toString() ??
+    final agentCompanyName = json['agentCompanyName']?.toString().trim() ??
+        json['name']?.toString().trim() ??
         'Participating Store';
-    final agentAddress = json['agentAddress']?.toString() ?? '';
-    final rawDist = json['distance']?.toString() ?? json['agentDistance']?.toString() ?? '';
+    final agentAddress = (json['agentAddress']?.toString() ?? '').trim().replaceAll(RegExp(r',\s*$'), '');
+    final rawDist = (json['distance'] ?? json['agentDistance'] ?? '').toString().trim();
     final distance = rawDist.isNotEmpty
-        ? (rawDist.contains('mi') ? rawDist : '$rawDist mi')
+        ? (rawDist.toLowerCase().contains('km') || rawDist.toLowerCase().contains('mi')
+            ? rawDist
+            : '$rawDist km')
         : 'Nearby';
 
-    final earned = int.tryParse(json['userEarnedPoints']?.toString() ?? '0') ?? 0;
-    final target = int.tryParse(json['targetPoints']?.toString() ?? '1000') ?? 1000;
+    final earned = int.tryParse((json['userEarnedPoints'] ?? '0').toString().replaceAll(',', '').trim()) ?? 0;
+    final target = int.tryParse((json['targetPoints'] ?? '1000').toString().replaceAll(',', '').trim()) ?? 1000;
 
     final country = json['agentCountry']?.toString() ?? '';
     final countryCode = json['agentCountryCode']?.toString() ?? '';
-    final isIndia = country == '97' ||
-        countryCode == '91' ||
-        json['currency']?.toString() == '₹' ||
-        json['currency']?.toString() == 'INR';
-    final curr = isIndia ? '₹' : '£';
+    final redeemRem = json['redeemRemarks']?.toString() ?? '';
+    final pointRem = json['pointRemarks']?.toString() ?? '';
+    final minSpend = json['minimumSpend']?.toString().trim() ?? '';
 
-    final redeemRem = json['redeemRemarks']?.toString();
-    final conversion = (redeemRem != null && redeemRem.isNotEmpty)
+    // Detect real currency from voucherList, dealsList, remarks, or country
+    String? detectedCurrency;
+    final rawVoucherList = json['voucherList'] ?? json['vouchersList'] ?? json['mList'];
+    if (rawVoucherList is List && rawVoucherList.isNotEmpty && rawVoucherList[0] is Map) {
+      final vc = rawVoucherList[0]['currency']?.toString().trim();
+      if (vc != null && vc.isNotEmpty) detectedCurrency = vc;
+    }
+    final rawDealsCheck = json['dealsList'] ?? json['deals'];
+    if (detectedCurrency == null && rawDealsCheck is List && rawDealsCheck.isNotEmpty && rawDealsCheck[0] is Map) {
+      final dc = rawDealsCheck[0]['productCurrency']?.toString().trim();
+      if (dc != null && dc.isNotEmpty) detectedCurrency = dc;
+    }
+
+    final isSriLanka = detectedCurrency == 'Rs' ||
+        country == '203' ||
+        countryCode == '94' ||
+        json['currency']?.toString() == 'Rs' ||
+        json['currency']?.toString() == 'LKR' ||
+        redeemRem.contains('Rs') ||
+        pointRem.contains('Rs');
+    final isIndia = !isSriLanka &&
+        (detectedCurrency == '₹' ||
+            country == '97' ||
+            countryCode == '91' ||
+            json['currency']?.toString() == '₹' ||
+            json['currency']?.toString() == 'INR');
+    final curr = detectedCurrency ?? (isSriLanka ? 'Rs' : (isIndia ? '₹' : '£'));
+
+    final conversion = redeemRem.isNotEmpty
         ? redeemRem
-        : isIndia
-            ? '1,000 points = ₹100'
-            : '1,000 points = £10.00';
+        : isSriLanka
+            ? '1000 points = Rs100'
+            : isIndia
+                ? '1,000 points = ₹100'
+                : '1,000 points = £10.00';
 
-    final pointRem = json['pointRemarks']?.toString();
-    final earning = (pointRem != null && pointRem.isNotEmpty)
+    final earning = pointRem.isNotEmpty
         ? pointRem
-        : isIndia
-            ? 'Earn 10 points for every ₹100 spend'
-            : 'Earn 20 points for every £1 spend';
+        : isSriLanka
+            ? 'Spend Rs100 - Earn 4 Points'
+            : isIndia
+                ? 'Earn 10 points for every ₹100 spend'
+                : 'Earn 20 points for every £1 spend';
 
     String status = 'Standard Points';
     if (json['agentDoublePointStatus']?.toString() == '1') {
@@ -330,186 +427,71 @@ class WalletStoreItem {
       status = 'Bonus Points ${json['agentBonusPoint'] ?? ''}'.trim();
     }
 
-    // Check if store belongs to or matches user's mobile (e.g. INDIA BUSINESS)
-    final storePhone = json['agentMobile']?.toString().replaceAll(RegExp(r'[^0-9]'), '') ?? '';
-    final cleanUser = (userMobile ?? '').replaceAll(RegExp(r'[^0-9]'), '');
-    final isUserBusiness = cleanUser.isNotEmpty &&
-        (storePhone == cleanUser || (storePhone.length > 5 && cleanUser.endsWith(storePhone)));
-
-    int effectiveEarned = earned;
-    if (isUserBusiness && effectiveEarned == 0) {
-      effectiveEarned = 1250;
-      status = 'Double Points';
-    } else if (effectiveEarned == 0) {
-      effectiveEarned = 25; // Default matching user screenshot: 25/1000 Points
+    // Parse ALL real vouchers returned by getMyPointListV3 -> voucherList
+    final List<WalletVoucherItem> parsedVouchers = [];
+    if (rawVoucherList is List && rawVoucherList.isNotEmpty) {
+      for (final v in rawVoucherList) {
+        if (v is Map) {
+          parsedVouchers.add(
+            WalletVoucherItem.fromJson(Map<String, dynamic>.from(v), defaultCurrency: curr),
+          );
+        }
+      }
     }
 
-    String balance = effectiveEarned > 0
-        ? '$curr${(effectiveEarned / 10).toStringAsFixed(2)}'
-        : '$curr 0.00';
-
-    final vouchersList = json['vouchersList'] ?? json['voucherList'] ?? json['mList'];
+    String balance = '${curr}0';
     String? vId;
     String? vUUID;
-    bool canRedeem = true;
-
-    if (vouchersList is List && vouchersList.isNotEmpty) {
-      final first = vouchersList[0];
-      if (first is Map<String, dynamic>) {
-        final price = first['voucherPrice']?.toString() ?? '0';
-        balance = '$curr$price';
-        vId = first['voucherId']?.toString();
-        vUUID = first['voucherUUID']?.toString();
-        canRedeem = first['voucherRedeemEnabled']?.toString() == '1';
-      }
+    bool canRedeem = false;
+    if (parsedVouchers.isNotEmpty) {
+      final first = parsedVouchers.first;
+      balance = first.formattedAmount;
+      vId = first.voucherId;
+      vUUID = first.voucherUUID;
+      canRedeem = first.redeemEnabled;
     }
 
     final notiCount = int.tryParse(json['agentNotificationCount']?.toString() ?? '0') ?? 0;
     final charityEn = json['charityEnabled']?.toString() == '1';
     final charityNm = json['charityName']?.toString() ?? '';
 
-    final recTextRaw = json['agentRecommendText']?.toString();
-    final recText = (recTextRaw != null && recTextRaw.isNotEmpty)
+    final recTextRaw = json['agentRecommendText']?.toString().trim() ?? '';
+    final recEnabled = json['agentRecommendEnabled']?.toString() == '1';
+    final recText = recTextRaw.isNotEmpty
         ? recTextRaw
-        : isIndia
-            ? 'Recommend a friend get ₹50 voucher'
-            : 'Recommend a friend get £0.5 voucher';
+        : isSriLanka
+            ? 'Invite friends & earn rewards'
+            : isIndia
+                ? 'Recommend a friend get ₹50 voucher'
+                : 'Recommend a friend get £0.5 voucher';
 
-    // Parse deals for this store
+    // Parse real deals for this store (from getMyPointListV3 -> dealsList)
     final List<WalletDealItem> storeDeals = [];
     final rawDeals = json['dealsList'] ?? json['deals'];
     if (rawDeals is List && rawDeals.isNotEmpty) {
       for (final d in rawDeals) {
-        if (d is Map<String, dynamic>) {
-          storeDeals.add(WalletDealItem.fromJson(d));
+        if (d is Map) {
+          storeDeals.add(WalletDealItem.fromJson(Map<String, dynamic>.from(d)));
         }
       }
     }
     if (storeDeals.isEmpty && categoryDeals != null && categoryDeals.isNotEmpty) {
       storeDeals.addAll(categoryDeals);
     }
-    // Fallback deals for offline or test environments with verified working images
-    if (storeDeals.isEmpty) {
-      storeDeals.addAll([
-        WalletDealItem(
-          dealId: 'deal_malli_urid',
-          dealName: 'MALLI URID GOTA 2KG',
-          dealImage: 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_200/product/malli_urid_gota.jpg',
-          productPrice: '4.99',
-          productFinalPrice: '4.49',
-          productDiscountPercentage: '10',
-          productCurrency: curr,
-          badgeText: '10% OFF',
-          dealExpiredDate: 'Nov 30, 2026',
-          agentId: agentId,
-          agentName: agentCompanyName,
-        ),
-        WalletDealItem(
-          dealId: 'deal_topop_pawa',
-          dealName: 'TOPOP PAWA THIN 1KG',
-          dealImage: 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_200/product/b4806cf45bf5ad44.jpg',
-          productPrice: '2.99',
-          productFinalPrice: '2.49',
-          productDiscountPercentage: '17',
-          productCurrency: curr,
-          badgeText: '17% OFF',
-          dealExpiredDate: 'Nov 09, 2026',
-          agentId: agentId,
-          agentName: agentCompanyName,
-        ),
-        WalletDealItem(
-          dealId: 'deal_yorkie_1',
-          dealName: 'Yorkie Original, Raisin & Biscuit, Aero Peppermint',
-          dealImage: 'https://images.openfoodfacts.org/images/products/761/303/404/3870/front_en.38.400.jpg',
-          dealDescription: 'Classic Nestle Yorkie bar with raisin & biscuit plus Aero peppermint bar bundle offer.',
-          productPrice: '2.20',
-          productFinalPrice: '1.75',
-          productDiscountPercentage: '20',
-          productCurrency: curr,
-          dealExpiredDate: 'Nov 03, 2026',
-          agentId: agentId,
-          agentName: agentCompanyName,
-          badgeText: '${curr}1.75 each',
-          isFavourite: true,
-        ),
-        WalletDealItem(
-          dealId: 'deal_yfood_2',
-          dealName: 'Yfood This Is Food Classic Choc Shake 500ml',
-          dealImage: 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_200/product/427d9b8858f99f5b.jpg',
-          dealDescription: 'Ready-to-drink meal replacement complete with 26 vitamins, minerals and 33g protein.',
-          productPrice: '3.75',
-          productFinalPrice: '3.00',
-          productDiscountPercentage: '20',
-          productCurrency: curr,
-          dealExpiredDate: 'Nov 15, 2026',
-          agentId: agentId,
-          agentName: agentCompanyName,
-          badgeText: '${curr}3',
-        ),
-      ]);
-    }
 
-    // Parse gift cards for this store
+    // Parse ONLY real gift cards from API (never fabricate fake gift cards when giftCardList is empty!)
     final List<WalletGiftCardItem> storeGifts = [];
     final rawGifts = json['giftCardList'] ?? json['giftCards'];
     if (rawGifts is List && rawGifts.isNotEmpty) {
       for (final g in rawGifts) {
-        if (g is Map<String, dynamic>) {
+        if (g is Map) {
           storeGifts.add(WalletGiftCardItem.fromJson(
-            g,
+            Map<String, dynamic>.from(g),
             defaultAgentName: agentCompanyName,
             defaultCurrency: curr,
           ));
         }
       }
-    }
-    if (storeGifts.isEmpty) {
-      // Authentic DD Point store gift cards matching native app & screenshot media_1792839888774_cfcd8b36.png
-      final brandName = agentCompanyName.toLowerCase().contains('pick') ? 'picknsave' : agentCompanyName;
-      storeGifts.addAll([
-        WalletGiftCardItem(
-          giftId: 101,
-          giftVoucherId: 201,
-          giftStatus: 2, // Active
-          giftPrice: isIndia ? '50' : '0.50',
-          currency: curr,
-          giftExpireDate: '11 Nov 2025',
-          giftText: 'ACTIVE',
-          borderColor: '#E9610B',
-          agentName: brandName,
-          giftCardUUID: 'DD_GC_${agentId.isNotEmpty ? agentId : "01"}_78942',
-        ),
-        WalletGiftCardItem(
-          giftId: 102,
-          giftVoucherId: 202,
-          giftStatus: 1, // Buy / Discount
-          giftPrice: isIndia ? '100' : '50',
-          giftSellingPrice: isIndia ? '80' : '40',
-          currency: curr,
-          discountValue: '20 OFF',
-          giftExpireDate: '25 Dec 2025',
-          giftText: 'BUY',
-          giftTextRemark: isIndia ? 'If you buy today only\nneed to pay ₹80' : 'If you buy today only\nneed to pay £40',
-          borderColor: '#7C3AED',
-          agentName: brandName,
-          giftCardUUID: 'DD_GC_${agentId.isNotEmpty ? agentId : "02"}_78943',
-        ),
-        WalletGiftCardItem(
-          giftId: 103,
-          giftVoucherId: 203,
-          giftStatus: 1, // Buy / Discount
-          giftPrice: isIndia ? '200' : '100',
-          giftSellingPrice: isIndia ? '150' : '75',
-          currency: curr,
-          discountValue: '25 OFF',
-          giftExpireDate: '31 Jan 2026',
-          giftText: 'BUY',
-          giftTextRemark: isIndia ? 'Special festive voucher\nsave ₹50 today' : 'Special festive voucher\nsave £25 today',
-          borderColor: '#059669',
-          agentName: brandName,
-          giftCardUUID: 'DD_GC_${agentId.isNotEmpty ? agentId : "03"}_78944',
-        ),
-      ]);
     }
 
     return WalletStoreItem(
@@ -517,10 +499,11 @@ class WalletStoreItem {
       agentCompanyName: agentCompanyName,
       agentAddress: agentAddress,
       distance: distance,
-      userEarnedPoints: effectiveEarned,
+      userEarnedPoints: earned,
       targetPoints: target > 0 ? target : 1000,
       conversionRule: conversion,
       earningRule: earning,
+      minimumSpend: minSpend,
       statusTag: status,
       availableBalance: balance,
       currency: curr,
@@ -531,7 +514,8 @@ class WalletStoreItem {
       charityName: charityNm,
       charityEnabled: charityEn,
       recommendFriendText: recText,
-      recommendEnabled: true,
+      recommendEnabled: recEnabled,
+      vouchers: parsedVouchers,
       deals: storeDeals,
       giftCards: storeGifts,
     );
@@ -549,51 +533,15 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
   String _storePoints = '0';
   String _bonusPoints = '0';
   String _vouchers = '0';
-  String _currency = '£';
+  String _currency = 'Rs';
   String _selectedLocation = 'All Stores';
+  String _userCity = 'Chennai';
   int _selectedStoreIndex = -1; // -1 means All Stores (displays the full list from API)
+  bool _isLoading = true;
+  String? _loadError;
 
   List<WalletStoreItem> _storeItems = [];
   String? _effectiveToken;
-
-  WalletStoreItem _buildFallbackStore() {
-    final earned = int.tryParse(_storePoints) ?? 25;
-    return WalletStoreItem(
-      agentId: '9901',
-      agentCompanyName: 'BEST UK FRIED CHICKEN',
-      agentAddress: 'Participating store',
-      distance: '0.02 mi',
-      userEarnedPoints: earned > 0 ? earned : 25,
-      targetPoints: 1000,
-      conversionRule: '1,000 points = £10.00',
-      earningRule: 'Earn 20 points for every £1 spent',
-      availableBalance: _vouchers.isNotEmpty && _vouchers != '0' ? '£$_vouchers' : '£2.50',
-      currency: '£',
-      deals: [
-        WalletDealItem(
-          dealId: 'deal_malli_urid',
-          dealName: 'MALLI URID GOTA 2KG',
-          dealImage: 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_200/product/malli_urid_gota.jpg',
-          productPrice: '4.99',
-          productFinalPrice: '4.49',
-          productDiscountPercentage: '10',
-          badgeText: '10% OFF',
-          dealExpiredDate: 'Nov 30, 2026',
-        ),
-        WalletDealItem(
-          dealId: 'deal_topop_pawa',
-          dealName: 'TOPOP PAWA THIN 1KG',
-          dealImage: 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_200/product/b4806cf45bf5ad44.jpg',
-          productPrice: '2.99',
-          productFinalPrice: '2.49',
-          productDiscountPercentage: '17',
-          badgeText: '17% OFF',
-          dealExpiredDate: 'Nov 09, 2026',
-        ),
-      ],
-      recommendFriendText: 'Get a £0.50 voucher.',
-    );
-  }
 
   @override
   void initState() {
@@ -602,13 +550,25 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
   }
 
   Future<void> _loadWalletData() async {
+    if (mounted) {
+      setState(() {
+        _isLoading = true;
+        _loadError = null;
+      });
+    }
+
     final prefs = await SharedPreferences.getInstance();
 
     final storedPhone = prefs.getString('userMobile') ?? prefs.getString('userPhone') ?? '';
     final storedStorePoints = prefs.getString('wallet_store_points') ?? '0';
     final storedBonusPoints = prefs.getString('wallet_bonus_points') ?? '0';
     final storedVouchers = prefs.getString('wallet_vouchers') ?? '0';
-    final storedCurrency = prefs.getString('wallet_currency') ?? '£';
+    final storedCurrency = prefs.getString('wallet_currency') ?? 'Rs';
+    final storedCity = prefs.getString('user_selected_city') ?? prefs.getString('smart_reels_user_city') ?? 'Chennai';
+    final userLat = prefs.getDouble('smart_reels_user_lat');
+    final userLng = prefs.getDouble('smart_reels_user_lng');
+    final latStr = (userLat != null && userLat != 0) ? userLat.toString() : '13.0827';
+    final lngStr = (userLng != null && userLng != 0) ? userLng.toString() : '80.2707';
 
     if (mounted) {
       setState(() {
@@ -616,42 +576,33 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
         _bonusPoints = storedBonusPoints;
         _vouchers = storedVouchers;
         _currency = storedCurrency;
+        _userCity = storedCity;
       });
     }
 
     try {
-      // 1. Fetch live participating stores from DD Point API (searchMerchants)
-      final merchants = await MyDDAuthService.fetchParticipatingMerchants(
-        mobile: storedPhone,
-      );
-
-      // 2. Fetch live category deals from DD Point API
-      List<WalletDealItem> liveCategoryDeals = [];
-      try {
-        final rawDeals = await MyDDAuthService.fetchCategoryDealsList();
-        liveCategoryDeals = rawDeals.map((d) => WalletDealItem.fromJson(d)).toList();
-      } catch (e) {
-        debugPrint('[MyWallet] Category deals error: $e');
-      }
-
-      // 3. Background sync: Check token & live store points list from getMyPointListV3
+      // 1. Obtain live SPAR / MyDD OAuth access token (never Balt JWT)
       final token = await MyDDAuthService.ensureValidAccessToken();
       _effectiveToken = token;
 
       final loaded = <WalletStoreItem>[];
 
-      // If user has an active token, fetch user's enrolled store points list (getMyPointListV3)
-      if (token != null && token.isNotEmpty && !token.startsWith('mydd_phone_')) {
+      // 2. Fetch ONLY the user's actual wallet store card(s) via getMyPointListV3
+      // Matches SPAR ActivityStorePoints.kt (returns only enrolled card(s), NOT all 13 branches!)
+      if (token != null && token.isNotEmpty) {
         try {
-          final pointListRes = await MyDDAuthService.fetchWalletStorePoints(accessToken: token);
+          final pointListRes = await MyDDAuthService.fetchWalletStorePoints(
+            accessToken: token,
+            latitude: latStr,
+            longitude: lngStr,
+          );
           final enrolledAgents = pointListRes?['agentList'];
           if (enrolledAgents is List && enrolledAgents.isNotEmpty) {
             for (final agent in enrolledAgents) {
-              if (agent is Map<String, dynamic>) {
+              if (agent is Map) {
                 loaded.add(WalletStoreItem.fromJson(
-                  agent,
+                  Map<String, dynamic>.from(agent),
                   userMobile: storedPhone,
-                  categoryDeals: liveCategoryDeals,
                 ));
               }
             }
@@ -661,29 +612,18 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
         }
       }
 
-      // Add participating merchants from searchMerchants (avoiding duplicates)
-      final Set<String> existingIds = loaded.map((s) => s.agentId).toSet();
-      for (final m in merchants) {
-        final mId = m['agentId']?.toString() ?? '';
-        if (mId.isEmpty || !existingIds.contains(mId)) {
-          loaded.add(WalletStoreItem.fromJson(
-            m,
-            userMobile: storedPhone,
-            categoryDeals: liveCategoryDeals,
-          ));
-        }
-      }
-
-      // Check earned points across all loaded stores
-      int maxEarned = int.tryParse(storedStorePoints) ?? 0;
+      // 3. Persist real earned points & voucher count from SPAR API
+      int maxEarned = 0;
+      int totalVouchers = 0;
       for (final s in loaded) {
         if (s.userEarnedPoints > maxEarned) {
           maxEarned = s.userEarnedPoints;
         }
+        totalVouchers += s.vouchers.length;
       }
 
-      final effectiveStorePoints = maxEarned > 0 ? maxEarned.toString() : storedStorePoints;
-      final effectiveVouchers = maxEarned >= 1000 ? (maxEarned ~/ 1000).toString() : storedVouchers;
+      final effectiveStorePoints = loaded.isNotEmpty ? maxEarned.toString() : storedStorePoints;
+      final effectiveVouchers = loaded.isNotEmpty ? totalVouchers.toString() : storedVouchers;
 
       await prefs.setString('wallet_store_points', effectiveStorePoints);
       await prefs.setString('wallet_vouchers', effectiveVouchers);
@@ -693,12 +633,44 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
           _storeItems = loaded;
           _storePoints = effectiveStorePoints;
           _vouchers = effectiveVouchers;
+          _isLoading = false;
+          if (loaded.isEmpty) {
+            _loadError = 'No wallet cards found for your account.';
+          }
         });
       }
 
-      // 4. Fetch live profile details if token available
-      if (token != null && token.isNotEmpty && !token.startsWith('mydd_phone_')) {
-        final profile = await MyDDAuthService.fetchUserProfile(accessToken: token);
+      // 4. Sync live SPAR favourite deals onto Offers for you cards + fetch live profile details
+      if (token != null && token.isNotEmpty) {
+        try {
+          final favDeals = await MyDDAuthService.fetchMyFavouriteDeals(
+            accessToken: token,
+            latitude: latStr,
+            longitude: lngStr,
+          );
+          if (favDeals.isNotEmpty && mounted) {
+            final favIds = favDeals
+                .map((d) => (d['productId'] ?? d['dealId'] ?? '').toString().trim())
+                .where((id) => id.isNotEmpty)
+                .toSet();
+            setState(() {
+              for (final s in _storeItems) {
+                for (final d in s.deals) {
+                  final pid = (d.productId.isNotEmpty ? d.productId : d.dealId).trim();
+                  if (favIds.contains(pid)) {
+                    d.isFavourite = true;
+                  }
+                }
+              }
+            });
+          }
+        } catch (_) {}
+
+        final profile = await MyDDAuthService.fetchUserProfile(
+          accessToken: token,
+          latitude: latStr,
+          longitude: lngStr,
+        );
         if (profile != null) {
           final userDetails = profile['userDetails'];
           if (userDetails is List && userDetails.isNotEmpty) {
@@ -716,6 +688,14 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
       }
     } catch (e) {
       debugPrint('[MyWallet] API sync error: $e');
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          if (_storeItems.isEmpty) {
+            _loadError = 'Could not load your wallet right now.';
+          }
+        });
+      }
     }
   }
 
@@ -738,9 +718,7 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final storesToRender = _filteredStores.isNotEmpty
-        ? _filteredStores
-        : [_buildFallbackStore()];
+    final storesToRender = _filteredStores;
 
     final displayedStores = (_selectedStoreIndex >= 0 && _selectedStoreIndex < storesToRender.length)
         ? [storesToRender[_selectedStoreIndex]]
@@ -762,7 +740,7 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
             ),
           ),
 
-          // Header Bar: Title, Location selector, History button
+          // Header Bar: Title, Location/Store chip, History button
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 18.0, vertical: 6.0),
             child: Row(
@@ -778,9 +756,9 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                 ),
                 const Spacer(),
 
-                // Location / Store Filter Chip
+                // Show Location / Store Filter Chip (only show "All Stores" filter if multiple stores)
                 GestureDetector(
-                  onTap: _showLocationPicker,
+                  onTap: storesToRender.length > 1 ? _showLocationPicker : null,
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                     decoration: BoxDecoration(
@@ -801,15 +779,17 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                         const Icon(Icons.location_on_outlined, size: 14, color: Color(0xFF4C2A7C)),
                         const SizedBox(width: 4),
                         Text(
-                          _selectedLocation,
+                          storesToRender.length > 1 ? _selectedLocation : _userCity,
                           style: const TextStyle(
                             color: Color(0xFF1E1035),
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                        const SizedBox(width: 2),
-                        const Icon(Icons.arrow_drop_down_rounded, size: 18, color: Color(0xFF64748B)),
+                        if (storesToRender.length > 1) ...[
+                          const SizedBox(width: 2),
+                          const Icon(Icons.arrow_drop_down_rounded, size: 18, color: Color(0xFF64748B)),
+                        ],
                       ],
                     ),
                   ),
@@ -855,7 +835,7 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
             ),
           ),
 
-          // Horizontal Store Selector Tabs (when multiple stores from API)
+          // Horizontal Store Selector Tabs (ONLY when API returns multiple enrolled cards)
           if (storesToRender.length > 1)
             Container(
               height: 38,
@@ -916,57 +896,98 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
           else
             const SizedBox(height: 4),
 
-          // Main Scrollable List of Stores from API
+          // Main Scrollable Content (Loading, Empty/Retry, or Exact API Store Card(s))
           Expanded(
-            child: ListView.builder(
-              physics: const BouncingScrollPhysics(),
-              padding: const EdgeInsets.only(bottom: 24),
-              itemCount: displayedStores.length,
-              itemBuilder: (context, index) {
-                final store = displayedStores[index];
-                return Column(
-                  children: [
-                    _buildStoreCard(store),
-                    if (index < displayedStores.length - 1)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 18.0, vertical: 14.0),
-                        child: Row(
-                          children: [
-                            const Expanded(
-                              child: Divider(color: Color(0xFFE2E8F0), thickness: 1.2),
-                            ),
-                            Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 10),
-                              child: Text(
-                                'MORE PARTICIPATING STORES',
-                                style: const TextStyle(
-                                  color: Color(0xFF94A3B8),
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 0.8,
-                                ),
+            child: _isLoading && displayedStores.isEmpty
+                ? const Center(
+                    child: CircularProgressIndicator(color: Color(0xFF4C2A7C)),
+                  )
+                : displayedStores.isEmpty
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(28),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.account_balance_wallet_outlined, size: 48, color: Color(0xFF94A3B8)),
+                              const SizedBox(height: 12),
+                              Text(
+                                _loadError ?? 'No wallet cards available yet.',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(color: Color(0xFF475569), fontSize: 14, fontWeight: FontWeight.w600),
                               ),
-                            ),
-                            const Expanded(
-                              child: Divider(color: Color(0xFFE2E8F0), thickness: 1.2),
-                            ),
-                          ],
+                              const SizedBox(height: 14),
+                              ElevatedButton(
+                                onPressed: _loadWalletData,
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF2E1065),
+                                  foregroundColor: Colors.white,
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                ),
+                                child: const Text('Retry'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    : RefreshIndicator(
+                        color: const Color(0xFF4C2A7C),
+                        onRefresh: _loadWalletData,
+                        child: ListView.builder(
+                          physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+                          padding: const EdgeInsets.only(bottom: 24),
+                          itemCount: displayedStores.length,
+                          itemBuilder: (context, index) {
+                            final store = displayedStores[index];
+                            return Column(
+                              children: [
+                                _buildStoreCard(store),
+                                if (index < displayedStores.length - 1)
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 18.0, vertical: 14.0),
+                                    child: Row(
+                                      children: [
+                                        const Expanded(
+                                          child: Divider(color: Color(0xFFE2E8F0), thickness: 1.2),
+                                        ),
+                                        const Padding(
+                                          padding: EdgeInsets.symmetric(horizontal: 10),
+                                          child: Text(
+                                            'MORE PARTICIPATING STORES',
+                                            style: TextStyle(
+                                              color: Color(0xFF94A3B8),
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w700,
+                                              letterSpacing: 0.8,
+                                            ),
+                                          ),
+                                        ),
+                                        const Expanded(
+                                          child: Divider(color: Color(0xFFE2E8F0), thickness: 1.2),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                            );
+                          },
                         ),
                       ),
-                  ],
-                );
-              },
-            ),
           ),
         ],
       ),
     );
   }
 
-  /// Store Header Card matching media_1792999655361_1f5cefac.png
+  /// Store Header Card
   Widget _buildStoreHeaderCard(WalletStoreItem store) {
+    final hasMultiple = _storeItems.length > 1;
+    final subtitleText = store.agentAddress.isNotEmpty
+        ? '${store.agentAddress} (${store.distance})'
+        : 'Participating store (${store.distance})';
+
     return GestureDetector(
-      onTap: _showStorePicker,
+      onTap: hasMultiple ? _showStorePicker : null,
       child: Container(
         margin: const EdgeInsets.fromLTRB(18, 6, 18, 12),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -996,7 +1017,7 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                 child: Text(
                   store.agentCompanyName.isNotEmpty
                       ? store.agentCompanyName[0].toUpperCase()
-                      : 'B',
+                      : 'S',
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 19,
@@ -1040,7 +1061,7 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                       const SizedBox(width: 3),
                       Expanded(
                         child: Text(
-                          'Participating store (${store.distance.isNotEmpty ? store.distance : "0.02 mi"})',
+                          subtitleText,
                           style: const TextStyle(
                             color: Color(0xFF64748B),
                             fontSize: 11.5,
@@ -1054,11 +1075,12 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                 ],
               ),
             ),
-            const Icon(
-              Icons.chevron_right_rounded,
-              size: 22,
-              color: Color(0xFF94A3B8),
-            ),
+            if (hasMultiple)
+              const Icon(
+                Icons.chevron_right_rounded,
+                size: 22,
+                color: Color(0xFF94A3B8),
+              ),
           ],
         ),
       ),
@@ -1160,7 +1182,17 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                 ),
               ),
               GestureDetector(
-                onTap: () => _showAllDealsSheet(store),
+                onTap: () {
+                  final mappedDeals = store.deals.map((d) => d.toMap(store)).toList();
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => MyDealsScreen(
+                        initialDeals: mappedDeals,
+                      ),
+                    ),
+                  );
+                },
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: const [
@@ -1327,7 +1359,7 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
             color: isActive
-                ? const Color(0xFFF97316).withOpacity(0.6)
+                ? const Color(0xFFEF0028).withOpacity(0.6)
                 : isGreen
                     ? const Color(0xFF059669).withOpacity(0.6)
                     : const Color(0xFF8B5CF6).withOpacity(0.6),
@@ -1358,7 +1390,7 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
         // Left orange border accent
         Container(
           width: 5,
-          color: const Color(0xFFE9610B),
+          color: const Color(0xFFEF0028),
         ),
         Expanded(
           child: Padding(
@@ -1376,7 +1408,7 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                     Text(
                       '${card.currency}${card.giftPrice}',
                       style: const TextStyle(
-                        color: Color(0xFFE9610B),
+                        color: Color(0xFFEF0028),
                         fontSize: 19,
                         fontWeight: FontWeight.bold,
                       ),
@@ -1447,15 +1479,15 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                           width: 38,
                           height: 38,
                           decoration: BoxDecoration(
-                            color: const Color(0xFFFFF7ED),
+                            color: const Color(0xFFFFF0F2),
                             shape: BoxShape.circle,
-                            border: Border.all(color: const Color(0xFFFFEDD5), width: 1),
+                            border: Border.all(color: const Color(0xFFFFE0E6), width: 1),
                           ),
                           child: const Center(
                             child: Icon(
                               Icons.card_giftcard_rounded,
                               size: 24,
-                              color: Color(0xFFE9610B),
+                              color: Color(0xFFEF0028),
                             ),
                           ),
                         ),
@@ -1494,7 +1526,7 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3.5),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFE9610B),
+                        color: const Color(0xFFEF0028),
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: const Text(
@@ -1636,7 +1668,7 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
           Text(
             'n',
             style: TextStyle(
-              color: Color(0xFFE9610B),
+              color: Color(0xFFEF0028),
               fontSize: 12.5,
               fontWeight: FontWeight.bold,
             ),
@@ -1672,194 +1704,228 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
     );
   }
 
-  /// Ticket Voucher Card matching media_1792999655361_1f5cefac.png
+  /// Real Vouchers Section rendering all vouchers returned by SPAR getMyPointListV3 -> voucherList
   Widget _buildTicketVoucherCard(WalletStoreItem store) {
-    final balanceText = store.availableBalance.isNotEmpty &&
-            store.availableBalance != '£ 0.00' &&
-            store.availableBalance != '£0.00'
-        ? store.availableBalance
-        : '£2.50';
+    if (store.vouchers.isEmpty) return const SizedBox.shrink();
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 18, 18, 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Your vouchers',
-            style: TextStyle(
-              color: Color(0xFF1E1035),
-              fontSize: 18,
-              fontWeight: FontWeight.w800,
-              letterSpacing: -0.2,
-            ),
-          ),
-          const SizedBox(height: 10),
-          Stack(
-            clipBehavior: Clip.none,
-            children: [
-              // Main Card Container
-              Container(
-                height: 84,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF0FDF4),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: const Color(0xFFA7F3D0), width: 1.2),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF10B981).withOpacity(0.06),
-                      blurRadius: 10,
-                      offset: const Offset(0, 3),
+    Widget buildSingleTicket(WalletVoucherItem voucher, {double? width}) {
+      final isRed = voucher.voucherColorCode.toLowerCase().contains('e82528') ||
+          voucher.voucherColorCode.toLowerCase().contains('e11') ||
+          voucher.voucherColorCode.toLowerCase().contains('dc26');
+      final bgColor = isRed ? const Color(0xFFFEF2F2) : const Color(0xFFF0FDF4);
+      final borderColor = isRed ? const Color(0xFFFECACA) : const Color(0xFFA7F3D0);
+      final circleBg = isRed ? const Color(0xFFFEE2E2) : const Color(0xFFD1FAE5);
+      final accentColor = isRed ? const Color(0xFFDC2626) : const Color(0xFF059669);
+      final dotColor = isRed ? const Color(0xFFFCA5A5) : const Color(0xFF6EE7B7);
+      final buttonColor = isRed ? const Color(0xFFDC2626) : const Color(0xFF2E1065);
+
+      return SizedBox(
+        width: width,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Container(
+              height: 88,
+              decoration: BoxDecoration(
+                color: bgColor,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: borderColor, width: 1.2),
+                boxShadow: [
+                  BoxShadow(
+                    color: accentColor.withOpacity(0.06),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 5,
+                    decoration: BoxDecoration(
+                      color: buttonColor,
+                      borderRadius: const BorderRadius.horizontal(left: Radius.circular(15)),
                     ),
-                  ],
-                ),
-                child: Row(
-                  children: [
-                    // Dark Purple Left Accent Bar
-                    Container(
-                      width: 5,
-                      decoration: const BoxDecoration(
-                        color: Color(0xFF2E1065),
-                        borderRadius: BorderRadius.horizontal(left: Radius.circular(15)),
+                  ),
+                  const SizedBox(width: 12),
+                  Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      color: circleBg,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Center(
+                      child: Icon(
+                        Icons.confirmation_number_outlined,
+                        color: accentColor,
+                        size: 21,
                       ),
                     ),
-
-                    const SizedBox(width: 12),
-
-                    // Mint Circle with Ticket Icon
-                    Container(
-                      width: 44,
-                      height: 44,
-                      decoration: const BoxDecoration(
-                        color: Color(0xFFD1FAE5),
-                        shape: BoxShape.circle,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          voucher.voucherText,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Color(0xFF64748B),
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          voucher.formattedAmount,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Color(0xFF1E1035),
+                            fontSize: 22,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: -0.4,
+                          ),
+                        ),
+                        if (voucher.voucherRedeemedText.isNotEmpty)
+                          Text(
+                            voucher.voucherRedeemedText,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: accentColor,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  SizedBox(
+                    height: 52,
+                    width: 1,
+                    child: CustomPaint(
+                      painter: _VerticalDottedLinePainter(
+                        color: dotColor,
+                        dashHeight: 3,
+                        dashSpace: 3,
                       ),
-                      child: const Center(
-                        child: Icon(
-                          Icons.confirmation_number_outlined,
-                          color: Color(0xFF059669),
-                          size: 22,
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: ElevatedButton(
+                      onPressed: voucher.redeemEnabled ? () => _showRedeemSheet(store) : null,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: buttonColor,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(22),
                         ),
                       ),
-                    ),
-
-                    const SizedBox(width: 12),
-
-                    // Available balance + Amount
-                    Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Text(
-                            'Available balance',
-                            style: TextStyle(
-                              color: Color(0xFF64748B),
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
                           Text(
-                            balanceText,
-                            style: const TextStyle(
-                              color: Color(0xFF1E1035),
-                              fontSize: 24,
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: -0.5,
+                            'Redeem',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 13,
+                              fontWeight: FontWeight.bold,
                             ),
                           ),
+                          SizedBox(width: 4),
+                          Icon(Icons.arrow_forward_rounded, size: 14, color: Colors.white),
                         ],
                       ),
                     ),
-
-                    // Vertical Dotted Divider
-                    SizedBox(
-                      height: 52,
-                      width: 1,
-                      child: CustomPaint(
-                        painter: _VerticalDottedLinePainter(
-                          color: const Color(0xFF6EE7B7),
-                          dashHeight: 3,
-                          dashSpace: 3,
-                        ),
-                      ),
-                    ),
-
-                    // Redeem Button on Right
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      child: ElevatedButton(
-                        onPressed: () => _showRedeemSheet(store),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF2E1065),
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(22),
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: const [
-                            Text(
-                              'Redeem',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            SizedBox(width: 5),
-                            Icon(Icons.arrow_forward_rounded, size: 14, color: Colors.white),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-
-              // Top Semicircular Ticket Notch
-              Positioned(
-                top: -1,
-                right: 126,
-                child: Container(
-                  width: 14,
-                  height: 7,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFF7F6FB), // Matches parent sheet background
-                    borderRadius: BorderRadius.vertical(bottom: Radius.circular(7)),
-                    border: Border(
-                      bottom: BorderSide(color: Color(0xFFA7F3D0), width: 1.2),
-                      left: BorderSide(color: Color(0xFFA7F3D0), width: 1.2),
-                      right: BorderSide(color: Color(0xFFA7F3D0), width: 1.2),
-                    ),
+            ),
+            Positioned(
+              top: -1,
+              right: 118,
+              child: Container(
+                width: 14,
+                height: 7,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF7F6FB),
+                  borderRadius: const BorderRadius.vertical(bottom: Radius.circular(7)),
+                  border: Border(
+                    bottom: BorderSide(color: borderColor, width: 1.2),
+                    left: BorderSide(color: borderColor, width: 1.2),
+                    right: BorderSide(color: borderColor, width: 1.2),
                   ),
                 ),
               ),
-
-              // Bottom Semicircular Ticket Notch
-              Positioned(
-                bottom: -1,
-                right: 126,
-                child: Container(
-                  width: 14,
-                  height: 7,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFF7F6FB), // Matches parent sheet background
-                    borderRadius: BorderRadius.vertical(top: Radius.circular(7)),
-                    border: Border(
-                      top: BorderSide(color: Color(0xFFA7F3D0), width: 1.2),
-                      left: BorderSide(color: Color(0xFFA7F3D0), width: 1.2),
-                      right: BorderSide(color: Color(0xFFA7F3D0), width: 1.2),
-                    ),
+            ),
+            Positioned(
+              bottom: -1,
+              right: 118,
+              child: Container(
+                width: 14,
+                height: 7,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF7F6FB),
+                  borderRadius: const BorderRadius.vertical(top: Radius.circular(7)),
+                  border: Border(
+                    top: BorderSide(color: borderColor, width: 1.2),
+                    left: BorderSide(color: borderColor, width: 1.2),
+                    right: BorderSide(color: borderColor, width: 1.2),
                   ),
                 ),
               ),
-            ],
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 18),
+            child: Text(
+              'Your vouchers',
+              style: TextStyle(
+                color: Color(0xFF1E1035),
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.2,
+              ),
+            ),
           ),
+          const SizedBox(height: 10),
+          if (store.vouchers.length == 1)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              child: buildSingleTicket(store.vouchers.first),
+            )
+          else
+            SizedBox(
+              height: 92,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                itemCount: store.vouchers.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 12),
+                itemBuilder: (ctx, i) => buildSingleTicket(
+                  store.vouchers[i],
+                  width: MediaQuery.of(ctx).size.width - 52,
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -1911,10 +1977,17 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                     ),
                   ),
                 ),
-                Icon(
-                  deal.isFavourite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                  color: deal.isFavourite ? const Color(0xFFEF4444) : const Color(0xFF94A3B8),
-                  size: 18,
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => _toggleOfferFavourite(deal),
+                  child: Padding(
+                    padding: const EdgeInsets.all(2),
+                    child: Icon(
+                      deal.isFavourite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                      color: deal.isFavourite ? const Color(0xFFEF4444) : const Color(0xFF94A3B8),
+                      size: 18,
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -2100,7 +2173,7 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                     Text(
                       'Gift Card Value: ${card.currency}${card.giftPrice}',
                       style: const TextStyle(
-                        color: Color(0xFFE9610B),
+                        color: Color(0xFFEF0028),
                         fontSize: 22,
                         fontWeight: FontWeight.bold,
                       ),
@@ -2168,7 +2241,7 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                     );
                   },
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFE9610B),
+                    backgroundColor: const Color(0xFFEF0028),
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   ),
@@ -2189,10 +2262,56 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
     );
   }
 
+  Future<void> _toggleOfferFavourite(WalletDealItem deal) async {
+    final prev = deal.isFavourite;
+    final next = !prev;
+    setState(() => deal.isFavourite = next);
+
+    final rawId = (deal.productId.isNotEmpty ? deal.productId : deal.dealId)
+        .replaceFirst(RegExp(r'^(dd_|reel_|makkal_deal_)'), '')
+        .trim();
+
+    bool ok = true;
+    if (rawId.isNotEmpty && RegExp(r'^\d+$').hasMatch(rawId)) {
+      ok = await MyDDAuthService.toggleFavouriteDeal(
+        dealId: rawId,
+        accessToken: _effectiveToken,
+      );
+    }
+
+    if (!mounted) return;
+    if (!ok) {
+      setState(() => deal.isFavourite = prev);
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not update favourite on SPAR. Please try again.'),
+          backgroundColor: Color(0xFFDC2626),
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final favs = (prefs.getStringList('my_deals_favourite_ids_v1') ?? []).toSet();
+      if (rawId.isNotEmpty) {
+        if (next) {
+          favs.add(rawId);
+        } else {
+          favs.remove(rawId);
+        }
+        await prefs.setStringList('my_deals_favourite_ids_v1', favs.toList());
+      }
+    } catch (_) {}
+  }
+
   /// Detail sheet for Product Offer
-  void _openProductDetail(WalletDealItem deal, WalletStoreItem store) {
+  Future<void> _openProductDetail(WalletDealItem deal, WalletStoreItem store) async {
     final allDealsMap = store.deals.map((d) => d.toMap(store)).toList();
-    Navigator.push(
+    final result = await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => ProductDetailScreen(
@@ -2204,6 +2323,12 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
         ),
       ),
     );
+    if (!mounted) return;
+    if (result is Map && result['isFavourite'] is bool) {
+      setState(() {
+        deal.isFavourite = result['isFavourite'] as bool;
+      });
+    }
   }
 
   void _showOfferDetailSheet(WalletDealItem deal, WalletStoreItem store) {
@@ -2284,7 +2409,7 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                     Text(
                       'Deal Price: ${deal.productCurrency}${deal.productFinalPrice}',
                       style: const TextStyle(
-                        color: Color(0xFFE9610B),
+                        color: Color(0xFFEF0028),
                         fontSize: 22,
                         fontWeight: FontWeight.bold,
                       ),
@@ -2346,7 +2471,7 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                     );
                   },
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFE9610B),
+                    backgroundColor: const Color(0xFFEF0028),
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   ),
@@ -2517,7 +2642,7 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                     Text(
                       'Voucher Value: ${store.availableBalance}',
                       style: const TextStyle(
-                        color: Color(0xFFE9610B),
+                        color: Color(0xFFEF0028),
                         fontSize: 22,
                         fontWeight: FontWeight.bold,
                       ),
@@ -2577,7 +2702,7 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                     );
                   },
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFE9610B),
+                    backgroundColor: const Color(0xFFEF0028),
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   ),
@@ -2615,10 +2740,14 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
   }
 
   void _showRecommendSheet(WalletStoreItem store) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Referral link for ${store.agentCompanyName} copied! Share with friends to earn bonus points.'),
-        backgroundColor: const Color(0xFF0F172A),
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => InviteFriendsScreen(
+          agentId: store.agentId,
+          storeName: store.agentCompanyName,
+          accessToken: _effectiveToken,
+        ),
       ),
     );
   }
@@ -2628,14 +2757,20 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
       context: context,
       backgroundColor: Colors.white,
       isScrollControlled: true,
+      useSafeArea: true,
+      isDismissible: true,
+      enableDrag: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (ctx) => SafeArea(
-        child: SingleChildScrollView(
-          physics: const BouncingScrollPhysics(),
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.75,
+          ),
           child: Padding(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -2646,7 +2781,7 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                     height: 4,
                     margin: const EdgeInsets.only(bottom: 16),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFE2E8F0),
+                      color: const Color(0xFFCBD5E1),
                       borderRadius: BorderRadius.circular(2),
                     ),
                   ),
@@ -2654,42 +2789,48 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                 const Text(
                   'Select Store Location',
                   style: TextStyle(
-                    color: Color(0xFF0F172A),
+                    color: Colors.black,
                     fontSize: 18,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
                 const SizedBox(height: 16),
-                ...['All Stores', 'UK Stores', 'India Stores', 'Chennai', 'London'].map((loc) {
-                  final isSelected = _selectedLocation == loc;
-                  return ListTile(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    tileColor: isSelected ? const Color(0xFFFFF7ED) : Colors.transparent,
-                    leading: Icon(
-                      Icons.location_on_rounded,
-                      color: isSelected ? const Color(0xFFE9610B) : const Color(0xFF94A3B8),
-                    ),
-                    title: Text(
-                      loc,
-                      style: TextStyle(
-                        color: isSelected ? const Color(0xFFE9610B) : const Color(0xFF0F172A),
-                        fontSize: 15,
-                        fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                      ),
-                    ),
-                    trailing: isSelected
-                        ? const Icon(Icons.check_circle_rounded, color: Color(0xFFE9610B))
-                        : null,
-                    onTap: () {
-                      setState(() {
-                        _selectedLocation = loc;
-                        _selectedStoreIndex = -1; // Reset to show all stores for this location
-                      });
-                      Navigator.pop(ctx);
-                    },
-                  );
-                }),
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    physics: const ClampingScrollPhysics(),
+                    children: ['All Stores', 'UK Stores', 'India Stores', 'Chennai', 'London'].map((loc) {
+                      final isSelected = _selectedLocation == loc;
+                      return ListTile(
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        tileColor: isSelected ? const Color(0xFFFFF0F2) : Colors.transparent,
+                        leading: Icon(
+                          Icons.location_on_rounded,
+                          color: isSelected ? const Color(0xFFEF0028) : const Color(0xFF94A3B8),
+                        ),
+                        title: Text(
+                          loc,
+                          style: TextStyle(
+                            color: isSelected ? const Color(0xFFEF0028) : Colors.black,
+                            fontSize: 15,
+                            fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                          ),
+                        ),
+                        trailing: isSelected
+                            ? const Icon(Icons.check_circle_rounded, color: Color(0xFFEF0028))
+                            : null,
+                        onTap: () {
+                          setState(() {
+                            _selectedLocation = loc;
+                            _selectedStoreIndex = -1; // Reset to show all stores for this location
+                          });
+                          Navigator.pop(ctx);
+                        },
+                      );
+                    }).toList(),
+                  ),
+                ),
               ],
             ),
           ),
@@ -2704,125 +2845,159 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
       _showLocationPicker();
       return;
     }
+    final double initialSize = (0.28 + stores.length * 0.085).clamp(0.45, 0.72);
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.white,
       isScrollControlled: true,
+      useSafeArea: true,
+      isDismissible: true,
+      enableDrag: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (ctx) => SafeArea(
-        child: SingleChildScrollView(
-          physics: const BouncingScrollPhysics(),
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 38,
-                    height: 4,
-                    margin: const EdgeInsets.only(bottom: 16),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFE2E8F0),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-                const Text(
-                  'Select Participating Store',
-                  style: TextStyle(
-                    color: Color(0xFF0F172A),
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 16),
-
-                // Option to view All Stores
-                ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  tileColor: _selectedStoreIndex == -1 ? const Color(0xFFF5F3FF) : Colors.transparent,
-                  leading: Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF2E1065),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: const Center(
-                      child: Icon(Icons.storefront_rounded, color: Colors.white, size: 20),
-                    ),
-                  ),
-                  title: const Text(
-                    'All Stores',
-                    style: TextStyle(
-                      color: Color(0xFF0F172A),
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  subtitle: Text('Show all ${stores.length} participating stores'),
-                  trailing: _selectedStoreIndex == -1
-                      ? const Icon(Icons.check_circle_rounded, color: Color(0xFF6B21A8))
-                      : null,
-                  onTap: () {
-                    setState(() {
-                      _selectedStoreIndex = -1;
-                    });
-                    Navigator.pop(ctx);
-                  },
-                ),
-
-                const Divider(height: 12),
-
-                ...stores.asMap().entries.map((entry) {
-                  final idx = entry.key;
-                  final st = entry.value;
-                  final isSelected = _selectedStoreIndex == idx;
-                  return ListTile(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    tileColor: isSelected ? const Color(0xFFF5F3FF) : Colors.transparent,
-                    leading: Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF1E1035),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Center(
-                        child: Text(
-                          st.agentCompanyName.isNotEmpty ? st.agentCompanyName[0].toUpperCase() : 'S',
-                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+      builder: (ctx) => DraggableScrollableSheet(
+        initialChildSize: initialSize,
+        minChildSize: 0.25,
+        maxChildSize: 0.9,
+        snap: true,
+        snapSizes: [initialSize],
+        expand: false,
+        shouldCloseOnMinExtent: true,
+        builder: (sheetCtx, scrollController) => SafeArea(
+          top: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 38,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 14),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFCBD5E1),
+                          borderRadius: BorderRadius.circular(2),
                         ),
                       ),
                     ),
-                    title: Text(
-                      st.agentCompanyName,
+                    const Text(
+                      'Select Participating Store',
                       style: TextStyle(
-                        color: isSelected ? const Color(0xFF6B21A8) : const Color(0xFF0F172A),
-                        fontSize: 14.5,
-                        fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                        color: Colors.black,
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
                       ),
                     ),
-                    subtitle: Text('${st.userEarnedPoints} points • ${st.distance}'),
-                    trailing: isSelected
-                        ? const Icon(Icons.check_circle_rounded, color: Color(0xFF6B21A8))
-                        : null,
-                    onTap: () {
-                      setState(() {
-                        _selectedStoreIndex = idx;
-                      });
-                      Navigator.pop(ctx);
-                    },
-                  );
-                }),
-              ],
-            ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ListView(
+                  controller: scrollController,
+                  physics: const ClampingScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+                  children: [
+                    // Option to view All Stores
+                    ListTile(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      tileColor: _selectedStoreIndex == -1 ? const Color(0xFFF5F3FF) : Colors.transparent,
+                      leading: Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF2E1065),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Center(
+                          child: Icon(Icons.storefront_rounded, color: Colors.white, size: 20),
+                        ),
+                      ),
+                      title: const Text(
+                        'All Stores',
+                        style: TextStyle(
+                          color: Colors.black,
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      subtitle: Text(
+                        'Show all ${stores.length} participating stores',
+                        style: const TextStyle(
+                          color: Colors.black,
+                          fontSize: 13,
+                        ),
+                      ),
+                      trailing: _selectedStoreIndex == -1
+                          ? const Icon(Icons.check_circle_rounded, color: Color(0xFF6B21A8))
+                          : null,
+                      onTap: () {
+                        setState(() {
+                          _selectedStoreIndex = -1;
+                        });
+                        Navigator.pop(ctx);
+                      },
+                    ),
+
+                    const Divider(height: 12, color: Color(0xFFE2E8F0)),
+
+                    ...stores.asMap().entries.map((entry) {
+                      final idx = entry.key;
+                      final st = entry.value;
+                      final isSelected = _selectedStoreIndex == idx;
+                      return ListTile(
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        tileColor: isSelected ? const Color(0xFFF5F3FF) : Colors.transparent,
+                        leading: Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF1E1035),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Center(
+                            child: Text(
+                              st.agentCompanyName.isNotEmpty ? st.agentCompanyName[0].toUpperCase() : 'S',
+                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ),
+                        title: Text(
+                          st.agentCompanyName,
+                          style: TextStyle(
+                            color: isSelected ? const Color(0xFF6B21A8) : Colors.black,
+                            fontSize: 14.5,
+                            fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                          ),
+                        ),
+                        subtitle: Text(
+                          '${st.userEarnedPoints} points • ${st.distance}',
+                          style: const TextStyle(
+                            color: Colors.black,
+                            fontSize: 13,
+                          ),
+                        ),
+                        trailing: isSelected
+                            ? const Icon(Icons.check_circle_rounded, color: Color(0xFF6B21A8))
+                            : null,
+                        onTap: () {
+                          setState(() {
+                            _selectedStoreIndex = idx;
+                          });
+                          Navigator.pop(ctx);
+                        },
+                      );
+                    }),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
       ),

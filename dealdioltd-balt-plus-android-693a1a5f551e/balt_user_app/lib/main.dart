@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
@@ -8,9 +9,12 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'notification_service.dart';
 import 'splash_screen.dart';
 import 'audio_cache_manager.dart';
+import 'mydd_auth_service.dart';
 import 'services/account_status_manager.dart';
 import 'services/deep_link_service.dart';
 import 'services/monetization_service.dart';
+import 'theme/app_theme.dart';
+import 'theme/app_theme_controller.dart';
 
 import 'package:visibility_detector/visibility_detector.dart';
 
@@ -104,6 +108,9 @@ void main() async {
 
   AccountStatusManager.instance.init();
   DeepLinkService.instance.init();
+  // Load cached Super Admin theme & MyDD base URL before first frame for zero flicker & offline availability
+  await AppThemeController.instance.init();
+  await MyDDAuthService.initConfiguredBaseUrl();
   // Background safety verification if user returns via baltreels://stripe-return
   // even after dismissing the subscription sheet.
   DeepLinkService.instance.stripeReturnStream.listen((event) {
@@ -114,10 +121,11 @@ void main() async {
     }
   });
 
-  // Run background directory cleanup and audio preload asynchronously
+  // Run background directory cleanup, live theme/config sync, and audio preload asynchronously
   Future.microtask(() {
     _initNoMediaDirectories().catchError((e) => debugPrint("Error in _initNoMediaDirectories: $e"));
     AudioCacheManager.instance.initAndPreloadCatalog();
+    unawaited(MonetizationService.instance.fetchConfig(forceRefresh: true));
   });
 
   runApp(const MyApp());
@@ -128,27 +136,29 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      navigatorKey: AccountStatusManager.navigatorKey,
-      title: 'RedCherry',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        brightness: Brightness.dark,
-        scaffoldBackgroundColor: Colors.black,
-        primaryColor: Colors.white,
-        colorScheme: const ColorScheme.dark(
-          primary: Colors.white,
-          secondary: Color(0xFFFFB800), // Balt Gold
-          surface: Colors.black,
-        ),
-        textSelectionTheme: const TextSelectionThemeData(
-          cursorColor: Color(0xFFEF0028),
-          selectionColor: Color(0x66EF0028),
-          selectionHandleColor: Color(0xFFEF0028),
-        ),
-        useMaterial3: true,
-      ),
-      home: const SplashScreen(),
+    return ValueListenableBuilder<AppThemeConfig>(
+      valueListenable: AppThemeController.instance.configNotifier,
+      builder: (context, themeConfig, _) {
+        return MaterialApp(
+          navigatorKey: AccountStatusManager.navigatorKey,
+          title: 'RedCherry',
+          debugShowCheckedModeBanner: false,
+          theme: buildAppThemeData(themeConfig, brightness: Brightness.light),
+          darkTheme: buildAppThemeData(themeConfig, brightness: Brightness.dark),
+          themeMode: themeConfig.mode,
+          builder: (context, child) {
+            // Preserve full native iOS Dynamic Type & Android system font scaling
+            final media = MediaQuery.of(context);
+            return MediaQuery(
+              data: media.copyWith(
+                textScaler: media.textScaler,
+              ),
+              child: child ?? const SizedBox.shrink(),
+            );
+          },
+          home: const SplashScreen(),
+        );
+      },
     );
   }
 }

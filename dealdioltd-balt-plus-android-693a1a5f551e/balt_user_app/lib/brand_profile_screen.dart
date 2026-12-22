@@ -273,7 +273,6 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
     _fetchBrandMedia();
     _refreshSwipeStats();
     if (_hasRewardsTab) {
-      _shopDeals = _getDefaultShopDeals();
       _fetchShopRewards();
     }
     _swipePollTimer = Timer.periodic(const Duration(seconds: 15), (_) {
@@ -348,7 +347,6 @@ class _BrandProfileScreenState extends State<BrandProfileScreen> with TickerProv
             if (rewardConfigChanged) _syncTabController();
           });
           if (rewardConfigChanged && _hasRewardsTab && _shopDeals.isEmpty && !_isLoadingRewards) {
-            _shopDeals = _getDefaultShopDeals();
             _fetchShopRewards();
           }
         }

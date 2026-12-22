@@ -957,7 +957,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
         child: Wrap(
           children: [
             ListTile(
-              leading: const Icon(Icons.photo_library, color: Color(0xFFE9610B)),
+              leading: const Icon(Icons.photo_library, color: Color(0xFFEF0028)),
               title: const Text('Choose from Gallery', style: TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w600)),
               onTap: () {
                 Navigator.pop(context);
@@ -965,7 +965,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
               },
             ),
             ListTile(
-              leading: const Icon(Icons.camera_alt, color: Color(0xFFE9610B)),
+              leading: const Icon(Icons.camera_alt, color: Color(0xFFEF0028)),
               title: const Text('Take a Photo', style: TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w600)),
               onTap: () {
                 Navigator.pop(context);
@@ -1084,7 +1084,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                     if (_isTargetShop)
                       const Text(
                         '🏬 Shop Account',
-                        style: TextStyle(color: Color(0xFFE9610B), fontSize: 11, fontWeight: FontWeight.bold),
+                        style: TextStyle(color: Color(0xFFEF0028), fontSize: 11, fontWeight: FontWeight.bold),
                       ),
                   ],
                 ),
@@ -1181,7 +1181,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
           // Message List
           Expanded(
             child: _isLoading
-                ? const Center(child: CircularProgressIndicator(color: Color(0xFFE9610B)))
+                ? const Center(child: CircularProgressIndicator(color: Color(0xFFEF0028)))
                 : (_messages.isEmpty
                     ? Center(
                         child: Column(
@@ -1190,11 +1190,11 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                             Container(
                               padding: const EdgeInsets.all(20),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFFFF7ED),
+                                color: const Color(0xFFFFF0F2),
                                 shape: BoxShape.circle,
-                                border: Border.all(color: const Color(0xFFFFEDD5)),
+                                border: Border.all(color: const Color(0xFFFFE0E6)),
                               ),
-                              child: const Icon(Icons.chat_bubble_outline_rounded, color: Color(0xFFE9610B), size: 42),
+                              child: const Icon(Icons.chat_bubble_outline_rounded, color: Color(0xFFEF0028), size: 42),
                             ),
                             const SizedBox(height: 14),
                             Text(
@@ -1351,7 +1351,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                       if (!isMe && isReelMsg && !isReelUnavailable) ...[
                                         CircleAvatar(
                                           radius: 14,
-                                          backgroundColor: const Color(0xFFE9610B),
+                                          backgroundColor: const Color(0xFFEF0028),
                                           child: Text(
                                             widget.targetUsername.isNotEmpty ? widget.targetUsername[0].toUpperCase() : 'U',
                                             style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
@@ -1367,7 +1367,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                         decoration: BoxDecoration(
                                           color: (isMediaMsg || isReelUnavailable)
                                               ? Colors.transparent
-                                              : (isMe ? const Color(0xFFE9610B) : Colors.white),
+                                              : (isMe ? const Color(0xFFEF0028) : Colors.white),
                                           borderRadius: BorderRadius.circular(20),
                                           border: (isMediaMsg || isReelUnavailable || isMe)
                                               ? null
@@ -1535,7 +1535,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                                                           children: [
                                                             CircleAvatar(
                                                               radius: 12,
-                                                              backgroundColor: const Color(0xFFE9610B),
+                                                              backgroundColor: const Color(0xFFEF0028),
                                                               child: Text(
                                                                 text.split('Reel by @').last.split(':').first[0].toUpperCase(),
                                                                 style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
@@ -1698,12 +1698,12 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                             background: Container(
                               alignment: Alignment.centerLeft,
                               padding: const EdgeInsets.only(left: 20),
-                              child: const Icon(Icons.reply_rounded, color: Color(0xFFE9610B), size: 26),
+                              child: const Icon(Icons.reply_rounded, color: Color(0xFFEF0028), size: 26),
                             ),
                             secondaryBackground: Container(
                               alignment: Alignment.centerRight,
                               padding: const EdgeInsets.only(right: 20),
-                              child: const Icon(Icons.reply_rounded, color: Color(0xFFE9610B), size: 26),
+                              child: const Icon(Icons.reply_rounded, color: Color(0xFFEF0028), size: 26),
                             ),
                             child: msgWidget,
                           );
@@ -1731,7 +1731,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                            (_replyingToMessage!['sender']?.toString().toLowerCase() == _currentUsername.toLowerCase()))
                               ? 'Replying to yourself'
                               : 'Replying to @${_replyingToMessage!['sender_username'] ?? _replyingToMessage!['sender'] ?? widget.targetUsername}',
-                          style: const TextStyle(color: Color(0xFFE9610B), fontSize: 12, fontWeight: FontWeight.bold),
+                          style: const TextStyle(color: Color(0xFFEF0028), fontSize: 12, fontWeight: FontWeight.bold),
                         ),
                         const SizedBox(height: 2),
                         Text(
@@ -1786,7 +1786,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0xFFE9610B).withOpacity(0.4)),
+          border: Border.all(color: const Color(0xFFEF0028).withOpacity(0.4)),
           boxShadow: [
             BoxShadow(
               color: Colors.black.withOpacity(0.05),
@@ -1802,7 +1802,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
             children: [
               Row(
                 children: [
-                  const Icon(Icons.mark_chat_unread_outlined, color: Color(0xFFE9610B), size: 22),
+                  const Icon(Icons.mark_chat_unread_outlined, color: Color(0xFFEF0028), size: 22),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
@@ -1837,7 +1837,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                     child: ElevatedButton(
                       onPressed: _isRespondingToRequest ? null : () => _respondToRequest('accept'),
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFFE9610B),
+                        backgroundColor: const Color(0xFFEF0028),
                         foregroundColor: Colors.white,
                         elevation: 0,
                         padding: const EdgeInsets.symmetric(vertical: 12),
@@ -1927,7 +1927,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
         child: Row(
           children: [
             IconButton(
-              icon: const Icon(Icons.camera_alt, color: Color(0xFFE9610B)),
+              icon: const Icon(Icons.camera_alt, color: Color(0xFFEF0028)),
               onPressed: _showImagePickerOptions,
             ),
             Expanded(
@@ -1960,7 +1960,7 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
                 height: 44,
                 decoration: const BoxDecoration(
                   shape: BoxShape.circle,
-                  color: Color(0xFFE9610B),
+                  color: Color(0xFFEF0028),
                 ),
                 child: const Icon(Icons.send_rounded, color: Colors.white, size: 20),
               ),

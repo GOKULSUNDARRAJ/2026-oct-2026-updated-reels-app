@@ -170,7 +170,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                       alignment: Alignment.center,
                       child: const Icon(
                         Icons.local_offer_rounded,
-                        color: Color(0xFFE9610B),
+                        color: Color(0xFFEF0028),
                         size: 14,
                       ),
                     ),
@@ -245,11 +245,18 @@ extension _HomeScreenUiPart on _HomeScreenState {
       dealData['discount'] = null;
     }
     final bool isFinal = checkIsFinalComposited(post);
-    final String rawVidUrl = post['videoUrl']?.toString() ?? post['dealVideo']?.toString() ?? post['mediaUrl']?.toString() ?? post['video_url']?.toString() ?? post['localVideoPath']?.toString() ?? '';
+    final String localVid = post['localVideoPath']?.toString() ?? '';
+    final String rawVidUrl = post['videoUrl']?.toString() ?? post['dealVideo']?.toString() ?? post['mediaUrl']?.toString() ?? post['video_url']?.toString() ?? '';
     final String resolvedVid = resolveSourceVideo(post);
-    final String videoUrl = (isFinal && rawVidUrl.isNotEmpty && rawVidUrl.startsWith('http'))
-        ? rawVidUrl
-        : (resolvedVid.isNotEmpty ? resolvedVid : rawVidUrl);
+    final bool hasVerifiedLocal = localVid.isNotEmpty &&
+        !localVid.startsWith('http') &&
+        File(localVid).existsSync() &&
+        File(localVid).lengthSync() >= 1024;
+    final String videoUrl = hasVerifiedLocal
+        ? localVid
+        : ((isFinal && rawVidUrl.isNotEmpty && rawVidUrl.startsWith('http'))
+            ? rawVidUrl
+            : (resolvedVid.isNotEmpty ? resolvedVid : rawVidUrl));
     final imageUrl = post['imageUrl']?.toString() ?? post['thumbnailUrl']?.toString() ?? post['thumbnail']?.toString() ?? post['coverUrl']?.toString() ?? post['localImagePath']?.toString() ?? '';
     final displayUserPhoto = userPhoto.isNotEmpty ? userPhoto : 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png';
 
@@ -332,7 +339,8 @@ extension _HomeScreenUiPart on _HomeScreenState {
                 ),
               ),
               const SizedBox(width: 8),
-              FeedPostFollowButton(targetUsername: username, userPhoto: userPhoto),
+              if (_userRole != 'shopowner')
+                FeedPostFollowButton(targetUsername: username, userPhoto: userPhoto),
               _buildFeedPostMoreButton(post),
             ],
           ),
@@ -343,7 +351,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                 checkIsImageMedia(post, videoUrl: videoUrl);
             final Widget playerWidget = ClipRRect(
               child: FeedVideoPlayerCard(
-                key: ValueKey('feed_player_${post['id']}_${checkIsFinalComposited(post, videoUrl: videoUrl) ? 'final' : 'pending'}_${videoUrl}_${post['localImagePath'] ?? ''}_${post['imageUrl'] ?? ''}'),
+                key: ValueKey('feed_player_${post['id']}_${checkIsFinalComposited(post, videoUrl: videoUrl) ? 'final' : 'pending'}_${rawVidUrl.isNotEmpty ? rawVidUrl : videoUrl}_${post['localImagePath'] ?? ''}_${post['imageUrl'] ?? ''}'),
                 post: post,
                 videoUrl: videoUrl,
                 imageUrl: imageUrl,
@@ -419,7 +427,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               decoration: const BoxDecoration(
                 gradient: LinearGradient(
-                  colors: [Color(0xFFF05123), Color(0xFFFF6B00)],
+                  colors: [Color(0xFFEF0028), Color(0xFFFF2A4D)],
                 ),
               ),
               child: Row(
@@ -477,7 +485,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                     child: const Text(
                       'Claim Offer',
                       style: TextStyle(
-                        color: Color(0xFFF05123),
+                        color: Color(0xFFEF0028),
                         fontSize: 12,
                         fontWeight: FontWeight.w800,
                       ),
@@ -604,13 +612,13 @@ extension _HomeScreenUiPart on _HomeScreenState {
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16.0),
-          child: RichText(
-            text: TextSpan(
-              style: const TextStyle(color: Colors.black87, fontSize: 14, height: 1.3),
+          child: Text.rich(
+            TextSpan(
+              style: const TextStyle(fontFamily: 'Inter', color: Colors.black87, fontSize: 14, height: 1.3),
               children: [
                 TextSpan(
                   text: '$username ',
-                  style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.black),
+                  style: const TextStyle(fontFamily: 'Inter', fontWeight: FontWeight.bold, color: Colors.black),
                 ),
                 TextSpan(text: captionText),
               ],
@@ -799,14 +807,14 @@ extension _HomeScreenUiPart on _HomeScreenState {
                                   Container(
                                     padding: const EdgeInsets.all(6),
                                     decoration: BoxDecoration(
-                                      color: const Color(0xFFFFF7ED),
+                                      color: const Color(0xFFFFF0F2),
                                       borderRadius: BorderRadius.circular(8),
-                                      border: Border.all(color: const Color(0xFFFED7AA)),
+                                      border: Border.all(color: const Color(0xFFFFB3C0)),
                                     ),
                                     child: const Icon(
                                       Icons.vpn_key_rounded,
                                       size: 14,
-                                      color: Color(0xFFE95325),
+                                      color: Color(0xFFEF0028),
                                     ),
                                   ),
                                   const SizedBox(width: 8),
@@ -831,12 +839,12 @@ extension _HomeScreenUiPart on _HomeScreenState {
                                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                                   decoration: BoxDecoration(
                                     color: showLoginDetails
-                                        ? const Color(0xFFFFF7ED)
+                                        ? const Color(0xFFFFF0F2)
                                         : Colors.white,
                                     borderRadius: BorderRadius.circular(20),
                                     border: Border.all(
                                       color: showLoginDetails
-                                          ? const Color(0xFFFDBA74)
+                                          ? const Color(0xFFFF8FA3)
                                           : const Color(0xFFCBD5E1),
                                     ),
                                   ),
@@ -849,7 +857,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                                             : Icons.visibility_outlined,
                                         size: 14,
                                         color: showLoginDetails
-                                            ? const Color(0xFFE95325)
+                                            ? const Color(0xFFEF0028)
                                             : const Color(0xFF475569),
                                       ),
                                       const SizedBox(width: 4),
@@ -857,7 +865,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                                         showLoginDetails ? 'Hide' : 'Show',
                                         style: TextStyle(
                                           color: showLoginDetails
-                                              ? const Color(0xFFE95325)
+                                              ? const Color(0xFFEF0028)
                                               : const Color(0xFF475569),
                                           fontSize: 11.5,
                                           fontWeight: FontWeight.w700,
@@ -1224,7 +1232,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                                       height: 24,
                                       child: CircularProgressIndicator(
                                         strokeWidth: 2.5,
-                                        color: Color(0xFFE9610B),
+                                        color: Color(0xFFEF0028),
                                       ),
                                     ),
                                   ),
@@ -1405,6 +1413,16 @@ extension _HomeScreenUiPart on _HomeScreenState {
                       () => showMyWalletBottomSheet(context),
                     ),
                     _buildCustomerMenuItem(
+                      Icons.history_rounded,
+                      'History',
+                      () => showPointsHistoryBottomSheet(context),
+                    ),
+                    _buildCustomerMenuItem(
+                      Icons.card_giftcard_rounded,
+                      'My Rewards',
+                      () => showMyRewardsBottomSheet(context),
+                    ),
+                    _buildCustomerMenuItem(
                       Icons.qr_code_rounded,
                       'Your QR Code',
                       () => showMyDdQrBottomSheet(context),
@@ -1549,7 +1567,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
           decoration: const InputDecoration(
             hintText: 'Enter your nickname',
             hintStyle: TextStyle(color: Colors.grey),
-            focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFFE9610B), width: 2)),
+            focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFFEF0028), width: 2)),
           ),
         ),
         actions: [
@@ -1559,7 +1577,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFE9610B),
+              backgroundColor: const Color(0xFFEF0028),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
             ),
             onPressed: () async {
@@ -1585,7 +1603,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
   void _shareUserProfile() async {
     final prefs = await SharedPreferences.getInstance();
     final name = prefs.getString('userName') ?? prefs.getString('username') ?? _profileName;
-    final shareText = 'Check out @$name on Insta Marketing!\nhttps://baltreels.app/profile/$name';
+    final shareText = 'Check out @$name on Cherry Shop!\nhttps://baltreels.app/profile/$name';
     try {
       await Share.share(shareText);
     } catch (_) {
@@ -1705,7 +1723,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                                       _switchTab(3);
                                     },
                                     style: ElevatedButton.styleFrom(
-                                      backgroundColor: const Color(0xFFE9610B),
+                                      backgroundColor: const Color(0xFFEF0028),
                                       foregroundColor: Colors.white,
                                       shape: RoundedRectangleBorder(
                                         borderRadius: BorderRadius.circular(8),
@@ -1750,7 +1768,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                               return ListTile(
                                 leading: CircleAvatar(
                                   radius: 22,
-                                  backgroundColor: const Color(0xFFE9610B).withOpacity(0.1),
+                                  backgroundColor: const Color(0xFFEF0028).withOpacity(0.1),
                                   backgroundImage: hasValidPhoto
                                       ? NetworkImage(photo) as ImageProvider
                                       : const AssetImage('assets/icons/avatar_placeholder.png'),
@@ -1775,6 +1793,12 @@ extension _HomeScreenUiPart on _HomeScreenState {
                                 trailing: OutlinedButton(
                                   onPressed: () async {
                                     final prefs = await SharedPreferences.getInstance();
+                                    final targetLower = username.trim().toLowerCase();
+                                    final targetId = item['id'] is int
+                                        ? item['id'] as int
+                                        : int.tryParse(item['id']?.toString() ?? '');
+                                    final shopIdStr = (item['shopId'] ?? '').toString().trim();
+
                                     await prefs.setBool('following_$username', false);
                                     FeedPostFollowButton.globalFollowNotifier.value = {
                                       'username': username,
@@ -1782,13 +1806,40 @@ extension _HomeScreenUiPart on _HomeScreenState {
                                       'userPhoto': photo,
                                     };
                                     setState(() {
-                                      _followingRestaurants.removeAt(index);
+                                      _followingRestaurants.removeWhere((e) {
+                                        final eName = (e['username'] ?? e['name'] ?? e['restaurantName'] ?? '')
+                                            .toString()
+                                            .trim()
+                                            .toLowerCase();
+                                        final eId = e['id'] is int
+                                            ? e['id'] as int
+                                            : int.tryParse(e['id']?.toString() ?? '');
+                                        if (targetId != null && eId != null && eId == targetId) return true;
+                                        return eName.isNotEmpty && eName == targetLower;
+                                      });
                                     });
                                     setSheetState(() {});
                                     await prefs.setString(
                                       'cached_following_restaurants',
                                       jsonEncode(_followingRestaurants),
                                     );
+                                    try {
+                                      final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token');
+                                      if (token != null && token.isNotEmpty) {
+                                        await http.post(
+                                          Uri.parse('${ApiConfig.baseUrl}/auth/unfollow'),
+                                          headers: {
+                                            'Content-Type': 'application/json',
+                                            'Authorization': 'Bearer $token',
+                                          },
+                                          body: jsonEncode({
+                                            if (targetId != null) 'followingId': targetId,
+                                            'targetUsername': username,
+                                            if (shopIdStr.isNotEmpty) 'shopId': shopIdStr,
+                                          }),
+                                        ).timeout(const Duration(seconds: 6));
+                                      }
+                                    } catch (_) {}
                                   },
                                   style: OutlinedButton.styleFrom(
                                     side: const BorderSide(color: Color(0xFFE2E8F0)),
@@ -1882,7 +1933,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                   const SizedBox(height: 20),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    activeColor: const Color(0xFFE9610B),
+                    activeColor: const Color(0xFFEF0028),
                     title: const Text(
                       'Private account',
                       style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
@@ -1899,7 +1950,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                   const Divider(height: 24),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    activeColor: const Color(0xFFE9610B),
+                    activeColor: const Color(0xFFEF0028),
                     title: const Text(
                       'Activity status',
                       style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
@@ -1964,7 +2015,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                   const SizedBox(height: 20),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    activeColor: const Color(0xFFE9610B),
+                    activeColor: const Color(0xFFEF0028),
                     title: const Text('Push notifications', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
                     subtitle: const Text('Receive notifications for deals and updates', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
                     value: pushEnabled,
@@ -1973,7 +2024,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                   const Divider(height: 20),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    activeColor: const Color(0xFFE9610B),
+                    activeColor: const Color(0xFFEF0028),
                     title: const Text('Chat messages', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
                     subtitle: const Text('Get notified when a restaurant replies to you', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
                     value: chatAlerts,
@@ -1982,7 +2033,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                   const Divider(height: 20),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    activeColor: const Color(0xFFE9610B),
+                    activeColor: const Color(0xFFEF0028),
                     title: const Text('Promotional alerts', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
                     subtitle: const Text('Offers, discounts, and trending reels in your city', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
                     value: promoAlerts,
@@ -2028,16 +2079,16 @@ extension _HomeScreenUiPart on _HomeScreenState {
             ),
             ListTile(
               leading: const Icon(Icons.info_outline, color: Color(0xFF162D4A)),
-              title: const Text('About Balt App', style: TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
+              title: const Text('About Cherry Shop', style: TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
               subtitle: const Text('Version 1.0.0', style: TextStyle(fontSize: 12, color: Colors.grey)),
               onTap: () => Navigator.pop(ctx),
             ),
             ListTile(
               leading: const Icon(Icons.share_outlined, color: Color(0xFF162D4A)),
-              title: const Text('Share Balt App', style: TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
+              title: const Text('Share Cherry Shop', style: TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
               onTap: () {
                 Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Sharing Balt App...')));
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Sharing Cherry Shop...')));
               },
             ),
           ],

@@ -7,6 +7,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import '../api_config.dart';
 import '../login_screen.dart';
 import '../widgets/reel_player.dart';
+import 'deal_subscription_service.dart';
+import 'monetization_service.dart';
 
 /// Centralized Global Account Status & Real-Time Event Manager.
 class AccountStatusManager with WidgetsBindingObserver {
@@ -164,11 +166,56 @@ class AccountStatusManager with WidgetsBindingObserver {
     debugPrint("LOGCAT_DEBUG: [AccountStatusManager] Received SSE event='$event', data='$rawData'");
     try {
       final Map<String, dynamic> data = jsonDecode(rawData);
+      if (event == 'policy_updated') {
+        unawaited(MonetizationService.instance.fetchConfig(forceRefresh: true));
+        unawaited(DealSubscriptionService.instance.refreshFromServer());
+        return;
+      }
+      if (event == 'subscription_updated') {
+        unawaited(_handleSubscriptionUpdatedEvent(data));
+        return;
+      }
       if (event == 'account_status_changed' || event == 'shop_status_changed' || data.containsKey('status')) {
         handleStatusChangeEvent(data);
       }
     } catch (e) {
       debugPrint("LOGCAT_DEBUG: [AccountStatusManager] SSE parse error: $e");
+    }
+  }
+
+  Future<void> _handleSubscriptionUpdatedEvent(Map<String, dynamic> data) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final identity = _resolveIdentity(prefs);
+      final myUid = identity['userId']!.trim();
+      final myEmail = identity['email']!.trim().toLowerCase();
+      final myPhoneDigits = (prefs.getString('userPhone') ?? prefs.getString('userMobile') ?? '')
+          .replaceAll(RegExp(r'[^0-9]'), '');
+      final myPhoneLast10 = myPhoneDigits.length > 10
+          ? myPhoneDigits.substring(myPhoneDigits.length - 10)
+          : myPhoneDigits;
+
+      final evUid = (data['userId'] ?? '').toString().trim();
+      final evEmail = (data['email'] ?? '').toString().trim().toLowerCase();
+      final evUserKey = (data['userKey'] ?? '').toString().trim().toLowerCase();
+      final evPhoneDigits = (data['phone'] ?? '').toString().replaceAll(RegExp(r'[^0-9]'), '');
+      final evPhoneLast10 = evPhoneDigits.length > 10
+          ? evPhoneDigits.substring(evPhoneDigits.length - 10)
+          : evPhoneDigits;
+
+      final bool matches =
+          (evUid.isNotEmpty && myUid.isNotEmpty && evUid == myUid) ||
+          (evEmail.isNotEmpty && myEmail.isNotEmpty && evEmail == myEmail) ||
+          (evUserKey.isNotEmpty && myEmail.isNotEmpty && evUserKey == 'email:$myEmail') ||
+          (evPhoneLast10.length >= 7 && myPhoneLast10.length >= 7 && evPhoneLast10 == myPhoneLast10) ||
+          (evUid.isEmpty && evEmail.isEmpty && evUserKey.isEmpty && evPhoneLast10.isEmpty);
+
+      if (matches) {
+        debugPrint("LOGCAT_DEBUG: [AccountStatusManager] Instant subscription_updated SSE matched current user — refreshing DealSubscriptionService!");
+        await DealSubscriptionService.instance.refreshFromServer();
+      }
+    } catch (e) {
+      debugPrint("LOGCAT_DEBUG: [AccountStatusManager] subscription_updated error: $e");
     }
   }
 

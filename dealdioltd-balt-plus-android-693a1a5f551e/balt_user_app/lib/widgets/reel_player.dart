@@ -5,7 +5,6 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:video_player/video_player.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -29,6 +28,7 @@ import '../audio_cache_manager.dart';
 import 'post_options_bottom_sheet.dart';
 import 'rotating_location_time_subtitle.dart';
 import '../services/reels_recommendation_service.dart';
+import '../services/saved_reels_service.dart';
 import '../services/deal_subscription_service.dart';
 
 class ReelPlayer extends StatefulWidget {
@@ -246,6 +246,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
     }
     _initLikeStateFromReel();
     _loadSavedState();
+    SavedReelsService.versionNotifier.addListener(_handleGlobalSavedChange);
     SwipeTrackerService.loadItemSwipeCount(widget.reelData);
     _swipePollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       if (mounted && widget.isFocused) {
@@ -289,6 +290,13 @@ class _ReelPlayerState extends State<ReelPlayer> {
     }
   }
 
+  void _handleGlobalSavedChange() {
+    final synced = SavedReelsService.isSavedSync(widget.reelData);
+    if (mounted && synced != _isSaved) {
+      setState(() => _isSaved = synced);
+    }
+  }
+
   void _loadSavedState() async {
     final prefs = await SharedPreferences.getInstance();
     final userRole = (prefs.getString('userRole') ?? 'user').trim().toLowerCase();
@@ -297,28 +305,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
     final isOwner = reelOwner.isNotEmpty && reelOwner == currentUsername;
     final canDelete = isOwner || userRole == 'admin' || (userRole == 'shopowner' && (reelOwner.isEmpty || reelOwner == currentUsername));
 
-    final reelId = (widget.reelData['id'] ?? widget.reelData['serverId'] ?? widget.reelData['feedItemId'])?.toString().trim();
-    bool isSaved = false;
-    if (reelId != null && reelId.isNotEmpty) {
-      isSaved = prefs.getBool('saved_post_$reelId') ?? false;
-      if (!isSaved) {
-        final savedList = prefs.getStringList('saved_posts_ids') ?? [];
-        if (savedList.contains(reelId)) {
-          isSaved = true;
-        }
-      }
-      if (!isSaved) {
-        final savedJson = prefs.getString('saved_reels_json');
-        if (savedJson != null && savedJson.isNotEmpty) {
-          try {
-            final List<dynamic> decoded = jsonDecode(savedJson);
-            if (decoded.any((r) => r is Map && (r['id']?.toString() == reelId || r['serverId']?.toString() == reelId || isSameFeedPost(Map<String, dynamic>.from(r), widget.reelData)))) {
-              isSaved = true;
-            }
-          } catch (_) {}
-        }
-      }
-    }
+    final bool isSaved = SavedReelsService.isSavedSync(widget.reelData);
     if (mounted) {
       setState(() {
         _isSaved = isSaved;
@@ -332,8 +319,8 @@ class _ReelPlayerState extends State<ReelPlayer> {
   }
 
   void _toggleSave() async {
-    final reelId = (widget.reelData['id'] ?? widget.reelData['serverId'] ?? widget.reelData['feedItemId'])?.toString().trim();
-    if (reelId == null || reelId.isEmpty) return;
+    final reelId = SavedReelsService.resolveReelId(widget.reelData);
+    if (reelId.isEmpty) return;
 
     final bool nextState = !_isSaved;
     setState(() {
@@ -345,45 +332,8 @@ class _ReelPlayerState extends State<ReelPlayer> {
       isSaved: nextState,
     );
 
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('saved_post_$reelId', nextState);
-
-    final savedList = prefs.getStringList('saved_posts_ids') ?? [];
-    if (nextState) {
-      if (!savedList.contains(reelId)) {
-        savedList.add(reelId);
-      }
-    } else {
-      savedList.remove(reelId);
-    }
-    await prefs.setStringList('saved_posts_ids', savedList);
-
-    // Sync into saved_reels_json so Saved tab & SavedReelsScreen immediately reflect the saved reel
     try {
-      List<Map<String, dynamic>> currentSaved = [];
-      final savedJson = prefs.getString('saved_reels_json');
-      if (savedJson != null && savedJson.isNotEmpty) {
-        try {
-          final List<dynamic> decoded = jsonDecode(savedJson);
-          currentSaved = decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList();
-        } catch (_) {}
-      }
-
-      final existingIndex = currentSaved.indexWhere((r) =>
-          r['id']?.toString() == reelId ||
-          r['serverId']?.toString() == reelId ||
-          isSameFeedPost(r, widget.reelData));
-
-      if (nextState) {
-        if (existingIndex < 0) {
-          currentSaved.insert(0, cleanFeedItemForJson(widget.reelData));
-        }
-      } else {
-        if (existingIndex >= 0) {
-          currentSaved.removeAt(existingIndex);
-        }
-      }
-      await prefs.setString('saved_reels_json', jsonEncode(currentSaved));
+      await SavedReelsService.toggleSave(widget.reelData, isSaved: nextState);
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -395,7 +345,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
         );
       }
     } catch (e) {
-      debugPrint('Error saving reel to saved_reels_json: $e');
+      debugPrint('Error saving reel via SavedReelsService: $e');
     }
   }
 
@@ -1819,6 +1769,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
     _swipePollTimer?.cancel();
     HomeScreen.globalPostSettingsNotifier.removeListener(_handleGlobalSettingsChange);
     FeedPostLikeButton.globalLikeNotifier.removeListener(_handleGlobalLikeChange);
+    SavedReelsService.versionNotifier.removeListener(_handleGlobalSavedChange);
     _audioPosSub?.cancel();
     _audioPosSub = null;
     _dealHideTimer?.cancel();

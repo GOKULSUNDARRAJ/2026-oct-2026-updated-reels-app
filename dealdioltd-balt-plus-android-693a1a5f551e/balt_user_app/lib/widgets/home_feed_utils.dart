@@ -11,6 +11,7 @@ import 'package:video_player/video_player.dart';
 import 'package:audioplayers/audioplayers.dart';
 import '../api_config.dart';
 import '../services/reels_recommendation_service.dart';
+import '../services/saved_reels_service.dart';
 
 /// Optimizes a video or thumbnail URL for CDN delivery.
 String optimizeMediaUrlForCdn(String? rawUrl, {bool isVideo = false}) {
@@ -1813,6 +1814,7 @@ class SwipeTrackerService {
       final numericId = int.tryParse(item['serverId']?.toString() ?? item['id']?.toString() ?? '');
       if (numericId != null && numericId < 100000000000) {
         try {
+          final identity = await UserAccountIdentity.resolve(prefs);
           final res = await http
               .post(
                 Uri.parse('${ApiConfig.baseUrl}/user/reels/$numericId/swipe'),
@@ -1821,6 +1823,7 @@ class SwipeTrackerService {
                   'type': contentType,
                   'username': currentUser,
                   'displayName': displayUser,
+                  ...identity.toBodyFields(),
                   'userPhoto': currentUserPhoto,
                   'userRole': isShopAdminApp ? 'shopowner' : 'user',
                   'shopUsername': item['username'] ?? item['brandName'] ?? '',

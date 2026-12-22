@@ -948,13 +948,13 @@ class _GameSpeechBubble extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              RichText(
-                textAlign: TextAlign.center,
-                text: TextSpan(
+              Text.rich(
+                TextSpan(
                   style: const TextStyle(
+                    fontFamily: 'Inter',
                     color: Color(0xFF111827),
                     fontSize: 16.5,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w700,
                     height: 1.32,
                     letterSpacing: -0.2,
                   ),
@@ -963,14 +963,16 @@ class _GameSpeechBubble extends StatelessWidget {
                     TextSpan(
                       text: step.messageHighlight,
                       style: const TextStyle(
+                        fontFamily: 'Inter',
                         color: Color(0xFFEF0028),
-                        fontWeight: FontWeight.w900,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
                     if (step.messageSuffix.isNotEmpty)
                       TextSpan(text: step.messageSuffix),
                   ],
                 ),
+                textAlign: TextAlign.center,
               ),
               const SizedBox(height: 12),
               Row(

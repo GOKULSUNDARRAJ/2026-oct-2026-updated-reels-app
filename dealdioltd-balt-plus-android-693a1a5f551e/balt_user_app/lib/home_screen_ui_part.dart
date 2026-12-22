@@ -92,6 +92,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
     }
 
     final bool hasMyDdDeal = resolvedShopId != null && resolvedShopId.isNotEmpty && resolvedRewardEnabled;
+    final HnfAppColors hnf = HnfAppColors.of(context);
 
     return GestureDetector(
       onTap: () async {
@@ -120,6 +121,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8.0),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
             Stack(
               clipBehavior: Clip.none,
@@ -127,14 +129,14 @@ extension _HomeScreenUiPart on _HomeScreenState {
                 Container(
                   width: 70,
                   height: 70,
-                  decoration: const BoxDecoration(
+                  decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: Color(0xFFF5F5F5),
+                    color: hnf.surfaceMuted,
                   ),
                   foregroundDecoration: BoxDecoration(
                     shape: BoxShape.circle,
                     border: Border.all(
-                      color: const Color(0xFFE2E8F0),
+                      color: hnf.borderStrong,
                       width: 1.5,
                     ),
                   ),
@@ -155,7 +157,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                               fadeOutDuration: Duration.zero,
                               placeholderFadeInDuration: Duration.zero,
                               useOldImageOnUrlChange: true,
-                              placeholder: (_, __) => const ColoredBox(color: Color(0xFFF5F5F5)),
+                              placeholder: (_, __) => ColoredBox(color: hnf.surfaceMuted),
                               errorWidget: (_, __, ___) => Image.asset(
                                 'assets/icons/avatar_placeholder.png',
                                 width: 70,
@@ -181,14 +183,14 @@ extension _HomeScreenUiPart on _HomeScreenState {
                       width: 24,
                       height: 24,
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: hnf.surfaceCard,
                         shape: BoxShape.circle,
-                        border: Border.all(color: const Color(0xFFE2E8F0), width: 1.0),
+                        border: Border.all(color: hnf.borderStrong, width: 1.0),
                       ),
                       alignment: Alignment.center,
-                      child: const Icon(
+                      child: Icon(
                         Icons.local_offer_rounded,
-                        color: Color(0xFFEF0028),
+                        color: hnf.primary,
                         size: 14,
                       ),
                     ),
@@ -197,16 +199,17 @@ extension _HomeScreenUiPart on _HomeScreenState {
             ),
             const SizedBox(height: 6),
             SizedBox(
-              width: 75,
+              width: 78,
               child: Text(
                 name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
-                style: const TextStyle(
-                  color: Colors.black87,
+                style: TextStyle(
+                  fontFamily: kAppFontFamily,
+                  color: hnf.ink,
                   fontSize: 12,
-                  fontWeight: FontWeight.bold,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ),
@@ -280,12 +283,15 @@ extension _HomeScreenUiPart on _HomeScreenState {
             : (resolvedVid.isNotEmpty ? resolvedVid : rawVidUrl));
     final imageUrl = post['imageUrl']?.toString() ?? post['thumbnailUrl']?.toString() ?? post['thumbnail']?.toString() ?? post['coverUrl']?.toString() ?? post['localImagePath']?.toString() ?? '';
     final displayUserPhoto = userPhoto.isNotEmpty ? userPhoto : 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_100/empty_user.png';
+    final HnfAppColors hnf = HnfAppColors.of(context);
+    final bool isDarkApp = Theme.of(context).brightness == Brightness.dark;
+    final double hPad = ResponsiveLayout.horizontalPadding(context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+          padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 8.0),
           child: Row(
             children: [
               Expanded(
@@ -337,7 +343,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                         height: 40,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: Colors.grey[200],
+                          color: hnf.surfaceMuted,
                           image: (userPhoto.isNotEmpty &&
                                   userPhoto.startsWith('http') &&
                                   !userPhoto.contains('photo-1568901346375'))
@@ -361,9 +367,10 @@ extension _HomeScreenUiPart on _HomeScreenState {
                               username,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.black,
-                                fontWeight: FontWeight.bold,
+                              style: TextStyle(
+                                fontFamily: kAppFontFamily,
+                                color: hnf.ink,
+                                fontWeight: FontWeight.w700,
                                 fontSize: 16,
                               ),
                             ),
@@ -371,7 +378,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                             RotatingLocationTimeSubtitle(
                               location: location,
                               createdAt: post['createdAt'] ?? post['created_at'] ?? post['id'],
-                              isDarkTheme: false,
+                              isDarkTheme: isDarkApp,
                             ),
                           ],
                         ),
@@ -487,15 +494,13 @@ extension _HomeScreenUiPart on _HomeScreenState {
                 },
                 child: Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 12),
                   decoration: BoxDecoration(
                     gradient: isClaimed
-                        ? const LinearGradient(
-                            colors: [Color(0xFF0B6638), Color(0xFF059669)],
+                        ? LinearGradient(
+                            colors: [hnf.accent, hnf.accent.withValues(alpha: 0.85)],
                           )
-                        : const LinearGradient(
-                            colors: [Color(0xFFEF0028), Color(0xFFFF2A4D)],
-                          ),
+                        : hnf.heroGradient,
                   ),
                   child: Row(
                     children: [
@@ -515,9 +520,10 @@ extension _HomeScreenUiPart on _HomeScreenState {
                                   ? 'Exclusive Deal Available'
                                   : (dealData['dealTitle'] ?? 'Claim Offer').toString()),
                           style: const TextStyle(
+                            fontFamily: kAppFontFamily,
                             color: Colors.white,
                             fontSize: 14.5,
-                            fontWeight: FontWeight.bold,
+                            fontWeight: FontWeight.w700,
                           ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -528,15 +534,16 @@ extension _HomeScreenUiPart on _HomeScreenState {
                           margin: const EdgeInsets.only(left: 6),
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.22),
+                            color: Colors.white.withValues(alpha: 0.22),
                             borderRadius: BorderRadius.circular(10),
                           ),
                           child: Text(
                             dealData['discount'].toString(),
                             style: const TextStyle(
+                              fontFamily: kAppFontFamily,
                               color: Colors.white,
                               fontSize: 11,
-                              fontWeight: FontWeight.w800,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
                         ),
@@ -546,9 +553,10 @@ extension _HomeScreenUiPart on _HomeScreenState {
                         Text(
                           (dealData['offerPrice'] ?? dealData['dealPrice']).toString(),
                           style: const TextStyle(
+                            fontFamily: kAppFontFamily,
                             color: Colors.white,
                             fontSize: 14,
-                            fontWeight: FontWeight.w900,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
                       ],
@@ -698,13 +706,13 @@ extension _HomeScreenUiPart on _HomeScreenState {
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16.0),
-          child: RichText(
-            text: TextSpan(
-              style: const TextStyle(color: Colors.black87, fontSize: 14, height: 1.3),
+          child: Text.rich(
+            TextSpan(
+              style: const TextStyle(fontFamily: 'Inter', color: Colors.black87, fontSize: 14, height: 1.3),
               children: [
                 TextSpan(
                   text: '$username ',
-                  style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.black),
+                  style: const TextStyle(fontFamily: 'Inter', fontWeight: FontWeight.bold, color: Colors.black),
                 ),
                 TextSpan(text: captionText),
               ],
@@ -829,14 +837,29 @@ extension _HomeScreenUiPart on _HomeScreenState {
                       try {
                         final prefs = await SharedPreferences.getInstance();
                         final preservedDeviceId = prefs.getString('mydd_device_id');
+                        final preservedAdminMyddBaseUrl =
+                            prefs.getString('admin_mydd_base_url_v1');
                         await prefs.clear();
                         if (preservedDeviceId != null && preservedDeviceId.isNotEmpty) {
                           await prefs.setString('mydd_device_id', preservedDeviceId);
                         }
+                        if (preservedAdminMyddBaseUrl != null &&
+                            preservedAdminMyddBaseUrl.isNotEmpty) {
+                          await prefs.setString(
+                            'admin_mydd_base_url_v1',
+                            preservedAdminMyddBaseUrl,
+                          );
+                        }
                         MyWalletBottomSheet.clearSessionCache();
+                        SwipedReelsDealsService.clearSessionCache();
+                        DealClaimStateTracker.clearSessionCache();
+                        SavedReelsService.clearSessionCache();
+                        SavedDealsService.clearSessionCache();
+                        DealSubscriptionService.instance.resetSession();
                         await FeedPostFollowButton.clearSessionCache(prefs: prefs);
                         MyDDAuthService.clearRateLimitState();
                         await ReelsCacheManager.instance.emptyCache();
+                        RedCherryRewardsLauncher.clearSession();
                         await FirebaseAuth.instance.signOut();
                         HomeScreen.newPostNotifier.value = null;
                         HomeScreen.globalDeletedPostNotifier.value = null;
@@ -1010,110 +1033,29 @@ extension _HomeScreenUiPart on _HomeScreenState {
               : (prefs.getString('userPhoto') ?? prefs.getString('profilePhoto') ?? '');
 
           return SafeArea(
-            child: SingleChildScrollView(
-              physics: const BouncingScrollPhysics(),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
-                child: Column(
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            bottom: false,
+            child: CustomScrollView(
+              physics: const BouncingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics(),
+              ),
+              slivers: [
+                SliverPersistentHeader(
+                  pinned: true,
+                  delegate: CollapsingProfileHeaderDelegate(
+                    name: name,
+                    displayPhone: displayPhone,
+                    bio: currentBio,
+                    photoUrl: photoToUse,
+                    onBack: () => _handleBackPress(),
+                    onQrTap: () => showMyDdQrBottomSheet(context),
+                  ),
+                ),
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16.0, 2.0, 16.0, 120.0),
+                    child: Column(
                       children: [
-                        IconButton(
-                          icon: const Icon(Icons.arrow_back, color: Colors.black, size: 26),
-                          onPressed: () => _handleBackPress(),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.qr_code_2_rounded, color: Colors.black87, size: 26),
-                          tooltip: 'Your QR Code',
-                          onPressed: () => showMyDdQrBottomSheet(context),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    // Centered Large Circle Avatar
-                    Center(
-                      child: Container(
-                        width: 110,
-                        height: 110,
-                        decoration: const BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Color(0xFFE2E8F0),
-                        ),
-                        child: ClipOval(
-                          child: (photoToUse.isNotEmpty &&
-                                  photoToUse.startsWith('http') &&
-                                  !photoToUse.contains('photo-1494790108377') &&
-                                  !photoToUse.contains('photo-1568901346375'))
-                              ? CachedNetworkImage(
-                                  imageUrl: photoToUse,
-                                  cacheKey: photoToUse,
-                                  width: 110,
-                                  height: 110,
-                                  memCacheWidth: 330,
-                                  fit: BoxFit.cover,
-                                  fadeInDuration: Duration.zero,
-                                  fadeOutDuration: Duration.zero,
-                                  placeholderFadeInDuration: Duration.zero,
-                                  useOldImageOnUrlChange: true,
-                                  placeholder: (context, url) => const ColoredBox(color: Color(0xFFE2E8F0)),
-                                  errorWidget: (context, url, error) => const Center(
-                                    child: Icon(Icons.person, size: 70, color: Color(0xFFCBD5E1)),
-                                  ),
-                                )
-                              : (photoToUse.isNotEmpty && File(photoToUse).existsSync())
-                                  ? Image.file(
-                                      File(photoToUse),
-                                      width: 110,
-                                      height: 110,
-                                      fit: BoxFit.cover,
-                                    )
-                                  : const Center(
-                                      child: Icon(Icons.person, size: 70, color: Color(0xFFCBD5E1)),
-                                    ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    // Username
-                    Center(
-                      child: Text(
-                        name,
-                        style: const TextStyle(
-                          color: Color(0xFF0F172A),
-                          fontSize: 22,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    // Phone / Subtitle
-                    Center(
-                      child: Text(
-                        displayPhone,
-                        style: const TextStyle(
-                          color: Color(0xFF94A3B8),
-                          fontSize: 14,
-                          letterSpacing: 0.3,
-                        ),
-                      ),
-                    ),
-                    if (currentBio.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Center(
-                        child: Text(
-                          currentBio,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: Color(0xFF64748B),
-                            fontSize: 13,
-                          ),
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 18),
-
-                    // Buttons Row: [Edit profile] [Share profile] [QR Code]
+                        // Buttons Row: [Edit profile] [My Wallet] [QR Code]
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 8.0),
                       child: Row(
@@ -1242,19 +1184,23 @@ extension _HomeScreenUiPart on _HomeScreenState {
                     ValueListenableBuilder<DealSubscriptionStatus>(
                       valueListenable: DealSubscriptionService.instance.statusNotifier,
                       builder: (context, subStatus, _) {
+                        final HnfAppColors hnf = HnfAppColors.of(context);
                         final bool isSub = subStatus.hasValidActiveSubscription;
+                        final bool isFreePkg = subStatus.isFreeMode;
                         final bool isLocked = subStatus.isLocked;
                         final String badgeText = isSub
                             ? 'Unlimited · ${subStatus.daysRemaining}d'
-                            : (isLocked
-                                ? '£2 / month'
-                                : '${subStatus.remainingFreeSwipes}/${subStatus.freeLimit} Free');
-                        final Color badgeBg = isSub
-                            ? const Color(0xFFECFDF5)
-                            : (isLocked ? const Color(0xFFFEF2F2) : const Color(0xFFFFF0F2));
-                        final Color badgeFg = isSub
-                            ? const Color(0xFF047857)
-                            : (isLocked ? const Color(0xFFDC2626) : const Color(0xFFEF0028));
+                            : (isFreePkg
+                                ? (subStatus.inFreeTrial
+                                    ? '${subStatus.remainingFreeSwipes}/${subStatus.effectiveTrialLimit} Free'
+                                    : 'Free Mode')
+                                : (isLocked
+                                    ? '£2 / month'
+                                    : '${subStatus.remainingFreeSwipes}/${subStatus.effectiveTrialLimit} Free'));
+                        final Color badgeBg = (isSub || isFreePkg)
+                            ? hnf.accentTint
+                            : hnf.primaryTint;
+                        final Color badgeFg = (isSub || isFreePkg) ? hnf.accent : hnf.primary;
 
                         return _buildCustomerMenuItem(
                           Icons.workspace_premium_rounded,
@@ -1270,9 +1216,10 @@ extension _HomeScreenUiPart on _HomeScreenState {
                             child: Text(
                               badgeText,
                               style: TextStyle(
+                                fontFamily: kAppFontFamily,
                                 color: badgeFg,
                                 fontSize: 11.5,
-                                fontWeight: FontWeight.w800,
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
                           ),
@@ -1282,6 +1229,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                     ValueListenableBuilder<int>(
                       valueListenable: DealClaimStateTracker.versionNotifier,
                       builder: (context, _, __) {
+                        final HnfAppColors hnf = HnfAppColors.of(context);
                         SwipedReelsDealsService.prefetchCount();
                         final int swipedDealsCount = DealClaimStateTracker.swipedDealsCountSync;
                         return _buildCustomerMenuItem(
@@ -1292,18 +1240,58 @@ extension _HomeScreenUiPart on _HomeScreenState {
                               ? Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                   decoration: BoxDecoration(
-                                    color: const Color(0xFFFFF0F2),
+                                    color: hnf.primaryTint,
                                     borderRadius: BorderRadius.circular(12),
                                     border: Border.all(
-                                      color: const Color(0xFFEF0028).withValues(alpha: 0.25),
+                                      color: hnf.primary.withValues(alpha: 0.25),
                                     ),
                                   ),
                                   child: Text(
                                     '$swipedDealsCount Claimed',
-                                    style: const TextStyle(
-                                      color: Color(0xFFEF0028),
+                                    style: TextStyle(
+                                      fontFamily: kAppFontFamily,
+                                      color: hnf.primary,
                                       fontSize: 11.5,
-                                      fontWeight: FontWeight.w800,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                )
+                              : null,
+                        );
+                      },
+                    ),
+                    ValueListenableBuilder<int>(
+                      valueListenable: SavedDealsService.versionNotifier,
+                      builder: (context, _, __) {
+                        final HnfAppColors hnf = HnfAppColors.of(context);
+                        SavedDealsService.prefetchCount();
+                        final int savedDealsCount = SavedDealsService.savedDealsCountSync;
+                        return _buildCustomerMenuItem(
+                          Icons.bookmarks_outlined,
+                          'Saved Deals',
+                          () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(builder: (_) => const SavedDealsScreen()),
+                            );
+                          },
+                          trailing: savedDealsCount > 0
+                              ? Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: hnf.primaryTint,
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: hnf.primary.withValues(alpha: 0.25),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    '$savedDealsCount Saved',
+                                    style: TextStyle(
+                                      fontFamily: kAppFontFamily,
+                                      color: hnf.primary,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
                                     ),
                                   ),
                                 )
@@ -1375,7 +1363,9 @@ extension _HomeScreenUiPart on _HomeScreenState {
                 ),
               ),
             ),
-          );
+          ],
+        ),
+      );
         }
       },
     );
@@ -1386,21 +1376,25 @@ extension _HomeScreenUiPart on _HomeScreenState {
     required String label,
     required VoidCallback onTap,
   }) {
+    final HnfAppColors hnf = HnfAppColors.of(context);
     return Expanded(
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(8),
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8.0),
+          padding: const EdgeInsets.symmetric(vertical: 8.0, horizontal: 2.0),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, color: const Color(0xFF162D4A), size: 26),
+              Icon(icon, color: hnf.ink, size: 26),
               const SizedBox(height: 6),
               Text(
                 label,
-                style: const TextStyle(
-                  color: Color(0xFF64748B),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: kAppFontFamily,
+                  color: hnf.inkMuted,
                   fontSize: 12,
                   fontWeight: FontWeight.w500,
                 ),
@@ -1413,6 +1407,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
   }
 
   Widget _buildCustomerMenuItem(IconData icon, String title, VoidCallback onTap, {Widget? trailing}) {
+    final HnfAppColors hnf = HnfAppColors.of(context);
     return Column(
       children: [
         InkWell(
@@ -1421,13 +1416,14 @@ extension _HomeScreenUiPart on _HomeScreenState {
             padding: const EdgeInsets.symmetric(vertical: 16.0, horizontal: 8.0),
             child: Row(
               children: [
-                Icon(icon, color: const Color(0xFF162D4A), size: 24),
+                Icon(icon, color: hnf.ink, size: 24),
                 const SizedBox(width: 18),
                 Expanded(
                   child: Text(
                     title,
-                    style: const TextStyle(
-                      color: Color(0xFF0F172A),
+                    style: TextStyle(
+                      fontFamily: kAppFontFamily,
+                      color: hnf.ink,
                       fontSize: 16,
                       fontWeight: FontWeight.w600,
                     ),
@@ -1437,16 +1433,16 @@ extension _HomeScreenUiPart on _HomeScreenState {
                   trailing,
                   const SizedBox(width: 6),
                 ],
-                const Icon(
+                Icon(
                   Icons.chevron_right_rounded,
-                  color: Color(0xFFCBD5E1),
+                  color: hnf.borderStrong,
                   size: 22,
                 ),
               ],
             ),
           ),
         ),
-        const Divider(color: Color(0xFFF1F5F9), height: 1, thickness: 1),
+        Divider(color: hnf.border, height: 1, thickness: 1),
       ],
     );
   }

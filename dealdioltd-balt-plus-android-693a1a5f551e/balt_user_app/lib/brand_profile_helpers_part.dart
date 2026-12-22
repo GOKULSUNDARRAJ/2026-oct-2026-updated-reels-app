@@ -1237,9 +1237,6 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
         brandAddress: _address.isNotEmpty ? _address : _location,
       );
     }
-    if (_shopDeals.isEmpty) {
-      _shopDeals = _getDefaultShopDeals();
-    }
     setState(() {
       _isLoadingRewards = true;
     });
@@ -1285,7 +1282,7 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
           final parsedDeals = rawDeals.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
           setState(() {
             _shopRewardsData = data;
-            _shopDeals = parsedDeals.isNotEmpty ? parsedDeals : _getDefaultShopDeals();
+            _shopDeals = parsedDeals;
             _ddFollowersCount = ddFollowers;
             _ddVisitCount = ddVisits;
             _isLoadingRewards = false;
@@ -1362,9 +1359,7 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
       );
     }
 
-    final List<Map<String, dynamic>> displayDeals = _shopDeals.isNotEmpty
-        ? _shopDeals
-        : _getDefaultShopDeals();
+    final List<Map<String, dynamic>> displayDeals = _shopDeals;
 
     if (displayDeals.isEmpty) {
       return DynamicStickyTabScrollView(
@@ -1507,7 +1502,9 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
   }
 
   Widget _buildDealCard(Map<String, dynamic> deal, {bool isGrid = false}) {
-    final title = (deal['dealName'] ?? deal['dealTitle'] ?? deal['title'] ?? 'SPECIAL OFFER').toString().trim().toUpperCase();
+    final title = _decodeDealText(
+      (deal['dealName'] ?? deal['dealTitle'] ?? deal['title'] ?? 'SPECIAL OFFER').toString(),
+    ).toUpperCase();
     final image = (deal['dealImage'] ?? deal['image'] ?? '').toString().trim();
 
     // Parse discount
@@ -1517,7 +1514,7 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
     final discountText = hasDiscount ? '$rawDiscount% off' : '';
 
     // Parse prices
-    final currency = (deal['productCurrency'] ?? 'Rs').toString().trim();
+    final currency = _decodeDealText((deal['productCurrency'] ?? '£').toString());
     String finalPrice = (deal['productFinalPrice'] ?? deal['dealFinalPrice'] ?? deal['price'] ?? deal['offerPrice'] ?? '').toString().trim();
     String originalPrice = (deal['productPrice'] ?? deal['dealPrice'] ?? deal['originalPrice'] ?? '').toString().trim();
 
@@ -1711,72 +1708,15 @@ extension _BrandProfileHelpersPart on _BrandProfileScreenState {
     return trimmed;
   }
 
-  List<Map<String, dynamic>> _getDefaultShopDeals() {
-    return [
-      {
-        'dealId': 'makkal_deal_munchee',
-        'productId': '677050',
-        'dealName': 'MUNCHEE SUPER CREAM CRACKER 190G',
-        'dealImage': 'https://m.media-amazon.com/images/I/71RNJ4NIXGL.jpg',
-        'dealDescription': 'Munchee Super Cream Cracker 190g',
-        'productPrice': '200',
-        'productDiscountPercentage': '30',
-        'productFinalPrice': '140',
-        'productCurrency': 'Rs',
-        'dealExpiredDate': '277 days left',
-        'dealAvailability': '27.10.2026 - 31.07.2027',
-        'agentName': 'SPAR Supermarket - Thalawathugoda',
-        'agentDistance': '685.14km',
-        'source': 'shop_catalog',
-      },
-      {
-        'dealId': 'makkal_deal_1',
-        'productId': '677051',
-        'dealName': 'STEUARTS ORIGINAL BOPF TEA 400G',
-        'dealImage': 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_800/agent/banner/1669644441922.jpg',
-        'dealDescription': 'Finest Ceylon BOPF Black Tea from Steuarts. Pure Ceylon richness in every cup.',
-        'productPrice': '650',
-        'productDiscountPercentage': '29',
-        'productFinalPrice': '460',
-        'productCurrency': 'Rs',
-        'dealExpiredDate': '277 days left',
-        'dealAvailability': '27.10.2026 - 31.07.2027',
-        'agentName': 'SPAR Supermarket - Thalawathugoda',
-        'agentDistance': '685.14km',
-        'source': 'shop_catalog',
-      },
-      {
-        'dealId': 'makkal_deal_2',
-        'productId': '677052',
-        'dealName': 'MAGGI COCONUT MILK POWDER 300G',
-        'dealImage': 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_800/agent/banner/1669644546349.jpg',
-        'dealDescription': 'Authentic Sri Lankan Coconut Milk Powder for curries, desserts and cooking.',
-        'productPrice': '750',
-        'productDiscountPercentage': '15',
-        'productFinalPrice': '640',
-        'productCurrency': 'Rs',
-        'dealExpiredDate': '277 days left',
-        'dealAvailability': '27.10.2026 - 31.07.2027',
-        'agentName': 'SPAR Supermarket - Thalawathugoda',
-        'agentDistance': '685.14km',
-        'source': 'shop_catalog',
-      },
-      {
-        'dealId': 'makkal_deal_3',
-        'productId': '677053',
-        'dealName': 'CEYLON SPICES & CURRY POWDER COMBO',
-        'dealImage': 'https://res.cloudinary.com/ddpoints/f_auto,q_auto,w_800/agent/banner/1669644615949.jpg',
-        'dealDescription': 'Roasted curry powder and selected spices combo for aromatic traditional curry.',
-        'productPrice': '1600',
-        'productDiscountPercentage': '31',
-        'productFinalPrice': '1100',
-        'productCurrency': 'Rs',
-        'dealExpiredDate': '277 days left',
-        'dealAvailability': '27.10.2026 - 31.07.2027',
-        'agentName': 'SPAR Supermarket - Thalawathugoda',
-        'agentDistance': '685.14km',
-        'source': 'shop_catalog',
-      },
-    ];
+  String _decodeDealText(String raw) {
+    return raw
+        .replaceAll(RegExp(r'&pound;', caseSensitive: false), '£')
+        .replaceAll(RegExp(r'&euro;', caseSensitive: false), '€')
+        .replaceAll(RegExp(r'&amp;', caseSensitive: false), '&')
+        .replaceAll(RegExp(r'&rsquo;|&#39;|&apos;|&lsquo;', caseSensitive: false), "'")
+        .replaceAll(RegExp(r'&quot;', caseSensitive: false), '"')
+        .replaceAll(RegExp(r'&nbsp;', caseSensitive: false), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
   }
 }

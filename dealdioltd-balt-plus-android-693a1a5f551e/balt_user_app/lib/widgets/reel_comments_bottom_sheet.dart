@@ -597,14 +597,14 @@ class _ReelCommentsBottomSheetState extends State<ReelCommentsBottomSheet> {
                 const SizedBox(height: 3),
 
                 // Comment Text (with blue @mention styling)
-                RichText(
-                  text: TextSpan(
-                    style: const TextStyle(color: Colors.black87, fontSize: 14, height: 1.3),
+                Text.rich(
+                  TextSpan(
+                    style: const TextStyle(fontFamily: 'Inter', color: Colors.black87, fontSize: 14, height: 1.3),
                     children: [
                       if (mentionPart.isNotEmpty)
                         TextSpan(
                           text: '$mentionPart ',
-                          style: const TextStyle(color: Color(0xFF2563EB), fontWeight: FontWeight.w600),
+                          style: const TextStyle(fontFamily: 'Inter', color: Color(0xFF2563EB), fontWeight: FontWeight.w600),
                         ),
                       TextSpan(text: restText),
                     ],

@@ -1,13 +1,69 @@
-import 'dart:convert';
-import 'dart:math';
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:video_player/video_player.dart';
-import 'package:http/http.dart' as http;
-import 'edit_reel_screen.dart'; // To access VideoClip, AudioClip, TextClip, etc.
+import 'edit_reel_screen.dart';
+import 'services/gemini_media_ai_service.dart';
 
-// --- FAL.AI CONFIGURATION ---
-// Paste your fal.ai API Key here.
-const String FAL_API_KEY = "bc998304-09f2-407f-875f-6ccdfd6baaec:a1b925b5940f250dff6024434fd12df7"; 
+class _AttachedMedia {
+  final String pathOrUrl;
+  final bool isVideo;
+  final String label;
+  final Uint8List? thumbnailBytes;
+  final int? sourceClipIndex;
+  final Duration? trimStart;
+  final Duration? trimEnd;
+  final String? interactionId;
+
+  const _AttachedMedia({
+    required this.pathOrUrl,
+    required this.isVideo,
+    required this.label,
+    this.thumbnailBytes,
+    this.sourceClipIndex,
+    this.trimStart,
+    this.trimEnd,
+    this.interactionId,
+  });
+}
+
+class _ChatEntry {
+  final String id;
+  final bool isUser;
+  String text;
+  final bool isError;
+  final bool isLoading;
+  final String? mediaPath;
+  final bool isVideoMedia;
+  final String? aspectRatio;
+  final String? interactionId;
+  final String? modelUsed;
+  final String? prompt;
+  final int? sourceClipIndex;
+  final int? tokensUsed;
+  final String? attachmentThumbPath;
+  final bool attachmentIsVideo;
+
+  _ChatEntry({
+    required this.id,
+    required this.isUser,
+    required this.text,
+    this.isError = false,
+    this.isLoading = false,
+    this.mediaPath,
+    this.isVideoMedia = false,
+    this.aspectRatio,
+    this.interactionId,
+    this.modelUsed,
+    this.prompt,
+    this.sourceClipIndex,
+    this.tokensUsed,
+    this.attachmentThumbPath,
+    this.attachmentIsVideo = false,
+  });
+}
 
 class AIGenerationScreen extends StatefulWidget {
   final List<VideoClip> videoClips;
@@ -28,727 +84,825 @@ class AIGenerationScreen extends StatefulWidget {
 }
 
 class _AIGenerationScreenState extends State<AIGenerationScreen> {
-  final TextEditingController _chatInputController = TextEditingController();
-  final ScrollController _chatScrollController = ScrollController();
+  final TextEditingController _promptController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
+  final ImagePicker _imagePicker = ImagePicker();
+  final GeminiMediaAIService _aiService = GeminiMediaAIService.instance;
 
-  // Chat messages
-  final List<Map<String, dynamic>> _messages = [];
+  final List<_ChatEntry> _messages = [];
 
-  // Active generated / edited media state
-  bool _hasActiveMedia = false;
-  bool _isImageMedia = true;
-  String _currentPrompt = "";       // Original generation prompt (e.g. "car")
-  String _currentImagePromptUrl = "";
-  List<String> _editHistory = [];     // Ordered list of edit instructions applied
-  Map<String, dynamic>? _replyMessage; // The specific AI message being replied to (for edits)
-  int _currentSeed = 42; // Preserve seed to keep images consistent during edits
-  double _aspectRatio = 1.0;
-  String _overlayText = "";
-  String _brandingText = ""; // Dynamic branding overlay parsed from prompts
-  Color _overlayBgColor = Colors.transparent;
-  bool _isSlowMotion = false;
-  bool _pixarStyle = false;
+  GeminiMediaMode _mode = GeminiMediaMode.generateImage;
+  String _aspectRatio = '9:16';
+  int _videoDurationSec = 5;
+  String _videoResolution = '720p';
 
-  TextStyle _overlayTextStyle = const TextStyle(
-    fontFamily: 'Roboto',
-    fontSize: 24,
-    color: Colors.white,
-    fontWeight: FontWeight.bold,
-    shadows: [
-      Shadow(blurRadius: 8.0, color: Colors.black54, offset: Offset(2.0, 2.0)),
-    ],
-  );
-
-  // Video Player state
-  VideoPlayerController? _previewVideoController;
-  bool _isVideoInitialized = false;
+  _AttachedMedia? _attachment;
+  AdminAiConfig _adminConfig = const AdminAiConfig();
+  bool _loadingConfig = true;
+  bool _hasApiKey = false;
+  bool _isBusy = false;
+  GeminiCancelToken? _activeCancelToken;
 
   @override
   void initState() {
     super.initState();
-    // Start with a completely blank chat screen as requested
+    _initFromTimeline();
+    _refreshAdminConfig();
   }
 
   @override
   void dispose() {
-    _chatInputController.dispose();
-    _chatScrollController.dispose();
-    _previewVideoController?.dispose();
+    _activeCancelToken?.cancel();
+    _promptController.dispose();
+    _scrollController.dispose();
     super.dispose();
+  }
+
+  /// Automatically pre-attaches the first clip from the Reel Editor timeline if available.
+  void _initFromTimeline() {
+    if (widget.videoClips.isEmpty) return;
+    final first = widget.videoClips.first;
+    final path = first.mediaPath ?? first.mockUrl;
+    if (path == null || path.isEmpty) return;
+
+    _attachment = _AttachedMedia(
+      pathOrUrl: path,
+      isVideo: first.isVideo,
+      label: first.isVideo ? 'Timeline Video Clip 1' : 'Timeline Photo Clip 1',
+      thumbnailBytes: first.thumbnailBytes,
+      sourceClipIndex: 0,
+      trimStart: first.trimStart,
+      trimEnd: first.trimEnd,
+    );
+    _mode = first.isVideo ? GeminiMediaMode.editVideo : GeminiMediaMode.editImage;
+  }
+
+  Future<void> _refreshAdminConfig() async {
+    if (mounted) setState(() => _loadingConfig = true);
+    final cfg = await _aiService.fetchAdminConfig();
+    final key = await _aiService.getApiKey();
+    if (!mounted) return;
+    setState(() {
+      _adminConfig = cfg;
+      _hasApiKey = key.isNotEmpty;
+      _loadingConfig = false;
+    });
   }
 
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_chatScrollController.hasClients) {
-        _chatScrollController.animateTo(
-          _chatScrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 300),
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          _scrollController.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 280),
           curve: Curves.easeOut,
         );
       }
     });
   }
 
-  void _sendMessage(String text) {
-    if (text.trim().isEmpty) return;
-
+  void _setMode(GeminiMediaMode nextMode) {
     setState(() {
-      _messages.add({'sender': 'user', 'text': text});
+      _mode = nextMode;
+      // Gemini Omni supports 9:16 and 16:9 for video
+      if ((nextMode == GeminiMediaMode.generateVideo || nextMode == GeminiMediaMode.editVideo) &&
+          _aspectRatio != '9:16' &&
+          _aspectRatio != '16:9') {
+        _aspectRatio = '9:16';
+      }
+      // Clear mismatched attachment type when switching modes explicitly
+      if (nextMode == GeminiMediaMode.editImage && _attachment != null && _attachment!.isVideo) {
+        _attachment = null;
+      } else if (nextMode == GeminiMediaMode.editVideo && _attachment != null && !_attachment!.isVideo) {
+        _attachment = null;
+      } else if (nextMode == GeminiMediaMode.generateImage) {
+        _attachment = null;
+      }
     });
-    _chatInputController.clear();
-    _scrollToBottom();
-
-    // AI Analysis Agent routing
-    Future.delayed(const Duration(milliseconds: 1000), () {
-      _analyzeAndProcess(text);
-    });
   }
 
-  void _initVideoPlayer(String url) async {
-    setState(() {
-      _isVideoInitialized = false;
-    });
-    await _previewVideoController?.dispose();
-    _previewVideoController = VideoPlayerController.networkUrl(Uri.parse(url));
-    try {
-      await _previewVideoController!.initialize();
-      _previewVideoController!.setLooping(true);
-      _previewVideoController!.play();
-      setState(() {
-        _isVideoInitialized = true;
-      });
-    } catch (e) {
-      debugPrint("Error initializing video player: $e");
-    }
-  }
+  // --- Attachment Pickers (+ Button) ---
 
-  void _analyzeAndProcess(String prompt) {
-    final q = prompt.toLowerCase().trim();
-
-    // Check if the prompt is an EDIT request or if we already have generated/active media we are modifying
-    final bool isEditRequest = q.contains('remove') ||
-        q.contains('replace') ||
-        q.contains('make') && (q.contains('slow') || q.contains('movie') || q.contains('pixar') || q.contains('style')) ||
-        q.contains('change') ||
-        RegExp(r'\badd\b').hasMatch(q) ||
-        RegExp(r'\bname\b').hasMatch(q) ||
-        q.contains('subtitle') ||
-        q.contains('turn this into') ||
-        q.contains('watermark') ||
-        q.contains('9:16') ||
-        q.contains('vertical') ||
-        q.contains('horizontal') ||
-        q.contains('widescreen') ||
-        q.contains('16:9') ||
-        _hasActiveMedia; // PERSIST: If media is active, continue editing it directly unless a new generate prompt is explicitly sent
-
-    final bool isGenerateRequest = q.contains('create') ||
-        q.contains('generate') ||
-        q.contains('make') && (q.contains('shot') || q.contains('video') || q.contains('image') || q.contains('invitation'));
-
-    final bool hasMedia = widget.videoClips.isNotEmpty || _hasActiveMedia;
-
-    if (_replyMessage != null) {
-      debugPrint("[FAL.AI] -> Routed to EDIT (Reply to specific message)");
-      // Restore the state from the message we are replying to
-      setState(() {
-        _hasActiveMedia = true;
-        _isImageMedia = true;
-        _currentImagePromptUrl = _replyMessage!['imageUrl'] ?? "";
-        _currentPrompt = _replyMessage!['basePrompt'] ?? "";
-        _editHistory.clear(); // We are starting a new edit branch from this image
-      });
-      _handleEditPrompt(prompt);
-      
-      // Clear reply state
-      setState(() {
-        _replyMessage = null;
-      });
-    } else {
-      debugPrint("[FAL.AI] -> Routed to GENERATE (New un-replied message)");
-      _handleGeneratePrompt(prompt);
-    }
-  }
-
-  void _addAIMessage(String text, {Widget? mediaWidget, List<String>? options, String? imageUrl, String? basePrompt}) {
-    // Automatically capture the active image URL and base prompt if we are displaying an image
-    if (mediaWidget != null && _isImageMedia && imageUrl == null) {
-      imageUrl = _currentImagePromptUrl;
-      basePrompt = _currentPrompt;
-    }
-
-    setState(() {
-      _messages.add({
-        'sender': 'ai',
-        'text': text,
-        'media': mediaWidget,
-        'options': options,
-        'imageUrl': imageUrl,
-        'basePrompt': basePrompt,
-      });
-    });
-    _scrollToBottom();
-  }
-
-  // Build a clean structured prompt from the original prompt + all edit instructions
-  String _buildEditPrompt() {
-    if (_editHistory.isEmpty) return _currentPrompt;
-    
-    StringBuffer sb = StringBuffer();
-    sb.write(_currentPrompt);
-    sb.write('. ');
-    for (int i = 0; i < _editHistory.length; i++) {
-      sb.write('${_editHistory[i]}');
-      if (i < _editHistory.length - 1) sb.write(', ');
-    }
-    return sb.toString();
-  }
-
-  // Helper method to make call to fal.ai API
-  Future<String?> _callFalAiImage(String prompt, int width, int height, String modelEndpoint) async {
-    if (FAL_API_KEY.isEmpty) return null;
-    final String url = "https://fal.run/$modelEndpoint";
-    final Map<String, dynamic> body = {
-      "prompt": prompt,
-      "image_size": {
-        "width": width,
-        "height": height,
+  void _showAttachmentSheet() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xff1c1d1f),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 16),
+                    decoration: BoxDecoration(
+                      color: Colors.white24,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                ),
+                const Text(
+                  'Attach Image or Video for AI Editing',
+                  style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 14),
+                if (widget.videoClips.isNotEmpty) ...[
+                  const Text(
+                    'From Editor Timeline',
+                    style: TextStyle(color: Colors.white54, fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: 76,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: widget.videoClips.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 10),
+                      itemBuilder: (_, idx) {
+                        final clip = widget.videoClips[idx];
+                        final path = clip.mediaPath ?? clip.mockUrl ?? '';
+                        return GestureDetector(
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            if (path.isEmpty) return;
+                            setState(() {
+                              _attachment = _AttachedMedia(
+                                pathOrUrl: path,
+                                isVideo: clip.isVideo,
+                                label: 'Timeline ${clip.isVideo ? "Video" : "Photo"} #${idx + 1}',
+                                thumbnailBytes: clip.thumbnailBytes,
+                                sourceClipIndex: idx,
+                                trimStart: clip.trimStart,
+                                trimEnd: clip.trimEnd,
+                              );
+                              _mode = clip.isVideo ? GeminiMediaMode.editVideo : GeminiMediaMode.editImage;
+                            });
+                          },
+                          child: Container(
+                            width: 72,
+                            decoration: BoxDecoration(
+                              color: Colors.black38,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: Colors.blueAccent.withOpacity(0.5)),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                if (clip.thumbnailBytes != null && clip.thumbnailBytes!.isNotEmpty)
+                                  Image.memory(clip.thumbnailBytes!, fit: BoxFit.cover)
+                                else if (!clip.isVideo && clip.mediaPath != null && File(clip.mediaPath!).existsSync())
+                                  Image.file(File(clip.mediaPath!), fit: BoxFit.cover)
+                                else
+                                  Center(
+                                    child: Icon(
+                                      clip.isVideo ? Icons.videocam : Icons.image,
+                                      color: Colors.white54,
+                                    ),
+                                  ),
+                                Positioned(
+                                  bottom: 4,
+                                  left: 4,
+                                  right: 4,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: Colors.black87,
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Text(
+                                      clip.isVideo ? 'VID ${idx + 1}' : 'IMG ${idx + 1}',
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                ],
+                _buildSheetAction(
+                  icon: Icons.photo_library_outlined,
+                  color: Colors.purpleAccent,
+                  title: 'Pick Image from Gallery',
+                  subtitle: 'Edit photo or animate into a video',
+                  onTap: () async {
+                    Navigator.pop(ctx);
+                    final picked = await _imagePicker.pickImage(source: ImageSource.gallery);
+                    if (picked != null && mounted) {
+                      setState(() {
+                        _attachment = _AttachedMedia(
+                          pathOrUrl: picked.path,
+                          isVideo: false,
+                          label: picked.name,
+                        );
+                        if (_mode != GeminiMediaMode.generateVideo) {
+                          _mode = GeminiMediaMode.editImage;
+                        }
+                      });
+                    }
+                  },
+                ),
+                _buildSheetAction(
+                  icon: Icons.camera_alt_outlined,
+                  color: Colors.tealAccent,
+                  title: 'Take Photo with Camera',
+                  subtitle: 'Capture a photo to enhance or animate',
+                  onTap: () async {
+                    Navigator.pop(ctx);
+                    final picked = await _imagePicker.pickImage(source: ImageSource.camera);
+                    if (picked != null && mounted) {
+                      setState(() {
+                        _attachment = _AttachedMedia(
+                          pathOrUrl: picked.path,
+                          isVideo: false,
+                          label: 'Camera Photo',
+                        );
+                        if (_mode != GeminiMediaMode.generateVideo) {
+                          _mode = GeminiMediaMode.editImage;
+                        }
+                      });
+                    }
+                  },
+                ),
+                _buildSheetAction(
+                  icon: Icons.video_library_outlined,
+                  color: Colors.lightBlueAccent,
+                  title: 'Pick Video from Gallery',
+                  subtitle: 'Transform or edit video (up to 15s)',
+                  onTap: () async {
+                    Navigator.pop(ctx);
+                    final picked = await _imagePicker.pickVideo(source: ImageSource.gallery);
+                    if (picked != null && mounted) {
+                      setState(() {
+                        _attachment = _AttachedMedia(
+                          pathOrUrl: picked.path,
+                          isVideo: true,
+                          label: picked.name,
+                        );
+                        _mode = GeminiMediaMode.editVideo;
+                      });
+                    }
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
       },
-      "seed": _currentSeed,
-      "sync_mode": true
-    };
-    debugPrint("[FAL.AI] ========== IMAGE REQUEST ==========");
-    debugPrint("[FAL.AI] URL: $url");
-    debugPrint("[FAL.AI] Endpoint: $modelEndpoint");
-    debugPrint("[FAL.AI] Prompt: $prompt");
-    debugPrint("[FAL.AI] Size: ${width}x$height");
-    debugPrint("[FAL.AI] Seed: $_currentSeed");
-    
-    for (int attempt = 1; attempt <= 3; attempt++) {
-      try {
-        debugPrint("[FAL.AI] Attempt $attempt/3...");
-        final client = http.Client();
-        final request = http.Request('POST', Uri.parse(url));
-        request.headers['Authorization'] = 'Key $FAL_API_KEY';
-        request.headers['Content-Type'] = 'application/json';
-        request.body = jsonEncode(body);
-        
-        final streamedResponse = await client.send(request).timeout(const Duration(seconds: 120));
-        final response = await http.Response.fromStream(streamedResponse);
-        client.close();
-        
-        debugPrint("[FAL.AI] Response Status: ${response.statusCode}");
-        if (response.statusCode == 200) {
-          final data = jsonDecode(response.body);
-          String? imageUrl;
-          if (data["images"] != null && data["images"].isNotEmpty) {
-            imageUrl = data["images"][0]["url"];
-          } else if (data["image"] != null && data["image"]["url"] != null) {
-            imageUrl = data["image"]["url"];
-          }
-          debugPrint("[FAL.AI] ✅ Image URL received (${imageUrl != null ? imageUrl.substring(0, min(50, imageUrl.length)) : 'null'})");
-          debugPrint("[FAL.AI] =================================");
-          return imageUrl;
-        } else {
-          debugPrint("[FAL.AI] ❌ HTTP Error: ${response.statusCode} - ${response.body.substring(0, min(200, response.body.length))}");
-          if (attempt == 3) _addAIMessage("⚠️ fal.ai Error: HTTP ${response.statusCode}.");
-        }
-      } catch (e) {
-        debugPrint("[FAL.AI] ❌ Attempt $attempt failed: $e");
-        if (attempt < 3) {
-          debugPrint("[FAL.AI] Retrying in 2 seconds...");
-          await Future.delayed(const Duration(seconds: 2));
-        } else {
-          _addAIMessage("⚠️ fal.ai Connection failed after 3 attempts.");
-        }
-      }
-    }
-    debugPrint("[FAL.AI] =================================");
-    return null;
-  }
-
-  // Helper method for IMAGE-TO-IMAGE editing via fal.ai
-  // This sends the original image as input so fal.ai edits it rather than generating a new one
-  Future<String?> _callFalAiImageEdit(String prompt, String sourceImageUrl, int width, int height, {double strength = 0.65}) async {
-    if (FAL_API_KEY.isEmpty) return null;
-    final String url = "https://fal.run/fal-ai/flux/dev/image-to-image";
-    final Map<String, dynamic> body = {
-      "prompt": prompt,
-      "image_url": sourceImageUrl,
-      "strength": strength,
-      "image_size": {
-        "width": width,
-        "height": height,
-      },
-      "seed": _currentSeed,
-      "sync_mode": true,
-      "num_images": 1,
-    };
-    debugPrint("[FAL.AI] ========== IMAGE EDIT (img2img) ==========");
-    debugPrint("[FAL.AI] URL: $url");
-    debugPrint("[FAL.AI] Prompt: $prompt");
-    debugPrint("[FAL.AI] Strength: $strength");
-    debugPrint("[FAL.AI] Size: ${width}x$height");
-    debugPrint("[FAL.AI] Seed: $_currentSeed");
-    debugPrint("[FAL.AI] Request body size: ${jsonEncode(body).length} bytes");
-    
-    for (int attempt = 1; attempt <= 3; attempt++) {
-      try {
-        debugPrint("[FAL.AI] Attempt $attempt/3...");
-        final client = http.Client();
-        final request = http.Request('POST', Uri.parse(url));
-        request.headers['Authorization'] = 'Key $FAL_API_KEY';
-        request.headers['Content-Type'] = 'application/json';
-        request.body = jsonEncode(body);
-        
-        final streamedResponse = await client.send(request).timeout(const Duration(seconds: 120));
-        final response = await http.Response.fromStream(streamedResponse);
-        client.close();
-        
-        debugPrint("[FAL.AI] Response Status: ${response.statusCode}");
-        if (response.statusCode == 200) {
-          final data = jsonDecode(response.body);
-          String? imageUrl;
-          if (data["images"] != null && data["images"].isNotEmpty) {
-            imageUrl = data["images"][0]["url"];
-          } else if (data["image"] != null && data["image"]["url"] != null) {
-            imageUrl = data["image"]["url"];
-          }
-          debugPrint("[FAL.AI] ✅ Edited Image URL received");
-          debugPrint("[FAL.AI] =================================");
-          return imageUrl;
-        } else {
-          debugPrint("[FAL.AI] ❌ HTTP Error: ${response.statusCode}");
-          if (attempt == 3) _addAIMessage("⚠️ fal.ai Image Edit Error: HTTP ${response.statusCode}.");
-        }
-      } catch (e) {
-        debugPrint("[FAL.AI] ❌ Attempt $attempt failed: $e");
-        if (attempt < 3) {
-          debugPrint("[FAL.AI] Retrying in 2 seconds...");
-          await Future.delayed(const Duration(seconds: 2));
-        } else {
-          _addAIMessage("⚠️ fal.ai Image Edit failed after 3 attempts.");
-        }
-      }
-    }
-    debugPrint("[FAL.AI] =================================");
-    return null;
-  }
-
-  // Helper method to make call to fal.ai API for Video
-  Future<String?> _callFalAiVideo(String prompt, List<String> referenceImageUrls, String modelEndpoint) async {
-    if (FAL_API_KEY.isEmpty) return null;
-    final String url = "https://fal.run/$modelEndpoint";
-    final Map<String, dynamic> requestBody = {
-      "prompt": prompt,
-    };
-    if (referenceImageUrls.isNotEmpty) {
-      requestBody["reference_image_urls"] = referenceImageUrls;
-    }
-    debugPrint("[FAL.AI] ========== VIDEO REQUEST ==========");
-    debugPrint("[FAL.AI] URL: $url");
-    debugPrint("[FAL.AI] Endpoint: $modelEndpoint");
-    debugPrint("[FAL.AI] Prompt: $prompt");
-    debugPrint("[FAL.AI] Reference Images: $referenceImageUrls");
-    debugPrint("[FAL.AI] Request Body: ${jsonEncode(requestBody)}");
-    try {
-      final response = await http.post(
-        Uri.parse(url),
-        headers: {
-          "Authorization": "Key $FAL_API_KEY",
-          "Content-Type": "application/json",
-        },
-        body: jsonEncode(requestBody),
-      );
-      debugPrint("[FAL.AI] Response Status: ${response.statusCode}");
-      debugPrint("[FAL.AI] Response Body: ${response.body}");
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        if (data["video"] != null && data["video"]["url"] != null) {
-          final videoUrl = data["video"]["url"];
-          debugPrint("[FAL.AI] ✅ Video URL: $videoUrl");
-          debugPrint("[FAL.AI] Video Duration: ${data["video"]["duration"]}");
-          debugPrint("[FAL.AI] Video Size: ${data["video"]["width"]}x${data["video"]["height"]}");
-          debugPrint("[FAL.AI] =================================");
-          return videoUrl;
-        }
-      } else {
-        debugPrint("[FAL.AI] ❌ Video HTTP Error: ${response.statusCode}");
-        _addAIMessage("⚠️ fal.ai Video Error: HTTP ${response.statusCode}.");
-      }
-    } catch (e) {
-      debugPrint("[FAL.AI] ❌ Video Exception: $e");
-      _addAIMessage("⚠️ fal.ai Video Connection failed: $e.");
-    }
-    debugPrint("[FAL.AI] =================================");
-    return null;
-  }
-
-  // --- AUTOMATED AGENT GENERATION HANDLING ---
-  void _handleGeneratePrompt(String prompt) async {
-    final q = prompt.toLowerCase();
-    final bool isVideo = q.contains('video') || q.contains('drone shot') || q.contains('shot');
-    final String cleanPrompt = prompt.replaceAll(RegExp(r'(generate|create|make|a |10-second)'), '').trim();
-
-    if (isVideo) {
-      String modelEndpoint = "xai/grok-imagine-video/v1.5/reference-to-video";
-
-      List<String> referenceImages = [];
-      for (var clip in widget.videoClips) {
-        if (!clip.isVideo && clip.mockUrl != null && clip.mockUrl!.startsWith("http")) {
-          referenceImages.add(clip.mockUrl!);
-        }
-      }
-      
-      // If no reference images exist, generate one using fal.ai first!
-      if (referenceImages.isEmpty && FAL_API_KEY.isNotEmpty) {
-         _addAIMessage("⏳ No reference images found. Generating a base reference image using fal.ai/flux/dev first...");
-         String? generatedImage = await _callFalAiImage(cleanPrompt, 1024, 1024, "fal-ai/flux/dev");
-         if (generatedImage != null) {
-           referenceImages.add(generatedImage);
-         }
-      }
-      
-      setState(() {
-        _hasActiveMedia = true;
-        _isImageMedia = false;
-        _currentPrompt = cleanPrompt;
-        _editHistory.clear(); // Reset edit history for new generation
-        _aspectRatio = 16 / 9;
-        _overlayText = "";
-        _brandingText = "";
-        _isVideoInitialized = false;
-      });
-
-      String? falVideoUrl;
-      if (FAL_API_KEY.isNotEmpty) {
-        _addAIMessage("⏳ Calling official fal.ai API to generate video with ${referenceImages.length} reference images...");
-        falVideoUrl = await _callFalAiVideo(cleanPrompt, referenceImages, modelEndpoint);
-      }
-
-      if (falVideoUrl != null) {
-        _initVideoPlayer(falVideoUrl);
-        _addAIMessage(
-          "✨ Video generated successfully via fal.ai!",
-          mediaWidget: _buildAgentMediaCard(),
-        );
-      } else {
-        _addAIMessage("❌ Failed to generate video. Please check your fal.ai API key.");
-      }
-    } else {
-      // Image generation routing
-      String modelEndpoint = "fal-ai/flux/dev";
-      double targetRatio = 1.0; // Default 1:1 square
-      int targetWidth = 1024;
-      int targetHeight = 1024;
-
-      if (q.contains('9:16') || q.contains('vertical') || q.contains('portrait') || q.contains('phone') || q.contains('reel') || q.contains('poster')) {
-        targetRatio = 9 / 16;
-        targetWidth = 720;
-        targetHeight = 1280;
-      } else if (q.contains('16:9') || q.contains('horizontal') || q.contains('landscape') || q.contains('widescreen') || q.contains('desktop')) {
-        targetRatio = 16 / 9;
-        targetWidth = 1280;
-        targetHeight = 720;
-      }
-
-      String cleanPromptForApi = cleanPrompt.replaceAll('\n', ' ').trim();
-      
-      String? falImageUrl;
-      if (FAL_API_KEY.isNotEmpty) {
-        _addAIMessage("⏳ Calling official fal.ai API to generate image...");
-        falImageUrl = await _callFalAiImage(cleanPromptForApi, targetWidth, targetHeight, modelEndpoint);
-      }
-
-      if (falImageUrl != null) {
-        setState(() {
-          _hasActiveMedia = true;
-          _isImageMedia = true;
-          _currentPrompt = cleanPrompt;
-          _editHistory.clear(); // Reset edit history for new generation
-          _currentImagePromptUrl = falImageUrl!;
-          _aspectRatio = targetRatio;
-          _overlayText = "";
-          _brandingText = "";
-        });
-
-        _addAIMessage(
-          "🎨 Image generated successfully via fal.ai!",
-          mediaWidget: _buildAgentMediaCard(),
-        );
-      } else {
-         _addAIMessage("❌ Failed to generate image. Please check your fal.ai API key.");
-      }
-    }
-  }
-
-  // --- AUTOMATED AGENT EDITING HANDLING ---
-  void _handleEditPrompt(String prompt) async {
-    final q = prompt.toLowerCase();
-
-    // Check if user has uploaded media to edit
-    final bool hasSourceMedia = widget.videoClips.isNotEmpty || _hasActiveMedia;
-
-    if (!hasSourceMedia) {
-      // No media available, automatically route to generate instead
-      _handleGeneratePrompt(prompt);
-      return;
-    }
-
-    // Process edits automatically
-    setState(() {
-      _hasActiveMedia = true;
-    });
-
-    int targetW = 1024;
-    int targetH = 1024;
-    if (_aspectRatio == 9 / 16) {
-      targetW = 720;
-      targetH = 1280;
-    } else if (_aspectRatio == 16 / 9) {
-      targetW = 1280;
-      targetH = 720;
-    }
-
-    if (q.contains('remove') && (q.contains('text') || q.contains('branding') || q.contains('name') || q.contains('header') || q.contains('myddpoints'))) {
-      setState(() {
-        if (q.contains('myddpoints') || q.contains('branding')) {
-          _brandingText = "";
-        } else {
-          _overlayText = "";
-        }
-      });
-      _addAIMessage(
-        "🗑️ Removed specified text overlay successfully from the media poster layout!",
-        mediaWidget: _buildAgentMediaCard(),
-      );
-    } else if (q.contains('remove the background') || q.contains('remove background')) {
-      String? falImageUrl;
-      if (FAL_API_KEY.isNotEmpty && _currentImagePromptUrl.isNotEmpty) {
-        _addAIMessage("⏳ Calling fal.ai image-to-image to remove background...");
-        falImageUrl = await _callFalAiImageEdit("$_currentPrompt with background completely removed, transparent background, isolated subject", _currentImagePromptUrl, targetW, targetH, strength: 0.75);
-      }
-
-      setState(() {
-        _overlayBgColor = Colors.black87;
-        if (_isImageMedia && falImageUrl != null) {
-          _currentImagePromptUrl = falImageUrl;
-        }
-      });
-      _addAIMessage(
-        "✂️ Background removed successfully via fal.ai!",
-        mediaWidget: _buildAgentMediaCard(),
-      );
-    } else if (q.contains('replace the sky') || q.contains('replace sky')) {
-      String? falImageUrl;
-      if (FAL_API_KEY.isNotEmpty && _currentImagePromptUrl.isNotEmpty) {
-        _addAIMessage("⏳ Calling fal.ai image-to-image to replace sky...");
-        falImageUrl = await _callFalAiImageEdit("$_currentPrompt with the sky replaced by a beautiful golden hour sunset sky", _currentImagePromptUrl, targetW, targetH, strength: 0.6);
-      }
-
-      setState(() {
-        if (_isImageMedia && falImageUrl != null) {
-          _currentImagePromptUrl = falImageUrl;
-        }
-      });
-      _addAIMessage(
-        "🌅 Sky replaced with a golden hour sunset sky background via fal.ai!",
-        mediaWidget: _buildAgentMediaCard(),
-      );
-    } else if (q.contains('pixar')) {
-      String? falImageUrl;
-      if (FAL_API_KEY.isNotEmpty && _currentImagePromptUrl.isNotEmpty) {
-        _addAIMessage("⏳ Calling fal.ai image-to-image for Pixar style transfer...");
-        falImageUrl = await _callFalAiImageEdit("3D Pixar Disney animation style rendering of $_currentPrompt, cartoon, vibrant colors", _currentImagePromptUrl, targetW, targetH, strength: 0.7);
-      }
-
-      setState(() {
-        _pixarStyle = true;
-        if (_isImageMedia && falImageUrl != null) {
-          _currentImagePromptUrl = falImageUrl;
-        }
-      });
-      _addAIMessage(
-        "🧸 Turned the media into Pixar 3D animation style via fal.ai!",
-        mediaWidget: _buildAgentMediaCard(),
-      );
-    } else if (q.contains('slow motion') || q.contains('slowmo')) {
-      setState(() {
-        _isSlowMotion = true;
-        _isImageMedia = false;
-      });
-      // Generate a slow motion video via fal.ai using Grok
-      if (FAL_API_KEY.isNotEmpty && _currentPrompt.isNotEmpty) {
-        _addAIMessage("⏳ Generating slow-motion video via fal.ai...");
-        List<String> refs = [];
-        if (_currentImagePromptUrl.isNotEmpty) refs.add(_currentImagePromptUrl);
-        String? falVideoUrl = await _callFalAiVideo("slow motion version of $_currentPrompt", refs, "xai/grok-imagine-video/v1.5/reference-to-video");
-        if (falVideoUrl != null) {
-          _initVideoPlayer(falVideoUrl);
-          _addAIMessage(
-            "⏳ Applied slow-motion video effect via fal.ai!",
-            mediaWidget: _buildAgentMediaCard(),
-          );
-        } else {
-          _addAIMessage("❌ Failed to generate slow-motion video.");
-        }
-      } else {
-        _addAIMessage("❌ No active media to apply slow motion to.");
-      }
-    } else if (q.contains('subtitle') || q.contains('text') || RegExp(r'\bname\b|\bnane\b|\bword\b').hasMatch(q)) {
-      // Improved regex to catch "add [text] name" or "add [text] top of"
-      final RegExp regex = RegExp(r"(?:subtitle|add|text|name|nane)\s*(?:of|is|as|saying|:)?\s*['" + '"' + r"]?([^'" + '"' + r"]+?)['" + '"' + r"]?(?:\s+(?:top|bottom|on|in|name|nane))?$");
-      final match = regex.firstMatch(prompt);
-      String text = "";
-      
-      if (match != null && match.group(1) != null && match.group(1)!.isNotEmpty) {
-        text = match.group(1)!;
-      } else {
-        // Fallback extraction
-        text = prompt.replaceAll(RegExp(r'(subtitle|add|text|name|nane|top of|bottom of|on|in|the|a|an)', caseSensitive: false), '').trim();
-      }
-
-      String? falImageUrl;
-      if (FAL_API_KEY.isNotEmpty && _currentImagePromptUrl.isNotEmpty) {
-        _addAIMessage("⏳ Calling fal.ai image-to-image to render text \"$text\"...");
-        final String updatedPrompt = "$_currentPrompt. Add bold typography text overlay saying \"$text\"";
-        // Use flux image-to-image with high strength to ensure text is rendered
-        falImageUrl = await _callFalAiImageEdit(updatedPrompt, _currentImagePromptUrl, targetW, targetH, strength: 0.85);
-      }
-
-      setState(() {
-        _overlayText = text.toUpperCase();
-        if (_isImageMedia && falImageUrl != null) {
-          _currentImagePromptUrl = falImageUrl;
-        }
-      });
-      _addAIMessage(
-        "✍️ Rendered the text \"${text.toUpperCase()}\" directly inside the image pixels via fal.ai!",
-        mediaWidget: _buildAgentMediaCard(),
-      );
-    } else if (q.contains('not in 9:16') || q.contains('horizontal') || q.contains('widescreen') || q.contains('16:9')) {
-      String? falImageUrl;
-      if (FAL_API_KEY.isNotEmpty) {
-        _addAIMessage("⏳ Calling official fal.ai to regenerate in 16:9 widescreen...");
-        falImageUrl = await _callFalAiImage("$_currentPrompt", 1280, 720, "fal-ai/flux/dev");
-      }
-      
-      setState(() {
-        _aspectRatio = 16 / 9;
-        if (_isImageMedia && falImageUrl != null) {
-          _currentImagePromptUrl = falImageUrl;
-        }
-      });
-      _addAIMessage(
-        "🖥️ Regenerated widescreen pixels (16:9 layout) via fal.ai!",
-        mediaWidget: _buildAgentMediaCard(),
-      );
-    } else if (q.contains('9:16') || q.contains('vertical')) {
-      String? falImageUrl;
-      if (FAL_API_KEY.isNotEmpty) {
-        _addAIMessage("⏳ Calling official fal.ai to regenerate in 9:16 vertical...");
-        falImageUrl = await _callFalAiImage("$_currentPrompt", 720, 1280, "fal-ai/flux/dev");
-      }
-      
-      setState(() {
-        _aspectRatio = 9 / 16;
-        if (_isImageMedia && falImageUrl != null) {
-          _currentImagePromptUrl = falImageUrl;
-        }
-      });
-      _addAIMessage(
-        "📱 Regenerated vertical pixels (9:16 reels layout) via fal.ai!",
-        mediaWidget: _buildAgentMediaCard(),
-      );
-    } else {
-      // Default fallback modification: Use image-to-image to edit the SAME image!
-      if (_isImageMedia) {
-        String? falImageUrl;
-        if (FAL_API_KEY.isNotEmpty && _currentImagePromptUrl.isNotEmpty) {
-          // Add this edit to the history
-          _editHistory.add(prompt.trim());
-          
-          // Build a clean structured prompt from base + all edits
-          String fullPrompt = _buildEditPrompt();
-          debugPrint("[FAL.AI] Full structured prompt: $fullPrompt");
-          
-          _addAIMessage("⏳ Editing your image via fal.ai image-to-image...");
-          falImageUrl = await _callFalAiImageEdit(fullPrompt, _currentImagePromptUrl, targetW, targetH, strength: 0.80);
-        }
-        
-        setState(() {
-          if (_isImageMedia && falImageUrl != null) {
-            _currentImagePromptUrl = falImageUrl;
-          }
-        });
-        _addAIMessage(
-          "🪄 Applied custom AI edits directly to the media via fal.ai!",
-          mediaWidget: _buildAgentMediaCard(),
-        );
-      } else {
-        setState(() {
-          _overlayTextStyle = _overlayTextStyle.copyWith(color: Colors.cyanAccent);
-        });
-        _addAIMessage(
-          "🪄 Automatically processed and applied edits to the media file.",
-          mediaWidget: _buildAgentMediaCard(),
-        );
-      }
-    }
-  }
-
-  Widget _buildAgentMediaCard() {
-    return _AgentMediaPreview(
-      parent: this,
     );
   }
 
-  void _importMediaToTimeline() {
-    final List<VideoClip> newClips = List.from(widget.videoClips);
-    final List<TextClip> newTexts = List.from(widget.textClips);
+  Widget _buildSheetAction({
+    required IconData icon,
+    required Color color,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      leading: CircleAvatar(
+        backgroundColor: color.withOpacity(0.14),
+        child: Icon(icon, color: color, size: 20),
+      ),
+      title: Text(title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14)),
+      subtitle: Text(subtitle, style: const TextStyle(color: Colors.white54, fontSize: 12)),
+      onTap: onTap,
+    );
+  }
 
-    if (_isImageMedia) {
-      newClips.add(VideoClip(
-        id: "gen_img_${DateTime.now().millisecondsSinceEpoch}",
-        mockUrl: _currentImagePromptUrl.isNotEmpty ? _currentImagePromptUrl : "https://image.pollinations.ai/prompt/sunset",
-        sourceDuration: const Duration(seconds: 5),
-        trimStart: Duration.zero,
-        trimEnd: const Duration(seconds: 5),
-        isVideo: false,
-      ));
-    } else {
-      newClips.add(VideoClip(
-        id: "gen_vid_${DateTime.now().millisecondsSinceEpoch}",
-        mockUrl: "https://assets.mixkit.co/videos/preview/mixkit-forest-stream-in-the-sunlight-529-large.mp4",
-        sourceDuration: const Duration(seconds: 8),
-        trimStart: Duration.zero,
-        trimEnd: const Duration(seconds: 8),
-        speed: _isSlowMotion ? 0.5 : 1.0,
-      ));
+  // --- Settings / API Key & Balance Dialog ---
+
+  Future<void> _showApiSettingsDialog() async {
+    final localKey = await _aiService.getLocalOverrideApiKey();
+    final keyCtrl = TextEditingController(text: localKey);
+    bool obscure = true;
+
+    if (!mounted) return;
+    await showDialog(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            return AlertDialog(
+              backgroundColor: const Color(0xff1e1f20),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+              title: const Row(
+                children: [
+                  Icon(Icons.auto_awesome, color: Colors.blueAccent, size: 20),
+                  SizedBox(width: 8),
+                  Text('Gemini AI & Token Balance', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+                ],
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Admin Panel Sync Status Box
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.05),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.white12),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text('Admin Panel Sync', style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.bold)),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: _adminConfig.hasServerConfig ? Colors.green.withOpacity(0.2) : Colors.amber.withOpacity(0.2),
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                                child: Text(
+                                  _adminConfig.hasServerConfig ? 'Connected' : 'Local Mode',
+                                  style: TextStyle(
+                                    color: _adminConfig.hasServerConfig ? Colors.greenAccent : Colors.amberAccent,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          if (_adminConfig.hasServerConfig) ...[
+                            Text(
+                              _adminConfig.quotaExhausted
+                                  ? 'Status: AI Tokens / Quota Exhausted'
+                                  : (_adminConfig.isFreeTier
+                                      ? 'Plan: FREE AI'
+                                      : 'Plan: Paid (${_adminConfig.remainingTokens ?? 0} tokens left)'),
+                              style: TextStyle(
+                                color: _adminConfig.quotaExhausted
+                                    ? Colors.redAccent
+                                    : (_adminConfig.isFreeTier ? Colors.greenAccent : Colors.white),
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Image: ${_adminConfig.imageModel}\nVideo: ${_adminConfig.videoModel}',
+                              style: const TextStyle(color: Colors.white60, fontSize: 11.5, height: 1.4),
+                            ),
+                          ] else
+                            const Text(
+                              'Configure Gemini API key in Reels Admin → AI API & Tokens tab, or enter a local test key below.',
+                              style: TextStyle(color: Colors.white60, fontSize: 12),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    const Text(
+                      'Local Override Gemini API Key (optional)',
+                      style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: keyCtrl,
+                      obscureText: obscure,
+                      style: const TextStyle(color: Colors.white, fontSize: 13),
+                      decoration: InputDecoration(
+                        hintText: 'AIzaSy... (leave blank to use Admin Panel key)',
+                        hintStyle: const TextStyle(color: Colors.white30, fontSize: 12),
+                        filled: true,
+                        fillColor: const Color(0xff131314),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide.none,
+                        ),
+                        suffixIcon: IconButton(
+                          icon: Icon(obscure ? Icons.visibility_off : Icons.visibility, color: Colors.white54, size: 18),
+                          onPressed: () => setDialogState(() => obscure = !obscure),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Cancel', style: TextStyle(color: Colors.white60)),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.blueAccent,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  onPressed: () async {
+                    await _aiService.saveApiKey(keyCtrl.text.trim());
+                    if (ctx.mounted) Navigator.pop(ctx);
+                    await _refreshAdminConfig();
+                  },
+                  child: const Text('Save & Sync'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  bool _isCasualGreeting(String text) {
+    final lower = text.trim().toLowerCase().replaceAll(RegExp(r'[!.,?]+$'), '').trim();
+    const greetings = {
+      'hi',
+      'hii',
+      'hiii',
+      'hello',
+      'hey',
+      'heyy',
+      'yo',
+      'hola',
+      'good morning',
+      'good afternoon',
+      'good evening',
+      'how are you',
+      'who are you',
+      'help',
+      'what can you do',
+    };
+    return greetings.contains(lower);
+  }
+
+  // --- Send Prompt & Run Gemini (or Free AI) Image/Video Generation or Editing ---
+
+  Future<void> _sendPrompt([String? overrideText]) async {
+    final String prompt = (overrideText ?? _promptController.text).trim();
+    if (prompt.isEmpty || _isBusy) return;
+
+    // Quietly refresh latest Admin Panel config if key wasn't loaded yet
+    if (!_hasApiKey) {
+      await _refreshAdminConfig();
+      if (!mounted) return;
     }
 
-    if (_overlayText.isNotEmpty) {
-      newTexts.add(TextClip(
-        id: "gen_text_${DateTime.now().millisecondsSinceEpoch}",
-        text: _overlayText,
-        startTime: Duration.zero,
-        duration: const Duration(seconds: 4),
-        color: Colors.white,
-        fontSize: 28,
-        fontFamily: 'Modern',
-        position: const Offset(0.2, 0.3),
-      ));
+    if (!_adminConfig.isEnabled) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('AI Studio is currently disabled by Administrator.')),
+      );
+      return;
     }
 
-    Navigator.pop(context, {
-      'clips': newClips,
-      'texts': newTexts,
-      'stickers': widget.selectedStickers,
+    final bool isGreeting = _isCasualGreeting(prompt);
+    final apiKey = await _aiService.getApiKey();
+
+    // Only require a Gemini API key when Admin explicitly selected Paid Token Quota mode
+    if (!isGreeting && apiKey.isEmpty && !_adminConfig.isFreeTier) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Admin needs to save the Gemini API key in Reels Admin → AI API & Tokens.')),
+      );
+      return;
+    }
+
+    if (!mounted) return;
+
+    // Validate required source media for edit modes (skip if casual greeting)
+    if (!isGreeting && _mode == GeminiMediaMode.editImage && (_attachment == null || _attachment!.isVideo)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Tap + to attach an image to edit, or switch to Generate Image.')),
+      );
+      _showAttachmentSheet();
+      return;
+    }
+    if (!isGreeting && _mode == GeminiMediaMode.editVideo && (_attachment == null || !_attachment!.isVideo)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Tap + to attach a video to edit, or switch to Generate Video.')),
+      );
+      _showAttachmentSheet();
+      return;
+    }
+
+    final _AttachedMedia? currentAttachment = _attachment;
+    final GeminiMediaMode activeMode = _mode;
+    final String activeRatio = _aspectRatio;
+    final int activeDuration = _videoDurationSec;
+    final String activeRes = _videoResolution;
+
+    _promptController.clear();
+    final cancelToken = GeminiCancelToken();
+    final loadingId = 'loading_${DateTime.now().millisecondsSinceEpoch}';
+
+    setState(() {
+      _isBusy = true;
+      _activeCancelToken = cancelToken;
+      _messages.add(
+        _ChatEntry(
+          id: 'user_${DateTime.now().millisecondsSinceEpoch}',
+          isUser: true,
+          text: prompt,
+          attachmentThumbPath: currentAttachment?.pathOrUrl,
+          attachmentIsVideo: currentAttachment?.isVideo ?? false,
+        ),
+      );
+      _messages.add(
+        _ChatEntry(
+          id: loadingId,
+          isUser: false,
+          text: isGreeting ? 'Thinking...' : 'Connecting to AI Studio...',
+          isLoading: true,
+        ),
+      );
     });
+    _scrollToBottom();
+
+    void updateLoadingText(String status) {
+      if (!mounted) return;
+      final idx = _messages.indexWhere((m) => m.id == loadingId);
+      if (idx != -1) {
+        setState(() {
+          _messages[idx].text = status;
+        });
+      }
+    }
+
+    String targetModel = '';
+    try {
+      if (isGreeting) {
+        final reply = await _aiService.chatReply(prompt);
+        if (!mounted) return;
+        setState(() {
+          _messages.removeWhere((m) => m.id == loadingId);
+          _messages.add(
+            _ChatEntry(
+              id: 'ai_${DateTime.now().millisecondsSinceEpoch}',
+              isUser: false,
+              text: reply,
+            ),
+          );
+        });
+        _scrollToBottom();
+        return;
+      }
+
+      targetModel = (activeMode == GeminiMediaMode.generateVideo || activeMode == GeminiMediaMode.editVideo)
+          ? await _aiService.getVideoModel()
+          : await _aiService.getImageModel();
+
+      if (_adminConfig.hasServerConfig && _adminConfig.quotaExhausted && !_adminConfig.isFreeTier) {
+        throw GeminiApiException(
+          _adminConfig.quotaErrorMessage.isNotEmpty
+              ? _adminConfig.quotaErrorMessage
+              : 'AI API token quota is exhausted. Administrator needs to buy/top up credits.',
+          statusCode: 429,
+        );
+      }
+
+      // Execute Gemini Image or Video Gen/Edit
+      GeminiMediaResult result;
+      if (activeMode == GeminiMediaMode.generateImage || activeMode == GeminiMediaMode.editImage) {
+        result = await _aiService.generateOrEditImage(
+          prompt: prompt,
+          sourceImagePath: activeMode == GeminiMediaMode.editImage && currentAttachment?.interactionId == null
+              ? currentAttachment?.pathOrUrl
+              : null,
+          previousInteractionId: activeMode == GeminiMediaMode.editImage ? currentAttachment?.interactionId : null,
+          aspectRatio: activeRatio,
+          imageSize: '1K',
+          onStatus: updateLoadingText,
+          cancelToken: cancelToken,
+        );
+      } else {
+        result = await _aiService.generateOrEditVideo(
+          prompt: prompt,
+          referenceImagePath: (activeMode == GeminiMediaMode.generateVideo &&
+                  currentAttachment != null &&
+                  !currentAttachment.isVideo)
+              ? currentAttachment.pathOrUrl
+              : null,
+          sourceVideoPath: (activeMode == GeminiMediaMode.editVideo && currentAttachment?.interactionId == null)
+              ? currentAttachment?.pathOrUrl
+              : null,
+          sourceTrimStart: currentAttachment?.trimStart,
+          sourceTrimEnd: currentAttachment?.trimEnd,
+          previousInteractionId: activeMode == GeminiMediaMode.editVideo ? currentAttachment?.interactionId : null,
+          aspectRatio: activeRatio,
+          durationSeconds: activeDuration,
+          resolution: activeRes,
+          onStatus: updateLoadingText,
+          cancelToken: cancelToken,
+        );
+      }
+
+      // Report real Gemini token usage to Admin Panel in the background
+      unawaited(
+        _aiService.reportUsageToAdmin(mode: activeMode, result: result, prompt: prompt).then((_) {
+          if (mounted) _refreshAdminConfig();
+        }),
+      );
+
+      if (!mounted) return;
+      setState(() {
+        _messages.removeWhere((m) => m.id == loadingId);
+        _messages.add(
+          _ChatEntry(
+            id: 'ai_${DateTime.now().millisecondsSinceEpoch}',
+            isUser: false,
+            text: result.assistantText?.isNotEmpty == true
+                ? result.assistantText!
+                : (result.isVideo
+                    ? 'Video ready (${result.modelUsed})'
+                    : 'Image ready (${result.modelUsed})'),
+            mediaPath: result.localFilePath,
+            isVideoMedia: result.isVideo,
+            aspectRatio: result.aspectRatio,
+            interactionId: result.interactionId,
+            modelUsed: result.modelUsed,
+            prompt: prompt,
+            sourceClipIndex: currentAttachment?.sourceClipIndex,
+            tokensUsed: result.totalTokens > 0 ? result.totalTokens : null,
+          ),
+        );
+      });
+      _scrollToBottom();
+    } catch (e) {
+      // Immediately alert Admin Panel if Google Gemini reports quota/tokens exhausted (HTTP 429/402)
+      if (_aiService.isQuotaExhaustedError(e)) {
+        unawaited(
+          _aiService
+              .reportQuotaExhaustedToAdmin(
+                mode: activeMode,
+                modelUsed: targetModel,
+                prompt: prompt,
+                errorMessage: e.toString(),
+              )
+              .then((_) {
+            if (mounted) _refreshAdminConfig();
+          }),
+        );
+      }
+      if (!mounted) return;
+      setState(() {
+        _messages.removeWhere((m) => m.id == loadingId);
+        _messages.add(
+          _ChatEntry(
+            id: 'err_${DateTime.now().millisecondsSinceEpoch}',
+            isUser: false,
+            text: e.toString(),
+            isError: true,
+          ),
+        );
+      });
+      _scrollToBottom();
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isBusy = false;
+          _activeCancelToken = null;
+        });
+      }
+    }
+  }
+
+  void _cancelActiveRequest() {
+    _activeCancelToken?.cancel();
+  }
+
+  // --- Apply Generated / Edited Media Back to Reel Editor ---
+
+  Future<void> _applyMediaToEditor(_ChatEntry entry, {required bool replaceSourceClip}) async {
+    final path = entry.mediaPath;
+    if (path == null || path.isEmpty || !File(path).existsSync()) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Media file not found on device.')),
+      );
+      return;
+    }
+
+    Duration clipDuration = const Duration(seconds: 5);
+    Uint8List? thumbBytes;
+
+    if (entry.isVideoMedia) {
+      try {
+        final probe = VideoPlayerController.file(File(path));
+        await probe.initialize();
+        if (probe.value.duration > Duration.zero) {
+          clipDuration = probe.value.duration;
+        }
+        await probe.dispose();
+      } catch (e) {
+        debugPrint('[GeminiStudio] Could not probe video duration: $e');
+        clipDuration = Duration(seconds: _videoDurationSec);
+      }
+    } else {
+      try {
+        thumbBytes = await File(path).readAsBytes();
+      } catch (_) {}
+    }
+
+    final newClip = VideoClip(
+      id: 'gemini_${entry.isVideoMedia ? "vid" : "img"}_${DateTime.now().millisecondsSinceEpoch}',
+      mediaPath: path,
+      thumbnailBytes: thumbBytes,
+      sourceDuration: clipDuration,
+      trimStart: Duration.zero,
+      trimEnd: clipDuration,
+      isVideo: entry.isVideoMedia,
+    );
+
+    final List<VideoClip> updatedClips = List<VideoClip>.from(widget.videoClips);
+    final int? replaceIdx = entry.sourceClipIndex;
+    if (replaceSourceClip && replaceIdx != null && replaceIdx >= 0 && replaceIdx < updatedClips.length) {
+      updatedClips[replaceIdx] = newClip;
+    } else if (replaceSourceClip && updatedClips.isNotEmpty) {
+      updatedClips[0] = newClip;
+    } else {
+      updatedClips.add(newClip);
+    }
+
+    if (!mounted) return;
+    Navigator.pop(context, {
+      'clips': updatedClips,
+      'texts': List<TextClip>.from(widget.textClips),
+      'stickers': List<String>.from(widget.selectedStickers),
+    });
+  }
+
+  // --- Starter Prompts per Mode ---
+
+  List<String> _starterPromptsForMode() {
+    switch (_mode) {
+      case GeminiMediaMode.generateImage:
+        return [
+          'Gourmet cheeseburger with melted cheddar, studio food photography, dramatic steam, 9:16',
+          'Modern restaurant discount promo poster with warm golden lighting',
+          'Fresh artisan wood-fired pizza pulled from oven, cinematic close-up',
+          'Iced caramel latte splash on dark marble table, commercial ad photo',
+        ];
+      case GeminiMediaMode.editImage:
+        return [
+          'Replace the background with a luxury studio backdrop and cinematic lighting',
+          'Enhance colors, sharpness, and warm golden-hour lighting',
+          'Turn this photo into a vibrant 3D Pixar animated style',
+          'Remove clutter from the background and make the subject pop',
+        ];
+      case GeminiMediaMode.generateVideo:
+        return _attachment != null && !_attachment!.isVideo
+            ? [
+                'Animate this photo with smooth cinematic slow zoom-in and subtle glowing light particles',
+                'Make the camera slowly orbit around the subject with upbeat ambient sound',
+                'Bring this scene to life with gentle natural movement and warm lighting',
+              ]
+            : [
+                'Cinematic slow-motion close-up of sizzling street food on a hot grill with steam and audio',
+                'Drone-style reveal of a cozy cafe interior at golden hour with coffee pouring',
+                'Vibrant commercial reel of fresh crispy fries and burger in dramatic lighting',
+              ];
+      case GeminiMediaMode.editVideo:
+        return [
+          'Change the lighting to a warm golden sunset cinematic film look',
+          'Transform the background into a glowing neon night city vibe',
+          'Apply stylized 3D animated look while keeping all original movement',
+          'Enhance colors and add dramatic studio contrast to the whole clip',
+        ];
+    }
+  }
+
+  String _hintForMode() {
+    switch (_mode) {
+      case GeminiMediaMode.generateImage:
+        return 'Describe the image to generate...';
+      case GeminiMediaMode.editImage:
+        return 'Describe how to edit this image...';
+      case GeminiMediaMode.generateVideo:
+        return _attachment != null && !_attachment!.isVideo
+            ? 'Describe how to animate this image...'
+            : 'Describe the video & audio to generate...';
+      case GeminiMediaMode.editVideo:
+        return 'Describe how to edit this video...';
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final bool isVideoMode = _mode == GeminiMediaMode.generateVideo || _mode == GeminiMediaMode.editVideo;
+    final List<String> ratioChoices = isVideoMode ? ['9:16', '16:9'] : ['9:16', '1:1', '4:5', '16:9'];
+
     return Scaffold(
       backgroundColor: const Color(0xff131314),
       appBar: AppBar(
@@ -758,188 +912,749 @@ class _AIGenerationScreenState extends State<AIGenerationScreen> {
           icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white70, size: 18),
           onPressed: () => Navigator.pop(context),
         ),
+        titleSpacing: 0,
         title: Row(
           children: [
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
               decoration: BoxDecoration(
-                color: Colors.blueAccent.withOpacity(0.15),
+                gradient: LinearGradient(
+                  colors: [Colors.blueAccent.withOpacity(0.24), Colors.purpleAccent.withOpacity(0.2)],
+                ),
                 borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: Colors.blueAccent.withOpacity(0.3)),
+                border: Border.all(color: Colors.blueAccent.withOpacity(0.4)),
               ),
               child: const Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.auto_awesome, size: 14, color: Colors.blueAccent),
+                  Icon(Icons.auto_awesome, size: 14, color: Colors.lightBlueAccent),
                   SizedBox(width: 6),
-                  Text("Ask Gemini Agent", style: TextStyle(color: Colors.blueAccent, fontSize: 12, fontWeight: FontWeight.bold)),
+                  Text(
+                    'Gemini Studio',
+                    style: TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.bold),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          // AI Plan Status Pill (FREE / Paid Active / Quota Exhausted) synced with Admin Panel
+          GestureDetector(
+            onTap: _refreshAdminConfig,
+            child: Container(
+              margin: const EdgeInsets.symmetric(vertical: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: _adminConfig.quotaExhausted
+                    ? Colors.redAccent.withOpacity(0.18)
+                    : (_adminConfig.isFreeTier ? Colors.greenAccent.withOpacity(0.14) : const Color(0xff1e1f20)),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: _adminConfig.quotaExhausted
+                      ? Colors.redAccent.withOpacity(0.7)
+                      : (_adminConfig.isFreeTier
+                          ? Colors.greenAccent.withOpacity(0.55)
+                          : Colors.blueAccent.withOpacity(0.5)),
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    _adminConfig.quotaExhausted
+                        ? Icons.warning_amber_rounded
+                        : (_adminConfig.isFreeTier ? Icons.verified_outlined : Icons.auto_awesome),
+                    size: 13,
+                    color: _adminConfig.quotaExhausted
+                        ? Colors.redAccent
+                        : (_adminConfig.isFreeTier ? Colors.greenAccent : Colors.lightBlueAccent),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    _loadingConfig
+                        ? '...'
+                        : (_adminConfig.quotaExhausted
+                            ? 'Quota Full'
+                            : (_adminConfig.isFreeTier ? 'FREE' : 'Pro AI')),
+                    style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'AI Settings & API Key',
+            onPressed: _showApiSettingsDialog,
+            icon: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                const Icon(Icons.vpn_key_outlined, color: Colors.white70, size: 20),
+                Positioned(
+                  right: -2,
+                  top: -2,
+                  child: Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: _hasApiKey ? Colors.greenAccent : Colors.amberAccent,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          // Mode Selector Tabs (Generate Image | Edit Image | Generate Video | Edit Video)
+          SizedBox(
+            height: 44,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+              children: [
+                _buildModeChip(GeminiMediaMode.generateImage, Icons.image_outlined, 'Gen Image'),
+                const SizedBox(width: 8),
+                _buildModeChip(GeminiMediaMode.editImage, Icons.auto_fix_high, 'Edit Image'),
+                const SizedBox(width: 8),
+                _buildModeChip(GeminiMediaMode.generateVideo, Icons.movie_creation_outlined, 'Gen Video'),
+                const SizedBox(width: 8),
+                _buildModeChip(GeminiMediaMode.editVideo, Icons.video_settings_outlined, 'Edit Video'),
+              ],
+            ),
+          ),
+
+          // Compact Aspect Ratio / Video Duration / Cost Controls
+          Container(
+            height: 36,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                ...ratioChoices.map(
+                  (r) => Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      label: Text(r, style: TextStyle(fontSize: 11, color: _aspectRatio == r ? Colors.white : Colors.white60)),
+                      selected: _aspectRatio == r,
+                      selectedColor: Colors.blueAccent.withOpacity(0.35),
+                      backgroundColor: const Color(0xff1e1f20),
+                      side: BorderSide(color: _aspectRatio == r ? Colors.blueAccent : Colors.white12),
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      onSelected: (_) => setState(() => _aspectRatio = r),
+                    ),
+                  ),
+                ),
+                if (isVideoMode) ...[
+                  const SizedBox(width: 4),
+                  ...[5, 8, 10, 15].map(
+                    (sec) => Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        label: Text('${sec}s', style: TextStyle(fontSize: 11, color: _videoDurationSec == sec ? Colors.white : Colors.white60)),
+                        selected: _videoDurationSec == sec,
+                        selectedColor: Colors.purpleAccent.withOpacity(0.35),
+                        backgroundColor: const Color(0xff1e1f20),
+                        side: BorderSide(color: _videoDurationSec == sec ? Colors.purpleAccent : Colors.white12),
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        onSelected: (_) => setState(() => _videoDurationSec = sec),
+                      ),
+                    ),
+                  ),
+                  ChoiceChip(
+                    label: Text(_videoResolution, style: const TextStyle(fontSize: 11, color: Colors.white70)),
+                    selected: false,
+                    backgroundColor: const Color(0xff1e1f20),
+                    side: const BorderSide(color: Colors.white12),
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    onSelected: (_) => setState(() {
+                      _videoResolution = _videoResolution == '720p' ? '1080p' : '720p';
+                    }),
+                  ),
+                ],
+              ],
+            ),
+          ),
+
+          const Divider(color: Colors.white10, height: 12),
+
+          // Chat Feed or Empty Starter State
+          Expanded(
+            child: _messages.isEmpty
+                ? _buildEmptyState()
+                : ListView.builder(
+                    controller: _scrollController,
+                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 16),
+                    itemCount: _messages.length,
+                    itemBuilder: (context, index) => _buildMessageBubble(_messages[index]),
+                  ),
+          ),
+
+          // Attached Media Preview Bar (when editing an image/video or animating a photo)
+          if (_attachment != null)
+            Container(
+              margin: const EdgeInsets.fromLTRB(14, 4, 14, 4),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xff1e1f20),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: Colors.blueAccent.withOpacity(0.4)),
+              ),
+              child: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: SizedBox(
+                      width: 40,
+                      height: 40,
+                      child: _buildAttachmentThumbnail(_attachment!),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _attachment!.label,
+                          style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Text(
+                          _attachment!.interactionId != null
+                              ? 'Multi-turn edit session active'
+                              : (_attachment!.isVideo ? 'Video attached (up to 15s)' : 'Image attached for editing/animation'),
+                          style: const TextStyle(color: Colors.lightBlueAccent, fontSize: 11),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close, color: Colors.white54, size: 18),
+                    onPressed: () => setState(() => _attachment = null),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
+                  ),
+                ],
+              ),
+            ),
+
+          // Chat Composer Footer
+          SafeArea(
+            top: false,
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+              color: const Color(0xff131314),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: const Color(0xff1e1f20),
+                        borderRadius: BorderRadius.circular(28),
+                        border: Border.all(color: Colors.white12),
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Row(
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.add_circle_outline, color: Colors.white70, size: 22),
+                            tooltip: 'Attach Image or Video',
+                            onPressed: _isBusy ? null : _showAttachmentSheet,
+                          ),
+                          Expanded(
+                            child: TextField(
+                              controller: _promptController,
+                              enabled: !_isBusy,
+                              minLines: 1,
+                              maxLines: 3,
+                              style: const TextStyle(color: Colors.white, fontSize: 14),
+                              decoration: InputDecoration(
+                                hintText: _hintForMode(),
+                                hintStyle: const TextStyle(color: Colors.white38, fontSize: 13.5),
+                                border: InputBorder.none,
+                              ),
+                              onSubmitted: (_) => _sendPrompt(),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  CircleAvatar(
+                    backgroundColor: _isBusy ? Colors.redAccent : Colors.blueAccent,
+                    radius: 23,
+                    child: IconButton(
+                      icon: Icon(_isBusy ? Icons.stop_rounded : Icons.send_rounded, color: Colors.white, size: 19),
+                      onPressed: _isBusy ? _cancelActiveRequest : () => _sendPrompt(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildModeChip(GeminiMediaMode mode, IconData icon, String label) {
+    final bool selected = _mode == mode;
+    return GestureDetector(
+      onTap: () => _setMode(mode),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? Colors.blueAccent : const Color(0xff1e1f20),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: selected ? Colors.lightBlueAccent : Colors.white12),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: selected ? Colors.white : Colors.white70),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                color: selected ? Colors.white : Colors.white70,
+                fontSize: 12,
+                fontWeight: selected ? FontWeight.bold : FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAttachmentThumbnail(_AttachedMedia att) {
+    if (att.thumbnailBytes != null && att.thumbnailBytes!.isNotEmpty) {
+      return Image.memory(att.thumbnailBytes!, fit: BoxFit.cover);
+    }
+    if (!att.isVideo) {
+      if (att.pathOrUrl.startsWith('http')) {
+        return Image.network(att.pathOrUrl, fit: BoxFit.cover);
+      }
+      if (File(att.pathOrUrl).existsSync()) {
+        return Image.file(File(att.pathOrUrl), fit: BoxFit.cover);
+      }
+    }
+    return Container(
+      color: Colors.blueGrey.shade900,
+      child: Icon(att.isVideo ? Icons.videocam : Icons.image, color: Colors.white70, size: 20),
+    );
+  }
+
+  Widget _buildEmptyState() {
+    final prompts = _starterPromptsForMode();
+    return SingleChildScrollView(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      child: Column(
+        children: [
+          Container(
+            width: 58,
+            height: 58,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: LinearGradient(
+                colors: [Colors.blueAccent.withOpacity(0.25), Colors.purpleAccent.withOpacity(0.25)],
+              ),
+              border: Border.all(color: Colors.blueAccent.withOpacity(0.4)),
+            ),
+            child: const Icon(Icons.auto_awesome, color: Colors.lightBlueAccent, size: 28),
+          ),
+          const SizedBox(height: 14),
+          const Text(
+            'Gemini AI Image & Video Studio',
+            style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Nano Banana 2.1 (Image Gen & Edit) • Gemini Omni 1.2 (Video Gen & Edit with Audio)',
+            style: TextStyle(color: Colors.white.withOpacity(0.55), fontSize: 12),
+            textAlign: TextAlign.center,
+          ),
+          if (!_hasApiKey && !_loadingConfig && !_adminConfig.isFreeTier) ...[
+            const SizedBox(height: 16),
+            GestureDetector(
+              onTap: _showApiSettingsDialog,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: Colors.amberAccent.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.amberAccent.withOpacity(0.5)),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.vpn_key, color: Colors.amberAccent, size: 16),
+                    SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        'Set Gemini API Key in Admin Panel (or tap here for local key)',
+                        style: TextStyle(color: Colors.amberAccent, fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 22),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              'Try a prompt:',
+              style: TextStyle(color: Colors.white.withOpacity(0.6), fontSize: 12, fontWeight: FontWeight.w600),
+            ),
+          ),
+          const SizedBox(height: 10),
+          ...prompts.map(
+            (p) => GestureDetector(
+              onTap: () => _sendPrompt(p),
+              child: Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                decoration: BoxDecoration(
+                  color: const Color(0xff1e1f20),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: Colors.white10),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.auto_awesome_outlined, color: Colors.lightBlueAccent, size: 16),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(p, style: const TextStyle(color: Colors.white, fontSize: 13, height: 1.35)),
+                    ),
+                    const Icon(Icons.arrow_forward_ios, color: Colors.white30, size: 12),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMessageBubble(_ChatEntry msg) {
+    final bool isUser = msg.isUser;
+    return Align(
+      alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 14),
+        constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.88),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (!isUser) ...[
+              CircleAvatar(
+                backgroundColor: msg.isError ? Colors.redAccent.withOpacity(0.25) : Colors.blueAccent,
+                radius: 14,
+                child: Icon(
+                  msg.isError ? Icons.error_outline : Icons.auto_awesome,
+                  size: 14,
+                  color: msg.isError ? Colors.redAccent : Colors.white,
+                ),
+              ),
+              const SizedBox(width: 8),
+            ],
+            Flexible(
+              child: Column(
+                crossAxisAlignment: isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: isUser
+                          ? const Color(0xff2b2d30)
+                          : (msg.isError ? Colors.redAccent.withOpacity(0.14) : const Color(0xff1e1f20)),
+                      borderRadius: BorderRadius.circular(16),
+                      border: msg.isError ? Border.all(color: Colors.redAccent.withOpacity(0.4)) : null,
+                    ),
+                    child: msg.isLoading
+                        ? Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const SizedBox(
+                                width: 15,
+                                height: 15,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.lightBlueAccent),
+                              ),
+                              const SizedBox(width: 10),
+                              Flexible(
+                                child: Text(
+                                  msg.text,
+                                  style: const TextStyle(color: Colors.white70, fontSize: 13),
+                                ),
+                              ),
+                            ],
+                          )
+                        : Text(
+                            msg.text,
+                            style: TextStyle(
+                              color: msg.isError ? Colors.redAccent.shade100 : Colors.white,
+                              fontSize: 13.5,
+                              height: 1.4,
+                            ),
+                          ),
+                  ),
+                  if (msg.mediaPath != null && msg.mediaPath!.isNotEmpty)
+                    _GeneratedMediaCard(
+                      entry: msg,
+                      hasTimelineClips: widget.videoClips.isNotEmpty,
+                      onContinueEditing: () {
+                        setState(() {
+                          _attachment = _AttachedMedia(
+                            pathOrUrl: msg.mediaPath!,
+                            isVideo: msg.isVideoMedia,
+                            label: msg.isVideoMedia ? 'Generated Video (Multi-turn)' : 'Generated Image (Multi-turn)',
+                            sourceClipIndex: msg.sourceClipIndex,
+                            interactionId: msg.interactionId,
+                          );
+                          _mode = msg.isVideoMedia ? GeminiMediaMode.editVideo : GeminiMediaMode.editImage;
+                        });
+                      },
+                      onAnimateToVideo: !msg.isVideoMedia
+                          ? () {
+                              setState(() {
+                                _attachment = _AttachedMedia(
+                                  pathOrUrl: msg.mediaPath!,
+                                  isVideo: false,
+                                  label: 'Animate AI Image',
+                                  sourceClipIndex: msg.sourceClipIndex,
+                                );
+                                _mode = GeminiMediaMode.generateVideo;
+                                if (_aspectRatio != '9:16' && _aspectRatio != '16:9') {
+                                  _aspectRatio = '9:16';
+                                }
+                              });
+                            }
+                          : null,
+                      onReplaceClip: () => _applyMediaToEditor(msg, replaceSourceClip: true),
+                      onAddToTimeline: () => _applyMediaToEditor(msg, replaceSourceClip: false),
+                    ),
                 ],
               ),
             ),
           ],
         ),
       ),
-      body: Column(
-        children: [
-          Expanded(
-            child: ListView.builder(
-              controller: _chatScrollController,
-              padding: const EdgeInsets.all(16),
-              itemCount: _messages.length,
-              itemBuilder: (context, index) {
-                final msg = _messages[index];
-                final isUser = msg['sender'] == 'user';
+    );
+  }
+}
 
-                return Align(
-                  alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
-                  child: Container(
-                    margin: const EdgeInsets.only(bottom: 16),
-                    constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.85),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (!isUser) ...[
-                          const CircleAvatar(
-                            backgroundColor: Colors.blueAccent,
-                            radius: 14,
-                            child: Icon(Icons.auto_awesome, size: 14, color: Colors.white),
+/// Self-contained preview card for a single generated/edited local image or video file.
+class _GeneratedMediaCard extends StatefulWidget {
+  final _ChatEntry entry;
+  final bool hasTimelineClips;
+  final VoidCallback onContinueEditing;
+  final VoidCallback? onAnimateToVideo;
+  final VoidCallback onReplaceClip;
+  final VoidCallback onAddToTimeline;
+
+  const _GeneratedMediaCard({
+    Key? key,
+    required this.entry,
+    required this.hasTimelineClips,
+    required this.onContinueEditing,
+    required this.onReplaceClip,
+    required this.onAddToTimeline,
+    this.onAnimateToVideo,
+  }) : super(key: key);
+
+  @override
+  State<_GeneratedMediaCard> createState() => _GeneratedMediaCardState();
+}
+
+class _GeneratedMediaCardState extends State<_GeneratedMediaCard> {
+  VideoPlayerController? _controller;
+  bool _initialized = false;
+  bool _isMuted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.entry.isVideoMedia && widget.entry.mediaPath != null) {
+      _initPlayer(widget.entry.mediaPath!);
+    }
+  }
+
+  Future<void> _initPlayer(String filePath) async {
+    final ctrl = VideoPlayerController.file(File(filePath));
+    _controller = ctrl;
+    try {
+      await ctrl.initialize();
+      await ctrl.setLooping(true);
+      await ctrl.play();
+      if (mounted) setState(() => _initialized = true);
+    } catch (e) {
+      debugPrint('[GeminiStudio] Local video preview error: $e');
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  double _parseRatio(String? r) {
+    switch (r) {
+      case '16:9':
+        return 16 / 9;
+      case '1:1':
+        return 1.0;
+      case '4:5':
+        return 4 / 5;
+      case '9:16':
+      default:
+        return 9 / 16;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final double ratio = _initialized && _controller != null && _controller!.value.aspectRatio > 0
+        ? _controller!.value.aspectRatio
+        : _parseRatio(widget.entry.aspectRatio);
+    final double previewWidth = ratio < 1.0 ? 225 : 310;
+
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      width: previewWidth + 24,
+      decoration: BoxDecoration(
+        color: const Color(0xff1c1d1f),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white12),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AspectRatio(
+            aspectRatio: ratio,
+            child: widget.entry.isVideoMedia
+                ? (_initialized && _controller != null
+                    ? Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          GestureDetector(
+                            onTap: () {
+                              setState(() {
+                                if (_controller!.value.isPlaying) {
+                                  _controller!.pause();
+                                } else {
+                                  _controller!.play();
+                                }
+                              });
+                            },
+                            child: VideoPlayer(_controller!),
                           ),
-                          const SizedBox(width: 8),
+                          Positioned(
+                            right: 8,
+                            bottom: 8,
+                            child: Row(
+                              children: [
+                                _overlayIconBtn(
+                                  _isMuted ? Icons.volume_off : Icons.volume_up,
+                                  () {
+                                    setState(() {
+                                      _isMuted = !_isMuted;
+                                      _controller!.setVolume(_isMuted ? 0.0 : 1.0);
+                                    });
+                                  },
+                                ),
+                                const SizedBox(width: 6),
+                                _overlayIconBtn(
+                                  _controller!.value.isPlaying ? Icons.pause : Icons.play_arrow,
+                                  () {
+                                    setState(() {
+                                      if (_controller!.value.isPlaying) {
+                                        _controller!.pause();
+                                      } else {
+                                        _controller!.play();
+                                      }
+                                    });
+                                  },
+                                ),
+                              ],
+                            ),
+                          ),
                         ],
-                        Flexible(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                                decoration: BoxDecoration(
-                                  color: isUser ? const Color(0xff2b2b2b) : const Color(0xff1e1f20),
-                                  borderRadius: const BorderRadius.only(
-                                    topLeft: Radius.circular(16),
-                                    topRight: Radius.circular(16),
-                                    bottomLeft: Radius.circular(4),
-                                    bottomRight: Radius.circular(16),
-                                  ),
-                                ),
-                                child: Text(
-                                  msg['text'] ?? '',
-                                  style: const TextStyle(color: Colors.white, fontSize: 14, height: 1.4),
-                                ),
-                              ),
-                              if (msg['media'] != null) msg['media'] as Widget,
-                              if (msg['options'] != null)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 8),
-                                  child: Wrap(
-                                    spacing: 8,
-                                    children: (msg['options'] as List<String>)
-                                        .map((opt) => ActionChip(
-                                              backgroundColor: Colors.blueAccent.withOpacity(0.1),
-                                              side: const BorderSide(color: Colors.blueAccent),
-                                              label: Text(opt, style: const TextStyle(color: Colors.blueAccent, fontSize: 11)),
-                                              onPressed: () => _sendMessage(opt),
-                                            ))
-                                        .toList(),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                        // Add Reply button for AI media messages
-                        if (!isUser && msg['media'] != null)
-                          Padding(
-                            padding: const EdgeInsets.only(left: 8, top: 4),
-                            child: IconButton(
-                              icon: const Icon(Icons.reply, color: Colors.white54, size: 20),
-                              onPressed: () {
-                                setState(() {
-                                  _replyMessage = msg;
-                                });
-                              },
-                              tooltip: "Edit this image",
-                            ),
-                          ),
-                      ],
+                      )
+                    : const Center(child: CircularProgressIndicator(color: Colors.blueAccent)))
+                : Image.file(
+                    File(widget.entry.mediaPath!),
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => const Center(
+                      child: Icon(Icons.broken_image, color: Colors.white38, size: 36),
                     ),
                   ),
-                );
-              },
-            ),
           ),
-          
-          // Reply preview banner
-          if (_replyMessage != null)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              color: const Color(0xff1e1f20),
-              child: Row(
-                children: [
-                  const Icon(Icons.reply, color: Colors.blueAccent, size: 16),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      "Editing: ${_replyMessage!['basePrompt']}",
-                      style: const TextStyle(color: Colors.white70, fontSize: 12),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close, color: Colors.white54, size: 16),
-                    onPressed: () {
-                      setState(() {
-                        _replyMessage = null;
-                      });
-                    },
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(),
-                  )
-                ],
-              ),
-            ),
-            
-          // Chat input field footer
+
+          // Action buttons bar
           Container(
-            padding: const EdgeInsets.all(16),
-            color: const Color(0xff131314),
-            child: Row(
+            color: Colors.black26,
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: const Color(0xff1e1f20),
-                      borderRadius: BorderRadius.circular(28),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    _miniBtn(
+                      icon: Icons.auto_fix_high,
+                      label: 'Edit',
+                      color: Colors.lightBlueAccent,
+                      onTap: widget.onContinueEditing,
                     ),
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.add, color: Colors.white54),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: TextField(
-                            controller: _chatInputController,
-                            style: const TextStyle(color: Colors.white),
-                            decoration: const InputDecoration(
-                              hintText: "Ask Gemini...",
-                              hintStyle: TextStyle(color: Colors.white30),
-                              border: InputBorder.none,
-                            ),
-                            onSubmitted: _sendMessage,
-                          ),
-                        ),
-                      ],
+                    if (widget.onAnimateToVideo != null)
+                      _miniBtn(
+                        icon: Icons.movie_filter_outlined,
+                        label: 'Animate',
+                        color: Colors.purpleAccent,
+                        onTap: widget.onAnimateToVideo!,
+                      ),
+                    if (widget.hasTimelineClips)
+                      _miniBtn(
+                        icon: Icons.swap_horiz,
+                        label: 'Replace',
+                        color: Colors.orangeAccent,
+                        onTap: widget.onReplaceClip,
+                      ),
+                    _miniBtn(
+                      icon: Icons.add_to_photos_outlined,
+                      label: 'Add to Editor',
+                      color: Colors.greenAccent,
+                      onTap: widget.onAddToTimeline,
+                    ),
+                  ],
+                ),
+                if (widget.entry.tokensUsed != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      'Used ${widget.entry.tokensUsed} tokens',
+                      style: const TextStyle(color: Colors.white38, fontSize: 10.5),
                     ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                CircleAvatar(
-                  backgroundColor: Colors.blueAccent,
-                  radius: 24,
-                  child: IconButton(
-                    icon: const Icon(Icons.send, color: Colors.white, size: 18),
-                    onPressed: () => _sendMessage(_chatInputController.text),
-                  ),
-                ),
               ],
             ),
           ),
@@ -947,195 +1662,42 @@ class _AIGenerationScreenState extends State<AIGenerationScreen> {
       ),
     );
   }
-}
 
-class _AgentMediaPreview extends StatefulWidget {
-  final _AIGenerationScreenState parent;
-  const _AgentMediaPreview({Key? key, required this.parent}) : super(key: key);
-
-  @override
-  State<_AgentMediaPreview> createState() => _AgentMediaPreviewState();
-}
-
-class _AgentMediaPreviewState extends State<_AgentMediaPreview> {
-  @override
-  Widget build(BuildContext context) {
-    final state = widget.parent;
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 10),
-      decoration: BoxDecoration(
-        color: const Color(0xff1e1f20),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white12, width: 1),
+  Widget _overlayIconBtn(IconData icon, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(6),
+        decoration: const BoxDecoration(color: Colors.black54, shape: BoxShape.circle),
+        child: Icon(icon, color: Colors.white, size: 16),
       ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        children: [
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 300),
-            curve: Curves.easeInOut,
-            width: state._aspectRatio == 9 / 16 ? 220 : 340,
-            child: AspectRatio(
-              aspectRatio: state._aspectRatio,
-              child: Stack(
-                children: [
-                  Positioned.fill(
-                    child: state._isImageMedia
-                        ? Builder(
-                            builder: (context) {
-                              final url = state._currentImagePromptUrl;
-                              debugPrint("[FAL.AI] Rendering image, URL type: ${url.startsWith('data:') ? 'BASE64' : 'NETWORK'}");
-                              
-                              // Handle base64 data URI from fal.ai
-                              if (url.isNotEmpty && url.startsWith('data:image')) {
-                                try {
-                                  final base64Str = url.split(',').last;
-                                  final bytes = base64Decode(base64Str);
-                                  debugPrint("[FAL.AI] ✅ Decoded base64 image: ${bytes.length} bytes");
-                                  return Image.memory(
-                                    bytes,
-                                    fit: BoxFit.cover,
-                                    errorBuilder: (context, error, stackTrace) {
-                                      debugPrint("[FAL.AI] ❌ Image.memory error: $error");
-                                      return Container(
-                                        color: Colors.grey[900],
-                                        child: const Center(
-                                          child: Column(
-                                            mainAxisAlignment: MainAxisAlignment.center,
-                                            children: [
-                                              Icon(Icons.broken_image, color: Colors.white30, size: 40),
-                                              SizedBox(height: 8),
-                                              Text("Failed to decode image", style: TextStyle(color: Colors.white30, fontSize: 11)),
-                                            ],
-                                          ),
-                                        ),
-                                      );
-                                    },
-                                  );
-                                } catch (e) {
-                                  debugPrint("[FAL.AI] ❌ Base64 decode failed: $e");
-                                  return Container(
-                                    color: Colors.grey[900],
-                                    child: const Center(
-                                      child: Column(
-                                        mainAxisAlignment: MainAxisAlignment.center,
-                                        children: [
-                                          Icon(Icons.error_outline, color: Colors.redAccent, size: 40),
-                                          SizedBox(height: 8),
-                                          Text("Base64 decode error", style: TextStyle(color: Colors.white30, fontSize: 11)),
-                                        ],
-                                      ),
-                                    ),
-                                  );
-                                }
-                              }
-                              
-                              // Regular network URL
-                              return Image.network(
-                                url.isNotEmpty ? url : "https://via.placeholder.com/512",
-                                fit: BoxFit.cover,
-                                loadingBuilder: (context, child, loadingProgress) {
-                                  if (loadingProgress == null) return child;
-                                  return Container(
-                                    color: Colors.grey[900],
-                                    child: const Center(
-                                      child: CircularProgressIndicator(color: Colors.blueAccent),
-                                    ),
-                                  );
-                                },
-                                errorBuilder: (context, error, stackTrace) {
-                                  debugPrint("[FAL.AI] ❌ Image.network error: $error");
-                                  return Container(
-                                    color: Colors.grey[900],
-                                    child: const Center(
-                                      child: Column(
-                                        mainAxisAlignment: MainAxisAlignment.center,
-                                        children: [
-                                          Icon(Icons.broken_image, color: Colors.white30, size: 40),
-                                          SizedBox(height: 8),
-                                          Text("Failed to load image", style: TextStyle(color: Colors.white30, fontSize: 11)),
-                                        ],
-                                      ),
-                                    ),
-                                  );
-                                },
-                              );
-                            },
-                          )
-                        : (state._isVideoInitialized && state._previewVideoController != null
-                            ? GestureDetector(
-                                onTap: () {
-                                  setState(() {
-                                    if (state._previewVideoController!.value.isPlaying) {
-                                      state._previewVideoController!.pause();
-                                    } else {
-                                      state._previewVideoController!.play();
-                                    }
-                                  });
-                                },
-                                child: VideoPlayer(state._previewVideoController!),
-                              )
-                            : Container(
-                                color: Colors.black87,
-                                child: const Center(
-                                  child: CircularProgressIndicator(color: Colors.blueAccent),
-                                ),
-                              )),
-                  ),
-                  if (state._overlayBgColor != Colors.transparent)
-                    Positioned.fill(
-                      child: Container(color: state._overlayBgColor.withOpacity(0.5)),
-                    ),
-                  if (!state._isImageMedia && state._isVideoInitialized && state._previewVideoController != null)
-                    Positioned(
-                      right: 12,
-                      bottom: 12,
-                      child: CircleAvatar(
-                        backgroundColor: Colors.black54,
-                        radius: 18,
-                        child: IconButton(
-                          icon: Icon(
-                            state._previewVideoController!.value.isPlaying ? Icons.pause : Icons.play_arrow,
-                            color: Colors.white,
-                            size: 16,
-                          ),
-                          onPressed: () {
-                            setState(() {
-                              if (state._previewVideoController!.value.isPlaying) {
-                                state._previewVideoController!.pause();
-                              } else {
-                                state._previewVideoController!.play();
-                              }
-                            });
-                          },
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          Container(
-            color: Colors.black26,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Flexible(
-                  child: Text("AI Agent Final Output", style: TextStyle(color: Colors.white54, fontSize: 11), overflow: TextOverflow.ellipsis),
-                ),
-                TextButton.icon(
-                  onPressed: state._importMediaToTimeline,
-                  icon: const Icon(Icons.check, size: 16, color: Colors.greenAccent),
-                  label: const Text(
-                    "Apply to Editor",
-                    style: TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold, fontSize: 13),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
+    );
+  }
+
+  Widget _miniBtn({
+    required IconData icon,
+    required String label,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+        decoration: BoxDecoration(
+          color: color.withOpacity(0.14),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: color.withOpacity(0.4)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 13, color: color),
+            const SizedBox(width: 4),
+            Text(label, style: TextStyle(color: color, fontSize: 11.5, fontWeight: FontWeight.bold)),
+          ],
+        ),
       ),
     );
   }

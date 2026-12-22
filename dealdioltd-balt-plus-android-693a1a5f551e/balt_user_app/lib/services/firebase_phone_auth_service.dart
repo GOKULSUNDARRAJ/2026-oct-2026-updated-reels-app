@@ -6,9 +6,28 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../api_config.dart';
 import '../country_data.dart';
+import '../deal_claim_bottom_sheet.dart';
 import '../mydd_auth_service.dart';
 import '../widgets/home_feed_widgets.dart';
 import '../widgets/my_wallet_bottom_sheet.dart';
+import '../widgets/swiped_reels_deals_bottom_sheet.dart';
+import 'deal_subscription_service.dart';
+import 'saved_deals_service.dart';
+import 'saved_reels_service.dart';
+
+class _ReelsSyncResult {
+  final String? jwt;
+  final String? username;
+  final String? email;
+  final String? userPhoto;
+
+  const _ReelsSyncResult({
+    this.jwt,
+    this.username,
+    this.email,
+    this.userPhoto,
+  });
+}
 
 /// Shared helper for hybrid MyDD Points + Firebase Phone OTP authentication,
 /// Reels Backend sync, and local session persistence.
@@ -100,8 +119,8 @@ class FirebasePhoneAuthService {
         if (cid.isNotEmpty) resolvedCountryId = cid;
       }
 
-      // Sync with Reels Backend (/user/checkRegister)
-      await _syncReelsBackend(
+      // Sync with Reels Backend (/user/checkRegister) and capture backend JWT + canonical user
+      final reelsSync = await _syncReelsBackend(
         cleanMobile: cleanMobile,
         fullPhoneNumber: fullPhoneNumber,
         finalEmail: finalEmail,
@@ -114,6 +133,7 @@ class FirebasePhoneAuthService {
       await _persistMyddSession(
         prefs: prefs,
         token: accessToken,
+        reelsSync: reelsSync,
         refreshToken: refreshToken,
         resolvedBaseUrl: resolvedBaseUrl ?? verifiedResult.resolvedBaseUrl,
         resolvedCountryId: resolvedCountryId,
@@ -157,7 +177,8 @@ class FirebasePhoneAuthService {
     }
   }
 
-  /// Completes sign-in immediately when MyDD returns `smsType == "0"` (auto-verified).
+  /// Completes sign-in immediately when MyDD returns `smsType == "0"` (auto-verified)
+  /// or `smsType == "1"` with `error_type == "201"` (already-verified device with active token).
   static Future<bool> completeAutoVerifiedMyddSignIn({
     required MyDDAuthResult myddResult,
     required CountryItem country,
@@ -165,6 +186,8 @@ class FirebasePhoneAuthService {
     required String fullPhoneNumber,
     required String enteredName,
     required String referralCode,
+    String smsType = '0',
+    String loginProvider = 'mydd_auto_verified',
   }) async {
     if (_isCompletingSignIn) return false;
     _isCompletingSignIn = true;
@@ -184,7 +207,14 @@ class FirebasePhoneAuthService {
           ? myddResult.userName!.trim()
           : effectiveName;
 
-      final String? reelsJwt = await _syncReelsBackend(
+      String resolvedCountryId = country.id;
+      final dynamic respMap = myddResult.rawResponse?['response'];
+      if (respMap is Map && respMap['userCountryId'] != null) {
+        final cid = respMap['userCountryId'].toString().trim();
+        if (cid.isNotEmpty) resolvedCountryId = cid;
+      }
+
+      final reelsSync = await _syncReelsBackend(
         cleanMobile: cleanMobile,
         fullPhoneNumber: fullPhoneNumber,
         finalEmail: finalEmail,
@@ -196,18 +226,45 @@ class FirebasePhoneAuthService {
       await _persistMyddSession(
         prefs: prefs,
         token: token,
-        reelsBackendJwt: reelsJwt,
+        reelsSync: reelsSync,
         refreshToken: myddResult.refreshToken,
         resolvedBaseUrl: myddResult.resolvedBaseUrl,
-        resolvedCountryId: country.id,
-        smsType: '0',
-        loginProvider: 'mydd_auto_verified',
+        resolvedCountryId: resolvedCountryId,
+        smsType: smsType,
+        loginProvider: loginProvider,
         country: country,
         finalEmail: finalEmail,
         finalUsername: finalUsername,
         fullPhoneNumber: fullPhoneNumber,
         myddResult: myddResult,
       );
+
+      if ((myddResult.userQRuuid ?? '').trim().isEmpty &&
+          !token.startsWith('mydd_phone_')) {
+        try {
+          final profile = await MyDDAuthService.fetchUserProfile(
+            accessToken: token,
+          );
+          if (profile != null) {
+            final userDetails = profile['userDetails'];
+            if (userDetails is List && userDetails.isNotEmpty) {
+              final first = userDetails[0];
+              if (first is Map) {
+                final qrUuid = (first['userQRuuid'] ?? '').toString().trim();
+                final qrCode = (first['userQRCode'] ?? '').toString().trim();
+                if (qrUuid.isNotEmpty) {
+                  await prefs.setString('mydd_user_uuid', qrUuid);
+                }
+                if (qrCode.isNotEmpty) {
+                  await prefs.setString('mydd_qrcode', qrCode);
+                }
+              }
+            }
+          }
+        } catch (e) {
+          debugPrint('[PhoneAuth] Post-verified-device profile sync note: $e');
+        }
+      }
 
       return true;
     } finally {
@@ -296,7 +353,7 @@ class FirebasePhoneAuthService {
           : effectiveName;
 
       // 3. Register / Sync in Reels App Backend (/user/checkRegister)
-      final String? reelsJwt = await _syncReelsBackend(
+      final reelsSync = await _syncReelsBackend(
         cleanMobile: cleanMobile,
         fullPhoneNumber: fullPhoneNumber,
         finalEmail: finalEmail,
@@ -318,7 +375,7 @@ class FirebasePhoneAuthService {
       await _persistMyddSession(
         prefs: prefs,
         token: finalToken,
-        reelsBackendJwt: reelsJwt,
+        reelsSync: reelsSync,
         refreshToken: myddResult.refreshToken,
         resolvedBaseUrl: myddResult.resolvedBaseUrl,
         resolvedCountryId: resolvedCountryId,
@@ -337,7 +394,7 @@ class FirebasePhoneAuthService {
     }
   }
 
-  static Future<String?> _syncReelsBackend({
+  static Future<_ReelsSyncResult> _syncReelsBackend({
     required String cleanMobile,
     required String fullPhoneNumber,
     required String finalEmail,
@@ -367,23 +424,37 @@ class FirebasePhoneAuthService {
           .timeout(const Duration(seconds: 15));
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
-        final jwt = (data is Map && data['response'] is Map)
-            ? (data['response']['access_token'] ?? '').toString().trim()
+        final dynamic respObj = (data is Map) ? data['response'] : null;
+        final jwt = (respObj is Map)
+            ? (respObj['access_token'] ?? '').toString().trim()
             : '';
-        if (FeedPostFollowButton.isReelsBackendJwt(jwt)) {
-          return jwt;
-        }
+        final dynamic userObj = (respObj is Map) ? respObj['user'] : null;
+        final canonicalUsername = (userObj is Map)
+            ? (userObj['username'] ?? '').toString().trim()
+            : '';
+        final canonicalEmail = (userObj is Map)
+            ? (userObj['email'] ?? '').toString().trim()
+            : '';
+        final canonicalPhoto = (userObj is Map)
+            ? (userObj['userPhoto'] ?? '').toString().trim()
+            : '';
+        return _ReelsSyncResult(
+          jwt: FeedPostFollowButton.isReelsBackendJwt(jwt) ? jwt : null,
+          username: canonicalUsername.isNotEmpty ? canonicalUsername : null,
+          email: canonicalEmail.isNotEmpty ? canonicalEmail : null,
+          userPhoto: canonicalPhoto.isNotEmpty ? canonicalPhoto : null,
+        );
       }
     } catch (e) {
       debugPrint('[PhoneAuth] Reels Backend checkRegister note: $e');
     }
-    return null;
+    return const _ReelsSyncResult();
   }
 
   static Future<void> _persistMyddSession({
     required SharedPreferences prefs,
     required String token,
-    String? reelsBackendJwt,
+    _ReelsSyncResult? reelsSync,
     String? refreshToken,
     String? resolvedBaseUrl,
     required String resolvedCountryId,
@@ -396,7 +467,13 @@ class FirebasePhoneAuthService {
     required MyDDAuthResult myddResult,
   }) async {
     MyWalletBottomSheet.clearSessionCache();
+    SwipedReelsDealsService.clearSessionCache();
+    DealClaimStateTracker.clearSessionCache();
+    SavedReelsService.clearSessionCache();
+    SavedDealsService.clearSessionCache();
+    DealSubscriptionService.instance.resetSession();
     await FeedPostFollowButton.clearSessionCache(prefs: prefs);
+    final String? reelsBackendJwt = reelsSync?.jwt;
     final String effectiveBackendToken =
         (reelsBackendJwt != null && FeedPostFollowButton.isReelsBackendJwt(reelsBackendJwt))
             ? reelsBackendJwt
@@ -408,8 +485,17 @@ class FirebasePhoneAuthService {
       await prefs.setInt('myUserId', backendUid);
       await prefs.setString('userId', backendUid.toString());
     }
-    await prefs.setString('userEmail', finalEmail);
-    await prefs.setString('userName', finalUsername);
+    final String canonicalEmail =
+        (reelsSync?.email != null && reelsSync!.email!.isNotEmpty)
+            ? reelsSync.email!
+            : finalEmail;
+    final String canonicalUsername =
+        (reelsSync?.username != null && reelsSync!.username!.isNotEmpty)
+            ? reelsSync.username!
+            : finalUsername;
+    await prefs.setString('userEmail', canonicalEmail);
+    await prefs.setString('userName', canonicalUsername);
+    await prefs.setString('username', canonicalUsername);
     await prefs.setString('userMobile', fullPhoneNumber);
     await prefs.setString('userPhone', fullPhoneNumber);
     await prefs.setString('userCountryCode', '+${country.code}');
@@ -418,8 +504,12 @@ class FirebasePhoneAuthService {
     await prefs.setString('mydd_login_sms_type', smsType);
     await prefs.setBool('is_mydd_user', true);
 
-    if (myddResult.userPhoto != null && myddResult.userPhoto!.isNotEmpty) {
-      await prefs.setString('userPhoto', myddResult.userPhoto!);
+    final String canonicalPhoto =
+        (reelsSync?.userPhoto != null && reelsSync!.userPhoto!.isNotEmpty)
+            ? reelsSync.userPhoto!
+            : (myddResult.userPhoto ?? '').trim();
+    if (canonicalPhoto.isNotEmpty) {
+      await prefs.setString('userPhoto', canonicalPhoto);
     }
 
     final String myddToken = (myddResult.accessToken != null &&

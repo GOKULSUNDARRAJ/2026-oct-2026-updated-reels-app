@@ -367,6 +367,8 @@ extension _HomeScreenModalsPart on _HomeScreenState {
           if (_myUserId != null) {
             prefs.setInt('myUserId', _myUserId!);
             prefs.setString('userId', _myUserId!.toString());
+            unawaited(SavedReelsService.syncFromServer(force: true));
+            unawaited(SwipedReelsDealsService.fetchSwipedDeals());
           }
           _followersCount = followersVal;
           _followingCount = followingVal;

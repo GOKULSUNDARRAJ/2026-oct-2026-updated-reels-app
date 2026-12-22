@@ -9,6 +9,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'home_screen.dart';
 import 'login_screen.dart';
 import 'api_config.dart';
+import 'theme/app_theme.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -218,19 +219,22 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
 
   @override
   Widget build(BuildContext context) {
-    final Size screenSize = MediaQuery.of(context).size;
+    final Size screenSize = MediaQuery.sizeOf(context);
     final double logoWidth = (screenSize.width * 0.76).clamp(230.0, 340.0);
+    final HnfAppColors hnf = HnfAppColors.of(context);
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: const SystemUiOverlayStyle(
+      value: SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.dark,
-        statusBarBrightness: Brightness.light,
-        systemNavigationBarColor: Colors.white,
-        systemNavigationBarIconBrightness: Brightness.dark,
+        statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+        statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
+        systemNavigationBarColor: hnf.surface,
+        systemNavigationBarIconBrightness:
+            isDark ? Brightness.light : Brightness.dark,
       ),
       child: Scaffold(
-        backgroundColor: Colors.white,
+        backgroundColor: hnf.surface,
         body: Stack(
           fit: StackFit.expand,
           children: [
@@ -248,7 +252,7 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
               ),
             ),
 
-            // Smoothly rotating pink-to-magenta circular gradient loader
+            // Smoothly rotating dynamically-themed circular gradient loader
             Positioned(
               bottom: screenSize.height * 0.16,
               left: 0,
@@ -263,6 +267,8 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
                         size: const Size(42, 42),
                         painter: _SplashGradientRingPainter(
                           progress: _spinnerController.value,
+                          primaryColor: hnf.primary,
+                          brightColor: hnf.primaryBright,
                         ),
                       );
                     },
@@ -279,8 +285,14 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
 
 class _SplashGradientRingPainter extends CustomPainter {
   final double progress;
+  final Color primaryColor;
+  final Color brightColor;
 
-  const _SplashGradientRingPainter({required this.progress});
+  const _SplashGradientRingPainter({
+    required this.progress,
+    required this.primaryColor,
+    required this.brightColor,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -298,16 +310,16 @@ class _SplashGradientRingPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = strokeWidth
       ..strokeCap = StrokeCap.round
-      ..shader = const SweepGradient(
+      ..shader = SweepGradient(
         startAngle: 0.0,
         endAngle: 2 * math.pi,
         colors: [
-          Color(0x00EF0028),
-          Color(0x28FF4D6A),
-          Color(0x99FF2A4D),
-          Color(0xFFEF0028),
+          primaryColor.withValues(alpha: 0.0),
+          brightColor.withValues(alpha: 0.22),
+          brightColor.withValues(alpha: 0.65),
+          primaryColor,
         ],
-        stops: [0.05, 0.35, 0.72, 0.96],
+        stops: const [0.05, 0.35, 0.72, 0.96],
       ).createShader(rect);
 
     canvas.drawArc(rect, 0.16, math.pi * 1.80, false, paint);
@@ -316,6 +328,8 @@ class _SplashGradientRingPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _SplashGradientRingPainter oldDelegate) {
-    return oldDelegate.progress != progress;
+    return oldDelegate.progress != progress ||
+        oldDelegate.primaryColor != primaryColor ||
+        oldDelegate.brightColor != brightColor;
   }
 }

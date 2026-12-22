@@ -219,21 +219,70 @@ class NotificationService {
     }
   }
 
-  Future<void> _registerFcmTokenWithBackend(String token) async {
+  String? _lastSyncedFcmKey;
+  DateTime? _lastSyncedFcmAt;
+  bool _isSyncingFcmToken = false;
+
+  Future<void> _postFcmTokenToBackend({
+    required String token,
+    String? usernameOverride,
+  }) async {
+    if (_isSyncingFcmToken) return;
+    _isSyncingFcmToken = true;
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('fcmToken', token);
-      final myUsername = prefs.getString('userName') ?? prefs.getString('username') ?? '';
-      if (myUsername.isNotEmpty) {
-        await http.post(
-          Uri.parse('${ApiConfig.baseUrl}/user/update-fcm-token'),
-          headers: {'Content-Type': 'application/json'},
-          body: jsonEncode({'username': myUsername, 'fcmToken': token}),
-        ).timeout(const Duration(seconds: 8));
+      final myUsername = (usernameOverride != null && usernameOverride.trim().isNotEmpty)
+          ? usernameOverride.trim()
+          : (prefs.getString('userName') ?? prefs.getString('username') ?? '').trim();
+      final userId = prefs.getInt('myUserId') ?? int.tryParse(prefs.getString('userId') ?? '');
+      final email = (prefs.getString('userEmail') ?? '').trim();
+      final phone = (prefs.getString('userMobile') ?? prefs.getString('userPhone') ?? '').trim();
+      final jwt = (prefs.getString('jwtToken') ?? prefs.getString('auth_token') ?? '').trim();
+
+      if (userId == null && email.isEmpty && phone.isEmpty && myUsername.isEmpty) {
+        return;
       }
+
+      final syncKey = '${userId ?? ''}|$email|$phone|$myUsername|$token';
+      final now = DateTime.now();
+      if (_lastSyncedFcmKey == syncKey &&
+          _lastSyncedFcmAt != null &&
+          now.difference(_lastSyncedFcmAt!).inSeconds < 60) {
+        return;
+      }
+
+      final headers = <String, String>{'Content-Type': 'application/json'};
+      if (jwt.split('.').length == 3) {
+        headers['Authorization'] = 'Bearer $jwt';
+      }
+
+      final response = await http.post(
+        Uri.parse('${ApiConfig.baseUrl}/user/update-fcm-token'),
+        headers: headers,
+        body: jsonEncode({
+          if (userId != null) 'userId': userId,
+          if (email.isNotEmpty) 'email': email,
+          if (phone.isNotEmpty) 'phoneNumber': phone,
+          if (myUsername.isNotEmpty) 'username': myUsername,
+          'fcmToken': token,
+          'token': token,
+        }),
+      ).timeout(const Duration(seconds: 8));
+      if (response.statusCode == 200) {
+        _lastSyncedFcmKey = syncKey;
+        _lastSyncedFcmAt = now;
+      }
+      debugPrint("LOGCAT_DEBUG: update-fcm-token response status: ${response.statusCode}");
     } catch (e) {
       debugPrint('Register FCM token error: $e');
+    } finally {
+      _isSyncingFcmToken = false;
     }
+  }
+
+  Future<void> _registerFcmTokenWithBackend(String token) async {
+    await _postFcmTokenToBackend(token: token);
   }
 
   Future<void> registerTokenForUser(String username) async {
@@ -242,17 +291,7 @@ class NotificationService {
       final messaging = FirebaseMessaging.instance;
       final String? token = await messaging.getToken().timeout(const Duration(seconds: 4));
       if (token != null && token.isNotEmpty) {
-        debugPrint("LOGCAT_DEBUG: Registering FCM token for username '$username' (token: ${token.substring(0, 15)}...)");
-        final response = await http.post(
-          Uri.parse('${ApiConfig.baseUrl}/user/update-fcm-token'),
-          headers: {'Content-Type': 'application/json'},
-          body: jsonEncode({
-            'username': username.trim(),
-            'fcmToken': token,
-            'token': token,
-          }),
-        ).timeout(const Duration(seconds: 8));
-        debugPrint("LOGCAT_DEBUG: update-fcm-token response status: ${response.statusCode}");
+        await _postFcmTokenToBackend(token: token, usernameOverride: username.trim());
       }
     } catch (e) {
       debugPrint("LOGCAT_DEBUG: Error registering FCM token for user $username: $e");

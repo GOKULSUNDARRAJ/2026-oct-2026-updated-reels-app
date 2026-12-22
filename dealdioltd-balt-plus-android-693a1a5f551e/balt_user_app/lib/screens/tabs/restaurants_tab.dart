@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
-import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -11,6 +10,8 @@ import '../../direct_chat_screen.dart';
 import '../../widgets/home_feed_utils.dart';
 import '../../widgets/home_feed_widgets.dart';
 import '../../api_config.dart';
+import '../../theme/app_theme.dart';
+import '../../theme/responsive_layout.dart';
 import '../restaurant_search_screen.dart';
 
 class RestaurantsTab extends StatefulWidget {
@@ -505,46 +506,60 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
       );
     }
 
+    final HnfAppColors hnf = HnfAppColors.of(context);
+    final double hPad = ResponsiveLayout.horizontalPadding(context);
+
     return SafeArea(
+      bottom: false,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // 1. Header (Location & Chat/Notifications)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16.0, 4.0, 16.0, 6.0),
+            padding: EdgeInsets.fromLTRB(hPad, 4.0, hPad, 6.0),
             child: Row(
               children: [
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _showLocationSelectorBottomSheet,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.location_on, color: Color(0xFFEF0028), size: 24),
-                      const SizedBox(width: 4),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 150),
-                        child: Text(
-                          (() {
-                            final primary = _currentCity.split(',').first.trim();
-                            final base = primary.isNotEmpty ? primary : _currentCity.trim();
-                            return base.length > 13 ? '${base.substring(0, 13).trimRight()}...' : base;
-                          })(),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.black,
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _showLocationSelectorBottomSheet,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.location_on, color: hnf.primary, size: 24),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth: ResponsiveLayout.isTablet(context) ? 260 : 185,
+                              ),
+                              child: Text(
+                                (() {
+                                  final primary = _currentCity.split(',').first.trim();
+                                  final base = primary.isNotEmpty ? primary : _currentCity.trim();
+                                  return base.length > 13 ? '${base.substring(0, 13).trimRight()}...' : base;
+                                })(),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontFamily: kAppFontFamily,
+                                  color: hnf.ink,
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
                           ),
-                        ),
+                          const SizedBox(width: 2),
+                          Icon(Icons.keyboard_arrow_down, color: hnf.ink, size: 22),
+                        ],
                       ),
-                      const SizedBox(width: 2),
-                      const Icon(Icons.keyboard_arrow_down, color: Colors.black, size: 22),
-                    ],
+                    ),
                   ),
                 ),
-                const Spacer(),
+                const SizedBox(width: 8),
                 Stack(
                   clipBehavior: Clip.none,
                   children: [
@@ -554,7 +569,7 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
                         'assets/icons/chat.svg',
                         width: 26,
                         height: 26,
-                        colorFilter: const ColorFilter.mode(Colors.black, BlendMode.srcIn),
+                        colorFilter: ColorFilter.mode(hnf.ink, BlendMode.srcIn),
                       ),
                     ),
                     if (_unreadChatCount > 0)
@@ -563,8 +578,8 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
                         top: 4,
                         child: Container(
                           padding: const EdgeInsets.all(4),
-                          decoration: const BoxDecoration(
-                            color: Color(0xFFFF3B30),
+                          decoration: BoxDecoration(
+                            color: hnf.primary,
                             shape: BoxShape.circle,
                           ),
                           constraints: const BoxConstraints(
@@ -574,9 +589,10 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
                           child: Text(
                             '$_unreadChatCount',
                             style: const TextStyle(
+                              fontFamily: kAppFontFamily,
                               color: Colors.white,
                               fontSize: 10,
-                              fontWeight: FontWeight.bold,
+                              fontWeight: FontWeight.w700,
                             ),
                             textAlign: TextAlign.center,
                           ),
@@ -592,33 +608,34 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
           GestureDetector(
             onTap: openDedicatedSearchPage,
             child: Container(
-              margin: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 4.0),
+              margin: EdgeInsets.symmetric(horizontal: hPad, vertical: 4.0),
               padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 12.0),
               decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(14.0),
-                border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
+                color: hnf.surfaceCard,
+                borderRadius: BorderRadius.circular((hnf.cardRadius * 0.85).clamp(10.0, 20.0)),
+                border: Border.all(color: hnf.borderStrong, width: 1.2),
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.black.withOpacity(0.04),
+                    color: Colors.black.withValues(alpha: 0.04),
                     blurRadius: 10,
                     offset: const Offset(0, 3),
                   ),
                 ],
               ),
-              child: const Row(
+              child: Row(
                 children: [
-                  Icon(Icons.search, color: Color(0xFF64748B), size: 22),
-                  SizedBox(width: 10),
+                  Icon(Icons.search, color: hnf.primary, size: 22),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: Text(
                       "Search for 'Biryani', 'Burgers' or 'KFC'...",
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: Color(0xFF94A3B8),
+                        fontFamily: kAppFontFamily,
+                        color: hnf.inkMuted,
                         fontSize: 13.5,
-                        fontWeight: FontWeight.normal,
+                        fontWeight: FontWeight.w400,
                       ),
                     ),
                   ),
@@ -700,7 +717,7 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
                       await _fetchRestaurants();
                     },
                     child: ListView.builder(
-                      padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+                      padding: const EdgeInsets.fromLTRB(16.0, 8.0, 16.0, 112.0),
                       physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
                       itemCount: filteredList.length,
                       itemBuilder: (context, index) {

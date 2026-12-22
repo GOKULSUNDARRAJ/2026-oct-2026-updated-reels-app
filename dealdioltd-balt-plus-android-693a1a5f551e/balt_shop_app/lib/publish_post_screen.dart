@@ -1026,14 +1026,14 @@ class _PublishPostScreenState extends State<PublishPostScreen> {
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                     decoration: BoxDecoration(
-                                      color: const Color(0xFFFFF7ED),
+                                      color: const Color(0xFFFFF0F2),
                                       borderRadius: BorderRadius.circular(8),
-                                      border: Border.all(color: const Color(0xFFFED7AA)),
+                                      border: Border.all(color: const Color(0xFFFFB3C0)),
                                     ),
                                     child: Text(
                                       'Discount: ${_selectedDeal!['discount']}',
                                       style: const TextStyle(
-                                        color: Color(0xFFC2410C),
+                                        color: Color(0xFFC40020),
                                         fontSize: 12,
                                         fontWeight: FontWeight.w700,
                                       ),
@@ -1349,7 +1349,7 @@ class _PublishPostScreenState extends State<PublishPostScreen> {
                                     style: TextStyle(
                                       color: _allowComments
                                           ? const Color(0xFF64748B)
-                                          : const Color(0xFFFF9800),
+                                          : const Color(0xFFEF0028),
                                       fontSize: 12,
                                     ),
                                   ),
@@ -1401,7 +1401,7 @@ class _PublishPostScreenState extends State<PublishPostScreen> {
                                     style: TextStyle(
                                       color: _allowLikes
                                           ? const Color(0xFF64748B)
-                                          : const Color(0xFFFF9800),
+                                          : const Color(0xFFEF0028),
                                       fontSize: 12,
                                     ),
                                   ),
@@ -1453,7 +1453,7 @@ class _PublishPostScreenState extends State<PublishPostScreen> {
                                     style: TextStyle(
                                       color: _allowSharing
                                           ? const Color(0xFF64748B)
-                                          : const Color(0xFFFF9800),
+                                          : const Color(0xFFEF0028),
                                       fontSize: 12,
                                     ),
                                   ),

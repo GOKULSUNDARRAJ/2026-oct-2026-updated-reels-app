@@ -176,7 +176,7 @@ class _UploadItemCard extends StatelessWidget {
                           return LinearProgressIndicator(
                             value: animatedValue,
                             backgroundColor: const Color(0xFF2C2C2E),
-                            valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFFE9610B)),
+                            valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFFEF0028)),
                           );
                         },
                       ),
@@ -210,19 +210,19 @@ class _RetryUploadButton extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
           decoration: BoxDecoration(
-            color: const Color(0xFFE9610B).withOpacity(0.15),
+            color: const Color(0xFFEF0028).withOpacity(0.15),
             borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: const Color(0xFFE9610B), width: 0.9),
+            border: Border.all(color: const Color(0xFFEF0028), width: 0.9),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: const [
-              Icon(Icons.refresh_rounded, color: Color(0xFFE9610B), size: 13),
+              Icon(Icons.refresh_rounded, color: Color(0xFFEF0028), size: 13),
               SizedBox(width: 3),
               Text(
                 'Retry',
                 style: TextStyle(
-                  color: Color(0xFFE9610B),
+                  color: Color(0xFFEF0028),
                   fontSize: 11,
                   fontWeight: FontWeight.bold,
                 ),

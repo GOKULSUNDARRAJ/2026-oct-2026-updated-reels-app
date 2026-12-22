@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 import 'package:cached_network_image/cached_network_image.dart';
@@ -27,14 +26,49 @@ class FeedPostLikeButton extends StatefulWidget {
   State<FeedPostLikeButton> createState() => _FeedPostLikeButtonState();
 }
 
-class _FeedPostLikeButtonState extends State<FeedPostLikeButton> {
+class _FeedPostLikeButtonState extends State<FeedPostLikeButton>
+    with SingleTickerProviderStateMixin {
   bool _isLiked = false;
   int _likesCount = 0;
+  late final AnimationController _bounceController;
+  late final Animation<double> _bounceScale;
 
   @override
   void initState() {
     super.initState();
+    _bounceController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 380),
+    );
+    _bounceScale = TweenSequence<double>([
+      TweenSequenceItem(
+        tween: Tween<double>(begin: 1.0, end: 0.75)
+            .chain(CurveTween(curve: Curves.easeOut)),
+        weight: 18,
+      ),
+      TweenSequenceItem(
+        tween: Tween<double>(begin: 0.75, end: 1.32)
+            .chain(CurveTween(curve: Curves.easeOutBack)),
+        weight: 42,
+      ),
+      TweenSequenceItem(
+        tween: Tween<double>(begin: 1.32, end: 0.93)
+            .chain(CurveTween(curve: Curves.easeInOut)),
+        weight: 20,
+      ),
+      TweenSequenceItem(
+        tween: Tween<double>(begin: 0.93, end: 1.0)
+            .chain(CurveTween(curve: Curves.easeOut)),
+        weight: 20,
+      ),
+    ]).animate(_bounceController);
     _initFromPost();
+  }
+
+  @override
+  void dispose() {
+    _bounceController.dispose();
+    super.dispose();
   }
 
   void _initFromPost() {
@@ -56,9 +90,13 @@ class _FeedPostLikeButtonState extends State<FeedPostLikeButton> {
       });
     }
     if (widget.post['isLiked'] != oldWidget.post['isLiked']) {
-      setState(() {
-        _isLiked = widget.post['isLiked'] == true;
-      });
+      final bool nextLiked = widget.post['isLiked'] == true;
+      if (nextLiked != _isLiked) {
+        setState(() {
+          _isLiked = nextLiked;
+        });
+        _bounceController.forward(from: 0.0);
+      }
     }
   }
 
@@ -87,6 +125,7 @@ class _FeedPostLikeButtonState extends State<FeedPostLikeButton> {
       );
       return;
     }
+    HapticFeedback.lightImpact();
     setState(() {
       _isLiked = !_isLiked;
       if (_isLiked) {
@@ -95,6 +134,7 @@ class _FeedPostLikeButtonState extends State<FeedPostLikeButton> {
         if (_likesCount > 0) _likesCount--;
       }
     });
+    _bounceController.forward(from: 0.0);
     widget.post['likes'] = _likesCount.toString();
     widget.post['isLiked'] = _isLiked;
     ReelsRecommendationService.instance.recordReelInteraction(
@@ -212,10 +252,13 @@ class _FeedPostLikeButtonState extends State<FeedPostLikeButton> {
         GestureDetector(
           onTap: _handleLikeTap,
           behavior: HitTestBehavior.opaque,
-          child: Icon(
-            _isLiked ? Icons.favorite : Icons.favorite_border,
-            color: _isLiked ? Colors.redAccent : Colors.black,
-            size: 28,
+          child: ScaleTransition(
+            scale: _bounceScale,
+            child: Icon(
+              _isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+              color: _isLiked ? const Color(0xFFFF2D55) : Colors.black,
+              size: 28,
+            ),
           ),
         ),
         if (!likesDisabled) ...[
@@ -330,7 +373,7 @@ class _FeedPostSaveButtonState extends State<FeedPostSaveButton> {
       behavior: HitTestBehavior.opaque,
       child: Icon(
         _isSaved ? Icons.bookmark : Icons.bookmark_border,
-        color: _isSaved ? const Color(0xFFE9610B) : Colors.black,
+        color: _isSaved ? const Color(0xFFEF0028) : Colors.black,
         size: 26,
       ),
     );
@@ -344,12 +387,22 @@ class FeedPostFollowButton extends StatefulWidget {
   final String targetUsername;
   final String? userPhoto;
   final bool isDarkTheme;
+  final Color? followBgColor;
+  final double? minWidth;
+  final double? height;
+  final double borderRadius;
+  final double fontSize;
 
   const FeedPostFollowButton({
     Key? key,
     required this.targetUsername,
     this.userPhoto,
     this.isDarkTheme = false,
+    this.followBgColor,
+    this.minWidth,
+    this.height,
+    this.borderRadius = 8,
+    this.fontSize = 13,
   }) : super(key: key);
 
   @override
@@ -515,7 +568,7 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
 
     final Color buttonBg = _isFollowing
         ? (widget.isDarkTheme ? Colors.white24 : const Color(0xFFEFEFEF))
-        : const Color(0xFF262626);
+        : (widget.followBgColor ?? const Color(0xFF262626));
 
     final Color textColor = _isFollowing
         ? (widget.isDarkTheme ? Colors.white : Colors.black)
@@ -525,16 +578,24 @@ class _FeedPostFollowButtonState extends State<FeedPostFollowButton> {
       onTap: _toggleFollow,
       behavior: HitTestBehavior.opaque,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+        constraints: widget.minWidth != null
+            ? BoxConstraints(minWidth: widget.minWidth!, minHeight: widget.height ?? 0)
+            : null,
+        height: widget.height,
+        alignment: widget.minWidth != null || widget.height != null ? Alignment.center : null,
+        padding: EdgeInsets.symmetric(
+          horizontal: widget.minWidth != null ? 18 : 16,
+          vertical: widget.height != null ? 0 : 7,
+        ),
         decoration: BoxDecoration(
           color: buttonBg,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(widget.borderRadius),
         ),
         child: Text(
           _isFollowing ? 'Following' : 'Follow',
           style: TextStyle(
             color: textColor,
-            fontSize: 13,
+            fontSize: widget.fontSize,
             fontWeight: FontWeight.bold,
           ),
         ),
@@ -563,7 +624,7 @@ class _SwipeToClaimButtonState extends State<SwipeToClaimButton> {
         return Container(
           height: 56,
           decoration: BoxDecoration(
-            color: _claimed ? Colors.green : const Color(0xFFE9610B),
+            color: _claimed ? Colors.green : const Color(0xFFEF0028),
             borderRadius: BorderRadius.circular(12),
           ),
           child: Stack(
@@ -614,7 +675,7 @@ class _SwipeToClaimButtonState extends State<SwipeToClaimButton> {
                     ),
                     child: Icon(
                       _claimed ? Icons.check : Icons.keyboard_double_arrow_right,
-                      color: _claimed ? Colors.green : const Color(0xFFE9610B),
+                      color: _claimed ? Colors.green : const Color(0xFFEF0028),
                       size: 26,
                     ),
                   ),
@@ -715,8 +776,8 @@ class _DealCardOverlayState extends State<DealCardOverlay> {
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                   colors: [
-                    Color(0xFF5A200B),
-                    Color(0xFF2C0F06),
+                    Color(0xFF5A0A18),
+                    Color(0xFF2C040C),
                   ],
                 ),
               ),
@@ -732,7 +793,7 @@ class _DealCardOverlayState extends State<DealCardOverlay> {
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         color: const Color(0xFFF1AE3E).withOpacity(0.35),
-                        border: Border.all(color: const Color(0xFFBC4C23).withOpacity(0.4), width: 12),
+                        border: Border.all(color: const Color(0xFFC41634).withOpacity(0.4), width: 12),
                       ),
                     ),
                   ),
@@ -750,7 +811,7 @@ class _DealCardOverlayState extends State<DealCardOverlay> {
                         child: const Text(
                           'LIMITED TIME',
                           style: TextStyle(
-                            color: Color(0xFF301807),
+                            color: Color(0xFF33060E),
                             fontSize: 10,
                             fontWeight: FontWeight.bold,
                             letterSpacing: 0.4,
@@ -773,7 +834,7 @@ class _DealCardOverlayState extends State<DealCardOverlay> {
                       Text(
                         '$product · $formattedPrice',
                         style: const TextStyle(
-                          color: Color(0xFFF0D8C8),
+                          color: Color(0xFFF5C6CE),
                           fontSize: 13,
                           fontWeight: FontWeight.w500,
                         ),
@@ -803,7 +864,7 @@ class _DealCardOverlayState extends State<DealCardOverlay> {
                               height: 38,
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
-                                color: const Color(0xFFFAF5EF),
+                                color: const Color(0xFFFFF5F7),
                                 border: Border.all(color: Colors.grey[200]!),
                                 image: DecorationImage(
                                   image: NetworkImage(userPhoto),
@@ -816,7 +877,7 @@ class _DealCardOverlayState extends State<DealCardOverlay> {
                               height: 38,
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
-                                color: const Color(0xFFFAF5EF),
+                                color: const Color(0xFFFFF5F7),
                                 border: Border.all(color: Colors.grey[200]!),
                                 image: const DecorationImage(
                                   image: AssetImage('assets/icons/placeholder.png'),
@@ -872,15 +933,15 @@ class _DealCardOverlayState extends State<DealCardOverlay> {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFFF7ED),
+                      color: const Color(0xFFFFF0F2),
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFFFED7AA)),
+                      border: Border.all(color: const Color(0xFFFFB3C0)),
                     ),
                     child: const Row(
                       children: [
                         Icon(
                           Icons.storefront_rounded,
-                          color: Color(0xFFEA580C),
+                          color: Color(0xFFEF0028),
                           size: 18,
                         ),
                         SizedBox(width: 8),
@@ -888,7 +949,7 @@ class _DealCardOverlayState extends State<DealCardOverlay> {
                           child: Text(
                             'Swipe only in front of the shop to claim (1-time swipe only)',
                             style: TextStyle(
-                              color: Color(0xFF9A3412),
+                              color: Color(0xFF99001A),
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
                             ),

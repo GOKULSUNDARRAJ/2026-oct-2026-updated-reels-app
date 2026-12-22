@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../api_config.dart';
 import '../brand_profile_screen.dart';
 import '../deal_claim_bottom_sheet.dart';
+import '../services/saved_reels_service.dart';
 import 'home_feed_utils.dart';
 
 /// Fetches and merges the user's swiped/claimed reel & post deals from both
@@ -16,8 +17,16 @@ class SwipedReelsDealsService {
 
   static List<Map<String, dynamic>> _cachedDeals = <Map<String, dynamic>>[];
   static bool _hasPrefetched = false;
+  static String _cachedUserKey = '';
 
   static List<Map<String, dynamic>> get cachedDeals => _cachedDeals;
+
+  /// Clears all in-memory swiped deals state (MUST be called on Logout & Account Switch).
+  static void clearSessionCache() {
+    _cachedDeals = <Map<String, dynamic>>[];
+    _hasPrefetched = false;
+    _cachedUserKey = '';
+  }
 
   static Map<String, dynamic> _normalizeDeal(Map<String, dynamic> raw) {
     final map = Map<String, dynamic>.from(raw);
@@ -59,14 +68,35 @@ class SwipedReelsDealsService {
   }
 
   static Future<void> prefetchCount() async {
-    if (_hasPrefetched) return;
-    _hasPrefetched = true;
     try {
+      final identity = await UserAccountIdentity.resolve();
+      if (identity.isGuest) {
+        clearSessionCache();
+        DealClaimStateTracker.updateSyncedSwipedDealsCount(0);
+        return;
+      }
+      if (_hasPrefetched && _cachedUserKey == identity.userKey) return;
+      _hasPrefetched = true;
       await fetchSwipedDeals();
     } catch (_) {}
   }
 
   static Future<List<Map<String, dynamic>>> fetchSwipedDeals() async {
+    final prefs = await SharedPreferences.getInstance();
+    final identity = await UserAccountIdentity.resolve(prefs);
+
+    if (identity.isGuest) {
+      clearSessionCache();
+      DealClaimStateTracker.updateSyncedSwipedDealsCount(0);
+      return <Map<String, dynamic>>[];
+    }
+
+    if (_cachedUserKey != identity.userKey) {
+      _cachedDeals = <Map<String, dynamic>>[];
+      _cachedUserKey = identity.userKey;
+      await DealClaimStateTracker.init(force: true);
+    }
+
     final Map<String, Map<String, dynamic>> merged = {};
     final List<String> order = [];
 
@@ -91,31 +121,26 @@ class SwipedReelsDealsService {
       }
     }
 
-    // 1. Load locally stored swiped deals immediately
+    // 1. Load locally stored swiped deals strictly for THIS account
     final localDeals = await DealClaimStateTracker.loadLocalSwipedDeals();
     for (final d in localDeals) {
       addItem(d);
     }
 
-    // 2. Fetch authoritative server history from GET /api/user/swiped-deals
+    // 2. Fetch authoritative server history strictly for THIS account
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final username = (prefs.getString('userName') ?? prefs.getString('username') ?? '').trim();
-      final email = (prefs.getString('userEmail') ?? '').trim();
-      final phone = (prefs.getString('userPhone') ?? prefs.getString('mobile') ?? '').trim();
-      final queryParams = <String, String>{};
-      if (username.isNotEmpty) {
-        queryParams['username'] = username;
-        queryParams['displayName'] = username;
-      }
-      if (email.isNotEmpty) queryParams['email'] = email;
-      if (phone.isNotEmpty) queryParams['phone'] = phone;
+      final queryParams = identity.toQueryParams();
 
       if (queryParams.isNotEmpty) {
         final uri = Uri.parse('${ApiConfig.baseUrl}/user/swiped-deals')
             .replace(queryParameters: queryParams);
         final res = await http.get(uri).timeout(const Duration(seconds: 8));
         if (res.statusCode == 200) {
+          // Guard against account switch mid-flight
+          final latestIdentity = await UserAccountIdentity.resolve(prefs);
+          if (latestIdentity.userKey != identity.userKey) {
+            return _cachedDeals;
+          }
           final decoded = jsonDecode(res.body);
           final rawList = (decoded is Map && decoded['deals'] is List)
               ? decoded['deals'] as List
@@ -149,6 +174,8 @@ class SwipedReelsDealsService {
     });
 
     _cachedDeals = result;
+    _cachedUserKey = identity.userKey;
+    _hasPrefetched = true;
     DealClaimStateTracker.updateSyncedSwipedDealsCount(result.length);
     return result;
   }

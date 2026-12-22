@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../api_config.dart';
 import '../deal_claim_bottom_sheet.dart';
 import '../mydd_auth_service.dart';
+import '../services/saved_deals_service.dart';
 
 class ProductDetailScreen extends StatefulWidget {
   final Map<String, dynamic> deal;
@@ -66,7 +67,23 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
         _deal['productFavourite']?.toString() == '1' ||
         _deal['dealFavourite']?.toString() == '1';
     _isSaved = _isFavourite;
+    _hydrateLocalSavedState();
     _fetchLiveProductDetails();
+  }
+
+  Future<void> _hydrateLocalSavedState() async {
+    final cleanId = _numericDealId;
+    if (cleanId.isEmpty) return;
+    final savedLocally = await SavedDealsService.isDealSaved(cleanId);
+    if (savedLocally && mounted && !_isFavourite) {
+      setState(() {
+        _isFavourite = true;
+        _isSaved = true;
+        _deal['isFavourite'] = true;
+        _deal['dealFavourite'] = 1;
+        _deal['productFavourite'] = 1;
+      });
+    }
   }
 
   @override
@@ -119,6 +136,15 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                 _deal['isFavourite'] = liveFav;
                 _deal['dealFavourite'] = liveFav ? 1 : 0;
                 _deal['productFavourite'] = liveFav ? 1 : 0;
+                if (liveFav) {
+                  SavedDealsService.saveDeal(
+                    _deal,
+                    shopName: widget.shopName,
+                    shopLogo: widget.shopLogo,
+                    shopAddress: widget.shopAddress,
+                    shopId: widget.shopId,
+                  );
+                }
               }
             });
             return;
@@ -194,6 +220,17 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
 
     if (success) {
       try {
+        if (nextState) {
+          await SavedDealsService.saveDeal(
+            _deal,
+            shopName: widget.shopName,
+            shopLogo: widget.shopLogo,
+            shopAddress: widget.shopAddress,
+            shopId: widget.shopId,
+          );
+        } else if (cleanId.isNotEmpty) {
+          await SavedDealsService.removeDeal(cleanId);
+        }
         final prefs = await SharedPreferences.getInstance();
         final favs = (prefs.getStringList(_prefsFavIdsKey) ?? []).toSet();
         if (cleanId.isNotEmpty) {
@@ -213,8 +250,8 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
         SnackBar(
           content: Text(
             nextState
-                ? 'Added to favourites! Find it in your deals.'
-                : 'Removed from favourites.',
+                ? 'Added to Saved Deals! Find it in Profile → Saved Deals.'
+                : 'Removed from Saved Deals.',
           ),
           backgroundColor: const Color(0xFF3B1366),
           behavior: SnackBarBehavior.floating,

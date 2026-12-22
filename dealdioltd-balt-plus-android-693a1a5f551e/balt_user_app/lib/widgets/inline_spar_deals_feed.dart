@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../mydd_auth_service.dart';
 import '../screens/product_detail_screen.dart';
+import '../services/saved_deals_service.dart';
 
 /// Lightweight ChangeNotifier managing live SPAR Deals state so HomeScreen can
 /// render deal cards & Reels cards inside lazy SliverList.builder slivers for
@@ -329,6 +330,11 @@ class InlineSparDealsController extends ChangeNotifier {
     }
 
     try {
+      if (nextFav) {
+        await SavedDealsService.saveDeal(deal);
+      } else if (key.isNotEmpty) {
+        await SavedDealsService.removeDeal(key);
+      }
       final prefs = await SharedPreferences.getInstance();
       await prefs.setStringList(_prefsFavIdsKey, favouriteIds.toList());
     } catch (_) {}
@@ -337,7 +343,7 @@ class InlineSparDealsController extends ChangeNotifier {
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(nextFav ? 'Added to favourites' : 'Removed from favourites'),
+          content: Text(nextFav ? 'Added to Saved Deals' : 'Removed from Saved Deals'),
           backgroundColor: const Color(0xFF3B1178),
           behavior: SnackBarBehavior.floating,
           duration: const Duration(seconds: 1),

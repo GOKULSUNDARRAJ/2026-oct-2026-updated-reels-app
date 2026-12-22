@@ -591,6 +591,16 @@ extension EditReelDialogsFiltersPart on _EditReelScreenState {
     );
 
     if (result != null && result is Map<String, dynamic>) {
+      _pausePlayback();
+      if (_videoController != null) {
+        _videoController!.removeListener(_videoListener);
+        _videoController!.dispose();
+        _videoController = null;
+      }
+      _preloadedVideoController?.dispose();
+      _preloadedVideoController = null;
+      _preloadedVideoClipId = null;
+
       setState(() {
         _videoClips.clear();
         if (result['clips'] != null) {
@@ -607,8 +617,20 @@ extension EditReelDialogsFiltersPart on _EditReelScreenState {
           _selectedStickers.addAll(result['stickers'] as List<String>);
         }
 
-        _initializeVideo();
+        _playheadTime = Duration.zero;
+        _isVideoInitializing = false;
+        _isInitialized = true;
+        _isPlaying = false;
+        _totalTime = _formatDuration(_totalDuration);
+        _clampAllTracksToReelDuration();
       });
+
+      if (_videoClips.isNotEmpty) {
+        await _initializeVideo();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _syncTimelineScrollPosition();
+        });
+      }
     }
   }
   Widget _buildTransitionTargetWidget(VideoClip clip) {

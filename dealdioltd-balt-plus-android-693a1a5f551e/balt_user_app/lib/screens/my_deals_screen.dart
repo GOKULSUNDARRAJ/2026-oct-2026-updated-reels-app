@@ -5,6 +5,7 @@ import 'package:latlong2/latlong.dart' as ll;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../brand_profile_screen.dart';
 import '../mydd_auth_service.dart';
+import '../services/saved_deals_service.dart';
 import 'location_picker_screen.dart';
 import 'product_detail_screen.dart';
 
@@ -502,6 +503,11 @@ class _MyDealsScreenState extends State<MyDealsScreen> {
     }
 
     try {
+      if (nextFav) {
+        await SavedDealsService.saveDeal(deal);
+      } else if (prodId.isNotEmpty) {
+        await SavedDealsService.removeDeal(prodId);
+      }
       final prefs = await SharedPreferences.getInstance();
       await prefs.setStringList(_prefsFavIdsKey, _favouriteIds.toList());
     } catch (_) {}

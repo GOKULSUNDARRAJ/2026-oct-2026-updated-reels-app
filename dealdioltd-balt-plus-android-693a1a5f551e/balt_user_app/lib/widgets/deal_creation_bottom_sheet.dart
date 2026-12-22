@@ -1091,10 +1091,11 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
   }
 
   Widget _buildLabel(String text, {bool isRequired = true}) {
-    return RichText(
-      text: TextSpan(
+    return Text.rich(
+      TextSpan(
         text: text,
         style: const TextStyle(
+          fontFamily: 'Inter',
           color: Color(0xFF1E293B),
           fontSize: 12.5,
           fontWeight: FontWeight.w700,
@@ -1104,15 +1105,17 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
             const TextSpan(
               text: ' *',
               style: TextStyle(
+                fontFamily: 'Inter',
                 color: Color(0xFFEF4444),
                 fontSize: 12.5,
-                fontWeight: FontWeight.w800,
+                fontWeight: FontWeight.w700,
               ),
             )
           else
             const TextSpan(
               text: ' (optional)',
               style: TextStyle(
+                fontFamily: 'Inter',
                 color: Color(0xFF64748B),
                 fontSize: 11.5,
                 fontWeight: FontWeight.w500,

@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart' hide Config;
 import 'package:http/http.dart' as http;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'notification_model.dart';
@@ -105,7 +104,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
       case 'reply':
         return const Color(0xFF69F0AE);
       case 'chat_request':
-        return const Color(0xFFE9610B);
+        return const Color(0xFFEF0028);
       case 'chat_request_accepted':
         return const Color(0xFF4CAF50);
       case 'chat_request_declined':
@@ -156,7 +155,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
     showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (_) => const Center(child: CircularProgressIndicator(color: Color(0xFFE9610B))),
+      builder: (_) => const Center(child: CircularProgressIndicator(color: Color(0xFFEF0028))),
     );
 
     try {
@@ -298,7 +297,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
         ),
         title: Text(
           'Notifications',
-          style: GoogleFonts.inter(
+          style: TextStyle(fontFamily: 'Inter',
             color: Colors.black,
             fontSize: 22,
             fontWeight: FontWeight.bold,
@@ -307,11 +306,11 @@ class _NotificationScreenState extends State<NotificationScreen> {
         centerTitle: false,
       ),
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator(color: Color(0xFFE9610B)))
+          ? const Center(child: CircularProgressIndicator(color: Color(0xFFEF0028)))
           : _notifications.isEmpty
               ? RefreshIndicator(
                   onRefresh: _loadNotifications,
-                  color: const Color(0xFFE9610B),
+                  color: const Color(0xFFEF0028),
                   child: ListView(
                     physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
                     children: [
@@ -324,7 +323,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
                             const SizedBox(height: 16),
                             Text(
                               'No notifications yet',
-                              style: GoogleFonts.inter(
+                              style: TextStyle(fontFamily: 'Inter',
                                 color: Colors.grey[500],
                                 fontSize: 18,
                                 fontWeight: FontWeight.w500,
@@ -334,7 +333,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
                             Text(
                               'When someone follows you, likes or comments\non your reels, you\'ll see it here.',
                               textAlign: TextAlign.center,
-                              style: GoogleFonts.inter(
+                              style: TextStyle(fontFamily: 'Inter',
                                 color: Colors.grey[400],
                                 fontSize: 14,
                               ),
@@ -347,7 +346,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
                 )
               : RefreshIndicator(
                   onRefresh: _loadNotifications,
-                  color: const Color(0xFFE9610B),
+                  color: const Color(0xFFEF0028),
                   child: _buildNotificationList(),
                 ),
     );
@@ -381,7 +380,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
               child: Text(
                 section,
-                style: GoogleFonts.inter(
+                style: TextStyle(fontFamily: 'Inter',
                   color: Colors.black,
                   fontSize: 16,
                   fontWeight: FontWeight.bold,
@@ -399,7 +398,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
     return InkWell(
       onTap: () => _onNotificationTap(item),
       child: Container(
-        color: item.isRead ? Colors.white : const Color(0xFFFFF8F0),
+        color: item.isRead ? Colors.white : const Color(0xFFFFF0F2),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
@@ -427,7 +426,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
                                 height: 20,
                                 child: CircularProgressIndicator(
                                   strokeWidth: 2.0,
-                                  color: Color(0xFFE9610B),
+                                  color: Color(0xFFEF0028),
                                 ),
                               ),
                             ),
@@ -437,7 +436,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
                                     ? item.fromUsername.trim()[0].toUpperCase()
                                     : '?',
                                 style: const TextStyle(
-                                  color: Color(0xFFE9610B),
+                                  color: Color(0xFFEF0028),
                                   fontSize: 20,
                                   fontWeight: FontWeight.bold,
                                 ),
@@ -450,7 +449,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
                                   ? item.fromUsername.trim()[0].toUpperCase()
                                   : '?',
                               style: const TextStyle(
-                                color: Color(0xFFE9610B),
+                                color: Color(0xFFEF0028),
                                 fontSize: 20,
                                 fontWeight: FontWeight.bold,
                               ),
@@ -484,14 +483,14 @@ class _NotificationScreenState extends State<NotificationScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  RichText(
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    text: TextSpan(
+                  Text.rich(
+                    TextSpan(
+                      style: const TextStyle(fontFamily: 'Inter'),
                       children: [
                         TextSpan(
                           text: item.fromUsername,
-                          style: GoogleFonts.inter(
+                          style: const TextStyle(
+                            fontFamily: 'Inter',
                             color: Colors.black,
                             fontSize: 14,
                             fontWeight: FontWeight.bold,
@@ -499,18 +498,21 @@ class _NotificationScreenState extends State<NotificationScreen> {
                         ),
                         TextSpan(
                           text: ' ${item.message}',
-                          style: GoogleFonts.inter(
+                          style: const TextStyle(
+                            fontFamily: 'Inter',
                             color: Colors.black87,
                             fontSize: 14,
                           ),
                         ),
                       ],
                     ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                   ),
                   const SizedBox(height: 4),
                   Text(
                     _timeAgo(item.timestamp),
-                    style: GoogleFonts.inter(
+                    style: TextStyle(fontFamily: 'Inter',
                       color: Colors.grey[500],
                       fontSize: 12,
                     ),
@@ -537,7 +539,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
                         child: SizedBox(
                           width: 16,
                           height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 1.5, color: Color(0xFFE9610B)),
+                          child: CircularProgressIndicator(strokeWidth: 1.5, color: Color(0xFFEF0028)),
                         ),
                       ),
                     ),

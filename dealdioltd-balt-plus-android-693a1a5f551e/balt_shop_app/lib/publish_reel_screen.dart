@@ -22,6 +22,7 @@ import 'notification_service.dart';
 import 'services/segment_playback_manager.dart';
 import 'services/render_manager.dart';
 import 'services/reel_upload_manager.dart';
+import 'services/instagram_sync_service.dart';
 import 'widgets/reel_text_overlay.dart';
 import 'widgets/deal_creation_bottom_sheet.dart';
 import 'audio_cache_manager.dart';
@@ -57,6 +58,7 @@ class PublishReelScreen extends StatefulWidget {
   final String? initialLocation;
   final bool? initialAlsoShareToFeed;
   final bool isPostMode;
+  final int? instagramPendingId;
 
   const PublishReelScreen({
     super.key,
@@ -87,6 +89,7 @@ class PublishReelScreen extends StatefulWidget {
     this.initialLocation,
     this.initialAlsoShareToFeed,
     this.isPostMode = false,
+    this.instagramPendingId,
   });
 
   @override
@@ -536,7 +539,9 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
         (audioPath != null && audioPath.isNotEmpty) ||
         (audioClips != null && audioClips.isNotEmpty);
     final bool isMultiClip = cleanVideoClips != null && cleanVideoClips.length > 1;
-    final bool effectiveIsReel = !widget.isPostMode && isVideo;
+    // Anything created in the Reels flow (`!widget.isPostMode`) MUST be published as a 9:16 REEL
+    // (even if the source clip is a single photo), never downgraded to a POST.
+    final bool effectiveIsReel = !widget.isPostMode;
 
     final String initialRenderedPath = effectiveIsReel
         ? (isMultiClip
@@ -544,7 +549,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                 ? RenderManager.instance.preparedFinalPath!
                 : '')
             : (RenderManager.instance.preparedFinalPath ??
-                (RenderManager.instance.readySegments.whereType<String>().firstOrNull ?? mediaPath)))
+                (RenderManager.instance.readySegments.whereType<String>().firstOrNull ?? (isVideo ? mediaPath : ''))))
         : mediaPath;
 
     final prefs = await SharedPreferences.getInstance();
@@ -576,13 +581,24 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
             ? widget.coverPath!
             : ''));
 
+    final bool hasInitialRenderedMp4 = initialRenderedPath.isNotEmpty &&
+        (initialRenderedPath.toLowerCase().endsWith('.mp4') || initialRenderedPath.toLowerCase().endsWith('.mov'));
+
     final initialFeedItem = {
       'id': feedItemId,
       'isLocal': true,
-      'type': (widget.isPostMode || !isVideo) ? 'POST' : 'REEL',
-      'videoUrl': isVideo ? (initialRenderedPath.startsWith('http') ? initialRenderedPath : (mediaPath.startsWith('http') ? mediaPath : null)) : null,
-      'localVideoPath': isVideo ? (initialRenderedPath.isNotEmpty ? initialRenderedPath : mediaPath) : null,
-      'localImagePath': isVideo ? null : (resolvedLocalImage.isNotEmpty ? resolvedLocalImage : mediaPath),
+      'type': widget.isPostMode ? 'POST' : 'REEL',
+      'videoUrl': effectiveIsReel
+          ? (hasInitialRenderedMp4 && initialRenderedPath.startsWith('http')
+              ? initialRenderedPath
+              : (isVideo && mediaPath.startsWith('http') ? mediaPath : null))
+          : null,
+      'localVideoPath': effectiveIsReel
+          ? (hasInitialRenderedMp4 ? initialRenderedPath : (isVideo ? mediaPath : null))
+          : null,
+      'localImagePath': (effectiveIsReel && (isVideo || hasInitialRenderedMp4))
+          ? null
+          : (resolvedLocalImage.isNotEmpty ? resolvedLocalImage : mediaPath),
       'imageUrl': customCoverPath ?? (resolvedLocalImage.isNotEmpty ? resolvedLocalImage : (widget.coverPath ?? mediaPath)),
       'mediaPath': mediaPath,
       'coverPath': widget.coverPath,
@@ -723,7 +739,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       feedItemId: feedItemId,
       mediaPath: mediaPath,
       isVideo: effectiveIsReel,
-      isPostMode: widget.isPostMode || !isVideo,
+      isPostMode: widget.isPostMode,
       customCoverPath: customCoverPath,
       thumbnailBytes: _thumbnailBytes,
       captionText: captionText,
@@ -750,6 +766,10 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
       sharesDisabled: !_allowSharing,
     );
     ReelUploadManager.instance.startUpload(uploadTask);
+
+    if (widget.instagramPendingId != null) {
+      unawaited(InstagramSyncService.instance.markPublished(widget.instagramPendingId!));
+    }
 
     // 1. Immediately return to Home Screen like Instagram silently!
     Navigator.of(context).popUntil((route) => route.isFirst);
@@ -1726,13 +1746,13 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                                       Container(
                                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                         decoration: BoxDecoration(
-                                          color: const Color(0xFFFFF7ED),
+                                          color: const Color(0xFFFFF0F2),
                                           borderRadius: BorderRadius.circular(8),
-                                          border: Border.all(color: const Color(0xFFFED7AA)),
+                                          border: Border.all(color: const Color(0xFFFFB3C0)),
                                         ),
                                         child: Text(
                                           'Discount: ${_selectedDeal!['discount']}',
-                                          style: const TextStyle(color: Color(0xFFC2410C), fontSize: 12, fontWeight: FontWeight.w700),
+                                          style: const TextStyle(color: Color(0xFFC40020), fontSize: 12, fontWeight: FontWeight.w700),
                                         ),
                                       ),
                                     Container(
@@ -2109,7 +2129,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                                     const Text('Comments', style: TextStyle(color: Color(0xFF0F172A), fontSize: 15, fontWeight: FontWeight.w600)),
                                     Text(
                                       _allowComments ? 'Allow comments on this post' : 'Comments turned off (hidden)',
-                                      style: TextStyle(color: _allowComments ? const Color(0xFF64748B) : const Color(0xFFFF9800), fontSize: 12),
+                                      style: TextStyle(color: _allowComments ? const Color(0xFF64748B) : const Color(0xFFEF0028), fontSize: 12),
                                     ),
                                   ],
                                 ),
@@ -2143,7 +2163,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                                     const Text('Likes', style: TextStyle(color: Color(0xFF0F172A), fontSize: 15, fontWeight: FontWeight.w600)),
                                     Text(
                                       _allowLikes ? 'Show likes and allow liking' : 'Likes turned off (hidden)',
-                                      style: TextStyle(color: _allowLikes ? const Color(0xFF64748B) : const Color(0xFFFF9800), fontSize: 12),
+                                      style: TextStyle(color: _allowLikes ? const Color(0xFF64748B) : const Color(0xFFEF0028), fontSize: 12),
                                     ),
                                   ],
                                 ),
@@ -2177,7 +2197,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                                     const Text('Sharing', style: TextStyle(color: Color(0xFF0F172A), fontSize: 15, fontWeight: FontWeight.w600)),
                                     Text(
                                       _allowSharing ? 'Allow sharing this post' : 'Sharing turned off (hidden)',
-                                      style: TextStyle(color: _allowSharing ? const Color(0xFF64748B) : const Color(0xFFFF9800), fontSize: 12),
+                                      style: TextStyle(color: _allowSharing ? const Color(0xFF64748B) : const Color(0xFFEF0028), fontSize: 12),
                                     ),
                                   ],
                                 ),

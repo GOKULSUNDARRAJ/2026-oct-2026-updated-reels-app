@@ -131,7 +131,7 @@ class _OtpScreenState extends State<OtpScreen> {
   @override
   Widget build(BuildContext context) {
     const brandColor = Colors.black;
-    const accentColor = Color(0xFFE9610B); // Orange from mockup
+    const accentColor = Color(0xFFEF0028); // Orange from mockup
     const backgroundColor = Color(0xFFF7F7F7);
 
     return Scaffold(

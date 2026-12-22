@@ -5,15 +5,21 @@ on:
   push:
     branches: [ ios-build ]
 
-env:
-  FLUTTER_DIR: "dealdioltd-balt-plus-android-693a1a5f551e/balt_user_app"
-  APP_NAME: "RedCherry"
-
 jobs:
   build_ios:
-    name: Build iOS IPA on Cloud macOS
+    name: Build ${{ matrix.app_name }} iOS IPA
     runs-on: macos-15-intel
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app_name: RedCherry
+            flutter_dir: dealdioltd-balt-plus-android-693a1a5f551e/balt_user_app
+            artifact_name: RedCherry-IPA-Artifact
+          - app_name: CherryShop
+            flutter_dir: dealdioltd-balt-plus-android-693a1a5f551e/balt_shop_app
+            artifact_name: CherryShop-IPA-Artifact
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -25,14 +31,14 @@ jobs:
           cache: true
 
       - name: Install dependencies
-        working-directory: ${{ env.FLUTTER_DIR }}
+        working-directory: ${{ matrix.flutter_dir }}
         run: |
           flutter config --no-enable-swift-package-manager
           rm -f ios/Podfile.lock
           flutter pub get
 
       - name: Install CocoaPods
-        working-directory: ${{ env.FLUTTER_DIR }}
+        working-directory: ${{ matrix.flutter_dir }}
         env:
           LANG: en_US.UTF-8
         run: |
@@ -40,12 +46,14 @@ jobs:
           pod install --repo-update
 
       - name: Build Obfuscated iOS Release (No Codesign)
-        working-directory: ${{ env.FLUTTER_DIR }}
+        working-directory: ${{ matrix.flutter_dir }}
         run: |
-          flutter build ios --release --no-codesign --obfuscate --split-debug-info=build/ios/symbols
+          flutter build ios --release --no-codesign --no-tree-shake-icons --obfuscate --split-debug-info=build/ios/symbols
 
       - name: Package Runner.app into unsigned .ipa
-        working-directory: ${{ env.FLUTTER_DIR }}
+        working-directory: ${{ matrix.flutter_dir }}
+        env:
+          APP_NAME: ${{ matrix.app_name }}
         run: |
           rm -rf build/ios/ipa
           mkdir -p build/ios/ipa/Payload
@@ -86,7 +94,7 @@ jobs:
       - name: Upload Unsigned IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: iOS-IPA-Artifact
-          path: "${{ env.FLUTTER_DIR }}/build/ios/ipa/${{ env.APP_NAME }}-unsigned.ipa"
+          name: ${{ matrix.artifact_name }}
+          path: "${{ matrix.flutter_dir }}/build/ios/ipa/${{ matrix.app_name }}-unsigned.ipa"
           retention-days: 30
           if-no-files-found: error

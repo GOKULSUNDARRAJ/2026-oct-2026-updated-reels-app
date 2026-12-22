@@ -97,9 +97,16 @@ extension _HomeScreenFeedPart on _HomeScreenState {
 
     try {
       final prefs = await SharedPreferences.getInstance();
+      MyWalletBottomSheet.clearSessionCache();
+      SwipedReelsDealsService.clearSessionCache();
+      DealClaimStateTracker.clearSessionCache();
+      SavedReelsService.clearSessionCache();
+      SavedDealsService.clearSessionCache();
+      DealSubscriptionService.instance.resetSession();
       await FeedPostFollowButton.clearSessionCache(prefs: prefs);
       await prefs.clear();
       await ReelsCacheManager.instance.emptyCache();
+      RedCherryRewardsLauncher.clearSession();
       await FirebaseAuth.instance.signOut();
       HomeScreen.newPostNotifier.value = null;
       HomeScreen.globalDeletedPostNotifier.value = null;
@@ -1927,42 +1934,77 @@ extension _HomeScreenFeedPart on _HomeScreenState {
   }
 
   Widget _buildHomeTopHeaderRow() {
+    final HnfAppColors hnf = HnfAppColors.of(context);
+    final double hPad = ResponsiveLayout.horizontalPadding(context);
+    final String iconStrokeHex = colorToHex(hnf.inkMuted);
+
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16.0, 6.0, 16.0, 8.0),
+      padding: EdgeInsets.fromLTRB(hPad, 6.0, hPad, 8.0),
       child: Row(
         children: [
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: _showLocationSelectorBottomSheet,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.location_on, color: Color(0xFFEF0028), size: 24),
-                const SizedBox(width: 4),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 150),
-                  child: Text(
-                    (() {
-                      final primary = _currentCity.split(',').first.trim();
-                      final base = primary.isNotEmpty ? primary : _currentCity.trim();
-                      return base.length > 13 ? '${base.substring(0, 13).trimRight()}...' : base;
-                    })(),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.inter(
-                      color: Colors.black,
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _showLocationSelectorBottomSheet,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.location_on, color: hnf.primary, size: 24),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: ResponsiveLayout.isTablet(context) ? 260 : 185,
+                        ),
+                        child: Text(
+                          (() {
+                            final primary = _currentCity.split(',').first.trim();
+                            final base = primary.isNotEmpty ? primary : _currentCity.trim();
+                            return base.length > 13 ? '${base.substring(0, 13).trimRight()}...' : base;
+                          })(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: kAppFontFamily,
+                            color: hnf.ink,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: 2),
+                    Icon(Icons.keyboard_arrow_down, color: hnf.ink, size: 22),
+                  ],
                 ),
-                const SizedBox(width: 2),
-                const Icon(Icons.keyboard_arrow_down, color: Colors.black, size: 22),
-              ],
+              ),
             ),
           ),
-          const Spacer(),
-          // Clean gray rounded outline notification bell (no background)
+          const SizedBox(width: 8),
+          // Search icon right beside the notification bell (only when Rewards occupies center nav slot)
+          if (_rewardsEnabled) ...[
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _switchTab(2),
+              child: Padding(
+                padding: const EdgeInsets.all(6),
+                child: SvgPicture.string(
+                  '''
+<svg viewBox="0 0 24 24" fill="none" stroke="$iconStrokeHex" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round">
+  <circle cx="11" cy="11" r="7"/>
+  <path d="m20 20-3.8-3.8"/>
+</svg>
+''',
+                  width: 23,
+                  height: 23,
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+          ],
+          // Clean rounded outline notification bell
           GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: _showNotificationsModal,
@@ -1973,7 +2015,7 @@ extension _HomeScreenFeedPart on _HomeScreenState {
                 children: [
                   SvgPicture.string(
                     '''
-<svg viewBox="0 0 24 24" fill="none" stroke="#6B7280" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+<svg viewBox="0 0 24 24" fill="none" stroke="$iconStrokeHex" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
   <path d="M10 4.2a2 2 0 0 1 4 0"/>
   <path d="M18 10a6 6 0 0 0-12 0c0 4.5-1.7 6.3-2.5 7.1A1 1 0 0 0 4.2 18.8h15.6a1 1 0 0 0 .7-1.7C19.7 16.3 18 14.5 18 10Z"/>
   <path d="M9.5 18.8a2.5 2.5 0 0 0 5 0"/>
@@ -1989,9 +2031,9 @@ extension _HomeScreenFeedPart on _HomeScreenState {
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 4.5, vertical: 1.5),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFEF0028),
+                          color: hnf.primary,
                           borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: Colors.white, width: 1.4),
+                          border: Border.all(color: hnf.surface, width: 1.4),
                         ),
                         constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
                         child: Text(
@@ -1999,9 +2041,10 @@ extension _HomeScreenFeedPart on _HomeScreenState {
                               ? '99+'
                               : _unreadNotificationCount.toString(),
                           style: const TextStyle(
+                            fontFamily: kAppFontFamily,
                             color: Colors.white,
                             fontSize: 9,
-                            fontWeight: FontWeight.w800,
+                            fontWeight: FontWeight.w700,
                           ),
                           textAlign: TextAlign.center,
                         ),
@@ -2017,8 +2060,15 @@ extension _HomeScreenFeedPart on _HomeScreenState {
   }
 
   Widget _buildHomeBrandStoriesBar() {
+    final HnfAppColors hnf = HnfAppColors.of(context);
+    final double storiesHeight = ResponsiveLayout.scaledHeight(
+      context,
+      110.0,
+      growthPerScaleStep: 28.0,
+    );
+
     return SizedBox(
-      height: 110,
+      height: storiesHeight,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -2036,33 +2086,37 @@ extension _HomeScreenFeedPart on _HomeScreenState {
                       _followingRestaurants.isEmpty
                 ? const HomeStoriesShimmer()
                 : _followingRestaurants.isEmpty
-                    ? const Align(
+                    ? Align(
                         alignment: Alignment.topCenter,
-                        child: SizedBox(
-                          height: 70,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 70),
                           child: Center(
                             child: Padding(
-                              padding: EdgeInsets.symmetric(horizontal: 12.0),
+                              padding: const EdgeInsets.symmetric(horizontal: 12.0),
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Text(
                                     'No followed restaurants',
                                     textAlign: TextAlign.center,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
-                                      color: Colors.black54,
+                                      fontFamily: kAppFontFamily,
+                                      color: hnf.inkSecondary,
                                       fontSize: 13,
                                       fontWeight: FontWeight.w600,
                                     ),
                                   ),
-                                  SizedBox(height: 3),
+                                  const SizedBox(height: 3),
                                   Text(
                                     'If you follow a restaurant, it will appear here',
                                     textAlign: TextAlign.center,
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
-                                      color: Colors.black38,
+                                      fontFamily: kAppFontFamily,
+                                      color: hnf.inkMuted,
                                       fontSize: 11.5,
                                       fontWeight: FontWeight.w400,
                                     ),
@@ -2077,7 +2131,7 @@ extension _HomeScreenFeedPart on _HomeScreenState {
                         key: const PageStorageKey<String>('home_brand_stories_scroll'),
                         scrollDirection: Axis.horizontal,
                         padding: const EdgeInsets.only(right: 12.0),
-                        physics: const BouncingScrollPhysics(),
+                        physics: ResponsiveLayout.scrollPhysics(context),
                         itemCount: _followingRestaurants.length,
                         itemBuilder: (context, index) {
                           final rest = _followingRestaurants[index];
@@ -2134,63 +2188,67 @@ extension _HomeScreenFeedPart on _HomeScreenState {
   }
 
   Widget _buildHomeFeedTab() {
+    final HnfAppColors hnf = HnfAppColors.of(context);
     final effectiveFeed = _isShopUser()
         ? _homeFeedData.where((post) => _matchesCurrentShop(post)).toList()
         : _homeFeedData;
 
     return SafeArea(
-      child: RefreshIndicator(
-        color: _showInlineWallet ? const Color(0xFF4C2A7C) : const Color(0xFFEF0028),
-        onRefresh: () async {
-          _manualCitySelectedAt = null;
-          unawaited(_detectCurrentLocation(requestPermissionIfNeeded: false, isAutoRefresh: false));
-          if (_showInlineWallet) {
-            await _inlineWalletKey.currentState?.refreshWallet();
-          } else if (_showInlineDeals) {
-            await Future.wait([
-              _inlineDealsController.loadDeals(),
-              if (_inlineDealsController.selectedTab == 'all')
-                _fetchFeedFromApi(loadMore: false, isRefresh: true),
-            ]);
-          } else {
-            await _fetchFeedFromApi(loadMore: false, isRefresh: true);
-          }
-        },
-        child: NotificationListener<ScrollNotification>(
-          onNotification: (ScrollNotification notification) {
-            if (notification.metrics.axis != Axis.vertical) {
-              return false;
+      bottom: false,
+      child: ResponsiveConstrainedBody(
+        maxWidth: 680.0,
+        child: RefreshIndicator(
+          color: _showInlineWallet ? const Color(0xFF4C2A7C) : hnf.primary,
+          onRefresh: () async {
+            _manualCitySelectedAt = null;
+            unawaited(_detectCurrentLocation(requestPermissionIfNeeded: false, isAutoRefresh: false));
+            if (_showInlineWallet) {
+              await _inlineWalletKey.currentState?.refreshWallet();
+            } else if (_showInlineDeals) {
+              await Future.wait([
+                _inlineDealsController.loadDeals(),
+                if (_inlineDealsController.selectedTab == 'all')
+                  _fetchFeedFromApi(loadMore: false, isRefresh: true),
+              ]);
+            } else {
+              await _fetchFeedFromApi(loadMore: false, isRefresh: true);
             }
-            if (notification is ScrollStartNotification || notification is ScrollUpdateNotification) {
-              FeedVideoManager.setHomeScrolling(true);
-            } else if (notification is ScrollEndNotification) {
-              FeedVideoManager.setHomeScrolling(false);
-            }
-            if (!_showInlineWallet &&
-                !_isFetchingMore &&
-                _hasMoreReels &&
-                notification.metrics.maxScrollExtent > 0 &&
-                notification.metrics.pixels >=
-                    notification.metrics.maxScrollExtent - 350) {
-              _fetchFeedFromApi(loadMore: true);
-            }
-            return false;
           },
-          child: ListenableBuilder(
-            listenable: _inlineDealsController,
-            builder: (context, _) {
-              final visibleDeals = _inlineDealsController.visibleDeals;
-              final showReelsBelowDeals = _showInlineDeals &&
-                  !_inlineDealsController.isLoading &&
-                  _inlineDealsController.selectedTab == 'all' &&
-                  effectiveFeed.isNotEmpty;
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (ScrollNotification notification) {
+              if (notification.metrics.axis != Axis.vertical) {
+                return false;
+              }
+              if (notification is ScrollStartNotification || notification is ScrollUpdateNotification) {
+                FeedVideoManager.setHomeScrolling(true);
+              } else if (notification is ScrollEndNotification) {
+                FeedVideoManager.setHomeScrolling(false);
+              }
+              if (!_showInlineWallet &&
+                  !_isFetchingMore &&
+                  _hasMoreReels &&
+                  notification.metrics.maxScrollExtent > 0 &&
+                  notification.metrics.pixels >=
+                      notification.metrics.maxScrollExtent - 350) {
+                _fetchFeedFromApi(loadMore: true);
+              }
+              return false;
+            },
+            child: ListenableBuilder(
+              listenable: _inlineDealsController,
+              builder: (context, _) {
+                final visibleDeals = _inlineDealsController.visibleDeals;
+                final showReelsBelowDeals = _showInlineDeals &&
+                    !_inlineDealsController.isLoading &&
+                    _inlineDealsController.selectedTab == 'all' &&
+                    effectiveFeed.isNotEmpty;
 
-              return CustomScrollView(
-                key: const PageStorageKey<String>('home_feed_scroll_key'),
-                controller: _homeFeedScrollController,
-                cacheExtent: 250,
-                physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
-                slivers: [
+                return CustomScrollView(
+                  key: const PageStorageKey<String>('home_feed_scroll_key'),
+                  controller: _homeFeedScrollController,
+                  cacheExtent: 250,
+                  physics: ResponsiveLayout.scrollPhysics(context, alwaysScrollable: true),
+                  slivers: [
                   // 1. Header Row (scrolls naturally with feed & wallet)
                   SliverToBoxAdapter(
                     child: _buildHomeTopHeaderRow(),
@@ -2320,18 +2378,28 @@ extension _HomeScreenFeedPart on _HomeScreenState {
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Icon(Icons.video_library_outlined, size: 64, color: Colors.grey[400]),
+                              Icon(Icons.video_library_outlined, size: 64, color: hnf.inkMuted),
                               const SizedBox(height: 16),
                               Text(
                                 _userRole == 'shopowner' ? 'No Posts or Reels Yet' : 'No posts available yet.',
-                                style: const TextStyle(color: Colors.black54, fontSize: 16, fontWeight: FontWeight.bold),
+                                style: TextStyle(
+                                  fontFamily: kAppFontFamily,
+                                  color: hnf.inkSecondary,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
                               const SizedBox(height: 6),
                               Text(
                                 _userRole == 'shopowner'
                                     ? 'Posts & Reels you create will appear here.'
                                     : 'Be the first to share a post!',
-                                style: const TextStyle(color: Colors.black38, fontSize: 13),
+                                style: TextStyle(
+                                  fontFamily: kAppFontFamily,
+                                  color: hnf.inkMuted,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w400,
+                                ),
                               ),
                             ],
                           ),
@@ -2362,11 +2430,12 @@ extension _HomeScreenFeedPart on _HomeScreenState {
                                 _lastLoadMoreFailAt = null;
                                 _fetchFeedFromApi(loadMore: true);
                               },
-                              icon: const Icon(Icons.refresh_rounded, size: 18, color: Color(0xFF64748B)),
-                              label: const Text(
+                              icon: Icon(Icons.refresh_rounded, size: 18, color: hnf.inkMuted),
+                              label: Text(
                                 'Slow connection · Tap to load more',
                                 style: TextStyle(
-                                  color: Color(0xFF64748B),
+                                  fontFamily: kAppFontFamily,
+                                  color: hnf.inkMuted,
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -2376,12 +2445,13 @@ extension _HomeScreenFeedPart on _HomeScreenState {
                         ),
                       ),
 
-                    const SliverToBoxAdapter(child: SizedBox(height: 24)),
+                    const SliverToBoxAdapter(child: SizedBox(height: 112)),
                   ],
                 ],
               );
             },
           ),
+        ),
         ),
       ),
     );

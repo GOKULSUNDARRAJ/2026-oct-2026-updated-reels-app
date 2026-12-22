@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -8,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../brand_profile_screen.dart';
 import '../../direct_chat_screen.dart';
 import '../../widgets/home_feed_utils.dart';
+import '../../widgets/home_feed_widgets.dart';
 import '../../api_config.dart';
 
 class RestaurantsTab extends StatefulWidget {
@@ -348,7 +348,7 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
                   onTap: _showLocationSelectorBottomSheet,
                   child: Row(
                     children: [
-                      const Icon(Icons.location_on, color: Color(0xFFE9610B), size: 28),
+                      const Icon(Icons.location_on, color: Color(0xFFEF0028), size: 28),
                       const SizedBox(width: 6),
                       Text(
                         _currentCity,
@@ -472,40 +472,54 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
           ),
           const SizedBox(height: 6),
 
-          // 3. Section Title: "Restaurants" with black underline indicator
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 6.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Restaurants',
-                  style: TextStyle(
-                    fontSize: 28,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.black,
-                    letterSpacing: -0.5,
+          // 3. Section Title: "Restaurants" when browsing, compact "Shops" label when searching
+          if (_restaurantSearchQuery.isEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 6.0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Restaurants',
+                    style: TextStyle(
+                      fontSize: 28,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.black,
+                      letterSpacing: -0.5,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 6),
-                Container(
-                  width: 65,
-                  height: 3.5,
-                  decoration: BoxDecoration(
-                    color: Colors.black,
-                    borderRadius: BorderRadius.circular(2),
+                  const SizedBox(height: 6),
+                  Container(
+                    width: 65,
+                    height: 3.5,
+                    decoration: BoxDecoration(
+                      color: Colors.black,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
+            const SizedBox(height: 8),
+          ] else ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16.0, 4.0, 16.0, 2.0),
+              child: Text(
+                'Shops (${filteredList.length})',
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF64748B),
+                ),
+              ),
+            ),
+          ],
 
           // 4. Vertical Restaurants Cards List
           Expanded(
             child: filteredList.isEmpty
                 ? RefreshIndicator(
-                    color: const Color(0xFFE9610B),
+                    color: const Color(0xFFEF0028),
                     onRefresh: () async {
                       await _fetchRestaurants();
                     },
@@ -541,7 +555,7 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
                     ),
                   )
                 : RefreshIndicator(
-                    color: const Color(0xFFE9610B),
+                    color: const Color(0xFFEF0028),
                     onRefresh: () async {
                       await _fetchRestaurants();
                     },
@@ -611,24 +625,119 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
                 final dealText = (rest['deal'] ?? 'FLAT 50% OFF up to â¹100').toString();
                 final bool isPrimaryDeal = rest['isPrimaryDeal'] == true;
 
-                return GestureDetector(
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => BrandProfileScreen(
-                          brandName: rest['name'],
-                          brandLogo: resolvedLogo,
-                          bio: rest['bio'],
-                          category: rest['category'],
-                          phone: rest['phone'],
-                          website: rest['website'],
-                          email: rest['email'] ?? '',
-                          coverImage: coverUrl,
+                void openShopProfile() {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => BrandProfileScreen(
+                        brandName: rest['name'],
+                        brandLogo: resolvedLogo,
+                        bio: rest['bio'],
+                        category: rest['category'],
+                        phone: rest['phone'],
+                        website: rest['website'],
+                        email: rest['email'] ?? '',
+                        coverImage: coverUrl,
+                      ),
+                    ),
+                  );
+                }
+
+                // While searching: show compact Instagram-style shop row with circular avatar, name & Follow pill button
+                if (_restaurantSearchQuery.isNotEmpty) {
+                  final shopName = (rest['name'] ?? '').toString();
+                  final bool showLogoImg = hasValidLogo &&
+                      resolvedLogo.isNotEmpty &&
+                      resolvedLogo.startsWith('http') &&
+                      !resolvedLogo.contains('photo-1568901346375');
+                  return InkWell(
+                    onTap: openShopProfile,
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 11.0, horizontal: 2.0),
+                      decoration: const BoxDecoration(
+                        border: Border(
+                          bottom: BorderSide(color: Color(0xFFF1F5F9), width: 0.8),
                         ),
                       ),
-                    );
-                  },
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 52,
+                            height: 52,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: const Color(0xFFF1F5F9),
+                              border: Border.all(color: const Color(0xFFE2E8F0), width: 1),
+                            ),
+                            child: ClipOval(
+                              child: showLogoImg
+                                  ? Image.network(
+                                      resolvedLogo,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (_, __, ___) => Image.asset(
+                                        'assets/icons/avatar_placeholder.png',
+                                        fit: BoxFit.cover,
+                                      ),
+                                    )
+                                  : Image.asset(
+                                      'assets/icons/avatar_placeholder.png',
+                                      fit: BoxFit.cover,
+                                    ),
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  shopName,
+                                  style: const TextStyle(
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.black,
+                                    letterSpacing: -0.2,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                if (category.isNotEmpty) ...[
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    category,
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w400,
+                                      color: Color(0xFF64748B),
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          FeedPostFollowButton(
+                            key: ValueKey('rest_search_follow_$shopName'),
+                            targetUsername: shopName,
+                            userPhoto: resolvedLogo,
+                            followBgColor: const Color(0xFF4A5DF9),
+                            minWidth: 102,
+                            height: 36,
+                            borderRadius: 10,
+                            fontSize: 14,
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }
+
+                return GestureDetector(
+                  onTap: openShopProfile,
                   child: Container(
                     margin: const EdgeInsets.only(bottom: 20.0),
                     decoration: BoxDecoration(
@@ -735,15 +844,15 @@ class _RestaurantsTabState extends State<RestaurantsTab> {
                                     Container(
                                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                       decoration: BoxDecoration(
-                                        color: const Color(0xFFFFF3E0),
+                                        color: const Color(0xFFFFE6EA),
                                         borderRadius: BorderRadius.circular(8),
-                                        border: Border.all(color: const Color(0xFFFFE0B2)),
+                                        border: Border.all(color: const Color(0xFFFFB3C0)),
                                       ),
                                       child: Text(
                                         category,
                                         style: const TextStyle(
                                           fontSize: 12,
-                                          color: Color(0xFFE9610B),
+                                          color: Color(0xFFEF0028),
                                           fontWeight: FontWeight.w700,
                                         ),
                                         maxLines: 1,

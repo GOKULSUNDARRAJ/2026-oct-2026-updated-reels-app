@@ -34,19 +34,26 @@ import 'mydd_auth_service.dart';
 import 'deal_claim_bottom_sheet.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
-import 'package:google_fonts/google_fonts.dart' hide Config;
 import 'widgets/reel_upload_progress_banner.dart';
 import 'widgets/reel_text_overlay.dart';
 import 'widgets/shop_wallet_tab_view.dart';
 import 'services/reel_upload_manager.dart';
 import 'services/reels_recommendation_service.dart';
 import 'services/deal_subscription_service.dart';
+import 'services/red_cherry_rewards_launcher.dart';
+import 'services/red_cherry_subscription_cashback_bridge.dart';
+import 'services/monetization_service.dart';
+import 'services/saved_deals_service.dart';
+import 'services/saved_reels_service.dart';
+import 'theme/app_theme.dart';
+import 'theme/responsive_layout.dart';
 import 'audio_cache_manager.dart';
 
 // Modular Sub-Screens and Widgets
 import 'screens/edit_profile_screen.dart';
 import 'screens/customer_edit_profile_screen.dart';
 import 'screens/saved_reels_screen.dart';
+import 'screens/saved_deals_screen.dart';
 import 'screens/favourites_screen.dart';
 import 'screens/location_picker_screen.dart';
 import 'screens/my_deals_screen.dart';
@@ -65,6 +72,8 @@ import 'tutorial/tutorial_manager.dart';
 import 'tutorial/tutorial_overlay.dart';
 import 'widgets/home_feed_utils.dart';
 import 'widgets/home_feed_widgets.dart';
+import 'widgets/curved_rewards_bottom_bar.dart';
+import 'widgets/collapsing_profile_header_delegate.dart';
 import 'widgets/likes_and_plays_bottom_sheet.dart';
 import 'widgets/reel_comments_bottom_sheet.dart';
 import 'widgets/post_options_bottom_sheet.dart';
@@ -124,6 +133,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _isAddPageOpen = false;
   final List<int> _tabHistory = [0];
   final ScrollController _homeFeedScrollController = ScrollController();
+  final GlobalKey<NavigatorState> _rewardsNavKey = GlobalKey<NavigatorState>();
+  bool _hasOpenedRewardsTab = false;
+  bool _isRewardsAtRoot = true;
+  bool _rewardsEnabled = MonetizationService.instance.isRewardsEnabled;
 
   Future<void> _scrollHomeFeedToTop() async {
     if (!_homeFeedScrollController.hasClients) {
@@ -205,6 +218,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _fetchProfileStats();
       _fetchUserReelsAndPosts();
       _loadDraftsData();
+      unawaited(DealSubscriptionService.instance.refreshFromServer());
+      unawaited(MonetizationService.instance.fetchConfig(forceRefresh: true));
     }
   }
 
@@ -224,6 +239,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         return;
       }
       return;
+    }
+    if (_activeNavIndex == 5) {
+      final rewardsNav = _rewardsNavKey.currentState;
+      if (rewardsNav != null && rewardsNav.canPop()) {
+        rewardsNav.pop();
+        return;
+      }
     }
     ReelAudioManager.stopAll();
     FeedVideoManager.stopAll();
@@ -351,21 +373,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _loadSavedReels() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final savedJson = prefs.getString('saved_reels_json');
-      if (savedJson != null && savedJson.isNotEmpty) {
-        final List<dynamic> decoded = jsonDecode(savedJson);
-        if (mounted) {
-          setState(() {
-            _savedReelsData = List<Map<String, dynamic>>.from(decoded);
-          });
-        }
-      } else {
-        if (mounted) {
-          setState(() {
-            _savedReelsData = [];
-          });
-        }
+      final synced = await SavedReelsService.fetchSavedReels(forceRefresh: true);
+      if (mounted) {
+        setState(() {
+          _savedReelsData = List<Map<String, dynamic>>.from(synced);
+        });
       }
     } catch (e) {
       debugPrint('Load saved reels error: $e');
@@ -741,6 +753,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _setupDeviceLocationChannel();
     NotificationService().init();
     NotificationService.notificationTapNotifier.addListener(_handleNotificationTap);
+    RedCherrySubscriptionCashbackBridge.instance.bannerNotifier
+        .addListener(_handleSubscriptionCashbackBanner);
+    MonetizationService.instance.rewardsEnabledNotifier
+        .addListener(_handleRewardsEnabledChanged);
+    unawaited(MonetizationService.instance.initRewardsFlag());
+    RedCherrySubscriptionCashbackBridge.instance.setOpenPassSheetHandler(() {
+      if (mounted) {
+        showDealSubscriptionBottomSheet(context);
+      }
+    });
     _refreshNotificationCount();
 
     // Canonical session & feed initialization for App Startup, Auth Restoration, and Fresh Login
@@ -842,6 +864,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       await prefs.setString('userName', effectiveName);
       unawaited(DealSubscriptionService.instance.init());
       unawaited(DealClaimStateTracker.init(force: true));
+      unawaited(SwipedReelsDealsService.fetchSwipedDeals());
+      unawaited(SavedReelsService.syncFromServer(force: true));
+      unawaited(
+        RedCherryRewardsLauncher.prewarmWalletForAutoSubscribe(
+          userId: _myUserId,
+          displayName: effectiveName,
+          email: effectiveEmail,
+          currentCity: _currentCity,
+        ),
+      );
 
       final previousUserKey = ReelsRecommendationService.instance.activeUserKey;
       await ReelsRecommendationService.instance.setActiveUser(
@@ -1693,6 +1725,47 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  void _handleRewardsEnabledChanged() {
+    final next = MonetizationService.instance.rewardsEnabledNotifier.value;
+    if (!mounted || next == _rewardsEnabled) return;
+    setState(() {
+      _rewardsEnabled = next;
+      if (!next && _activeNavIndex == 5) {
+        _activeNavIndex = 0;
+        _isRewardsAtRoot = true;
+      }
+    });
+  }
+
+  void _handleSubscriptionCashbackBanner() {
+    final msg =
+        RedCherrySubscriptionCashbackBridge.instance.bannerNotifier.value;
+    if (msg == null || msg.isEmpty || !mounted) return;
+    RedCherrySubscriptionCashbackBridge.instance.bannerNotifier.value = null;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: const Color(0xFF059669),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 5),
+        content: Row(
+          children: [
+            const Icon(Icons.workspace_premium_rounded, color: Colors.white),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                msg,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   void dispose() {
     FeedVideoManager.setHomeScrolling(false);
@@ -1701,6 +1774,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _chatNotificationTimer?.cancel();
     _sessionWatchdogTimer?.cancel();
     NotificationService.notificationTapNotifier.removeListener(_handleNotificationTap);
+    RedCherrySubscriptionCashbackBridge.instance.bannerNotifier
+        .removeListener(_handleSubscriptionCashbackBanner);
+    MonetizationService.instance.rewardsEnabledNotifier
+        .removeListener(_handleRewardsEnabledChanged);
+    RedCherrySubscriptionCashbackBridge.instance.setOpenPassSheetHandler(null);
     HomeScreen.newPostNotifier.removeListener(_handleNewPost);
     HomeScreen.globalDeletedPostNotifier.removeListener(_handleGlobalDeletedPost);
     HomeScreen.globalPostSettingsNotifier.removeListener(_handleGlobalPostSettingsChange);
@@ -1723,6 +1801,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       _verifyUserAccountStatus();
       _syncLiveReelSettings();
+      unawaited(MonetizationService.instance.fetchConfig(forceRefresh: true));
+      unawaited(DealSubscriptionService.instance.refreshFromServer());
       unawaited(_detectCurrentLocation(requestPermissionIfNeeded: false, isAutoRefresh: true));
     }
   }
@@ -1776,7 +1856,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final bool isWhiteTheme = !_isAdminUser && (_activeNavIndex == 0 || _activeNavIndex == 2 || _activeNavIndex == 3 || _activeNavIndex == 4);
+    final HnfAppColors hnf = HnfAppColors.of(context);
+    final bool isAppDark = Theme.of(context).brightness == Brightness.dark;
+    final bool isReelsOrAdminDark = _isAdminUser || _activeNavIndex == 1;
+    final bool isLightCanvas = !isReelsOrAdminDark && !isAppDark;
+    final Color scaffoldBg = isReelsOrAdminDark ? Colors.black : hnf.surface;
+
     return ListenableBuilder(
       listenable: _tutorialManager,
       builder: (context, _) {
@@ -1792,23 +1877,37 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             _handleBackPress();
           },
           child: AnnotatedRegion<SystemUiOverlayStyle>(
-            value: isWhiteTheme
+            value: isLightCanvas
                 ? SystemUiOverlayStyle.dark.copyWith(
                     statusBarColor: Colors.transparent,
                     statusBarIconBrightness: Brightness.dark,
                     statusBarBrightness: Brightness.light,
+                    systemNavigationBarColor: Colors.transparent,
+                    systemNavigationBarIconBrightness: Brightness.dark,
+                    systemNavigationBarContrastEnforced: false,
                   )
                 : SystemUiOverlayStyle.light.copyWith(
                     statusBarColor: Colors.transparent,
                     statusBarIconBrightness: Brightness.light,
                     statusBarBrightness: Brightness.dark,
+                    systemNavigationBarColor: isReelsOrAdminDark
+                        ? const Color(0xFF0B0C0E)
+                        : Colors.transparent,
+                    systemNavigationBarIconBrightness: Brightness.light,
+                    systemNavigationBarContrastEnforced: false,
                   ),
             child: Stack(
               children: [
                 Scaffold(
-                  backgroundColor: isWhiteTheme ? Colors.white : Colors.black,
+                  backgroundColor: scaffoldBg,
+                  extendBody: !_isAdminUser &&
+                      _activeNavIndex != 1 &&
+                      !(_activeNavIndex == 5 && !_isRewardsAtRoot),
                   body: _buildBody(),
-                  bottomNavigationBar: _buildBottomNavigationBar(),
+                  bottomNavigationBar:
+                      (!_isAdminUser && _activeNavIndex == 5 && !_isRewardsAtRoot)
+                          ? null
+                          : _buildBottomNavigationBar(),
                 ),
                 if (activeTutorialStep != null)
                   Positioned.fill(
@@ -1837,18 +1936,102 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
+  void _openRedCherryRewards() {
+    if (_activeNavIndex == 5) {
+      _rewardsNavKey.currentState?.popUntil((route) => route.isFirst);
+      return;
+    }
+    FeedVideoManager.stopAll();
+    ReelAudioManager.stopAll();
+    if (!_hasOpenedRewardsTab) {
+      _hasOpenedRewardsTab = true;
+    }
+    _switchTab(5);
+  }
+
+  Widget _buildCenterRewardsNavButton(
+    bool isWhiteTheme,
+    Color activeColor,
+    Color inactiveColor,
+    Color activePillColor,
+  ) {
+    final bool isActive = _activeNavIndex == 5;
+    final Color iconColor = isActive ? activeColor : inactiveColor;
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _openRedCherryRewards,
+        child: Center(
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            width: 64,
+            height: 46,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            decoration: BoxDecoration(
+              color: isActive ? activePillColor : Colors.transparent,
+              borderRadius: BorderRadius.circular(24),
+            ),
+            alignment: Alignment.center,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  isActive
+                      ? Icons.card_giftcard_rounded
+                      : Icons.card_giftcard_outlined,
+                  color: iconColor,
+                  size: 20,
+                ),
+                const SizedBox(height: 1.5),
+                Text(
+                  'Rewards',
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.visible,
+                  style: TextStyle(
+                    color: iconColor,
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w700,
+                    height: 1.0,
+                    letterSpacing: -0.1,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildBody() {
     if (_isAdminUser) {
       return const NewMediaScreen(isStandaloneAdmin: true);
     }
     return IndexedStack(
-      index: _activeNavIndex.clamp(0, 4),
+      index: _activeNavIndex.clamp(0, 5),
       children: [
         _buildHomeFeedTab(),
         _buildReelsTab(),
         _buildSearchTab(),
         _userRole == 'shopowner' ? _buildChatListTab() : _buildRestaurantsTab(),
         _buildProfileTab(),
+        _hasOpenedRewardsTab
+            ? RedCherryRewardsEmbeddedTab(
+                navigatorKey: _rewardsNavKey,
+                onAtRootChanged: (atRoot) {
+                  if (_isRewardsAtRoot != atRoot && mounted) {
+                    setState(() => _isRewardsAtRoot = atRoot);
+                  }
+                },
+                userId: _myUserId,
+                displayName: _profileName,
+                email: _profileEmail,
+                currentCity: _currentCity,
+              )
+            : const SizedBox.shrink(),
       ],
     );
   }
@@ -1885,6 +2068,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       reelsData: _reelsData,
       registeredRestaurants: List<Map<String, dynamic>>.from(_registeredRestaurants.whereType<Map<String, dynamic>>()),
       onNavigateToReel: _navigateToReelInTab,
+      onBack: _rewardsEnabled ? _handleBackPress : null,
     );
   }
 
@@ -1904,69 +2088,145 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ),
       );
     }
-    final bool isWhiteTheme = !_isAdminUser &&
-        (_activeNavIndex == 0 ||
-            _activeNavIndex == 2 ||
-            _activeNavIndex == 3 ||
-            _activeNavIndex == 4);
-    final Color activeColor = isWhiteTheme ? const Color(0xFFEF0028) : Colors.white;
-    final Color inactiveColor = isWhiteTheme ? Colors.black54 : Colors.white.withOpacity(0.5);
-    final Color barBg = isWhiteTheme ? Colors.white : Colors.black;
+    // Dynamic navigation bar controlled by Admin Panel -> Rewards toggle:
+    // - Rewards ON: center shows crimson Rewards badge (+ top-right Search)
+    // - Rewards OFF: center restores Search (top-right Search hidden)
+    // - Reels tab always uses the clean docked full-width dark bar
+    return CurvedRewardsBottomBar(
+      activeIndex: _activeNavIndex,
+      isShopOwner: _userRole == 'shopowner',
+      profilePhotoUrl: _profilePhotoUrl,
+      onSelectTab: _switchTab,
+      onTapRewards: _openRedCherryRewards,
+      onTapSearch: () => _switchTab(2),
+      onTapCreate: _openCreateMediaScreen,
+      rewardsEnabled: _rewardsEnabled,
+      isDockedDark: _activeNavIndex == 1,
+    );
+  }
 
-    return Container(
-      color: barBg,
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: SafeArea(
-        top: false,
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceAround,
-          children: [
-            _buildNavItem(0, Icons.home, Icons.home_outlined, activeColor, inactiveColor),
-            _buildNavItem(
-              1,
-              Icons.play_circle_filled,
-              Icons.play_circle_outline,
-              activeColor,
-              inactiveColor,
-              customIconBuilder: (color) => ReelTabIcon(color: color, size: 26),
+  Future<void> _openCreateMediaScreen() async {
+    ReelAudioManager.stopAll();
+    setState(() {
+      _isAddPageOpen = true;
+    });
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => const NewMediaScreen()),
+    );
+    if (mounted) {
+      setState(() {
+        _isAddPageOpen = false;
+      });
+    }
+  }
+
+  Widget _buildProfileNavItem(
+    Color activeCol,
+    Color inactiveCol,
+    Color activePillColor,
+  ) {
+    final bool isActive = _activeNavIndex == 4;
+    final String photo = _profilePhotoUrl.trim();
+    final bool hasAvatar = photo.startsWith('http');
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _switchTab(4),
+        child: Center(
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            width: 58,
+            height: 44,
+            decoration: BoxDecoration(
+              color: isActive ? activePillColor : Colors.transparent,
+              borderRadius: BorderRadius.circular(24),
             ),
-            _userRole == 'shopowner'
-                ? _buildCreateButton()
-                : _buildNavItem(2, Icons.search, Icons.search, activeColor, inactiveColor),
-            _userRole == 'shopowner'
-                ? _buildNavItem(3, Icons.chat_bubble, Icons.chat_bubble_outline, activeColor, inactiveColor, svgAsset: 'assets/icons/chat.svg')
-                : _buildNavItem(3, Icons.storefront, Icons.storefront_outlined, activeColor, inactiveColor),
-            _buildNavItem(4, Icons.person, Icons.person_outline, activeColor, inactiveColor),
-          ],
+            alignment: Alignment.center,
+            child: hasAvatar
+                ? Container(
+                    width: 28,
+                    height: 28,
+                    padding: const EdgeInsets.all(1.5),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: isActive ? activeCol : Colors.transparent,
+                        width: 1.6,
+                      ),
+                    ),
+                    child: ClipOval(
+                      child: CachedNetworkImage(
+                        imageUrl: photo,
+                        width: 24,
+                        height: 24,
+                        fit: BoxFit.cover,
+                        errorWidget: (_, __, ___) => Icon(
+                          isActive
+                              ? Icons.person_rounded
+                              : Icons.person_outline_rounded,
+                          color: isActive ? activeCol : inactiveCol,
+                          size: 24,
+                        ),
+                      ),
+                    ),
+                  )
+                : Icon(
+                    isActive
+                        ? Icons.person_rounded
+                        : Icons.person_outline_rounded,
+                    color: isActive ? activeCol : inactiveCol,
+                    size: 25,
+                  ),
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildNavItem(int index, IconData selectedIcon, IconData outlineIcon, Color activeCol, Color inactiveCol, {String? svgAsset, Widget Function(Color color)? customIconBuilder}) {
+  Widget _buildNavItem(
+    int index,
+    IconData selectedIcon,
+    IconData outlineIcon,
+    Color activeCol,
+    Color inactiveCol, {
+    Color activePillColor = Colors.transparent,
+    String? svgAsset,
+    Widget Function(Color color)? customIconBuilder,
+  }) {
     final bool isActive = _activeNavIndex == index;
     final Color color = isActive ? activeCol : inactiveCol;
     return Expanded(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () => _switchTab(index),
-        child: Container(
-          height: 48,
-          alignment: Alignment.center,
-          child: customIconBuilder != null
-              ? customIconBuilder(color)
-              : svgAsset != null
-                  ? SvgPicture.asset(
-                      svgAsset,
-                      width: 26,
-                      height: 26,
-                      colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
-                    )
-                  : Icon(
-                      isActive ? selectedIcon : outlineIcon,
-                      color: color,
-                      size: 28,
-                    ),
+        child: Center(
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            width: 58,
+            height: 44,
+            decoration: BoxDecoration(
+              color: isActive ? activePillColor : Colors.transparent,
+              borderRadius: BorderRadius.circular(24),
+            ),
+            alignment: Alignment.center,
+            child: customIconBuilder != null
+                ? customIconBuilder(color)
+                : svgAsset != null
+                    ? SvgPicture.asset(
+                        svgAsset,
+                        width: 24,
+                        height: 24,
+                        colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
+                      )
+                    : Icon(
+                        isActive ? selectedIcon : outlineIcon,
+                        color: color,
+                        size: 25,
+                      ),
+          ),
         ),
       ),
     );
