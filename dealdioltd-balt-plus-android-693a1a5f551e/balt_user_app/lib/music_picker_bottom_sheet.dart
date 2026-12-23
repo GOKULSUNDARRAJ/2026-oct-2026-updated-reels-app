@@ -161,8 +161,8 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
         audioFocus: AndroidAudioFocus.none,
       ),
       iOS: AudioContextIOS(
-        category: AVAudioSessionCategory.ambient,
-        options: const {},
+        category: AVAudioSessionCategory.playback,
+        options: const {AVAudioSessionOptions.mixWithOthers},
       ),
     )).catchError((_) {});
 
@@ -547,6 +547,7 @@ class _MusicPickerBottomSheetState extends State<MusicPickerBottomSheet> {
       });
 
       // Start playback without redundant, blocking await stop() roundtrips
+      await _player!.setVolume(1.0).catchError((_) {});
       await _player!.play(source).catchError((e) {
         CropPerf.log('picker_playback_error', details: {'error': e.toString(), 'reqId': reqId}, isWarning: true);
         debugPrint('Error playing preview: $e');

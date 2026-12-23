@@ -169,15 +169,27 @@ extension EditReelRenderHooksPart on _EditReelScreenState {
     if (candidate == null || candidate.isEmpty) return null;
 
     if (candidate.startsWith('http://') || candidate.startsWith('https://')) {
-      return VideoPlayerController.networkUrl(Uri.parse(candidate));
+      return VideoPlayerController.networkUrl(
+        Uri.parse(candidate),
+        videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+      );
     } else {
       final file = File(candidate);
       if (file.existsSync()) {
-        return VideoPlayerController.file(file);
+        return VideoPlayerController.file(
+          file,
+          videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+        );
       } else if (mockUrl != null && (mockUrl.startsWith('http://') || mockUrl.startsWith('https://'))) {
-        return VideoPlayerController.networkUrl(Uri.parse(mockUrl));
+        return VideoPlayerController.networkUrl(
+          Uri.parse(mockUrl),
+          videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+        );
       } else {
-        return VideoPlayerController.file(file);
+        return VideoPlayerController.file(
+          file,
+          videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+        );
       }
     }
   }

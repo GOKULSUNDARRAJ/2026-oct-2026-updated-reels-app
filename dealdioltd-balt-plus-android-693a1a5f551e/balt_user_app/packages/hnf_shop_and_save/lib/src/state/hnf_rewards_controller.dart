@@ -25,12 +25,19 @@ class HnfRewardsController extends ChangeNotifier {
     required this.session,
     HnfRewardsRepository? repository,
     this.hostSubscriptionBridge,
+    this.externalCheckoutGateway,
   }) : repository = repository ?? MockHnfRewardsRepository();
 
   final HnfAppKey appKey;
   final HnfHostSession session;
   final HnfRewardsRepository repository;
   HnfHostSubscriptionBridge? hostSubscriptionBridge;
+  HnfExternalCheckoutGateway? externalCheckoutGateway;
+
+  void attachExternalCheckoutGateway(HnfExternalCheckoutGateway? gateway) {
+    externalCheckoutGateway = gateway;
+    notifyListeners();
+  }
 
   void attachHostSubscriptionBridge(HnfHostSubscriptionBridge? bridge) {
     hostSubscriptionBridge = bridge;

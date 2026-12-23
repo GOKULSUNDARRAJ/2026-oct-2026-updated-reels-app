@@ -345,9 +345,13 @@ class MyDDAuthService {
               break;
             }
           }
+        } else {
+          lastErrorMessage =
+              'Local SMS server error (HTTP ${response.statusCode}) at $baseUrl';
         }
       } catch (e) {
         debugPrint('[MyDDAuth] Phone login error on $baseUrl: $e');
+        lastErrorMessage = 'Unable to reach Local SMS server ($baseUrl).';
       }
     }
 

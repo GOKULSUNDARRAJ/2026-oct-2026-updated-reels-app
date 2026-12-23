@@ -533,8 +533,8 @@ extension EditReelDialogsFiltersPart on _EditReelScreenState {
               audioFocus: AndroidAudioFocus.none,
             ),
             iOS: AudioContextIOS(
-              category: AVAudioSessionCategory.ambient,
-              options: const {},
+              category: AVAudioSessionCategory.playback,
+              options: const {AVAudioSessionOptions.mixWithOthers},
             ),
           )).catchError((_) {});
 

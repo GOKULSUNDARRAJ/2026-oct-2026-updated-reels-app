@@ -989,7 +989,10 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
           return;
         }
         if (cachedInfo != null && cachedInfo.file.existsSync() && cachedInfo.file.lengthSync() >= 1024) {
-          final testCtrl = VideoPlayerController.file(cachedInfo.file);
+          final testCtrl = VideoPlayerController.file(
+            cachedInfo.file,
+            videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+          );
           await testCtrl.initialize().timeout(const Duration(seconds: 4));
           if (_isDisposed || initToken != _initRequestToken) {
             await testCtrl.dispose();
@@ -1011,7 +1014,10 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       final localFile = File(cleanPath);
       if (localFile.existsSync() && localFile.lengthSync() > 1000) {
         try {
-          final testCtrl = VideoPlayerController.file(localFile);
+          final testCtrl = VideoPlayerController.file(
+            localFile,
+            videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+          );
           await testCtrl.initialize().timeout(const Duration(seconds: 5));
           if (_isDisposed || initToken != _initRequestToken) {
             await testCtrl.dispose();
@@ -1034,7 +1040,10 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
     // 3. Fall back directly to network URL streaming
     if (!success && cleanPath.startsWith('http')) {
       try {
-        final testCtrl = VideoPlayerController.networkUrl(Uri.parse(cleanPath));
+        final testCtrl = VideoPlayerController.networkUrl(
+          Uri.parse(cleanPath),
+          videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+        );
         await testCtrl.initialize().timeout(const Duration(seconds: 8));
         if (_isDisposed || initToken != _initRequestToken) {
           await testCtrl.dispose();
@@ -1055,7 +1064,10 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       try {
         await Future.delayed(const Duration(milliseconds: 800));
         if (!_isDisposed && mounted && initToken == _initRequestToken) {
-          final testCtrl = VideoPlayerController.networkUrl(Uri.parse(cleanPath));
+          final testCtrl = VideoPlayerController.networkUrl(
+            Uri.parse(cleanPath),
+            videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+          );
           await testCtrl.initialize().timeout(const Duration(seconds: 10));
           if (_isDisposed || initToken != _initRequestToken) {
             await testCtrl.dispose();
@@ -1178,8 +1190,8 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
             audioFocus: AndroidAudioFocus.none,
           ),
           iOS: AudioContextIOS(
-            category: AVAudioSessionCategory.ambient,
-            options: const {},
+            category: AVAudioSessionCategory.playback,
+            options: const {AVAudioSessionOptions.mixWithOthers},
           ),
         )).catchError((_) {});
         _multiAudioPlayers.add(player);
@@ -1243,8 +1255,8 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
           audioFocus: AndroidAudioFocus.none,
         ),
         iOS: AudioContextIOS(
-          category: AVAudioSessionCategory.ambient,
-          options: const {},
+          category: AVAudioSessionCategory.playback,
+          options: const {AVAudioSessionOptions.mixWithOthers},
         ),
       ));
 

@@ -333,9 +333,15 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     try {
       debugPrint("LOGCAT_DEBUG: [PublishScreen] Loading video in preview player: $path (isCompiled: $_isCompiledVideoLoaded)");
       if (path.startsWith('http')) {
-        _videoPlayerController = VideoPlayerController.networkUrl(Uri.parse(path));
+        _videoPlayerController = VideoPlayerController.networkUrl(
+          Uri.parse(path),
+          videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+        );
       } else {
-        _videoPlayerController = VideoPlayerController.file(File(path));
+        _videoPlayerController = VideoPlayerController.file(
+          File(path),
+          videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+        );
       }
 
       await _videoPlayerController!.initialize();

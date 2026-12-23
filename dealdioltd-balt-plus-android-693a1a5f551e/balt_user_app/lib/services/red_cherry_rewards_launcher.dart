@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../theme/app_theme.dart';
 import '../theme/app_theme_controller.dart';
+import 'gift_card_stripe_service.dart';
 import 'monetization_service.dart';
 import 'red_cherry_subscription_cashback_bridge.dart';
 
@@ -131,6 +132,7 @@ class RedCherryRewardsLauncher {
           strictLive: true,
         ),
         hostSubscriptionBridge: RedCherrySubscriptionCashbackBridge.instance,
+        externalCheckoutGateway: GiftCardStripeService.instance,
       );
       _cachedExternalId = session.externalCustomerId;
     }
@@ -139,6 +141,11 @@ class RedCherryRewardsLauncher {
     if (controller.hostSubscriptionBridge == null) {
       controller.attachHostSubscriptionBridge(
         RedCherrySubscriptionCashbackBridge.instance,
+      );
+    }
+    if (controller.externalCheckoutGateway == null) {
+      controller.attachExternalCheckoutGateway(
+        GiftCardStripeService.instance,
       );
     }
     if (cityLabel.isNotEmpty || (savedLat != null && savedLng != null)) {

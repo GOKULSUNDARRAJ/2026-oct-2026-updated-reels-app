@@ -14,32 +14,32 @@ class HnfAppPresets {
 
   static const List<HnfPaymentMethod> allPaymentMethods = [
     HnfPaymentMethod(
+      id: 'card',
+      label: 'Debit or credit card',
+      subtitle: 'Visa / Mastercard · Powered by Stripe',
+      icon: Icons.credit_card_rounded,
+      providerHint: 'Stripe Checkout (3DS2)',
+    ),
+    HnfPaymentMethod(
       id: 'apple_pay',
       label: 'Apple Pay',
-      subtitle: 'Instant Face ID / Touch ID checkout',
+      subtitle: 'Instant Face ID / Touch ID via Stripe',
       icon: Icons.apple,
-      providerHint: 'Card adapter · Apple Pay capability',
+      providerHint: 'Stripe · Apple Pay',
     ),
     HnfPaymentMethod(
       id: 'google_pay',
       label: 'Google Pay',
-      subtitle: 'Fast device-authenticated pay',
+      subtitle: 'Fast device-authenticated pay via Stripe',
       icon: Icons.account_balance_wallet_outlined,
-      providerHint: 'Card adapter · Google Pay capability',
-    ),
-    HnfPaymentMethod(
-      id: 'card',
-      label: 'Debit or credit card',
-      subtitle: 'Visa / Mastercard · hosted tokenisation',
-      icon: Icons.credit_card_rounded,
-      providerHint: 'Teya / Checkout.com (3DS)',
+      providerHint: 'Stripe · Google Pay',
     ),
     HnfPaymentMethod(
       id: 'pay_by_bank',
       label: 'Pay by Bank',
-      subtitle: 'Instant Open Banking transfer',
+      subtitle: 'Instant Open Banking transfer via Stripe',
       icon: Icons.account_balance_rounded,
-      providerHint: 'NatWest Payit / TrueLayer',
+      providerHint: 'Stripe · Pay by Bank',
     ),
   ];
 

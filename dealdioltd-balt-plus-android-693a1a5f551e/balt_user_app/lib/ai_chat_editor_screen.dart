@@ -346,8 +346,8 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
         audioFocus: AndroidAudioFocus.none,
       ),
       iOS: AudioContextIOS(
-        category: AVAudioSessionCategory.ambient,
-        options: const {},
+        category: AVAudioSessionCategory.playback,
+        options: const {AVAudioSessionOptions.mixWithOthers},
       ),
     )).catchError((_) {});
     _chatAudioPlayer!.onDurationChanged.listen((dur) {
@@ -559,9 +559,15 @@ class _AIChatEditorScreenState extends State<AIChatEditorScreen> {
     if (cleanedPath != null) {
       if (cleanedPath.startsWith('file:///')) cleanedPath = cleanedPath.replaceFirst('file://', '');
       if (cleanedPath.startsWith('file://')) cleanedPath = cleanedPath.replaceFirst('file://', '');
-      _videoController = VideoPlayerController.file(File(cleanedPath));
+      _videoController = VideoPlayerController.file(
+        File(cleanedPath),
+        videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+      );
     } else if (clip.mockUrl != null) {
-      _videoController = VideoPlayerController.networkUrl(Uri.parse(clip.mockUrl!));
+      _videoController = VideoPlayerController.networkUrl(
+        Uri.parse(clip.mockUrl!),
+        videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+      );
     }
 
     if (_videoController != null) {

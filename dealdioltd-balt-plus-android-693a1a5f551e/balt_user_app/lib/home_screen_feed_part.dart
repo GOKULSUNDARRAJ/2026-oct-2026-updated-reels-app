@@ -848,7 +848,13 @@ extension _HomeScreenFeedPart on _HomeScreenState {
             suspendedShopNames: _getSuspendedShopNamesSet(),
             excludeExpiredDealReels: true,
           );
-          _homeFeedData.addAll(partitionedFeed['ready']!);
+          final cachedHomeItems =
+              ReelsRecommendationService.instance.prioritizeFreshFollowedForHome(
+            partitionedFeed['ready']!,
+            extraFollowedShops: _getFollowedShopNamesSet(),
+            recordAsPromoted: true,
+          );
+          _homeFeedData.addAll(cachedHomeItems);
         }
       } else if (localReels.isNotEmpty) {
         final filteredLocal = localReels.where((r) => !isDeletedItem(r) && (!isShop || matchesShop(r))).toList();
@@ -1000,8 +1006,134 @@ extension _HomeScreenFeedPart on _HomeScreenState {
     });
   }
 
-  Future<void> _fetchFeedFromApi({bool loadMore = false, bool isRefresh = false}) async {
-    debugPrint("LOGCAT_DEBUG: [HomeScreen] Fetching feed from API. LoadMore: $loadMore, Refresh: $isRefresh, Offset: $_reelsOffset");
+  Future<void> _checkForNewFollowedShopPosts() async {
+    if (!mounted || _isLoadingApi || _isFetchingMore) return;
+    final now = DateTime.now();
+    if (_lastFollowedFreshCheckAt != null &&
+        now.difference(_lastFollowedFreshCheckAt!).inSeconds < 5) {
+      return;
+    }
+    _lastFollowedFreshCheckAt = now;
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final currentRole = (_userRole.isNotEmpty
+              ? _userRole
+              : (prefs.getString('userRole') ?? 'user'))
+          .trim()
+          .toLowerCase();
+      final isShop = currentRole == 'shopowner' ||
+          currentRole == 'shop' ||
+          currentRole == 'vendor';
+      if (isShop) return;
+
+      final followedNames = _getFollowedShopNamesSet();
+      if (followedNames.isNotEmpty) {
+        ReelsRecommendationService.instance.syncFollowedShops([
+          ...ReelsRecommendationService.instance.followedShops,
+          ...followedNames,
+        ]);
+      }
+
+      final myShopName = _profileName.isNotEmpty
+          ? _profileName
+          : (prefs.getString('userName') ??
+              prefs.getString('username') ??
+              prefs.getString('userEmail')?.split('@').first ??
+              '');
+      final myEmail = _profileEmail.isNotEmpty
+          ? _profileEmail
+          : (prefs.getString('userEmail') ?? '');
+      final myUid = _myUserId?.toString() ??
+          prefs.getInt('user_id')?.toString() ??
+          prefs.getString('userId');
+
+      final token = await FeedPostFollowButton.ensureReelsBackendJwt(prefs);
+      final resolvedUid =
+          FeedPostFollowButton.extractJwtUserId(token)?.toString() ?? myUid;
+      final queryParams =
+          ReelsRecommendationService.instance.buildFeedQueryParameters(
+        limit: 7,
+        offset: 0,
+        cursor: null,
+        viewerId: resolvedUid,
+        viewerUsername: myShopName,
+        viewerEmail: myEmail,
+        isRefresh: false,
+        prioritizeFollowedFresh: true,
+      );
+      final uri = Uri.parse('${ApiConfig.baseUrl}/user/reels')
+          .replace(queryParameters: queryParams);
+      final response = await http.get(
+        uri,
+        headers: {
+          if (token != null && token.isNotEmpty)
+            'Authorization': 'Bearer $token',
+        },
+      ).timeout(const Duration(seconds: 6));
+
+      if (!mounted || response.statusCode != 200) return;
+
+      final hdrMaxFollowed =
+          int.tryParse(response.headers['x-max-followed-reel-id'] ?? '');
+      final hdrMaxFeed =
+          int.tryParse(response.headers['x-max-feed-reel-id'] ?? '');
+      ReelsRecommendationService.instance.updateObservedFeedWatermarks(
+        maxFollowedReelId: hdrMaxFollowed,
+        maxFeedReelId: hdrMaxFeed,
+      );
+
+      final decodedBody = jsonDecode(response.body);
+      final List<dynamic> items = decodedBody is List
+          ? decodedBody
+          : (decodedBody is Map
+              ? ((decodedBody['items'] ?? decodedBody['reels'] ?? [])
+                  as List<dynamic>)
+              : const []);
+
+      final freshIncoming = items
+          .whereType<Map>()
+          .where((item) => item['isFreshFollowedPriority'] == true)
+          .toList();
+      if (freshIncoming.isEmpty) return;
+
+      // Only update Home if at least one newly posted followed-shop reel/post
+      // is not already at the top of _homeFeedData.
+      final existingTopIds = _homeFeedData
+          .take(freshIncoming.length)
+          .map((e) => (e['id'] ?? e['serverId'] ?? '').toString().trim())
+          .toSet();
+      final bool hasBrandNewTopItem = freshIncoming.any((item) {
+        final id = (item['id'] ?? '').toString().trim();
+        return id.isNotEmpty && !existingTopIds.contains(id);
+      });
+      if (!hasBrandNewTopItem) return;
+
+      await _parseBaltApiResponse(
+        {
+          "response": {"feedList": items},
+          "status": true,
+        },
+        loadMore: false,
+      );
+      if (mounted &&
+          _activeNavIndex == 0 &&
+          _homeFeedScrollController.hasClients &&
+          _homeFeedScrollController.offset > 2 &&
+          _homeFeedScrollController.offset < 400) {
+        unawaited(_scrollHomeFeedToTop());
+      }
+    } catch (e) {
+      debugPrint('LOGCAT_DEBUG: [HomeScreen] Fresh followed check skipped: $e');
+    }
+  }
+
+  Future<void> _fetchFeedFromApi({
+    bool loadMore = false,
+    bool isRefresh = false,
+    bool isHomeRefresh = true,
+  }) async {
+    debugPrint("LOGCAT_DEBUG: [HomeScreen] Fetching feed from API. LoadMore: $loadMore, Refresh: $isRefresh, HomeRefresh: $isHomeRefresh, Offset: $_reelsOffset");
     int requestToken;
     if (loadMore) {
       if (!_hasMoreReels || _isFetchingMore) return;
@@ -1024,11 +1156,6 @@ extension _HomeScreenFeedPart on _HomeScreenState {
       _reelsOffset = 0;
       _nextFeedCursor = null;
       _hasMoreReels = true;
-      if (isRefresh) {
-        ReelsRecommendationService.instance.prepareForHomeRefresh(
-          visibleTopReels: _homeFeedData.take(3),
-        );
-      }
       // Never block Home UI if cached or existing feed items are already available
       if (_reelsData.isEmpty && _homeFeedData.isEmpty && mounted) {
         setState(() {
@@ -1058,6 +1185,14 @@ extension _HomeScreenFeedPart on _HomeScreenState {
       if (!mounted || requestToken != _feedFetchRequestToken) {
         _isFetchingMore = false;
         return;
+      }
+
+      if (!loadMore && isRefresh) {
+        ReelsRecommendationService.instance.prepareForHomeRefresh(
+          visibleTopReels: _homeFeedData.take(3),
+          homeFeedItems: _homeFeedData,
+          isHomeRefresh: isHomeRefresh,
+        );
       }
 
       // Fetch shared reels from the Node server endpoint (7 by 7 pagination)
@@ -1135,7 +1270,15 @@ extension _HomeScreenFeedPart on _HomeScreenState {
               if (decodedBody['hasMore'] is bool) {
                 responseHasMore = decodedBody['hasMore'] as bool;
               }
+              ReelsRecommendationService.instance.updateObservedFeedWatermarks(
+                maxFollowedReelId: int.tryParse(decodedBody['maxFollowedReelId']?.toString() ?? ''),
+                maxFeedReelId: int.tryParse(decodedBody['maxFeedReelId']?.toString() ?? ''),
+              );
             }
+            ReelsRecommendationService.instance.updateObservedFeedWatermarks(
+              maxFollowedReelId: int.tryParse(globalResponse.headers['x-max-followed-reel-id'] ?? ''),
+              maxFeedReelId: int.tryParse(globalResponse.headers['x-max-feed-reel-id'] ?? ''),
+            );
             responseNextCursor ??= globalResponse.headers['x-next-cursor'];
             final hdrHasMore = globalResponse.headers['x-has-more'];
             if (hdrHasMore != null) {
@@ -1359,11 +1502,18 @@ extension _HomeScreenFeedPart on _HomeScreenState {
           'recommendationScore': item['recommendationScore'],
           'distanceKm': item['distanceKm'],
           'isFollowedShop': item['isFollowedShop'],
+          'isFreshFollowedPriority': item['isFreshFollowedPriority'] == true,
           'isNearbyShop': item['isNearbyShop'],
           'isNewShop': item['isNewShop'],
         });
         SwipeTrackerService.syncServerItemSwipe(apiItems.last);
         FeedPostLikeButton.syncFromServer(apiItems.last, prefs: prefs, notify: true);
+      }
+
+      if (apiItems.isNotEmpty) {
+        ReelsRecommendationService.instance.updateObservedFeedWatermarks(
+          items: apiItems,
+        );
       }
 
       final localReelsStrings = prefs.getStringList('local_shared_reels') ?? [];
@@ -1648,6 +1798,14 @@ extension _HomeScreenFeedPart on _HomeScreenState {
               pendingBackgroundReels = const [];
             }
 
+            final List<Map<String, dynamic>> homeRankedReels = isShop
+                ? readyRankedReels
+                : ReelsRecommendationService.instance.prioritizeFreshFollowedForHome(
+                    readyRankedReels,
+                    extraFollowedShops: _getFollowedShopNamesSet(),
+                    recordAsPromoted: true,
+                  );
+
             // Merge ready ranked results with existing results without duplicate IDs or unnecessary playback resets
             final String? activeReelId = (_activeNavIndex == 1 &&
                     _focusedReelIndex >= 0 &&
@@ -1663,7 +1821,7 @@ extension _HomeScreenFeedPart on _HomeScreenState {
             );
             final mergedHomeFeed = ReelsRecommendationService.instance.mergeAndDeduplicateFeeds(
               existingFeed: _homeFeedData,
-              incomingReels: readyRankedReels,
+              incomingReels: homeRankedReels,
               isLoadMore: false,
             );
 
@@ -2377,9 +2535,12 @@ extension _HomeScreenFeedPart on _HomeScreenState {
                         itemCount: effectiveFeed.length,
                         addAutomaticKeepAlives: false,
                         itemBuilder: (context, index) {
+                          final item = effectiveFeed[index];
+                          final itemKey = (item['id'] ?? item['serverId'] ?? index).toString();
                           return RepaintBoundary(
+                            key: ValueKey('home_feed_card_$itemKey'),
                             child: _buildDynamicFeedPost(
-                              effectiveFeed[index],
+                              item,
                               isFirstFeedPost: index == 0,
                             ),
                           );

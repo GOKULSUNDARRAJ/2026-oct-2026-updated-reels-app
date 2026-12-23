@@ -34,9 +34,15 @@ class _EditCoverScreenState extends State<EditCoverScreen> {
   Future<void> _initVideoPlayer() async {
     try {
       if (widget.videoPath.startsWith('http')) {
-        _videoController = VideoPlayerController.networkUrl(Uri.parse(widget.videoPath));
+        _videoController = VideoPlayerController.networkUrl(
+          Uri.parse(widget.videoPath),
+          videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+        );
       } else {
-        _videoController = VideoPlayerController.file(File(widget.videoPath));
+        _videoController = VideoPlayerController.file(
+          File(widget.videoPath),
+          videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+        );
       }
       await _videoController!.initialize();
       await _videoController!.pause();
@@ -783,8 +789,8 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
             audioFocus: AndroidAudioFocus.none,
           ),
           iOS: AudioContextIOS(
-            category: AVAudioSessionCategory.ambient,
-            options: const {},
+            category: AVAudioSessionCategory.playback,
+            options: const {AVAudioSessionOptions.mixWithOthers},
           ),
         )).catchError((_) {});
         _audioPlayersList.add(player);
@@ -865,8 +871,8 @@ class _ReelVideoPreviewScreenState extends State<ReelVideoPreviewScreen> with Si
               audioFocus: AndroidAudioFocus.none,
             ),
             iOS: AudioContextIOS(
-              category: AVAudioSessionCategory.ambient,
-              options: const {},
+              category: AVAudioSessionCategory.playback,
+              options: const {AVAudioSessionOptions.mixWithOthers},
             ),
           )).catchError((_) {});
           _previewAudioPlayer = player;

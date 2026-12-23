@@ -96,7 +96,7 @@ class _DealSubscriptionBottomSheetState
   }
 
   Future<void> _onStripeDeepLinkReturn(StripeReturnEvent event) async {
-    if (!mounted) return;
+    if (!mounted || event.isGiftCard) return;
     if (!event.isSuccess) {
       _pendingSessionId = null;
       await MonetizationService.instance.clearPendingStripeSession();

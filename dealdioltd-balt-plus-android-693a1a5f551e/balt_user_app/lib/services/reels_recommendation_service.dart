@@ -432,6 +432,13 @@ class _UserRecommendationProfile {
   int refreshGeneration = 0;
   String? nextCursor;
   bool hasMore = true;
+  int followedHomeWatermarkId = 0;
+  bool hasRefreshedFollowedHome = false;
+  final Set<String> acknowledgedFollowedHomeIds = <String>{};
+  final Set<String> promotedFreshFollowedIds = <String>{};
+  int latestObservedFollowedReelId = 0;
+  int latestObservedFeedMaxId = 0;
+  final Set<String> lastRefreshTopIds = <String>{};
 
   void clear() {
     followedShops.clear();
@@ -457,6 +464,13 @@ class _UserRecommendationProfile {
     refreshGeneration = 0;
     nextCursor = null;
     hasMore = true;
+    followedHomeWatermarkId = 0;
+    hasRefreshedFollowedHome = false;
+    acknowledgedFollowedHomeIds.clear();
+    promotedFreshFollowedIds.clear();
+    latestObservedFollowedReelId = 0;
+    latestObservedFeedMaxId = 0;
+    lastRefreshTopIds.clear();
   }
 }
 
@@ -477,6 +491,7 @@ class ReelsRecommendationService {
 
   final Map<String, _UserRecommendationProfile> _profilesByUserKey =
       <String, _UserRecommendationProfile>{};
+  final Set<String> _loadedProfileKeys = <String>{};
 
   String _activeUserKey = 'default_user';
   String? _activeUserId;
@@ -671,20 +686,24 @@ class ReelsRecommendationService {
       username: _activeUsername,
       email: _activeUserEmail,
     );
+    final bool alreadyLoaded = _loadedProfileKeys.contains(newKey);
     _activeUserKey = newKey;
     _profilesByUserKey.putIfAbsent(
       _activeUserKey,
       () => _UserRecommendationProfile(),
     );
 
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_prefsKeyActiveUser, _activeUserKey);
-      await _loadProfileFromPrefs(prefs, _activeUserKey);
-    } catch (_) {}
+    if (!alreadyLoaded) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_prefsKeyActiveUser, _activeUserKey);
+        await _loadProfileFromPrefs(prefs, _activeUserKey);
+        _loadedProfileKeys.add(_activeUserKey);
+      } catch (_) {}
 
-    if (syncFromBackend && networkSyncEnabled) {
-      unawaited(fetchUserInteractionsFromBackend());
+      if (syncFromBackend && networkSyncEnabled) {
+        unawaited(fetchUserInteractionsFromBackend());
+      }
     }
   }
 
@@ -719,7 +738,10 @@ class ReelsRecommendationService {
             prefs.getString(_prefsKeyActiveUser) ?? 'default_user';
       }
 
-      await _loadProfileFromPrefs(prefs, _activeUserKey);
+      if (!_loadedProfileKeys.contains(_activeUserKey)) {
+        await _loadProfileFromPrefs(prefs, _activeUserKey);
+        _loadedProfileKeys.add(_activeUserKey);
+      }
 
       _locationPermissionGranted =
           prefs.getBool(_prefsKeyLocationGranted) ?? false;
@@ -837,6 +859,15 @@ class ReelsRecommendationService {
 
     profile.refreshGeneration =
         prefs.getInt(keyFor('smart_reels_refresh_gen')) ?? 0;
+    profile.followedHomeWatermarkId =
+        prefs.getInt(keyFor('smart_reels_followed_home_wm')) ?? 0;
+    profile.hasRefreshedFollowedHome =
+        prefs.getBool(keyFor('smart_reels_followed_home_refreshed')) ?? false;
+    final ackedFollowed =
+        prefs.getStringList(keyFor('smart_reels_followed_home_ack_ids')) ?? [];
+    profile.acknowledgedFollowedHomeIds
+      ..clear()
+      ..addAll(ackedFollowed.where((s) => s.trim().isNotEmpty));
 
     final verifiedPathsRaw = prefs.getString(keyFor('smart_reels_verified_paths'));
     profile.verifiedVideoPaths.clear();
@@ -953,6 +984,22 @@ class ReelsRecommendationService {
         _scopedPrefKey('smart_reels_refresh_gen'),
         _profile.refreshGeneration,
       );
+      await prefs.setInt(
+        _scopedPrefKey('smart_reels_followed_home_wm'),
+        _profile.followedHomeWatermarkId,
+      );
+      await prefs.setBool(
+        _scopedPrefKey('smart_reels_followed_home_refreshed'),
+        _profile.hasRefreshedFollowedHome,
+      );
+      final ackedList = _profile.acknowledgedFollowedHomeIds.toList();
+      final trimmedAcked = ackedList.length > 200
+          ? ackedList.sublist(ackedList.length - 200)
+          : ackedList;
+      await prefs.setStringList(
+        _scopedPrefKey('smart_reels_followed_home_ack_ids'),
+        trimmedAcked,
+      );
       await prefs.setString(
         _scopedPrefKey('smart_reels_verified_paths'),
         jsonEncode(_profile.verifiedVideoPaths),
@@ -1062,23 +1109,251 @@ class ReelsRecommendationService {
     signalsChangedNotifier.value++;
   }
 
+  /// Records the highest reel/post IDs returned by the backend (overall and for
+  /// followed shops) so Home refresh knows which followed-shop posts the user
+  /// has already seen.
+  void updateObservedFeedWatermarks({
+    int? maxFollowedReelId,
+    int? maxFeedReelId,
+    Iterable<Map<String, dynamic>>? items,
+  }) {
+    if (maxFollowedReelId != null &&
+        maxFollowedReelId > _profile.latestObservedFollowedReelId) {
+      _profile.latestObservedFollowedReelId = maxFollowedReelId;
+    }
+    if (maxFeedReelId != null &&
+        maxFeedReelId > _profile.latestObservedFeedMaxId) {
+      _profile.latestObservedFeedMaxId = maxFeedReelId;
+    }
+    if (items != null) {
+      for (final item in items) {
+        final nid = _extractNumericReelId(item);
+        if (nid <= 0) continue;
+        if (nid > _profile.latestObservedFeedMaxId) {
+          _profile.latestObservedFeedMaxId = nid;
+        }
+        if (item['isFollowedShop'] == true ||
+            item['isFreshFollowedPriority'] == true) {
+          if (nid > _profile.latestObservedFollowedReelId) {
+            _profile.latestObservedFollowedReelId = nid;
+          }
+        }
+      }
+    }
+  }
+
+  static int _extractNumericReelId(Map<String, dynamic> item) {
+    final raw = (item['id'] ?? item['serverId'] ?? '').toString().trim();
+    return int.tryParse(raw) ?? 0;
+  }
+
+  static int _extractCreatedMs(Map<String, dynamic> item) {
+    final raw =
+        (item['createdAt'] ?? item['created_at'] ?? '').toString().trim();
+    if (raw.isEmpty) return 0;
+    final dt = DateTime.tryParse(raw);
+    return dt?.millisecondsSinceEpoch ?? 0;
+  }
+
   /// Called when the user pulls to refresh on the Home feed.
   /// Advances the refresh generation so seen reels rotate and new/unseen
   /// content is prioritized at the top based on latest interactions.
-  void prepareForHomeRefresh({Iterable<Map<String, dynamic>>? visibleTopReels}) {
+  /// When [isHomeRefresh] is true, acknowledges any followed-shop posts/reels
+  /// that were promoted at the top of Home so the feed returns to the previous
+  /// personalized recommendation logic until a followed shop posts something new.
+  void prepareForHomeRefresh({
+    Iterable<Map<String, dynamic>>? visibleTopReels,
+    Iterable<Map<String, dynamic>>? homeFeedItems,
+    bool isHomeRefresh = true,
+  }) {
     _profile.refreshGeneration++;
     _profile.nextCursor = null;
     _profile.hasMore = true;
+    _profile.lastRefreshTopIds.clear();
     if (visibleTopReels != null) {
+      int topCaptured = 0;
       for (final r in visibleTopReels) {
         final id = (r['id'] ?? r['serverId'] ?? '').toString().trim();
         if (id.isNotEmpty) {
           _seenReelIds.remove(id);
           _seenReelIds.add(id);
+          if (topCaptured < 2) {
+            _profile.lastRefreshTopIds.add(id);
+            topCaptured++;
+          }
         }
       }
     }
+    if (isHomeRefresh) {
+      _profile.hasRefreshedFollowedHome = true;
+      _profile.acknowledgedFollowedHomeIds
+          .addAll(_profile.promotedFreshFollowedIds);
+
+      int nextWatermark = math.max(
+        _profile.followedHomeWatermarkId,
+        _profile.latestObservedFollowedReelId,
+      );
+      if (homeFeedItems != null) {
+        for (final item in homeFeedItems) {
+          final idStr = (item['id'] ?? item['serverId'] ?? '').toString().trim();
+          final nid = _extractNumericReelId(item);
+          final bool isFollowed = item['isFollowedShop'] == true ||
+              item['isFreshFollowedPriority'] == true;
+          if (item['isFreshFollowedPriority'] == true && idStr.isNotEmpty) {
+            _profile.acknowledgedFollowedHomeIds.add(idStr);
+            item['isFreshFollowedPriority'] = false;
+          }
+          if (isFollowed && nid > nextWatermark) {
+            nextWatermark = nid;
+          }
+        }
+      }
+      // If user hasn't followed any shop with posts yet, anchor watermark to
+      // latest feed ID so old posts of shops followed later don't hijack Home.
+      if (nextWatermark == 0 && _profile.latestObservedFeedMaxId > 0) {
+        nextWatermark = _profile.latestObservedFeedMaxId;
+      }
+      _profile.followedHomeWatermarkId = nextWatermark;
+      _profile.promotedFreshFollowedIds.clear();
+    }
     _persistSignals();
+  }
+
+  /// Prioritizes newly posted reels/posts from followed shops FIRST at the top
+  /// of the Home feed (newest first) until the user refreshes Home, after which
+  /// the exact previous personalized recommendation order is preserved.
+  List<Map<String, dynamic>> prioritizeFreshFollowedForHome(
+    List<Map<String, dynamic>> rankedItems, {
+    Set<String>? extraFollowedShops,
+    bool recordAsPromoted = true,
+    DateTime? now,
+  }) {
+    if (rankedItems.isEmpty) return rankedItems;
+
+    final effectiveFollowed = <String>{..._followedShops};
+    if (extraFollowedShops != null) {
+      for (final s in extraFollowedShops) {
+        final k = normalizeKey(s);
+        final c = normalizeCompact(s);
+        if (k.isNotEmpty) effectiveFollowed.add(k);
+        if (c.isNotEmpty) effectiveFollowed.add(c);
+      }
+    }
+
+    bool isFromFollowedShop(Map<String, dynamic> item) {
+      if (item['isFollowedShop'] == true ||
+          item['isFreshFollowedPriority'] == true) {
+        return true;
+      }
+      if (effectiveFollowed.isEmpty) return false;
+      final shopName = (item['restaurantName'] ??
+              item['username'] ??
+              item['userName'] ??
+              '')
+          .toString();
+      final k = normalizeKey(shopName);
+      final c = normalizeCompact(shopName);
+      return (k.isNotEmpty && effectiveFollowed.contains(k)) ||
+          (c.isNotEmpty && effectiveFollowed.contains(c));
+    }
+
+    final localUploads = <Map<String, dynamic>>[];
+    final nonLocal = <Map<String, dynamic>>[];
+    for (final item in rankedItems) {
+      if (item['isLocal'] == true) {
+        localUploads.add(item);
+      } else {
+        nonLocal.add(item);
+      }
+    }
+
+    final bool hasServerPriorityFlags =
+        nonLocal.any((item) => item['isFreshFollowedPriority'] == true);
+    final int watermark = _profile.followedHomeWatermarkId;
+    final Set<String> acked = _profile.acknowledgedFollowedHomeIds;
+    final List<Map<String, dynamic>> freshFollowed = <Map<String, dynamic>>[];
+
+    if (_profile.hasRefreshedFollowedHome) {
+      // After refresh: ONLY promote brand-new followed-shop reels/posts posted
+      // after the user's last refresh watermark and not already acknowledged.
+      for (final item in nonLocal) {
+        final idStr = (item['id'] ?? item['serverId'] ?? '').toString().trim();
+        if (idStr.isNotEmpty && acked.contains(idStr)) continue;
+        final nid = _extractNumericReelId(item);
+        final bool isNewAfterWatermark = nid > watermark;
+        if ((item['isFreshFollowedPriority'] == true ||
+                isFromFollowedShop(item)) &&
+            isNewAfterWatermark) {
+          freshFollowed.add(item);
+        }
+      }
+    } else if (hasServerPriorityFlags) {
+      // Initial Home load before first refresh: trust server-identified fresh
+      // followed-shop posts/reels (excluding any already acknowledged IDs).
+      for (final item in nonLocal) {
+        final idStr = (item['id'] ?? item['serverId'] ?? '').toString().trim();
+        if (idStr.isNotEmpty && acked.contains(idStr)) continue;
+        if (item['isFreshFollowedPriority'] == true) {
+          freshFollowed.add(item);
+        }
+      }
+    } else {
+      // Cached/offline initial Home load before first refresh: mirror backend
+      // rule (promote ONLY the single latest unacknowledged followed-shop post/reel one time).
+      final followedCandidates = nonLocal.where((item) {
+        final idStr = (item['id'] ?? item['serverId'] ?? '').toString().trim();
+        if (idStr.isNotEmpty && acked.contains(idStr)) return false;
+        return isFromFollowedShop(item);
+      }).toList();
+
+      if (followedCandidates.isNotEmpty) {
+        followedCandidates.sort((a, b) {
+          final cCmp = _extractCreatedMs(b).compareTo(_extractCreatedMs(a));
+          if (cCmp != 0) return cCmp;
+          return _extractNumericReelId(b).compareTo(_extractNumericReelId(a));
+        });
+        freshFollowed.add(followedCandidates.first);
+      }
+    }
+
+    if (freshFollowed.isEmpty) {
+      return rankedItems;
+    }
+
+    freshFollowed.sort((a, b) {
+      final cCmp = _extractCreatedMs(b).compareTo(_extractCreatedMs(a));
+      if (cCmp != 0) return cCmp;
+      return _extractNumericReelId(b).compareTo(_extractNumericReelId(a));
+    });
+
+    final freshIds = <String>{};
+    for (final item in freshFollowed) {
+      item['isFreshFollowedPriority'] = true;
+      final idStr = (item['id'] ?? item['serverId'] ?? '').toString().trim();
+      if (idStr.isNotEmpty) {
+        freshIds.add(idStr);
+      }
+      final nid = _extractNumericReelId(item);
+      if (nid > _profile.latestObservedFollowedReelId) {
+        _profile.latestObservedFollowedReelId = nid;
+      }
+    }
+
+    if (recordAsPromoted) {
+      _profile.promotedFreshFollowedIds.addAll(freshIds);
+    }
+
+    final remaining = nonLocal.where((item) {
+      final idStr = (item['id'] ?? item['serverId'] ?? '').toString().trim();
+      if (idStr.isNotEmpty) return !freshIds.contains(idStr);
+      return !freshFollowed.contains(item);
+    }).toList();
+
+    return <Map<String, dynamic>>[
+      ...localUploads,
+      ...freshFollowed,
+      ...remaining,
+    ];
   }
 
   /// Marks a reel as seen (impression) without inflating positive watch score.
@@ -1562,6 +1837,7 @@ class ReelsRecommendationService {
   /// Clears all state for testing.
   void clearAllForTest() {
     _profilesByUserKey.clear();
+    _loadedProfileKeys.clear();
     _activeUserKey = 'default_user';
     _activeUserId = null;
     _activeUsername = null;
@@ -1588,6 +1864,7 @@ class ReelsRecommendationService {
     String? viewerUsername,
     String? viewerEmail,
     bool isRefresh = false,
+    bool prioritizeFollowedFresh = true,
   }) {
     final effectiveViewerId = viewerId ?? _activeUserId;
     final effectiveViewerUsername = viewerUsername ?? _activeUsername;
@@ -1606,7 +1883,23 @@ class ReelsRecommendationService {
       'userKey': _activeUserKey,
       'sessionSeed': _profile.refreshGeneration.toString(),
       if (isRefresh) 'refresh': 'true',
+      if (isRefresh && _profile.lastRefreshTopIds.isNotEmpty)
+        'excludeTopIds': _profile.lastRefreshTopIds.join(','),
+      if (prioritizeFollowedFresh) ...{
+        'prioritizeFollowedFresh': 'true',
+        'followedHomeRefreshed':
+            _profile.hasRefreshedFollowedHome ? 'true' : 'false',
+        'followedWatermarkId': _profile.followedHomeWatermarkId.toString(),
+      },
     };
+    if (prioritizeFollowedFresh &&
+        _profile.acknowledgedFollowedHomeIds.isNotEmpty) {
+      final ackedList = _profile.acknowledgedFollowedHomeIds.toList();
+      final recentAcked = ackedList.length > 100
+          ? ackedList.sublist(ackedList.length - 100)
+          : ackedList;
+      params['ackedFollowedIds'] = recentAcked.join(',');
+    }
     if (effectiveViewerId != null && effectiveViewerId.trim().isNotEmpty) {
       params['viewerId'] = effectiveViewerId.trim();
     }
@@ -2230,10 +2523,29 @@ class ReelsRecommendationService {
       }
     }
 
-    final ranked = <Map<String, dynamic>>[
+    var ranked = <Map<String, dynamic>>[
       ..._interleaveBuckets(unseenPool, isColdStart: coldStart),
       ...interleavedSeen,
     ];
+
+    // On pull-to-refresh, avoid repeating the exact top card(s) the user was
+    // just viewing so Home refreshes like Instagram with a fresh post on top.
+    if (_profile.lastRefreshTopIds.isNotEmpty && ranked.length > 1) {
+      final firstId = (ranked.first['id'] ?? ranked.first['serverId'] ?? '').toString().trim();
+      if (firstId.isNotEmpty && _profile.lastRefreshTopIds.contains(firstId)) {
+        final nextFreshIdx = ranked.indexWhere((item) {
+          final id = (item['id'] ?? item['serverId'] ?? '').toString().trim();
+          return id.isNotEmpty && !_profile.lastRefreshTopIds.contains(id);
+        });
+        if (nextFreshIdx > 0) {
+          final movedOut = ranked.sublist(0, nextFreshIdx);
+          ranked = <Map<String, dynamic>>[
+            ...ranked.sublist(nextFreshIdx),
+            ...movedOut,
+          ];
+        }
+      }
+    }
 
     for (final r in ranked) {
       r.remove('_isSeen');

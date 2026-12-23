@@ -7,6 +7,7 @@ import 'home_screen.dart';
 import 'mydd_auth_service.dart';
 import 'otp_screen.dart';
 import 'services/firebase_phone_auth_service.dart';
+import 'services/monetization_service.dart';
 
 class LoginScreen extends StatefulWidget {
   final bool initialIsSignUp;
@@ -246,6 +247,8 @@ class _LoginScreenState extends State<LoginScreen> {
     FocusScope.of(context).unfocus();
 
     final country = _selectedCountry;
+    final bool isIndia = country.code.replaceAll('+', '').trim() == '91' ||
+        country.id.trim() == '97';
     final fullPhoneNumber = '+${country.code}$cleanMobile';
     final enteredName = _nameController.text.trim();
     final referralCode = _referralController.text.trim();
@@ -255,8 +258,16 @@ class _LoginScreenState extends State<LoginScreen> {
       _errorMessage = null;
     });
 
+    // Pull latest Super Admin MyDD Base URL before sending OTP so admin URL updates apply immediately
+    try {
+      final cfg = await MonetizationService.instance
+          .fetchConfig(forceRefresh: true)
+          .timeout(const Duration(seconds: 3));
+      await MyDDAuthService.applyConfiguredBaseUrl(cfg.myddBaseUrl);
+    } catch (_) {}
+
     debugPrint(
-      '[PhoneAuth] Step 1: Calling MyDD checkRegisterV1 for $fullPhoneNumber (countryId=${country.id})',
+      '[PhoneAuth] Step 1: Calling MyDD checkRegisterV1 (${MyDDAuthService.baseUrl}) for $fullPhoneNumber (countryId=${country.id}, isIndia=$isIndia)',
     );
 
     // Clear any stale local cooldown when user explicitly initiates a fresh login
@@ -279,7 +290,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
     if (!mounted) return;
 
-    // 1. MyDD LocalSMS OTP flow (smsType == "1", e.g., India +91 / Sri Lanka +94)
+    // 1. MyDD LocalSMS OTP flow (smsType == "1", or India +91 which ALWAYS uses LocalSMS)
     // MyDD checkRegisterV1 returns:
     // - error_type == "202": new/unverified device; MyDD sent a 4-digit SMS OTP and
     //   issued a pending token that activates upon POST secure/numberVerification.
@@ -289,7 +300,8 @@ class _LoginScreenState extends State<LoginScreen> {
     //   that endpoint only accepts pending "202" tokens.
     if (myddResult != null &&
         myddResult.success &&
-        myddResult.smsType == '1' &&
+        (myddResult.smsType == '1' ||
+            (isIndia && myddResult.smsType != '0')) &&
         (myddResult.accessToken ?? '').isNotEmpty) {
       final bool isAlreadyVerifiedDevice =
           (myddResult.errorType == '201' || myddResult.errorType == '200') &&
@@ -297,7 +309,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
       if (isAlreadyVerifiedDevice) {
         debugPrint(
-          '[PhoneAuth] MyDD returned smsType=1 with error_type=${myddResult.errorType} '
+          '[PhoneAuth] MyDD returned smsType=${myddResult.smsType} with error_type=${myddResult.errorType} '
           '(userId=${myddResult.userId}) — device already verified by MyDD. Completing sign-in.',
         );
         final completed =
@@ -324,7 +336,7 @@ class _LoginScreenState extends State<LoginScreen> {
       }
 
       debugPrint(
-        '[PhoneAuth] MyDD returned smsType=1 with error_type=${myddResult.errorType} (pending OTP). Navigating to 4-digit OtpScreen.',
+        '[PhoneAuth] MyDD LocalSMS active (smsType=${myddResult.smsType}, error_type=${myddResult.errorType}, isIndia=$isIndia). Navigating to 4-digit OtpScreen.',
       );
       setState(() {
         _isLoading = false;
@@ -379,6 +391,22 @@ class _LoginScreenState extends State<LoginScreen> {
         _isLoading = false;
         _errorMessage =
             'Too many login attempts right now. Please wait 1–2 minutes and try again.';
+      });
+      return;
+    }
+
+    // India (+91) must ALWAYS use LocalSMS — never fall back to Firebase 6-digit OTP
+    if (isIndia) {
+      debugPrint(
+        '[PhoneAuth] India (+91) blocked from Firebase fallback. MyDD LocalSMS failed: '
+        'baseUrl=${MyDDAuthService.baseUrl}, errorType=${myddResult?.errorType}, msg=${myddResult?.errorMessage}',
+      );
+      setState(() {
+        _isLoading = false;
+        _errorMessage = (myddResult?.errorMessage != null &&
+                myddResult!.errorMessage!.trim().isNotEmpty)
+            ? myddResult.errorMessage!.trim()
+            : 'Unable to send Local SMS OTP right now. Please try again.';
       });
       return;
     }

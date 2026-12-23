@@ -100,7 +100,7 @@ class AppUpdateConfig {
 class AppUpdateService {
   static const String appKey = 'user';
   static const String appDisplayName = 'RedCherry';
-  static const String androidPackageId = 'com.example.balt_user_app';
+  static const String androidPackageId = 'com.redcherry.app';
   static const Color brandAccent = Color(0xFFEF0028);
 
   /// Matches `pubspec.yaml` build number (`1.0.0+5004`).

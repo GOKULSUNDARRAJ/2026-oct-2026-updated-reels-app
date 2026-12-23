@@ -533,8 +533,8 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
         audioFocus: AndroidAudioFocus.none,
       ),
       iOS: AudioContextIOS(
-        category: AVAudioSessionCategory.ambient,
-        options: const {},
+        category: AVAudioSessionCategory.playback,
+        options: const {AVAudioSessionOptions.mixWithOthers},
       ),
     )).catchError((_) {});
     _setupCatalogPlayerListeners(_catalogPlayer!);
@@ -668,8 +668,8 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
               audioFocus: AndroidAudioFocus.none,
             ),
             iOS: AudioContextIOS(
-              category: AVAudioSessionCategory.ambient,
-              options: const {},
+              category: AVAudioSessionCategory.playback,
+              options: const {AVAudioSessionOptions.mixWithOthers},
             ),
           )).catchError((_) {});
 
@@ -780,8 +780,8 @@ class _EditReelScreenState extends State<EditReelScreen> with TickerProviderStat
             audioFocus: AndroidAudioFocus.none,
           ),
           iOS: AudioContextIOS(
-            category: AVAudioSessionCategory.ambient,
-            options: const {},
+            category: AVAudioSessionCategory.playback,
+            options: const {AVAudioSessionOptions.mixWithOthers},
           ),
         )).catchError((_) {});
 

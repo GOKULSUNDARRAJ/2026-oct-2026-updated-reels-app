@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../models/brand_models.dart';
@@ -306,7 +309,16 @@ class _HnfSecureCheckoutScreenState extends State<HnfSecureCheckoutScreen> {
     _walletApplyPence = defaultUse.clamp(0, widget.faceValuePence);
     _useWallet = _walletApplyPence > 0;
     final methods = widget.controller.paymentMethods;
-    _selectedMethodId = methods.isNotEmpty ? methods.first.id : 'card';
+    if (methods.isEmpty) {
+      _selectedMethodId = 'card';
+    } else if (defaultTargetPlatform == TargetPlatform.iOS &&
+        methods.any((m) => m.id == 'apple_pay')) {
+      _selectedMethodId = 'apple_pay';
+    } else if (methods.any((m) => m.id == 'card')) {
+      _selectedMethodId = 'card';
+    } else {
+      _selectedMethodId = methods.first.id;
+    }
   }
 
   @override
@@ -328,6 +340,7 @@ class _HnfSecureCheckoutScreenState extends State<HnfSecureCheckoutScreen> {
       (m) => m.id == _selectedMethodId,
       orElse: () => methods.first,
     );
+    final hasStripeGateway = ctrl.externalCheckoutGateway != null;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Secure checkout')),
@@ -346,12 +359,26 @@ class _HnfSecureCheckoutScreenState extends State<HnfSecureCheckoutScreen> {
                         brand: widget.brand,
                         quote: quote,
                       );
+                      HnfExternalCheckoutSession? stripeSession;
+                      final gateway = ctrl.externalCheckoutGateway;
+                      if (!quote.isWalletOnly &&
+                          order.supplierState != HnfSupplierState.issued &&
+                          gateway != null) {
+                        stripeSession = await gateway.startExternalCheckout(
+                          order: order,
+                          quote: quote,
+                          customerEmail: ctrl.session.maskedEmail,
+                          customerName: ctrl.session.displayName,
+                          externalCustomerId: ctrl.session.externalCustomerId,
+                        );
+                      }
                       if (!mounted) return;
                       nav.pushReplacement(
                         MaterialPageRoute<void>(
                           builder: (_) => HnfOrderProcessingScreen(
                             controller: ctrl,
                             initialOrder: order,
+                            externalSession: stripeSession,
                             onViewIssuedCard: widget.onViewIssuedCard,
                             onContinueShopping: widget.onContinueShopping,
                           ),
@@ -368,7 +395,7 @@ class _HnfSecureCheckoutScreenState extends State<HnfSecureCheckoutScreen> {
                         SnackBar(
                           content: Text(msg.isNotEmpty
                               ? msg
-                              : 'Unable to start order. Please try again.'),
+                              : 'Unable to start Stripe checkout. Please try again.'),
                           backgroundColor: c.dangerRed,
                         ),
                       );
@@ -386,7 +413,9 @@ class _HnfSecureCheckoutScreenState extends State<HnfSecureCheckoutScreen> {
                 : Text(
                     quote.isWalletOnly
                         ? 'Confirm wallet purchase · ${HnfMoney.format(quote.faceValuePence)}'
-                        : 'Pay ${HnfMoney.format(quote.externalShortfallPence)} with ${selectedMethod.label}',
+                        : hasStripeGateway
+                            ? 'Pay ${HnfMoney.format(quote.externalShortfallPence)} with ${selectedMethod.label}'
+                            : 'Pay ${HnfMoney.format(quote.externalShortfallPence)} with ${selectedMethod.label}',
                   ),
           ),
         ),
@@ -606,7 +635,9 @@ class _HnfSecureCheckoutScreenState extends State<HnfSecureCheckoutScreen> {
                 Align(
                   alignment: Alignment.centerLeft,
                   child: Text(
-                    'Destination: ${quote.cashbackDestinationLabel} · No raw card data stored in app.',
+                    hasStripeGateway
+                        ? 'Destination: ${quote.cashbackDestinationLabel} · Secured by Stripe · No raw card data stored.'
+                        : 'Destination: ${quote.cashbackDestinationLabel} · No raw card data stored in app.',
                     style: TextStyle(color: c.inkMuted, fontSize: 11.5),
                   ),
                 ),
@@ -628,20 +659,144 @@ class HnfOrderProcessingScreen extends StatefulWidget {
     required this.initialOrder,
     required this.onViewIssuedCard,
     required this.onContinueShopping,
+    this.externalSession,
   });
 
   final HnfRewardsController controller;
   final HnfOrder initialOrder;
   final ValueChanged<HnfGiftCard> onViewIssuedCard;
   final VoidCallback onContinueShopping;
+  final HnfExternalCheckoutSession? externalSession;
 
   @override
   State<HnfOrderProcessingScreen> createState() =>
       _HnfOrderProcessingScreenState();
 }
 
-class _HnfOrderProcessingScreenState extends State<HnfOrderProcessingScreen> {
+class _HnfOrderProcessingScreenState extends State<HnfOrderProcessingScreen>
+    with WidgetsBindingObserver {
   bool _confirming = false;
+  bool _stripeCancelled = false;
+  String? _stripeStatusNotice;
+  StreamSubscription<HnfExternalPaymentReturnEvent>? _returnSub;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final gateway = widget.controller.externalCheckoutGateway;
+    final session = widget.externalSession;
+    if (gateway != null && session != null) {
+      _returnSub = gateway.returnStream.listen(_handleExternalReturn);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final pending = gateway.consumePendingReturnEvent();
+        if (pending != null) {
+          _handleExternalReturn(pending);
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _returnSub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        widget.externalSession != null &&
+        !_confirming) {
+      final order = widget.controller.activeOrder?.orderId ==
+              widget.initialOrder.orderId
+          ? widget.controller.activeOrder!
+          : widget.initialOrder;
+      if (order.supplierState != HnfSupplierState.issued) {
+        unawaited(_verifyStripeAndIssue(silentIfUnpaid: true));
+      }
+    }
+  }
+
+  Future<void> _handleExternalReturn(
+    HnfExternalPaymentReturnEvent event,
+  ) async {
+    if (!mounted) return;
+    final session = widget.externalSession;
+    if (session == null) return;
+    if (event.sessionId.isNotEmpty && event.sessionId != session.sessionId) {
+      return;
+    }
+    if (!event.isSuccess) {
+      setState(() {
+        _stripeCancelled = true;
+        _stripeStatusNotice =
+            'Stripe checkout was cancelled — no payment was taken.';
+      });
+      return;
+    }
+    setState(() {
+      _stripeCancelled = false;
+      _stripeStatusNotice = 'Stripe payment received — verifying & issuing card...';
+    });
+    await _verifyStripeAndIssue(silentIfUnpaid: false);
+  }
+
+  Future<void> _verifyStripeAndIssue({required bool silentIfUnpaid}) async {
+    final gateway = widget.controller.externalCheckoutGateway;
+    final session = widget.externalSession;
+    if (gateway == null || session == null || _confirming) return;
+
+    setState(() => _confirming = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final verification =
+          await gateway.verifyExternalCheckout(session.sessionId);
+      if (!mounted) return;
+      if (verification.verified) {
+        setState(() {
+          _stripeCancelled = false;
+          _stripeStatusNotice =
+              'Stripe payment confirmed! Issuing your digital gift card...';
+        });
+        await widget.controller.confirmLiveSandboxOrDemo();
+        if (!mounted) return;
+        final err = widget.controller.lastOrderError;
+        if (err != null && err.isNotEmpty) {
+          messenger.showSnackBar(
+            SnackBar(content: Text(err), backgroundColor: const Color(0xFFDC2626)),
+          );
+        }
+      } else if (!silentIfUnpaid) {
+        setState(() {
+          _stripeStatusNotice = verification.errorMessage ??
+              'Payment not completed yet (${verification.paymentStatus}). Tap below to finish in Stripe.';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _confirming = false);
+    }
+  }
+
+  Future<void> _reopenStripeCheckout() async {
+    final gateway = widget.controller.externalCheckoutGateway;
+    final session = widget.externalSession;
+    if (gateway == null || session == null) return;
+    setState(() {
+      _stripeCancelled = false;
+      _stripeStatusNotice = 'Opening Stripe Checkout...';
+    });
+    final ok = await gateway.reopenCheckoutUrl(session.checkoutUrl);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Unable to reopen Stripe Checkout browser.'),
+          backgroundColor: Color(0xFFDC2626),
+        ),
+      );
+    }
+  }
 
   Future<void> _handleConfirm(HnfRewardsColors c) async {
     if (_confirming) return;
@@ -851,6 +1006,70 @@ class _HnfOrderProcessingScreenState extends State<HnfOrderProcessingScreen> {
                   OutlinedButton(
                     onPressed: onContinueShopping,
                     child: const Text('Back to Explore'),
+                  ),
+                ] else if (widget.externalSession != null && !isPendingVoucher) ...[
+                  if (_stripeStatusNotice != null) ...[
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 11,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _stripeCancelled ? c.dangerBg : c.primaryTint,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: _stripeCancelled
+                              ? c.dangerRed.withValues(alpha: 0.35)
+                              : c.primaryBorderTint,
+                        ),
+                      ),
+                      child: Text(
+                        _stripeStatusNotice!,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: _stripeCancelled ? c.dangerRed : c.ink,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  FilledButton.icon(
+                    onPressed: _confirming ? null : _reopenStripeCheckout,
+                    icon: const Icon(Icons.lock_rounded, size: 18),
+                    label: Text(
+                      _stripeCancelled
+                          ? 'Retry payment with Stripe · ${HnfMoney.format(widget.externalSession!.amountPence)}'
+                          : 'Complete payment in Stripe · ${HnfMoney.format(widget.externalSession!.amountPence)}',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  OutlinedButton(
+                    onPressed: _confirming
+                        ? null
+                        : () => _verifyStripeAndIssue(silentIfUnpaid: false),
+                    child: _confirming
+                        ? SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.2,
+                              color: c.primary,
+                            ),
+                          )
+                        : const Text("I've paid — Verify with Stripe"),
+                  ),
+                  const SizedBox(height: 10),
+                  TextButton(
+                    onPressed: _confirming
+                        ? null
+                        : () => Navigator.of(context).pop(),
+                    child: Text(
+                      'Cancel & go back',
+                      style: TextStyle(color: c.inkMuted),
+                    ),
                   ),
                 ] else ...[
                   const HnfDemoNoticeBanner(

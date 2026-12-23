@@ -737,7 +737,11 @@ extension _HomeScreenUiPart on _HomeScreenState {
       focusedIndex: _focusedReelIndex,
       isTabActive: _activeNavIndex == 1,
       isAddPageOpen: _isAddPageOpen,
-      onRefresh: () => _fetchFeedFromApi(loadMore: false, isRefresh: true),
+      onRefresh: () => _fetchFeedFromApi(
+        loadMore: false,
+        isRefresh: true,
+        isHomeRefresh: false,
+      ),
       onPageChanged: (index) {
         ReelsRecommendationService.instance.metrics.markSwipeStarted();
         FeedVideoManager.cancelInFlightPreloads();

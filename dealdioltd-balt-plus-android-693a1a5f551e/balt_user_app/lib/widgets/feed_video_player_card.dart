@@ -1061,7 +1061,10 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
             return;
           }
           if (cachedInfo != null && cachedInfo.file.existsSync() && cachedInfo.file.lengthSync() >= 1024) {
-            testCtrl = VideoPlayerController.file(cachedInfo.file);
+            testCtrl = VideoPlayerController.file(
+              cachedInfo.file,
+              videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+            );
             await testCtrl.initialize().timeout(const Duration(seconds: 4));
             if (_isDisposed || initToken != _initRequestToken || !_isVisible || !widget.isTabActive) {
               unawaited(testCtrl.dispose().catchError((_) {}));
@@ -1088,7 +1091,10 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
         if (localFile.existsSync() && localFile.lengthSync() > 1000) {
           VideoPlayerController? testCtrl;
           try {
-            testCtrl = VideoPlayerController.file(localFile);
+            testCtrl = VideoPlayerController.file(
+              localFile,
+              videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+            );
             await testCtrl.initialize().timeout(const Duration(seconds: 5));
             if (_isDisposed || initToken != _initRequestToken || !_isVisible || !widget.isTabActive) {
               unawaited(testCtrl.dispose().catchError((_) {}));
@@ -1121,7 +1127,10 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
           widget.isTabActive) {
         VideoPlayerController? testCtrl;
         try {
-          testCtrl = VideoPlayerController.networkUrl(Uri.parse(cleanPath));
+          testCtrl = VideoPlayerController.networkUrl(
+            Uri.parse(cleanPath),
+            videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+          );
           await testCtrl.initialize().timeout(const Duration(seconds: 6));
           if (_isDisposed || initToken != _initRequestToken || !_isVisible || !widget.isTabActive) {
             unawaited(testCtrl.dispose().catchError((_) {}));
@@ -1162,7 +1171,10 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
               _isVisible &&
               widget.isTabActive &&
               !FeedVideoManager.isHomeScrolling) {
-            testCtrl = VideoPlayerController.networkUrl(Uri.parse(cleanPath));
+            testCtrl = VideoPlayerController.networkUrl(
+              Uri.parse(cleanPath),
+              videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+            );
             await testCtrl.initialize().timeout(const Duration(seconds: 8));
             if (_isDisposed || initToken != _initRequestToken || !_isVisible || !widget.isTabActive) {
               unawaited(testCtrl.dispose().catchError((_) {}));
@@ -1294,8 +1306,8 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
             audioFocus: AndroidAudioFocus.none,
           ),
           iOS: AudioContextIOS(
-            category: AVAudioSessionCategory.ambient,
-            options: const {},
+            category: AVAudioSessionCategory.playback,
+            options: const {AVAudioSessionOptions.mixWithOthers},
           ),
         )).catchError((_) {});
         _multiAudioPlayers.add(player);
@@ -1359,8 +1371,8 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
           audioFocus: AndroidAudioFocus.none,
         ),
         iOS: AudioContextIOS(
-          category: AVAudioSessionCategory.ambient,
-          options: const {},
+          category: AVAudioSessionCategory.playback,
+          options: const {AVAudioSessionOptions.mixWithOthers},
         ),
       ));
 

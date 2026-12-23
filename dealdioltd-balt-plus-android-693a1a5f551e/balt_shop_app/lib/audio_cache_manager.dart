@@ -213,20 +213,35 @@ class AudioCacheManager {
       if (response.statusCode == 200) {
         final contentLength = response.contentLength;
         int downloadedBytes = 0;
-        final sink = file.openWrite();
-        await for (final chunk in response) {
-          sink.add(chunk);
-          downloadedBytes += chunk.length;
-          if (contentLength > 0) {
-            final progress = downloadedBytes / contentLength;
-            _notifyProgress(url, progress.clamp(0.0, 0.99));
+        final partFile = File('${file.path}.part');
+        final sink = partFile.openWrite();
+        try {
+          await for (final chunk in response) {
+            sink.add(chunk);
+            downloadedBytes += chunk.length;
+            if (contentLength > 0) {
+              final progress = downloadedBytes / contentLength;
+              _notifyProgress(url, progress.clamp(0.0, 0.99));
+            }
           }
+          await sink.flush();
+          await sink.close();
+        } catch (e) {
+          await sink.close().catchError((_) {});
+          if (partFile.existsSync()) {
+            try { partFile.deleteSync(); } catch (_) {}
+          }
+          rethrow;
+        } finally {
+          client.close();
         }
-        await sink.close();
-        client.close();
         sw.stop();
 
-        if (file.existsSync() && file.lengthSync() > 1000) {
+        if (partFile.existsSync() && partFile.lengthSync() > 1000) {
+          if (file.existsSync()) {
+            try { file.deleteSync(); } catch (_) {}
+          }
+          partFile.renameSync(file.path);
           final int sizeKB = (file.lengthSync() / 1024).round();
           _memoryCache[url] = file.path;
           _downloaded.add(url);

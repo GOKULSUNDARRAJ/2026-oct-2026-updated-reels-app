@@ -151,3 +151,80 @@ class HnfOrder {
     );
   }
 }
+
+/// Active external Stripe Checkout session opened for a gift card order.
+@immutable
+class HnfExternalCheckoutSession {
+  const HnfExternalCheckoutSession({
+    required this.sessionId,
+    required this.checkoutUrl,
+    required this.amountPence,
+    required this.currency,
+    this.environment = 'test',
+    this.providerLabel = 'Stripe',
+  });
+
+  final String sessionId;
+  final String checkoutUrl;
+  final int amountPence;
+  final String currency;
+  final String environment;
+  final String providerLabel;
+}
+
+/// Deep-link event emitted when the in-app Stripe Checkout browser returns to the app.
+@immutable
+class HnfExternalPaymentReturnEvent {
+  const HnfExternalPaymentReturnEvent({
+    required this.status,
+    required this.sessionId,
+    this.orderId = '',
+  });
+
+  final String status; // 'success' | 'cancel'
+  final String sessionId;
+  final String orderId;
+
+  bool get isSuccess => status.toLowerCase() == 'success';
+}
+
+/// Server-verified Stripe Checkout status for a gift card payment.
+@immutable
+class HnfExternalPaymentVerification {
+  const HnfExternalPaymentVerification({
+    required this.verified,
+    required this.status,
+    required this.paymentStatus,
+    this.paymentIntentId,
+    this.errorMessage,
+  });
+
+  final bool verified;
+  final String status;
+  final String paymentStatus;
+  final String? paymentIntentId;
+  final String? errorMessage;
+}
+
+/// Host-injected payment gateway (Stripe Checkout) for external shortfalls on Secure Checkout.
+abstract class HnfExternalCheckoutGateway {
+  String get providerName => 'Stripe';
+
+  Stream<HnfExternalPaymentReturnEvent> get returnStream;
+
+  HnfExternalPaymentReturnEvent? consumePendingReturnEvent();
+
+  Future<HnfExternalCheckoutSession> startExternalCheckout({
+    required HnfOrder order,
+    required HnfCheckoutQuote quote,
+    required String customerEmail,
+    required String customerName,
+    required String externalCustomerId,
+  });
+
+  Future<bool> reopenCheckoutUrl(String checkoutUrl);
+
+  Future<HnfExternalPaymentVerification> verifyExternalCheckout(
+    String sessionId,
+  );
+}

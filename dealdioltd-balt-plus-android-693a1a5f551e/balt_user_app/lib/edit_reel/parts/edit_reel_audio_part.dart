@@ -9,8 +9,8 @@ extension EditReelAudioPart on _EditReelScreenState {
         audioFocus: AndroidAudioFocus.none,
       ),
       iOS: AudioContextIOS(
-        category: AVAudioSessionCategory.ambient,
-        options: const {},
+        category: AVAudioSessionCategory.playback,
+        options: const {AVAudioSessionOptions.mixWithOthers},
       ),
     )).catchError((_) {});
 
@@ -66,8 +66,8 @@ extension EditReelAudioPart on _EditReelScreenState {
         audioFocus: AndroidAudioFocus.none,
       ),
       iOS: AudioContextIOS(
-        category: AVAudioSessionCategory.ambient,
-        options: const {},
+        category: AVAudioSessionCategory.playback,
+        options: const {AVAudioSessionOptions.mixWithOthers},
       ),
     )).catchError((_) {});
 
@@ -326,6 +326,10 @@ extension EditReelAudioPart on _EditReelScreenState {
 
     if (_isPlaying) {
       _pausePlayback();
+    }
+
+    if (_catalogPlayer != null) {
+      await _catalogPlayer!.setVolume(1.0).catchError((_) {});
     }
 
     if (url == _loadedCatalogAudioUrl && _catalogPlayer != null) {

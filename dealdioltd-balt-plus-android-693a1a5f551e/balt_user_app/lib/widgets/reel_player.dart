@@ -711,8 +711,8 @@ class _ReelPlayerState extends State<ReelPlayer> {
           audioFocus: AndroidAudioFocus.none,
         ),
         iOS: AudioContextIOS(
-          category: AVAudioSessionCategory.ambient,
-          options: const {},
+          category: AVAudioSessionCategory.playback,
+          options: const {AVAudioSessionOptions.mixWithOthers},
         ),
       ));
 
@@ -869,8 +869,8 @@ class _ReelPlayerState extends State<ReelPlayer> {
             audioFocus: AndroidAudioFocus.none,
           ),
           iOS: AudioContextIOS(
-            category: AVAudioSessionCategory.ambient,
-            options: const {},
+            category: AVAudioSessionCategory.playback,
+            options: const {AVAudioSessionOptions.mixWithOthers},
           ),
         )).catchError((_) {});
         _multiAudioPlayers.add(player);
@@ -935,8 +935,8 @@ class _ReelPlayerState extends State<ReelPlayer> {
           audioFocus: AndroidAudioFocus.none,
         ),
         iOS: AudioContextIOS(
-          category: AVAudioSessionCategory.ambient,
-          options: const {},
+          category: AVAudioSessionCategory.playback,
+          options: const {AVAudioSessionOptions.mixWithOthers},
         ),
       )).catchError((_) {});
 
@@ -1199,7 +1199,10 @@ class _ReelPlayerState extends State<ReelPlayer> {
           return;
         }
         if (cachedInfo != null && cachedInfo.file.existsSync() && cachedInfo.file.lengthSync() >= 1024) {
-          final testCtrl = VideoPlayerController.file(cachedInfo.file);
+          final testCtrl = VideoPlayerController.file(
+            cachedInfo.file,
+            videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+          );
           await testCtrl.initialize().timeout(const Duration(seconds: 4));
           if (!mounted || initToken != _initRequestToken) {
             await testCtrl.dispose();
@@ -1221,7 +1224,10 @@ class _ReelPlayerState extends State<ReelPlayer> {
       final localFile = File(cleanPath);
       if (localFile.existsSync() && localFile.lengthSync() > 1000) {
         try {
-          final testCtrl = VideoPlayerController.file(localFile);
+          final testCtrl = VideoPlayerController.file(
+            localFile,
+            videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+          );
           await testCtrl.initialize().timeout(const Duration(seconds: 5));
           if (!mounted || initToken != _initRequestToken) {
             await testCtrl.dispose();
@@ -1244,7 +1250,10 @@ class _ReelPlayerState extends State<ReelPlayer> {
     // 3. Fall back directly to network URL streaming
     if (!success && cleanPath.startsWith('http')) {
       try {
-        final testCtrl = VideoPlayerController.networkUrl(Uri.parse(cleanPath));
+        final testCtrl = VideoPlayerController.networkUrl(
+          Uri.parse(cleanPath),
+          videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+        );
         await testCtrl.initialize().timeout(const Duration(seconds: 8));
         if (!mounted || initToken != _initRequestToken) {
           await testCtrl.dispose();
@@ -1265,7 +1274,10 @@ class _ReelPlayerState extends State<ReelPlayer> {
       try {
         await Future.delayed(const Duration(milliseconds: 800));
         if (mounted && initToken == _initRequestToken) {
-          final testCtrl = VideoPlayerController.networkUrl(Uri.parse(cleanPath));
+          final testCtrl = VideoPlayerController.networkUrl(
+            Uri.parse(cleanPath),
+            videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+          );
           await testCtrl.initialize().timeout(const Duration(seconds: 10));
           if (!mounted || initToken != _initRequestToken) {
             await testCtrl.dispose();
@@ -1836,8 +1848,17 @@ class _ReelPlayerState extends State<ReelPlayer> {
   }
 
   ColorFilter? _getFilterByName(String? name) {
-    if (name == null || name == 'Normal' || name == 'No effect') return null;
-    final n = name.toLowerCase();
+    if (name == null) return null;
+    final n = name.trim().toLowerCase();
+    if (n.isEmpty ||
+        n == 'none' ||
+        n == 'normal' ||
+        n == 'no effect' ||
+        n == 'original' ||
+        n == 'default' ||
+        n == 'null') {
+      return null;
+    }
     if (n.contains('aqua') || n.contains('glitter')) {
       return const ColorFilter.mode(Color(0x4400BFFF), BlendMode.color);
     } else if (n.contains('tiny') || n.contains('army')) {
@@ -1878,16 +1899,11 @@ class _ReelPlayerState extends State<ReelPlayer> {
     } else if (n.contains('neon')) {
       return const ColorFilter.mode(Color(0x3300FFFF), BlendMode.color);
     } else if (n.contains('cyberpunk')) {
-return const ColorFilter.mode(Color(0x339400D3), BlendMode.color);
+      return const ColorFilter.mode(Color(0x339400D3), BlendMode.color);
     } else if (n.contains('golden')) {
       return const ColorFilter.mode(Color(0x33FF8C00), BlendMode.color);
     }
-    return const ColorFilter.matrix(<double>[
-      0.393, 0.769, 0.189, 0.0, 0.0,
-      0.349, 0.686, 0.168, 0.0, 0.0,
-      0.272, 0.534, 0.131, 0.0, 0.0,
-      0.0,   0.0,   0.0,   1.0, 0.0,
-    ]);
+    return null;
   }
 
   bool _hasBurnedInText(Map<String, dynamic> data) {

@@ -206,6 +206,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
     if (index == 0) {
       _fetchRestaurants();
+      unawaited(_checkForNewFollowedShopPosts());
       if (!_showInlineWallet) {
         _scheduleTutorialResumeIfPending();
       }
@@ -287,6 +288,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   List<dynamic> _followingRestaurants = [];
   bool _isLoadingFollowingRestaurants = true;
   DateTime? _lastRestaurantsFetchAt;
+  DateTime? _lastFollowedFreshCheckAt;
 
   void _precacheBrandLogos(Iterable<dynamic> items) {
     if (!mounted) return;
@@ -1804,6 +1806,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       unawaited(MonetizationService.instance.fetchConfig(forceRefresh: true));
       unawaited(DealSubscriptionService.instance.refreshFromServer());
       unawaited(_detectCurrentLocation(requestPermissionIfNeeded: false, isAutoRefresh: true));
+      if (_activeNavIndex == 0) {
+        unawaited(_checkForNewFollowedShopPosts());
+      }
     }
   }
 
