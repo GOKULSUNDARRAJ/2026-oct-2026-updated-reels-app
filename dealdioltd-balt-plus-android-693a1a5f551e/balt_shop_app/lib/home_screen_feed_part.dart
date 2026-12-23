@@ -1960,12 +1960,66 @@ extension _HomeScreenFeedPart on _HomeScreenState {
                             builder: (context, igPendingCount, _) {
                               return GestureDetector(
                                 behavior: HitTestBehavior.opaque,
-                                onTap: () async {
-                                  await Navigator.push(
-                                    context,
-                                    MaterialPageRoute(builder: (_) => const InstagramSyncScreen()),
+                                onTap: () {
+                                  showDialog<void>(
+                                    context: context,
+                                    builder: (ctx) => AlertDialog(
+                                      backgroundColor: Colors.white,
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                                      contentPadding: const EdgeInsets.fromLTRB(24, 24, 24, 18),
+                                      content: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Container(
+                                            width: 56,
+                                            height: 56,
+                                            decoration: const BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              gradient: LinearGradient(
+                                                colors: [Color(0xFF833AB4), Color(0xFFFD1D1D), Color(0xFFFCB045)],
+                                              ),
+                                            ),
+                                            child: const Icon(Icons.camera_alt_rounded, color: Colors.white, size: 28),
+                                          ),
+                                          const SizedBox(height: 16),
+                                          const Text(
+                                            'Instagram Sync — Coming Soon',
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                              color: Color(0xFF0F172A),
+                                              fontSize: 18,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 8),
+                                          const Text(
+                                            'Instagram Sync will be released in the next version. Stay tuned!',
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                              color: Color(0xFF475569),
+                                              fontSize: 14,
+                                              height: 1.4,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 20),
+                                          SizedBox(
+                                            width: double.infinity,
+                                            height: 44,
+                                            child: ElevatedButton(
+                                              onPressed: () => Navigator.of(ctx).pop(),
+                                              style: ElevatedButton.styleFrom(
+                                                backgroundColor: const Color(0xFF0F172A),
+                                                foregroundColor: Colors.white,
+                                                elevation: 0,
+                                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                              ),
+                                              child: const Text('OK', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
                                   );
-                                  InstagramSyncService.instance.fetchStatus();
                                 },
                                 child: Container(
                                   margin: const EdgeInsets.only(right: 10),

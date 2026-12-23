@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'home_feed_utils.dart';
+import '../services/set_deal_config_service.dart';
 
 part 'deal_creation_bottom_sheet_ui_part.dart';
 
@@ -11,6 +12,15 @@ Future<void> showDealCreationBottomSheet({
   required ValueChanged<Map<String, dynamic>> onSaveDeal,
   required VoidCallback onCancelWhenEmpty,
 }) async {
+  // Load cached Set Deal config and trigger a fast live refresh from Admin Panel
+  await SetDealConfigService.instance.initFromCache();
+  await SetDealConfigService.instance
+      .fetchConfig(forceRefresh: true)
+      .timeout(
+        const Duration(seconds: 2),
+        onTimeout: () => SetDealConfigService.instance.current,
+      );
+
   final prefs = await SharedPreferences.getInstance();
   final String savedShopName = (prefs.getString('userName') ??
           prefs.getString('username') ??
@@ -85,12 +95,14 @@ class DealCreationBottomSheet extends StatefulWidget {
 }
 
 class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
-  static const Color _darkGreen = Color(0xFF0A5C36);
-  static const Color _mintBg = Color(0xFFF3F7F5);
-  static const Color _lightMintCard = Color(0xFFE6F4EC);
-  static const Color _mintBorder = Color(0xFFB8DEC9);
   static const Color _fieldBorder = Color(0xFFDCE4E0);
   static const Color _errorRed = Color(0xFFDC2626);
+
+  SetDealConfig get _cfg => SetDealConfigService.instance.current;
+  Color get _accentPrimary => _cfg.primaryColor;
+  Color get _cardMintBg => _cfg.mintBgColor;
+  Color get _summaryCardBg => _cfg.lightMintCardColor;
+  Color get _summaryCardBorder => _cfg.mintBorderColor;
 
   static const List<String> _validOfferTypes = [
     'Flat off',
@@ -143,14 +155,6 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
     ),
   ];
 
-  static const List<String> _presetFreeItems = [
-    'Garlic Naan',
-    'French Fries',
-    'Soft Drink (300ml)',
-    'Choco Lava Cake',
-    'Mint Mojito',
-  ];
-
   static const List<String> _allDeliveryMethods = [
     'Standard Delivery',
     'Express Delivery',
@@ -168,15 +172,40 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
     'Sun',
   ];
 
-  static const List<String> _availableChannels = [
-    'In Restaurant Only',
-    'Takeaway',
-    'Delivery',
-    'Collection',
-  ];
-
   late final List<MenuCatalogItem> _existingMenuCatalog;
-  late String _selectedOfferType;
+  late String _selectedOfferId;
+
+  OfferTypeConfigItem get _activeOfferItem {
+    final enabled = _cfg.enabledOfferTypes;
+    for (final item in enabled) {
+      if (item.id == _selectedOfferId) return item;
+    }
+    return _cfg.defaultOfferType;
+  }
+
+  /// Underlying calculation engine / template key (one of _validOfferTypes)
+  String get _selectedOfferType => _activeOfferItem.baseType;
+
+  /// Dynamic display label configured by Admin Panel
+  String get _selectedOfferLabel => _activeOfferItem.label;
+
+  void _onConfigUpdated() {
+    if (!mounted) return;
+    final enabledOffers = _cfg.enabledOfferTypes;
+    if (!enabledOffers.any((o) => o.id == _selectedOfferId)) {
+      _selectedOfferId = _cfg.defaultOfferType.id;
+    }
+    final enabledChannels = _cfg.enabledChannels;
+    if (!enabledChannels.any((c) => c.label == _availableChannel)) {
+      _availableChannel = _cfg.defaultChannel;
+    }
+    if (_selectedSwipeLimit > _cfg.maxSwipeCount) {
+      _selectedSwipeLimit = _cfg.maxSwipeCount;
+      _swipeLimitController.text = _selectedSwipeLimit.toString();
+      _maxRedemptionsController.text = _selectedSwipeLimit.toString();
+    }
+    setState(() {});
+  }
 
   // Shared & preserved controllers across offer types
   late final TextEditingController _menuItemController;
@@ -253,14 +282,47 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
     }
     _existingMenuCatalog = mergedCatalog;
 
+    SetDealConfigService.instance.configNotifier.addListener(_onConfigUpdated);
+
     final deal = widget.initialDeal;
     final hasSavedDeal = deal != null;
 
-    String initialType = (deal?['offerType'] ?? 'Flat off').toString();
-    if (!_validOfferTypes.contains(initialType)) {
-      initialType = 'Flat off';
+    final enabledOffers = _cfg.enabledOfferTypes;
+    String resolvedOfferId = _cfg.defaultOfferType.id;
+    if (hasSavedDeal) {
+      final rawOfferId = (deal['offerTypeId'] ?? '').toString().trim();
+      final rawOfferLabel = (deal['offerType'] ?? '').toString().trim();
+      final rawBaseType = (deal['offerBaseType'] ?? '').toString().trim();
+      OfferTypeConfigItem? matched;
+      for (final o in enabledOffers) {
+        if (rawOfferId.isNotEmpty && o.id == rawOfferId) {
+          matched = o;
+          break;
+        }
+      }
+      if (matched == null && rawOfferLabel.isNotEmpty) {
+        for (final o in enabledOffers) {
+          if (o.label.toLowerCase() == rawOfferLabel.toLowerCase() ||
+              o.baseType.toLowerCase() == rawOfferLabel.toLowerCase()) {
+            matched = o;
+            break;
+          }
+        }
+      }
+      if (matched == null && rawBaseType.isNotEmpty) {
+        for (final o in enabledOffers) {
+          if (o.baseType.toLowerCase() == rawBaseType.toLowerCase()) {
+            matched = o;
+            break;
+          }
+        }
+      }
+      if (matched != null) {
+        resolvedOfferId = matched.id;
+      }
     }
-    _selectedOfferType = initialType;
+    _selectedOfferId = resolvedOfferId;
+    final String initialType = _selectedOfferType;
 
     final String initialBuy =
         hasSavedDeal ? (deal['buyProduct'] ?? '').toString() : '';
@@ -295,7 +357,9 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
     _offerPriceController = TextEditingController(text: initialOfferPriceText);
 
     _discountPercentController = TextEditingController(
-      text: rawDiscPct.isNotEmpty ? rawDiscPct : '15',
+      text: rawDiscPct.isNotEmpty
+          ? rawDiscPct
+          : _cfg.defaultDiscountPercent.toString(),
     );
     _discountFixedController = TextEditingController(
       text: rawDiscAmt.isNotEmpty ? rawDiscAmt : '',
@@ -337,11 +401,11 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
           (deal?['dealSwipeLimit'] ??
                   deal?['maxSwipes'] ??
                   deal?['maxRedemptions'] ??
-                  '1')
+                  _cfg.defaultSwipeCount.toString())
               .toString(),
         ) ??
-        1;
-    if (_selectedSwipeLimit < 1) _selectedSwipeLimit = 1;
+        _cfg.defaultSwipeCount;
+    _selectedSwipeLimit = _selectedSwipeLimit.clamp(1, _cfg.maxSwipeCount);
 
     _maxRedemptionsController = TextEditingController(
       text: (deal?['maxRedemptions'] ?? _selectedSwipeLimit).toString(),
@@ -398,16 +462,22 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
       if (parsed != null) _happyHourEnd = parsed;
     }
 
-    String rawChannel = (deal?['availableThrough'] ?? 'In Restaurant Only')
+    final enabledChannelLabels =
+        _cfg.enabledChannels.map((c) => c.label).toList();
+    String rawChannel = (deal?['availableThrough'] ?? _cfg.defaultChannel)
         .toString()
         .trim();
-    if (rawChannel.toLowerCase() == 'in restaurant only') {
+    if (rawChannel.toLowerCase() == 'in restaurant only' &&
+        enabledChannelLabels.contains('In Restaurant Only')) {
       rawChannel = 'In Restaurant Only';
-    } else if (rawChannel.toLowerCase() == 'app') {
+    } else if (rawChannel.toLowerCase() == 'app' &&
+        enabledChannelLabels.contains('Takeaway')) {
       rawChannel = 'Takeaway';
     }
-    if (!_availableChannels.contains(rawChannel)) {
-      rawChannel = 'In Restaurant Only';
+    if (!enabledChannelLabels.contains(rawChannel)) {
+      rawChannel = enabledChannelLabels.contains(_cfg.defaultChannel)
+          ? _cfg.defaultChannel
+          : enabledChannelLabels.first;
     }
     _availableChannel = rawChannel;
 
@@ -425,17 +495,18 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
             existingExpiryDt.month,
             existingExpiryDt.day,
           )
-        : DateTime.now().add(const Duration(days: 7));
+        : DateTime.now().add(Duration(days: _cfg.defaultExpiryDays));
     _selectedExpiryTime = existingExpiryDt != null
         ? TimeOfDay(
             hour: existingExpiryDt.hour,
             minute: existingExpiryDt.minute,
           )
-        : const TimeOfDay(hour: 23, minute: 59);
+        : _cfg.parsedDefaultExpiryTime;
   }
 
   @override
   void dispose() {
+    SetDealConfigService.instance.configNotifier.removeListener(_onConfigUpdated);
     _menuItemController.dispose();
     _originalPriceController.dispose();
     _offerPriceController.dispose();
@@ -472,8 +543,8 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
     return null;
   }
 
-  static String _formatCurrency(double amount) {
-    return '₹${amount.toStringAsFixed(2)}';
+  String _formatCurrency(double amount) {
+    return '${_cfg.currencySymbol}${amount.toStringAsFixed(2)}';
   }
 
   static String _formatPercent(double pct) {
@@ -630,6 +701,7 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
 
   String? _validateCurrentOffer() {
     final itemName = _menuItemController.text.trim();
+    final cur = _cfg.currencySymbol;
 
     switch (_selectedOfferType) {
       case 'Flat off':
@@ -638,10 +710,10 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
           return 'Please enter the menu item name.';
         }
         if (_origPrice <= 0) {
-          return 'Original price must be greater than ₹0.';
+          return 'Original price must be greater than ${cur}0.';
         }
         if (_directOfferPrice <= 0) {
-          return 'Offer price must be greater than ₹0.';
+          return 'Offer price must be greater than ${cur}0.';
         }
         if (_directOfferPrice >= _origPrice) {
           return 'Offer price must be less than the original price (${_formatCurrency(_origPrice)}).';
@@ -653,7 +725,7 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
           return 'Please enter the qualifying purchase item name.';
         }
         if (_origPrice <= 0) {
-          return 'Purchase item price must be greater than ₹0.';
+          return 'Purchase item price must be greater than ${cur}0.';
         }
         if (_freeItemNameController.text.trim().isEmpty) {
           return 'Please select or enter the free item name.';
@@ -671,7 +743,7 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
           return 'Please enter the menu item name.';
         }
         if (_origPrice <= 0) {
-          return 'Regular price per item must be greater than ₹0.';
+          return 'Regular price per item must be greater than ${cur}0.';
         }
         if ((int.tryParse(_bogoBuyQtyController.text.trim()) ?? 0) < 1) {
           return 'Required purchase quantity must be at least 1.';
@@ -690,7 +762,7 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
           return 'Please enter the menu item name.';
         }
         if (_origPrice <= 0) {
-          return 'Original price must be greater than ₹0.';
+          return 'Original price must be greater than ${cur}0.';
         }
         if (_discountPct < 1 || _discountPct > 100) {
           return 'Discount percentage must be between 1% and 100%.';
@@ -700,7 +772,7 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
               double.tryParse(_stripCurrency(_periodicBudgetController.text)) ??
                   0;
           if (budgetVal <= 0) {
-            return 'Please enter a valid periodic budget cap greater than ₹0.';
+            return 'Please enter a valid periodic budget cap greater than ${cur}0.';
           }
         }
         break;
@@ -710,11 +782,11 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
           return 'Please select or enter a menu item.';
         }
         if (_origPrice <= 0) {
-          return 'Original price must be greater than ₹0.';
+          return 'Original price must be greater than ${cur}0.';
         }
         if (_discountMode == 'Fixed Amount') {
           if (_discountFixed <= 0 || _discountFixed >= _origPrice) {
-            return 'Fixed discount must be greater than ₹0 and less than original price.';
+            return 'Fixed discount must be greater than ${cur}0 and less than original price.';
           }
         } else {
           if (_discountPct < 1 || _discountPct > 100) {
@@ -748,11 +820,11 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
           return 'Please enter the menu item or applicable menu items.';
         }
         if (_origPrice <= 0) {
-          return 'Original price must be greater than ₹0.';
+          return 'Original price must be greater than ${cur}0.';
         }
         if (_discountMode == 'Fixed Amount') {
           if (_discountFixed <= 0 || _discountFixed >= _origPrice) {
-            return 'Fixed discount must be greater than ₹0 and less than original price.';
+            return 'Fixed discount must be greater than ${cur}0 and less than original price.';
           }
         } else {
           if (_discountPct < 1 || _discountPct > 100) {
@@ -772,7 +844,7 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
           return 'Please enter the Buy item name.';
         }
         if (_origPrice <= 0) {
-          return 'Regular price per item must be greater than ₹0.';
+          return 'Regular price per item must be greater than ${cur}0.';
         }
         if (!_isHappyHourTimeValid) {
           return 'Schedule end time must be later than start time.';
@@ -798,8 +870,10 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
         ? _freeItemNameController.text.trim()
         : 'Garlic Naan';
 
-    String badge = 'LIMITED TIME · ${_selectedOfferType.toUpperCase()}';
-    String title = '$_selectedOfferType · $item';
+    final String badgePrefix = _cfg.previewBadgePrefix;
+    final String offerLabel = _selectedOfferLabel;
+    String badge = '$badgePrefix · ${offerLabel.toUpperCase()}';
+    String title = '$offerLabel · $item';
     String priceLine = '';
     String savingsBadge = '';
     String extraInfoLine = '';
@@ -808,17 +882,19 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
     switch (_selectedOfferType) {
       case 'Flat off':
       case 'Flat off (Uber One)':
-        final double orig = _origPrice > 0 ? _origPrice : 20.0;
+        final double origHint = double.tryParse(_cfg.originalPriceHint) ?? 20.0;
+        final double offerHint = double.tryParse(_cfg.offerPriceHint) ?? 17.0;
+        final double orig = _origPrice > 0 ? _origPrice : origHint;
         final double offer =
             (_directOfferPrice > 0 && _directOfferPrice < orig)
                 ? _directOfferPrice
-                : (_directOfferPrice > 0 ? _directOfferPrice : 17.0);
+                : (_directOfferPrice > 0 ? _directOfferPrice : offerHint);
         final double sav = math.max(0.0, orig - offer);
         final double pct = orig > 0 ? (sav / orig) * 100.0 : 0.0;
         badge = _selectedOfferType == 'Flat off (Uber One)'
-            ? 'UBER ONE · FLAT OFF'
-            : 'LIMITED TIME · FLAT OFF';
-        title = 'Flat off · $item';
+            ? 'UBER ONE · ${offerLabel.toUpperCase()}'
+            : '$badgePrefix · ${offerLabel.toUpperCase()}';
+        title = '$offerLabel · $item';
         priceLine =
             'Original ${_formatCurrency(orig)}  →  Offer ${_formatCurrency(offer)}';
         if (sav > 0) {
@@ -857,10 +933,10 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
       case 'Percent off with Periodic Budget':
         final double orig = _origPrice > 0 ? _origPrice : 200.0;
         final double pct =
-            (_discountPct >= 1 && _discountPct <= 100) ? _discountPct : 15.0;
+            (_discountPct >= 1 && _discountPct <= 100) ? _discountPct : _cfg.defaultDiscountPercent.toDouble();
         final double offer = orig * (1.0 - pct / 100.0);
         final double sav = orig - offer;
-        badge = 'LIMITED TIME · ${_formatPercent(pct)} OFF';
+        badge = '$badgePrefix · ${_formatPercent(pct)} OFF';
         title = '${_formatPercent(pct)} Off · $item';
         priceLine =
             'Original ${_formatCurrency(orig)}  →  Offer ${_formatCurrency(offer)}';
@@ -884,7 +960,7 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
         final int freeQ = _freeItemQty;
         final double unitPrice = _origPrice > 0 ? _origPrice : 150.0;
         final double totalPayable = unitPrice * minBuy;
-        badge = 'LIMITED TIME · FREE ITEM';
+        badge = '$badgePrefix · ${offerLabel.toUpperCase()}';
         title =
             'Buy ${minBuy > 1 ? '$minBuy ' : ''}$item, Get $freeQ $freeItem Free';
         priceLine =
@@ -1017,10 +1093,10 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
     );
 
     final int effectiveSwipes = _selectedOfferType == 'Buy 1 Get 1 Free'
-        ? _maxRedemptions
+        ? _maxRedemptions.clamp(1, _cfg.maxSwipeCount)
         : (int.tryParse(_swipeLimitController.text.trim()) ??
                 _selectedSwipeLimit)
-            .clamp(1, 999);
+            .clamp(1, _cfg.maxSwipeCount);
 
     final String offerPriceFormatted = _selectedOfferType == 'Free Delivery'
         ? 'FREE DELIVERY'
@@ -1029,7 +1105,7 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
         ? ''
         : _formatCurrency(_origPrice);
 
-    String discountBadgeText = preview['savingsBadge'] ?? _selectedOfferType;
+    String discountBadgeText = preview['savingsBadge'] ?? _selectedOfferLabel;
     if (_selectedOfferType == 'Flat off' ||
         _selectedOfferType == 'Flat off (Uber One)' ||
         _selectedOfferType == 'Percent off' ||
@@ -1057,12 +1133,15 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
       'discountAmount': _calculatedSavings.toStringAsFixed(2),
       'discountPercentage': _calculatedDiscountPercent.toStringAsFixed(1),
       'savingsAmount': _formatCurrency(_calculatedSavings),
-      'offerType': _selectedOfferType,
+      'offerType': _selectedOfferLabel,
+      'offerTypeId': _activeOfferItem.id,
+      'offerBaseType': _selectedOfferType,
+      'currencySymbol': _cfg.currencySymbol,
       'discountMode': _discountMode,
       'buyProduct': preview['primaryProduct']!,
       'getProduct': _freeItemNameController.text.trim().isNotEmpty
           ? _freeItemNameController.text.trim()
-          : _selectedOfferType,
+          : _selectedOfferLabel,
       'freeItemQuantity': _freeItemQty,
       'minPurchaseQuantity': _minPurchaseQty,
       'requiredPurchaseQuantity': _bogoBuyQty,
@@ -1136,24 +1215,26 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
       crossAxisAlignment:
           subtitle != null ? CrossAxisAlignment.start : CrossAxisAlignment.center,
       children: [
-        Container(
-          width: 26,
-          height: 26,
-          decoration: const BoxDecoration(
-            color: _darkGreen,
-            shape: BoxShape.circle,
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            stepNumber,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 13,
-              fontWeight: FontWeight.w800,
+        if (_cfg.showStepNumbers) ...[
+          Container(
+            width: 26,
+            height: 26,
+            decoration: BoxDecoration(
+              color: _accentPrimary,
+              shape: BoxShape.circle,
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              stepNumber,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+              ),
             ),
           ),
-        ),
-        const SizedBox(width: 10),
+          const SizedBox(width: 10),
+        ],
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1200,64 +1281,58 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
     );
   }
 
-  Widget _buildOfferTypeChip({
-    required String label,
-    required IconData icon,
-    required int flex,
-  }) {
-    final bool isSelected = _selectedOfferType == label;
-    return Expanded(
-      flex: flex,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(8),
-        onTap: () {
-          setState(() {
-            _selectedOfferType = label;
-            _showValidationErrors = false;
-            if (label == 'Menu Item Discount' &&
-                _menuItemController.text.trim().isEmpty) {
-              final first = _existingMenuCatalog.first;
-              _selectedCatalogMenuItem = first.name;
-              _menuItemController.text = first.name;
-              if (_originalPriceController.text.trim().isEmpty) {
-                _originalPriceController.text = first.price.toStringAsFixed(2);
-              }
+  Widget _buildDynamicOfferChip(OfferTypeConfigItem offer) {
+    final bool isSelected = _activeOfferItem.id == offer.id;
+    final IconData icon = SetDealConfig.iconDataForKey(offer.iconKey);
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: () {
+        setState(() {
+          _selectedOfferId = offer.id;
+          _showValidationErrors = false;
+          if (offer.baseType == 'Menu Item Discount' &&
+              _menuItemController.text.trim().isEmpty) {
+            final first = _existingMenuCatalog.first;
+            _selectedCatalogMenuItem = first.name;
+            _menuItemController.text = first.name;
+            if (_originalPriceController.text.trim().isEmpty) {
+              _originalPriceController.text = first.price.toStringAsFixed(2);
             }
-          });
-        },
-        child: Container(
-          height: 38,
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          decoration: BoxDecoration(
-            color: isSelected ? _darkGreen : const Color(0xFFF1F5F3),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: isSelected ? _darkGreen : const Color(0xFFE4ECE8),
-            ),
+          }
+        });
+      },
+      child: Container(
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: isSelected ? _accentPrimary : const Color(0xFFF1F5F3),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: isSelected ? _accentPrimary : const Color(0xFFE4ECE8),
           ),
-          alignment: Alignment.center,
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  icon,
-                  size: 15,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 14,
+              color: isSelected ? Colors.white : const Color(0xFF1E293B),
+            ),
+            const SizedBox(width: 5),
+            Flexible(
+              child: Text(
+                offer.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
                   color: isSelected ? Colors.white : const Color(0xFF1E293B),
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
                 ),
-                const SizedBox(width: 5),
-                Text(
-                  label,
-                  style: TextStyle(
-                    color: isSelected ? Colors.white : const Color(0xFF1E293B),
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
+              ),
             ),
-          ),
+          ],
         ),
       ),
     );
@@ -1291,14 +1366,16 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(8),
             borderSide: BorderSide(
-              color: highlightBorder ? const Color(0xFF4C8C74) : _fieldBorder,
+              color: highlightBorder
+                  ? _accentPrimary.withOpacity(0.65)
+                  : _fieldBorder,
               width: 1.2,
             ),
           ),
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(8),
-            borderSide: const BorderSide(
-              color: _darkGreen,
+            borderSide: BorderSide(
+              color: _accentPrimary,
               width: 1.6,
             ),
           ),
@@ -1471,9 +1548,9 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: _lightMintCard,
+        color: _summaryCardBg,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: _mintBorder),
+        border: Border.all(color: _summaryCardBorder),
       ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1484,8 +1561,8 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
               children: [
                 Text(
                   title,
-                  style: const TextStyle(
-                    color: Color(0xFF156943),
+                  style: TextStyle(
+                    color: _accentPrimary,
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
                   ),
@@ -1493,8 +1570,8 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
                 const SizedBox(height: 2),
                 Text(
                   primaryValue,
-                  style: const TextStyle(
-                    color: _darkGreen,
+                  style: TextStyle(
+                    color: _accentPrimary,
                     fontSize: 17,
                     fontWeight: FontWeight.w800,
                   ),
@@ -1506,7 +1583,7 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(
-                color: _darkGreen,
+                color: _accentPrimary,
                 borderRadius: BorderRadius.circular(20),
               ),
               child: Text(
@@ -1545,19 +1622,19 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
                     height: 38,
                     decoration: BoxDecoration(
                       color: _discountMode == mode
-                          ? _darkGreen
+                          ? _accentPrimary
                           : Colors.white,
                       borderRadius: BorderRadius.circular(8),
                       border: Border.all(
                         color: _discountMode == mode
-                            ? _darkGreen
+                            ? _accentPrimary
                             : _fieldBorder,
                       ),
                     ),
                     alignment: Alignment.center,
                     child: Text(
                       mode == 'Fixed Amount'
-                          ? 'Fixed Amount (₹)'
+                          ? 'Fixed Amount (${_cfg.currencySymbol})'
                           : 'Percentage (%)',
                       style: TextStyle(
                         color: _discountMode == mode
@@ -1613,10 +1690,10 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
                       ),
                       child: Row(
                         children: [
-                          const Icon(
+                          Icon(
                             Icons.wb_twilight_rounded,
                             size: 16,
-                            color: _darkGreen,
+                            color: _accentPrimary,
                           ),
                           const SizedBox(width: 6),
                           Expanded(
@@ -1676,7 +1753,7 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
                           Icon(
                             Icons.nights_stay_outlined,
                             size: 16,
-                            color: validTime ? _darkGreen : _errorRed,
+                            color: validTime ? _accentPrimary : _errorRed,
                           ),
                           const SizedBox(width: 6),
                           Expanded(
@@ -1739,10 +1816,10 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
                 decoration: BoxDecoration(
-                  color: isSelected ? _darkGreen : Colors.white,
+                  color: isSelected ? _accentPrimary : Colors.white,
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(
-                    color: isSelected ? _darkGreen : _fieldBorder,
+                    color: isSelected ? _accentPrimary : _fieldBorder,
                   ),
                 ),
                 child: Text(
@@ -1762,10 +1839,10 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
           width: double.infinity,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
-            color: validTime ? _lightMintCard : const Color(0xFFFEF2F2),
+            color: validTime ? _summaryCardBg : const Color(0xFFFEF2F2),
             borderRadius: BorderRadius.circular(8),
             border: Border.all(
-              color: validTime ? _mintBorder : const Color(0xFFFECACA),
+              color: validTime ? _summaryCardBorder : const Color(0xFFFECACA),
             ),
           ),
           child: Row(
@@ -1773,7 +1850,7 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
               Icon(
                 validTime ? Icons.schedule_rounded : Icons.error_outline,
                 size: 16,
-                color: validTime ? _darkGreen : _errorRed,
+                color: validTime ? _accentPrimary : _errorRed,
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -1782,7 +1859,7 @@ class _DealCreationBottomSheetState extends State<DealCreationBottomSheet> {
                       ? 'Active Schedule: ${_selectedHappyHourDays.join(', ')} · ${_formatTime12h(_happyHourStart)} – ${_formatTime12h(_happyHourEnd)}'
                       : 'Invalid Schedule: End time must be after ${_formatTime12h(_happyHourStart)}',
                   style: TextStyle(
-                    color: validTime ? _darkGreen : _errorRed,
+                    color: validTime ? _accentPrimary : _errorRed,
                     fontSize: 11.5,
                     fontWeight: FontWeight.w700,
                   ),

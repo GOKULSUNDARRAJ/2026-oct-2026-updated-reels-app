@@ -13,6 +13,7 @@ import '../brand_profile_screen.dart';
 class _DetectedUserLocation {
   final double lat;
   final double lng;
+  final String? suburb;
   final String? city;
   final String? region;
   final String? country;
@@ -21,6 +22,7 @@ class _DetectedUserLocation {
   const _DetectedUserLocation({
     required this.lat,
     required this.lng,
+    this.suburb,
     this.city,
     this.region,
     this.country,
@@ -37,6 +39,246 @@ class _DetectedUserLocation {
     if (country != null && country!.trim().isNotEmpty) return country!.trim();
     return 'Your Current Location';
   }
+}
+
+Future<Map<String, String>?> reverseGeocodeCoordinates(
+  double lat,
+  double lng, {
+  String? googleApiKey,
+}) async {
+  // 1. OpenStreetMap Nominatim (detailed suburb/road/city/state/country)
+  try {
+    final rev = await http
+        .get(
+          Uri.parse(
+            'https://nominatim.openstreetmap.org/reverse?lat=$lat&lon=$lng&format=json&zoom=18&addressdetails=1',
+          ),
+          headers: {'User-Agent': 'BaltReelsApp/1.0'},
+        )
+        .timeout(const Duration(seconds: 4));
+    if (rev.statusCode == 200) {
+      final d = jsonDecode(rev.body);
+      if (d is Map) {
+        final addr = d['address'] is Map ? Map<String, dynamic>.from(d['address']) : <String, dynamic>{};
+        final road = (addr['road'] ?? addr['pedestrian'] ?? addr['amenity'] ?? addr['building'] ?? '').toString().trim();
+        final suburb = (addr['suburb'] ?? addr['neighbourhood'] ?? addr['quarter'] ?? addr['city_district'] ?? addr['village'] ?? '').toString().trim();
+        final city = (addr['city'] ?? addr['town'] ?? addr['municipality'] ?? addr['state_district'] ?? addr['county'] ?? '').toString().trim();
+        final region = (addr['state'] ?? '').toString().trim();
+        final country = (addr['country'] ?? '').toString().trim();
+        final displayName = (d['display_name'] ?? '').toString().trim();
+
+        final primaryParts = <String>[];
+        if (suburb.isNotEmpty) {
+          primaryParts.add(suburb);
+        } else if (road.isNotEmpty) {
+          primaryParts.add(road);
+        }
+        if (city.isNotEmpty &&
+            !primaryParts.any((p) => p.toLowerCase() == city.toLowerCase())) {
+          primaryParts.add(city);
+        }
+        if (primaryParts.isEmpty && region.isNotEmpty) primaryParts.add(region);
+        if (primaryParts.isEmpty && country.isNotEmpty) primaryParts.add(country);
+
+        final primary = primaryParts.isNotEmpty
+            ? primaryParts.join(', ')
+            : (displayName.isNotEmpty ? displayName.split(',').take(2).join(', ').trim() : '');
+        final secondary = [
+          if (city.isNotEmpty && !primary.toLowerCase().contains(city.toLowerCase())) city,
+          if (region.isNotEmpty && !primary.toLowerCase().contains(region.toLowerCase())) region,
+          if (country.isNotEmpty) country,
+        ].join(', ');
+
+        if (primary.isNotEmpty) {
+          return {
+            'primary': primary,
+            'secondary': secondary,
+            'fullAddress': displayName.isNotEmpty ? displayName : (secondary.isNotEmpty ? '$primary, $secondary' : primary),
+            'suburb': suburb,
+            'city': city,
+            'region': region,
+            'country': country,
+          };
+        }
+      }
+    }
+  } catch (_) {}
+
+  // 2. Google Geocoding fallback
+  if (googleApiKey != null && googleApiKey.isNotEmpty) {
+    try {
+      final url = Uri.parse(
+        'https://maps.googleapis.com/maps/api/geocode/json?latlng=$lat,$lng&key=$googleApiKey',
+      );
+      final res = await http.get(url).timeout(const Duration(seconds: 4));
+      if (res.statusCode == 200) {
+        final d = jsonDecode(res.body);
+        if (d is Map && d['results'] is List && (d['results'] as List).isNotEmpty) {
+          final first = (d['results'] as List).first;
+          final formatted = (first['formatted_address'] ?? '').toString().trim();
+          if (formatted.isNotEmpty) {
+            final parts = formatted.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+            final primary = parts.take(2).join(', ');
+            final secondary = parts.skip(2).join(', ');
+            return {
+              'primary': primary,
+              'secondary': secondary,
+              'fullAddress': formatted,
+              'suburb': parts.isNotEmpty ? parts.first : '',
+              'city': parts.length > 1 ? parts[1] : '',
+              'region': parts.length > 2 ? parts[2] : '',
+              'country': parts.isNotEmpty ? parts.last : '',
+            };
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  return null;
+}
+
+/// Dynamically builds nearby/recent/shop location chips for Publish Reel & Publish Post screens.
+Future<List<String>> loadDynamicLocationSuggestions({String? currentSelected}) async {
+  final List<String> suggestions = <String>[];
+  final Set<String> seen = <String>{};
+
+  void addUnique(String? raw) {
+    final v = (raw ?? '').trim();
+    if (v.isEmpty) return;
+    final lower = v.toLowerCase();
+    if (lower == 'selected pin location' ||
+        lower == 'current location' ||
+        lower == 'your current location' ||
+        lower == 'shop location on map') {
+      return;
+    }
+    if (seen.add(lower)) {
+      suggestions.add(v);
+    }
+  }
+
+  // 1. Currently selected location stays first
+  addUnique(currentSelected);
+
+  SharedPreferences? prefs;
+  try {
+    prefs = await SharedPreferences.getInstance();
+  } catch (_) {}
+
+  // 2. Last selected publish location & shop saved address from SharedPreferences
+  if (prefs != null) {
+    addUnique(prefs.getString('last_selected_publish_location'));
+    addUnique(prefs.getString('userLocation'));
+    addUnique(prefs.getString('shopLocation'));
+    addUnique(prefs.getString('shopAddress'));
+    addUnique(prefs.getString('user_selected_city'));
+
+    // 3. Recent map searches chosen by this shop
+    final recentJson = prefs.getString('custom_map_recent_searches');
+    if (recentJson != null && recentJson.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(recentJson);
+        if (decoded is List) {
+          for (final item in decoded) {
+            if (item is Map) {
+              final primary = (item['primary'] ?? '').toString().trim();
+              final secondary = (item['secondary'] ?? '').toString().trim();
+              if (primary.isEmpty) continue;
+              // Skip old synthetic seed entries
+              final pLower = primary.toLowerCase();
+              if (pLower.startsWith('balt rewards') ||
+                  pLower.startsWith('balt express') ||
+                  pLower.startsWith('balt superstore')) {
+                continue;
+              }
+              addUnique(primary);
+              if (secondary.isNotEmpty && !primary.toLowerCase().contains(secondary.split(',').first.trim().toLowerCase())) {
+                final shortSec = secondary.split(',').take(2).map((s) => s.trim()).where((s) => s.isNotEmpty).join(', ');
+                if (shortSec.isNotEmpty) {
+                  addUnique('$primary, $shortSec');
+                }
+              }
+              if (suggestions.length >= 6) break;
+            }
+          }
+        }
+      } catch (_) {}
+    }
+  }
+
+  // 4. Live GPS / IP geolocation + Nominatim suburb/city/state/country
+  try {
+    final detected = await _detectRealUserLocation();
+    if (detected != null) {
+      String suburb = (detected.suburb ?? '').trim();
+      String city = (detected.city ?? '').trim();
+      String region = (detected.region ?? '').trim();
+      String country = (detected.country ?? '').trim();
+
+      // Enrich with Nominatim suburb/neighborhood if missing
+      if (suburb.isEmpty) {
+        final rev = await reverseGeocodeCoordinates(detected.lat, detected.lng);
+        if (rev != null) {
+          if ((rev['suburb'] ?? '').isNotEmpty) suburb = rev['suburb']!;
+          if (city.isEmpty && (rev['city'] ?? '').isNotEmpty) city = rev['city']!;
+          if (region.isEmpty && (rev['region'] ?? '').isNotEmpty) region = rev['region']!;
+          if (country.isEmpty && (rev['country'] ?? '').isNotEmpty) country = rev['country']!;
+        }
+      }
+
+      if (suburb.isNotEmpty && city.isNotEmpty && suburb.toLowerCase() != city.toLowerCase()) {
+        addUnique('$suburb, $city');
+      } else if (suburb.isNotEmpty) {
+        addUnique(suburb);
+      }
+      if (city.isNotEmpty && region.isNotEmpty && city.toLowerCase() != region.toLowerCase()) {
+        addUnique('$city, $region');
+      }
+      if (city.isNotEmpty && country.isNotEmpty) {
+        addUnique('$city, $country');
+      } else if (city.isNotEmpty) {
+        addUnique(city);
+      }
+    }
+  } catch (_) {}
+
+  // 5. Logged-in shop's live address from backend restaurants list (if still sparse)
+  if (prefs != null && suggestions.length < 4) {
+    try {
+      final myUserId = prefs.getInt('userId');
+      final myShopName = (prefs.getString('userName') ?? prefs.getString('username') ?? '').trim().toLowerCase();
+      if (myUserId != null || myShopName.isNotEmpty) {
+        final res = await http
+            .get(Uri.parse('${ApiConfig.baseUrl}/auth/restaurants'))
+            .timeout(const Duration(seconds: 4));
+        if (res.statusCode == 200) {
+          final decoded = jsonDecode(res.body);
+          if (decoded is List) {
+            for (final item in decoded) {
+              if (item is! Map) continue;
+              final id = item['id'];
+              final uname = (item['username'] ?? item['name'] ?? '').toString().trim().toLowerCase();
+              final bool isMe = (myUserId != null && id == myUserId) ||
+                  (myShopName.isNotEmpty && uname == myShopName);
+              if (isMe) {
+                final addr = (item['address'] ?? '').toString().trim();
+                final loc = (item['location'] ?? '').toString().trim();
+                addUnique(loc);
+                if (addr.isNotEmpty) {
+                  final shortAddr = addr.split(',').take(2).map((s) => s.trim()).where((s) => s.isNotEmpty).join(', ');
+                  addUnique(shortAddr);
+                }
+                break;
+              }
+            }
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  return suggestions.take(8).toList();
 }
 
 const MethodChannel _deviceLocationChannel = MethodChannel('balt_device_location');
@@ -203,6 +445,7 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
   String _addressText = "Lakshmi Towers, Director's Colony, Kodambakkam, Chennai, Tamil Nadu";
   String _selectedPlaceName = 'Lakshmi Towers';
   bool _isLoading = false;
+  bool _isResolvingPin = false;
   bool _isLoadingShops = true;
   int _selectedRecentIndex = 0;
   bool _mapReady = false;
@@ -559,6 +802,42 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
     }
   }
 
+  Future<void> _handleMapTapPin(ll.LatLng point) async {
+    debugPrint("LOGCAT_DEBUG: [BaltMap] Map tapped at Lat: ${point.latitude}, Lng: ${point.longitude}");
+    final double targetLat = point.latitude;
+    final double targetLng = point.longitude;
+    setState(() {
+      _selectedShop = null;
+      _selectedRecentIndex = -1;
+      _userLat = targetLat;
+      _userLng = targetLng;
+      _isResolvingPin = true;
+      _selectedPlaceName = 'Finding pinned address...';
+      _addressText = '${targetLat.toStringAsFixed(5)}, ${targetLng.toStringAsFixed(5)}';
+    });
+    if (_mapReady) {
+      _mapController.move(ll.LatLng(targetLat - 0.003, targetLng), 14.5);
+    }
+
+    final resolved = await reverseGeocodeCoordinates(
+      targetLat,
+      targetLng,
+      googleApiKey: _googleMapsApiKey,
+    );
+    if (!mounted || _userLat != targetLat || _userLng != targetLng) return;
+
+    setState(() {
+      _isResolvingPin = false;
+      if (resolved != null && (resolved['primary'] ?? '').isNotEmpty) {
+        _selectedPlaceName = resolved['primary']!;
+        _addressText = (resolved['fullAddress'] ?? resolved['primary']!).trim();
+      } else {
+        _selectedPlaceName = '${targetLat.toStringAsFixed(4)}, ${targetLng.toStringAsFixed(4)}';
+        _addressText = _selectedPlaceName;
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -578,18 +857,7 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
                       _mapReady = true;
                       _mapController.move(ll.LatLng(_userLat - 0.006, _userLng), 13.5);
                     },
-                    onTap: (_, point) {
-                      debugPrint("LOGCAT_DEBUG: [BaltMap] Map tapped at Lat: ${point.latitude}, Lng: ${point.longitude}");
-                      setState(() {
-                        _selectedShop = null;
-                        _selectedRecentIndex = -1;
-                        _userLat = point.latitude;
-                        _userLng = point.longitude;
-                        _selectedPlaceName = "Selected Pin Location";
-                        _addressText = "${_userLat.toStringAsFixed(4)}, ${_userLng.toStringAsFixed(4)}";
-                      });
-                      _mapController.move(point, 14.0);
-                    },
+                    onTap: (_, point) => _handleMapTapPin(point),
                   ),
                   children: [
                     TileLayer(
@@ -1049,6 +1317,61 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
                       ),
                     ),
 
+                    // Live Selected/Pinned Location Summary Bar
+                    if (_selectedPlaceName.trim().isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 6, 20, 2),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: const Color(0xFFE2E8F0)),
+                          ),
+                          child: Row(
+                            children: [
+                              if (_isResolvingPin)
+                                const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFEF0028)),
+                                )
+                              else
+                                const Icon(Icons.location_on_rounded, color: Color(0xFFEF0028), size: 18),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      _selectedPlaceName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Color(0xFF0F172A),
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    if (_addressText.trim().isNotEmpty && _addressText.trim() != _selectedPlaceName.trim())
+                                      Text(
+                                        _addressText,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: Color(0xFF64748B),
+                                          fontSize: 11,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+
                     // Sleek Black Pill Confirm Action Button
                     Padding(
                       padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
@@ -1058,10 +1381,31 @@ class _BaltMapLocationPickerScreenState extends State<BaltMapLocationPickerScree
                             child: SizedBox(
                               height: 52,
                               child: ElevatedButton(
-                                onPressed: () {
-                                  debugPrint("LOGCAT_DEBUG: [BaltMap] Confirmed 'Select Location': '$_selectedPlaceName'");
-                                  Navigator.pop(context, _selectedPlaceName);
-                                },
+                                onPressed: _isResolvingPin
+                                    ? null
+                                    : () async {
+                                        final chosen = _selectedPlaceName.trim().isNotEmpty &&
+                                                _selectedPlaceName != 'Finding pinned address...'
+                                            ? _selectedPlaceName.trim()
+                                            : _addressText.trim();
+                                        debugPrint("LOGCAT_DEBUG: [BaltMap] Confirmed 'Select Location': '$chosen'");
+                                        if (chosen.isNotEmpty) {
+                                          await _saveRecentSearch({
+                                            'primary': chosen,
+                                            'secondary': _addressText != chosen ? _addressText : '',
+                                            'tag': 'Pinned',
+                                            'lat': _userLat.toString(),
+                                            'lng': _userLng.toString(),
+                                          });
+                                          try {
+                                            final prefs = await SharedPreferences.getInstance();
+                                            await prefs.setString('last_selected_publish_location', chosen);
+                                          } catch (_) {}
+                                        }
+                                        if (context.mounted) {
+                                          Navigator.pop(context, chosen);
+                                        }
+                                      },
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: const Color(0xFF111111),
                                   elevation: 4,

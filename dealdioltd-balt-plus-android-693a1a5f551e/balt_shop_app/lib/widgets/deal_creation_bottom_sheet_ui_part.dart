@@ -3,6 +3,7 @@ part of 'deal_creation_bottom_sheet.dart';
 extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
   // Dynamic Offer-Type Form Builder
   Widget _buildDynamicDealFields() {
+    final String cur = _cfg.currencySymbol;
     switch (_selectedOfferType) {
       // A. FLAT OFF ( and Flat off (Uber One) )
       case 'Flat off':
@@ -15,13 +16,12 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _buildLabel(
-              isUberOne ? 'Uber One Eligible Menu Item' : 'Menu Item Name',
+              isUberOne ? 'Uber One Eligible Menu Item' : _cfg.menuItemLabel,
             ),
             const SizedBox(height: 6),
             _buildTextField(
               controller: _menuItemController,
-              hintText:
-                  'Enter menu item name (e.g., Chicken Tikka Masala)',
+              hintText: _cfg.menuItemHint,
               highlightBorder: true,
             ),
             const SizedBox(height: 12),
@@ -32,12 +32,12 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _buildLabel('Original Price'),
+                      _buildLabel(_cfg.originalPriceLabel),
                       const SizedBox(height: 6),
                       _buildPrefixNumberField(
                         controller: _originalPriceController,
-                        prefixSymbol: '₹',
-                        hintText: '20.00',
+                        prefixSymbol: cur,
+                        hintText: _cfg.originalPriceHint,
                       ),
                     ],
                   ),
@@ -48,13 +48,13 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       _buildLabel(
-                        isUberOne ? 'Member Offer Price' : 'Offer Price',
+                        isUberOne ? 'Member Offer Price' : _cfg.offerPriceLabel,
                       ),
                       const SizedBox(height: 6),
                       _buildPrefixNumberField(
                         controller: _offerPriceController,
-                        prefixSymbol: '₹',
-                        hintText: '17.00',
+                        prefixSymbol: cur,
+                        hintText: _cfg.offerPriceHint,
                       ),
                     ],
                   ),
@@ -64,7 +64,7 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
             if (hasInvalidOfferPrice) ...[
               const SizedBox(height: 6),
               Text(
-                'Offer price must be greater than ₹0 and less than the original price (${_DealCreationBottomSheetState._formatCurrency(_origPrice)}).',
+                'Offer price must be greater than ${cur}0 and less than the original price (${_formatCurrency(_origPrice)}).',
                 style: const TextStyle(
                   color: _DealCreationBottomSheetState._errorRed,
                   fontSize: 11.5,
@@ -78,7 +78,7 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
               const SizedBox(height: 6),
               _buildPrefixNumberField(
                 controller: _minOrderValueController,
-                prefixSymbol: '₹',
+                prefixSymbol: cur,
                 hintText: '149.00',
               ),
             ],
@@ -86,7 +86,7 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
             _buildCalculatedSummaryBox(
               title: 'Automatically Calculated Savings & Discount',
               primaryValue:
-                  'Savings: ${_DealCreationBottomSheetState._formatCurrency(_calculatedSavings)}',
+                  'Savings: ${_formatCurrency(_calculatedSavings)}',
               secondaryBadge:
                   '${_DealCreationBottomSheetState._formatPercent(_calculatedDiscountPercent)} OFF',
             ),
@@ -126,7 +126,7 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                       const SizedBox(height: 6),
                       _buildPrefixNumberField(
                         controller: _originalPriceController,
-                        prefixSymbol: '₹',
+                        prefixSymbol: cur,
                         hintText: '150.00',
                       ),
                     ],
@@ -145,8 +145,7 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(
-                children:
-                    _DealCreationBottomSheetState._presetFreeItems.map((preset) {
+                children: _cfg.presetFreeItems.map((preset) {
                   final bool selected =
                       _freeItemNameController.text.trim().toLowerCase() ==
                           preset.toLowerCase();
@@ -165,13 +164,11 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                           vertical: 5,
                         ),
                         decoration: BoxDecoration(
-                          color: selected
-                              ? _DealCreationBottomSheetState._darkGreen
-                              : Colors.white,
+                          color: selected ? _accentPrimary : Colors.white,
                           borderRadius: BorderRadius.circular(16),
                           border: Border.all(
                             color: selected
-                                ? _DealCreationBottomSheetState._darkGreen
+                                ? _accentPrimary
                                 : _DealCreationBottomSheetState._fieldBorder,
                           ),
                         ),
@@ -240,7 +237,7 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _buildLabel('Menu Item Name'),
+                      _buildLabel(_cfg.menuItemLabel),
                       const SizedBox(height: 6),
                       _buildTextField(
                         controller: _menuItemController,
@@ -260,8 +257,8 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                       const SizedBox(height: 6),
                       _buildPrefixNumberField(
                         controller: _originalPriceController,
-                        prefixSymbol: '₹',
-                        hintText: '20.00',
+                        prefixSymbol: cur,
+                        hintText: _cfg.originalPriceHint,
                       ),
                     ],
                   ),
@@ -296,10 +293,10 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
               width: double.infinity,
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: _DealCreationBottomSheetState._lightMintCard,
+                color: _summaryCardBg,
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
-                  color: _DealCreationBottomSheetState._mintBorder,
+                  color: _summaryCardBorder,
                 ),
               ),
               child: Column(
@@ -311,8 +308,8 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                       Expanded(
                         child: Text(
                           'Offer Summary: Buy $buyQ, Get $freeQ Free',
-                          style: const TextStyle(
-                            color: _DealCreationBottomSheetState._darkGreen,
+                          style: TextStyle(
+                            color: _accentPrimary,
                             fontSize: 13.5,
                             fontWeight: FontWeight.w800,
                           ),
@@ -325,11 +322,11 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                           vertical: 4,
                         ),
                         decoration: BoxDecoration(
-                          color: _DealCreationBottomSheetState._darkGreen,
+                          color: _accentPrimary,
                           borderRadius: BorderRadius.circular(14),
                         ),
                         child: Text(
-                          '${_DealCreationBottomSheetState._formatCurrency(effectivePerItem)} / item',
+                          '${_formatCurrency(effectivePerItem)} / item',
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 11,
@@ -341,9 +338,9 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Customer pays ${_DealCreationBottomSheetState._formatCurrency(totalPayable)} for $buyQ ${buyQ == 1 ? 'item' : 'items'} and receives $totalQ items (effective ${_DealCreationBottomSheetState._formatCurrency(effectivePerItem)} per item).',
-                    style: const TextStyle(
-                      color: Color(0xFF156943),
+                    'Customer pays ${_formatCurrency(totalPayable)} for $buyQ ${buyQ == 1 ? 'item' : 'items'} and receives $totalQ items (effective ${_formatCurrency(effectivePerItem)} per item).',
+                    style: TextStyle(
+                      color: _accentPrimary,
                       fontSize: 11.5,
                       fontWeight: FontWeight.w600,
                     ),
@@ -365,12 +362,11 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _buildLabel('Menu Item Name'),
+            _buildLabel(_cfg.menuItemLabel),
             const SizedBox(height: 6),
             _buildTextField(
               controller: _menuItemController,
-              hintText:
-                  'Enter menu item name (e.g., Chicken Tikka Masala)',
+              hintText: _cfg.menuItemHint,
               highlightBorder: true,
             ),
             const SizedBox(height: 12),
@@ -381,11 +377,11 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _buildLabel('Original Price'),
+                      _buildLabel(_cfg.originalPriceLabel),
                       const SizedBox(height: 6),
                       _buildPrefixNumberField(
                         controller: _originalPriceController,
-                        prefixSymbol: '₹',
+                        prefixSymbol: cur,
                         hintText: '200.00',
                       ),
                     ],
@@ -401,7 +397,7 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                       _buildPrefixNumberField(
                         controller: _discountPercentController,
                         prefixSymbol: '%',
-                        hintText: '15',
+                        hintText: _cfg.defaultDiscountPercent.toString(),
                       ),
                     ],
                   ),
@@ -433,7 +429,7 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                         const SizedBox(height: 6),
                         _buildPrefixNumberField(
                           controller: _periodicBudgetController,
-                          prefixSymbol: '₹',
+                          prefixSymbol: cur,
                           hintText: '5000.00',
                         ),
                       ],
@@ -494,9 +490,9 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
             _buildCalculatedSummaryBox(
               title: 'Automatically Calculated Offer Price & Savings',
               primaryValue:
-                  'Offer Price: ${_DealCreationBottomSheetState._formatCurrency(_calculatedOfferPrice)}',
+                  'Offer Price: ${_formatCurrency(_calculatedOfferPrice)}',
               secondaryBadge:
-                  'Save ${_DealCreationBottomSheetState._formatCurrency(_calculatedSavings)}',
+                  'Save ${_formatCurrency(_calculatedSavings)}',
             ),
           ],
         );
@@ -514,7 +510,10 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
               decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: const Color(0xFF4C8C74), width: 1.2),
+                border: Border.all(
+                  color: _accentPrimary.withOpacity(0.65),
+                  width: 1.2,
+                ),
               ),
               child: DropdownButtonHideUnderline(
                 child: DropdownButton<String>(
@@ -524,9 +523,9 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                     style: TextStyle(color: Color(0xFF64748B), fontSize: 12.5),
                   ),
                   isExpanded: true,
-                  icon: const Icon(
+                  icon: Icon(
                     Icons.keyboard_arrow_down_rounded,
-                    color: _DealCreationBottomSheetState._darkGreen,
+                    color: _accentPrimary,
                   ),
                   style: const TextStyle(
                     color: Color(0xFF0F172A),
@@ -537,7 +536,7 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                     return DropdownMenuItem<String>(
                       value: item.name,
                       child: Text(
-                        '${item.name} · ${_DealCreationBottomSheetState._formatCurrency(item.price)} (${item.category})',
+                        '${item.name} · ${_formatCurrency(item.price)} (${item.category})',
                         overflow: TextOverflow.ellipsis,
                       ),
                     );
@@ -559,7 +558,7 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
               ),
             ),
             const SizedBox(height: 10),
-            _buildLabel('Menu Item Name'),
+            _buildLabel(_cfg.menuItemLabel),
             const SizedBox(height: 6),
             _buildTextField(
               controller: _menuItemController,
@@ -575,11 +574,11 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _buildLabel('Original Price'),
+                      _buildLabel(_cfg.originalPriceLabel),
                       const SizedBox(height: 6),
                       _buildPrefixNumberField(
                         controller: _originalPriceController,
-                        prefixSymbol: '₹',
+                        prefixSymbol: cur,
                         hintText: '220.00',
                       ),
                     ],
@@ -592,7 +591,7 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                     children: [
                       _buildLabel(
                         _discountMode == 'Fixed Amount'
-                            ? 'Discount Value (₹)'
+                            ? 'Discount Value ($cur)'
                             : 'Discount Value (%)',
                       ),
                       const SizedBox(height: 6),
@@ -601,9 +600,9 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                             ? _discountFixedController
                             : _discountPercentController,
                         prefixSymbol:
-                            _discountMode == 'Fixed Amount' ? '₹' : '%',
+                            _discountMode == 'Fixed Amount' ? cur : '%',
                         hintText:
-                            _discountMode == 'Fixed Amount' ? '30.00' : '15',
+                            _discountMode == 'Fixed Amount' ? '30.00' : _cfg.defaultDiscountPercent.toString(),
                       ),
                     ],
                   ),
@@ -614,9 +613,9 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
             _buildCalculatedSummaryBox(
               title: 'Final Offer Price & Savings Summary',
               primaryValue:
-                  'Final Offer: ${_DealCreationBottomSheetState._formatCurrency(_calculatedOfferPrice)}',
+                  'Final Offer: ${_formatCurrency(_calculatedOfferPrice)}',
               secondaryBadge:
-                  'Save ${_DealCreationBottomSheetState._formatCurrency(_calculatedSavings)} (${_DealCreationBottomSheetState._formatPercent(_calculatedDiscountPercent)} OFF)',
+                  'Save ${_formatCurrency(_calculatedSavings)} (${_DealCreationBottomSheetState._formatPercent(_calculatedDiscountPercent)} OFF)',
             ),
           ],
         );
@@ -645,7 +644,7 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                       const SizedBox(height: 6),
                       _buildPrefixNumberField(
                         controller: _minOrderValueController,
-                        prefixSymbol: '₹',
+                        prefixSymbol: cur,
                         hintText: '199.00',
                       ),
                     ],
@@ -660,7 +659,7 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                       const SizedBox(height: 6),
                       _buildPrefixNumberField(
                         controller: _maxDeliveryCapController,
-                        prefixSymbol: '₹',
+                        prefixSymbol: cur,
                         hintText: '50.00',
                       ),
                     ],
@@ -695,13 +694,11 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                       vertical: 7,
                     ),
                     decoration: BoxDecoration(
-                      color: isSelected
-                          ? _DealCreationBottomSheetState._darkGreen
-                          : Colors.white,
+                      color: isSelected ? _accentPrimary : Colors.white,
                       borderRadius: BorderRadius.circular(8),
                       border: Border.all(
                         color: isSelected
-                            ? _DealCreationBottomSheetState._darkGreen
+                            ? _accentPrimary
                             : _DealCreationBottomSheetState._fieldBorder,
                       ),
                     ),
@@ -759,11 +756,11 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _buildLabel('Original Price'),
+                      _buildLabel(_cfg.originalPriceLabel),
                       const SizedBox(height: 6),
                       _buildPrefixNumberField(
                         controller: _originalPriceController,
-                        prefixSymbol: '₹',
+                        prefixSymbol: cur,
                         hintText: '180.00',
                       ),
                     ],
@@ -776,7 +773,7 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                     children: [
                       _buildLabel(
                         _discountMode == 'Fixed Amount'
-                            ? 'Discount Value (₹)'
+                            ? 'Discount Value ($cur)'
                             : 'Discount Value (%)',
                       ),
                       const SizedBox(height: 6),
@@ -785,7 +782,7 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                             ? _discountFixedController
                             : _discountPercentController,
                         prefixSymbol:
-                            _discountMode == 'Fixed Amount' ? '₹' : '%',
+                            _discountMode == 'Fixed Amount' ? cur : '%',
                         hintText:
                             _discountMode == 'Fixed Amount' ? '40.00' : '20',
                       ),
@@ -798,9 +795,9 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
             _buildCalculatedSummaryBox(
               title: 'Happy Hour Final Offer Price',
               primaryValue:
-                  'Final Offer: ${_DealCreationBottomSheetState._formatCurrency(_calculatedOfferPrice)}',
+                  'Final Offer: ${_formatCurrency(_calculatedOfferPrice)}',
               secondaryBadge:
-                  'Save ${_DealCreationBottomSheetState._formatCurrency(_calculatedSavings)} (${_DealCreationBottomSheetState._formatPercent(_calculatedDiscountPercent)} OFF)',
+                  'Save ${_formatCurrency(_calculatedSavings)} (${_DealCreationBottomSheetState._formatPercent(_calculatedDiscountPercent)} OFF)',
             ),
             const SizedBox(height: 12),
             _buildHappyHourScheduleSection(sectionLabel: 'Happy Hour'),
@@ -856,7 +853,7 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                       const SizedBox(height: 6),
                       _buildPrefixNumberField(
                         controller: _originalPriceController,
-                        prefixSymbol: '₹',
+                        prefixSymbol: cur,
                         hintText: '299.00',
                       ),
                     ],
@@ -905,11 +902,11 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
           height: 42,
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           decoration: BoxDecoration(
-            color: isSelected ? const Color(0xFFEAF6F0) : Colors.white,
+            color: isSelected ? _summaryCardBg : Colors.white,
             borderRadius: BorderRadius.circular(8),
             border: Border.all(
               color: isSelected
-                  ? const Color(0xFF2E855A)
+                  ? _accentPrimary
                   : _DealCreationBottomSheetState._fieldBorder,
               width: isSelected ? 1.4 : 1.0,
             ),
@@ -919,9 +916,7 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
               Icon(
                 icon,
                 size: 16,
-                color: isSelected
-                    ? _DealCreationBottomSheetState._darkGreen
-                    : const Color(0xFF1E293B),
+                color: isSelected ? _accentPrimary : const Color(0xFF1E293B),
               ),
               const SizedBox(width: 6),
               Expanded(
@@ -939,9 +934,9 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
               ),
               const SizedBox(width: 4),
               if (isSelected)
-                const Icon(
+                Icon(
                   Icons.check_circle,
-                  color: _DealCreationBottomSheetState._darkGreen,
+                  color: _accentPrimary,
                   size: 16,
                 )
               else
@@ -963,10 +958,96 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
     );
   }
 
+  Widget _buildDynamicChannelsGrid() {
+    final channels = _cfg.enabledChannels;
+    final List<Widget> rows = [];
+    for (int i = 0; i < channels.length; i += 2) {
+      if (i > 0) rows.add(const SizedBox(height: 8));
+      final first = channels[i];
+      final second = (i + 1 < channels.length) ? channels[i + 1] : null;
+      rows.add(
+        Row(
+          children: [
+            _buildAvailableThroughCard(
+              label: first.label,
+              icon: SetDealConfig.iconDataForKey(first.iconKey),
+            ),
+            const SizedBox(width: 8),
+            if (second != null)
+              _buildAvailableThroughCard(
+                label: second.label,
+                icon: SetDealConfig.iconDataForKey(second.iconKey),
+              )
+            else
+              const Expanded(child: SizedBox.shrink()),
+          ],
+        ),
+      );
+    }
+    return Column(children: rows);
+  }
+
+  Widget _buildSwipePresetsRow() {
+    final presets = _cfg.swipePresets;
+    Widget buildPill(int countVal) {
+      final bool isSelected = _selectedSwipeLimit == countVal;
+      return InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: () {
+          setState(() {
+            _selectedSwipeLimit = countVal;
+            _swipeLimitController.text = countVal.toString();
+            _maxRedemptionsController.text = countVal.toString();
+          });
+        },
+        child: Container(
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: isSelected ? _accentPrimary : const Color(0xFFEEF3F0),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            countVal == 1 ? '1 Time' : '$countVal Times',
+            style: TextStyle(
+              color: isSelected ? Colors.white : const Color(0xFF1E293B),
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (presets.length <= 5) {
+      return Row(
+        children: [
+          for (int i = 0; i < presets.length; i++) ...[
+            if (i > 0) const SizedBox(width: 6),
+            Expanded(child: buildPill(presets[i])),
+          ],
+        ],
+      );
+    }
+
+    return Wrap(
+      spacing: 6,
+      runSpacing: 8,
+      children: presets.map((n) => buildPill(n)).toList(),
+    );
+  }
+
   Widget _buildDealCreationModalBody(BuildContext context) {
     final preview = _buildPreviewContent();
     final String? inlineValidationError =
         _showValidationErrors ? _validateCurrentOffer() : null;
+    final int activeSwipes = _selectedOfferType == 'Buy 1 Get 1 Free'
+        ? _maxRedemptions
+        : _selectedSwipeLimit;
+    final String swipeNoticeText = activeSwipes <= 1
+        ? _cfg.swipeNoticeSingle
+        : _cfg.swipeNoticeMulti.replaceAll('{count}', '$activeSwipes');
 
     return Padding(
       padding: EdgeInsets.only(
@@ -1000,378 +1081,312 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                 ),
               ),
 
-              // Step 1: Offer type
+              // Step 1: Offer type (100% Dynamic from Admin Panel)
               _buildStepHeader(
                 stepNumber: '1',
-                title: 'Offer type',
+                title: _cfg.step1Title,
               ),
               const SizedBox(height: 12),
 
-              // Row 1 of Offer types
-              Row(
-                children: [
-                  _buildOfferTypeChip(
-                    label: 'Flat off',
-                    icon: Icons.local_offer,
-                    flex: 24,
-                  ),
-                  const SizedBox(width: 6),
-                  _buildOfferTypeChip(
-                    label: 'Free Item',
-                    icon: Icons.card_giftcard,
-                    flex: 25,
-                  ),
-                  const SizedBox(width: 6),
-                  _buildOfferTypeChip(
-                    label: 'Buy 1 Get 1 Free',
-                    icon: Icons.shopping_cart,
-                    flex: 34,
-                  ),
-                  const SizedBox(width: 6),
-                  _buildOfferTypeChip(
-                    label: 'Percent off',
-                    icon: Icons.percent,
-                    flex: 26,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-
-              // Row 2 of Offer types
-              Row(
-                children: [
-                  _buildOfferTypeChip(
-                    label: 'Menu Item Discount',
-                    icon: Icons.restaurant,
-                    flex: 34,
-                  ),
-                  const SizedBox(width: 6),
-                  _buildOfferTypeChip(
-                    label: 'Free Delivery',
-                    icon: Icons.local_shipping,
-                    flex: 26,
-                  ),
-                  const SizedBox(width: 6),
-                  _buildOfferTypeChip(
-                    label: 'Percent off with Periodic Budget',
-                    icon: Icons.calendar_today_outlined,
-                    flex: 46,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-
-              // Row 3 of Offer types
-              Row(
-                children: [
-                  _buildOfferTypeChip(
-                    label: 'Happy Hour Promotion',
-                    icon: Icons.access_time,
-                    flex: 36,
-                  ),
-                  const SizedBox(width: 6),
-                  _buildOfferTypeChip(
-                    label: 'Flat off (Uber One)',
-                    icon: Icons.workspace_premium,
-                    flex: 31,
-                  ),
-                  const SizedBox(width: 6),
-                  _buildOfferTypeChip(
-                    label: 'BOGO (Custom Schedule)',
-                    icon: Icons.sync,
-                    flex: 37,
-                  ),
-                ],
+              Wrap(
+                spacing: 6,
+                runSpacing: 8,
+                children: _cfg.enabledOfferTypes
+                    .map((offer) => _buildDynamicOfferChip(offer))
+                    .toList(),
               ),
 
-              const SizedBox(height: 18),
+              if (_cfg.showLivePreview) ...[
+                const SizedBox(height: 18),
 
-              // Live Customer Preview Section
-              const Text(
-                'Live customer preview',
-                style: TextStyle(
-                  color: Color(0xFF667766),
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
+                // Live Customer Preview Section
+                Text(
+                  _cfg.previewSectionTitle,
+                  style: const TextStyle(
+                    color: Color(0xFF667766),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 8),
+                const SizedBox(height: 8),
 
-              Container(
-                key: const ValueKey('live_customer_preview_card'),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: Colors.grey[200]!),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.06),
-                      blurRadius: 12,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // Top Dark Warm Gradient Header Card
-                    Container(
-                      padding: const EdgeInsets.only(
-                        top: 20,
-                        left: 18,
-                        right: 18,
-                        bottom: 18,
+                Container(
+                  key: const ValueKey('live_customer_preview_card'),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: Colors.grey[200]!),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withOpacity(0.06),
+                        blurRadius: 12,
+                        offset: const Offset(0, 4),
                       ),
-                      decoration: const BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [
-                            Color(0xFF5A0A18),
-                            Color(0xFF2C040C),
-                          ],
+                    ],
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Top Dark Warm Gradient Header Card
+                      Container(
+                        padding: const EdgeInsets.only(
+                          top: 20,
+                          left: 18,
+                          right: 18,
+                          bottom: 18,
                         ),
-                      ),
-                      child: Stack(
-                        children: [
-                          Positioned(
-                            right: -20,
-                            top: -15,
-                            child: Container(
-                              width: 130,
-                              height: 130,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color:
-                                    const Color(0xFFF1AE3E).withOpacity(0.35),
-                                border: Border.all(
-                                  color:
-                                      const Color(0xFFC41634).withOpacity(0.4),
-                                  width: 14,
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [
+                              _cfg.previewGradientStart,
+                              _cfg.previewGradientEnd,
+                            ],
+                          ),
+                        ),
+                        child: Stack(
+                          children: [
+                            Positioned(
+                              right: -20,
+                              top: -15,
+                              child: Container(
+                                width: 130,
+                                height: 130,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: _cfg.previewBadgeColor
+                                      .withOpacity(0.28),
+                                  border: Border.all(
+                                    color: _cfg.previewGradientStart
+                                        .withOpacity(0.5),
+                                    width: 14,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 6,
-                                children: [
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 5,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFFAD055),
-                                      borderRadius: BorderRadius.circular(20),
-                                    ),
-                                    child: Text(
-                                      preview['badge']!,
-                                      style: const TextStyle(
-                                        color: Color(0xFF33060E),
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.bold,
-                                        letterSpacing: 0.4,
-                                      ),
-                                    ),
-                                  ),
-                                  if ((preview['savingsBadge'] ?? '')
-                                      .isNotEmpty)
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 6,
+                                  children: [
                                     Container(
                                       padding: const EdgeInsets.symmetric(
                                         horizontal: 10,
                                         vertical: 5,
                                       ),
                                       decoration: BoxDecoration(
-                                        color: const Color(0xFF10B981),
+                                        color: _cfg.previewBadgeColor,
                                         borderRadius: BorderRadius.circular(20),
                                       ),
                                       child: Text(
-                                        preview['savingsBadge']!,
-                                        style: const TextStyle(
-                                          color: Colors.white,
+                                        preview['badge']!,
+                                        style: TextStyle(
+                                          color: _cfg.previewBadgeTextColor,
                                           fontSize: 10.5,
                                           fontWeight: FontWeight.bold,
-                                          letterSpacing: 0.3,
+                                          letterSpacing: 0.4,
                                         ),
                                       ),
                                     ),
-                                ],
-                              ),
-                              const SizedBox(height: 10),
-                              Text(
-                                preview['title']!,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 19,
-                                  fontWeight: FontWeight.bold,
-                                  height: 1.15,
+                                    if ((preview['savingsBadge'] ?? '')
+                                        .isNotEmpty)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 5,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: _cfg.savingsBadgeColor,
+                                          borderRadius:
+                                              BorderRadius.circular(20),
+                                        ),
+                                        child: Text(
+                                          preview['savingsBadge']!,
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.bold,
+                                            letterSpacing: 0.3,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
                                 ),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              const SizedBox(height: 5),
-                              Text(
-                                preview['priceLine']!,
-                                style: const TextStyle(
-                                  color: Color(0xFFF5C6CE),
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              if ((preview['extraInfoLine'] ?? '')
-                                  .isNotEmpty) ...[
-                                const SizedBox(height: 3),
+                                const SizedBox(height: 10),
                                 Text(
-                                  preview['extraInfoLine']!,
+                                  preview['title']!,
                                   style: const TextStyle(
-                                    color: Color(0xFFFDE68A),
-                                    fontSize: 11.5,
+                                    color: Colors.white,
+                                    fontSize: 19,
+                                    fontWeight: FontWeight.bold,
+                                    height: 1.15,
+                                  ),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                const SizedBox(height: 5),
+                                Text(
+                                  preview['priceLine']!,
+                                  style: const TextStyle(
+                                    color: Color(0xFFF5C6CE),
+                                    fontSize: 13,
                                     fontWeight: FontWeight.w600,
                                   ),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
+                                if ((preview['extraInfoLine'] ?? '')
+                                    .isNotEmpty) ...[
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    preview['extraInfoLine']!,
+                                    style: const TextStyle(
+                                      color: Color(0xFFFDE68A),
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ],
                               ],
-                            ],
-                          ),
-                        ],
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
 
-                    // Preview Card Body
-                    Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Container(
-                                width: 36,
-                                height: 36,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: const Color(0xFFFFF5F7),
-                                  border: Border.all(color: Colors.grey[200]!),
-                                  image: widget.shopPhotoUrl.startsWith('http')
-                                      ? DecorationImage(
-                                          image: NetworkImage(
-                                            widget.shopPhotoUrl,
+                      // Preview Card Body
+                      Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Container(
+                                  width: 36,
+                                  height: 36,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: const Color(0xFFFFF5F7),
+                                    border:
+                                        Border.all(color: Colors.grey[200]!),
+                                    image: widget.shopPhotoUrl.startsWith('http')
+                                        ? DecorationImage(
+                                            image: NetworkImage(
+                                              widget.shopPhotoUrl,
+                                            ),
+                                            fit: BoxFit.cover,
+                                          )
+                                        : null,
+                                  ),
+                                  child: widget.shopPhotoUrl.startsWith('http')
+                                      ? null
+                                      : const Center(
+                                          child: Icon(
+                                            Icons.soup_kitchen_outlined,
+                                            color: Color(0xFFB8122E),
+                                            size: 20,
                                           ),
-                                          fit: BoxFit.cover,
-                                        )
-                                      : null,
+                                        ),
                                 ),
-                                child: widget.shopPhotoUrl.startsWith('http')
-                                    ? null
-                                    : const Center(
-                                        child: Icon(
-                                          Icons.soup_kitchen_outlined,
-                                          color: Color(0xFFB8122E),
-                                          size: 20,
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        widget.shopName,
+                                        style: const TextStyle(
+                                          color: Color(0xFF1F291F),
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.bold,
                                         ),
                                       ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      widget.shopName,
-                                      style: const TextStyle(
-                                        color: Color(0xFF1F291F),
-                                        fontSize: 13.5,
-                                        fontWeight: FontWeight.bold,
+                                      Text(
+                                        '1.2 miles away · $_availableChannel',
+                                        style: const TextStyle(
+                                          color: Color(0xFF7A8A7A),
+                                          fontSize: 11.5,
+                                        ),
                                       ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              preview['description']!,
+                              style: const TextStyle(
+                                color: Color(0xFF3A4A3A),
+                                fontSize: 12.5,
+                                height: 1.4,
+                              ),
+                            ),
+                            if (_cfg.showSwipeNoticeBanner) ...[
+                              const SizedBox(height: 10),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 9,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: _cfg.noticeBgColor,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: _cfg.noticeBorderColor,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.storefront_rounded,
+                                      color: _cfg.noticeIconColor,
+                                      size: 18,
                                     ),
-                                    Text(
-                                      '1.2 miles away · $_availableChannel',
-                                      style: const TextStyle(
-                                        color: Color(0xFF7A8A7A),
-                                        fontSize: 11.5,
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        swipeNoticeText,
+                                        style: TextStyle(
+                                          color: _cfg.noticeTextColor,
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w600,
+                                        ),
                                       ),
                                     ),
                                   ],
                                 ),
                               ),
                             ],
-                          ),
-                          const SizedBox(height: 10),
-                          Text(
-                            preview['description']!,
-                            style: const TextStyle(
-                              color: Color(0xFF3A4A3A),
-                              fontSize: 12.5,
-                              height: 1.4,
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 9,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFFFF0F2),
-                              borderRadius: BorderRadius.circular(12),
-                              border:
-                                  Border.all(color: const Color(0xFFFFB3C0)),
-                            ),
-                            child: Row(
-                              children: [
-                                const Icon(
-                                  Icons.storefront_rounded,
-                                  color: Color(0xFFEF0028),
-                                  size: 18,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    (_selectedOfferType == 'Buy 1 Get 1 Free'
-                                                ? _maxRedemptions
-                                                : _selectedSwipeLimit) <=
-                                            1
-                                        ? 'Swipe only in front of the shop to claim (1-time swipe only)'
-                                        : 'Swipe only in front of the shop to claim (Can swipe ${_selectedOfferType == 'Buy 1 Get 1 Free' ? _maxRedemptions : _selectedSwipeLimit} times)',
-                                    style: const TextStyle(
-                                      color: Color(0xFF99001A),
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
+              ],
 
               const SizedBox(height: 20),
 
               // Step 2: Deal details
               _buildStepHeader(
                 stepNumber: '2',
-                title: 'Deal details · $_selectedOfferType',
+                title: '${_cfg.step2TitlePrefix} · $_selectedOfferLabel',
               ),
               const SizedBox(height: 10),
 
               Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: _DealCreationBottomSheetState._mintBg,
+                  color: _cardMintBg,
                   borderRadius: BorderRadius.circular(14),
                 ),
                 child: Column(
@@ -1380,181 +1395,156 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                     // Offer-type specific dynamic fields
                     _buildDynamicDealFields(),
 
-                    const SizedBox(height: 14),
+                    if (_cfg.showAvailableThrough) ...[
+                      const SizedBox(height: 14),
+                      _buildLabel(_cfg.availableThroughLabel),
+                      const SizedBox(height: 6),
+                      _buildDynamicChannelsGrid(),
+                    ],
 
-                    // Shared Field: Available Through (2x2 clean grid so text is never clipped)
-                    _buildLabel('Available Through'),
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        _buildAvailableThroughCard(
-                          label: 'In Restaurant Only',
-                          icon: Icons.restaurant,
-                        ),
-                        const SizedBox(width: 8),
-                        _buildAvailableThroughCard(
-                          label: 'Takeaway',
-                          icon: Icons.shopping_bag_outlined,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        _buildAvailableThroughCard(
-                          label: 'Delivery',
-                          icon: Icons.moped,
-                        ),
-                        const SizedBox(width: 8),
-                        _buildAvailableThroughCard(
-                          label: 'Collection',
-                          icon: Icons.storefront_outlined,
-                        ),
-                      ],
-                    ),
-
-                    const SizedBox(height: 14),
-
-                    // Shared Fields: Expiry Date * & Expiry Time *
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              _buildLabel('Expiry Date'),
-                              const SizedBox(height: 6),
-                              InkWell(
-                                borderRadius: BorderRadius.circular(8),
-                                onTap: () async {
-                                  final picked = await showDatePicker(
-                                    context: context,
-                                    initialDate: _selectedExpiryDate.isBefore(
-                                      DateTime.now().subtract(
-                                        const Duration(days: 1),
-                                      ),
-                                    )
-                                        ? DateTime.now()
-                                        : _selectedExpiryDate,
-                                    firstDate: DateTime.now(),
-                                    lastDate: DateTime.now()
-                                        .add(const Duration(days: 365)),
-                                  );
-                                  if (picked != null) {
-                                    setState(() {
-                                      _selectedExpiryDate = picked;
-                                      _hasPickedExpiryDate = true;
-                                    });
-                                  }
-                                },
-                                child: Container(
-                                  height: 42,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white,
-                                    borderRadius: BorderRadius.circular(8),
-                                    border: Border.all(
-                                      color: _DealCreationBottomSheetState
-                                          ._fieldBorder,
+                    if (_cfg.showExpirySection) ...[
+                      const SizedBox(height: 14),
+                      // Shared Fields: Expiry Date * & Expiry Time *
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                _buildLabel(_cfg.expiryDateLabel),
+                                const SizedBox(height: 6),
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(8),
+                                  onTap: () async {
+                                    final picked = await showDatePicker(
+                                      context: context,
+                                      initialDate: _selectedExpiryDate.isBefore(
+                                        DateTime.now().subtract(
+                                          const Duration(days: 1),
+                                        ),
+                                      )
+                                          ? DateTime.now()
+                                          : _selectedExpiryDate,
+                                      firstDate: DateTime.now(),
+                                      lastDate: DateTime.now()
+                                          .add(const Duration(days: 365)),
+                                    );
+                                    if (picked != null) {
+                                      setState(() {
+                                        _selectedExpiryDate = picked;
+                                        _hasPickedExpiryDate = true;
+                                      });
+                                    }
+                                  },
+                                  child: Container(
+                                    height: 42,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
                                     ),
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      const Icon(
-                                        Icons.calendar_today_outlined,
-                                        color: Color(0xFF475569),
-                                        size: 16,
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                        color: _DealCreationBottomSheetState
+                                            ._fieldBorder,
                                       ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Text(
-                                          '${_selectedExpiryDate.day.toString().padLeft(2, '0')}/${_selectedExpiryDate.month.toString().padLeft(2, '0')}/${_selectedExpiryDate.year}',
-                                          style: TextStyle(
-                                            color: _hasPickedExpiryDate
-                                                ? const Color(0xFF0F172A)
-                                                : const Color(0xFF475569),
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w600,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        const Icon(
+                                          Icons.calendar_today_outlined,
+                                          color: Color(0xFF475569),
+                                          size: 16,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            '${_selectedExpiryDate.day.toString().padLeft(2, '0')}/${_selectedExpiryDate.month.toString().padLeft(2, '0')}/${_selectedExpiryDate.year}',
+                                            style: TextStyle(
+                                              color: _hasPickedExpiryDate
+                                                  ? const Color(0xFF0F172A)
+                                                  : const Color(0xFF475569),
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w600,
+                                            ),
                                           ),
                                         ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              _buildLabel('Expiry Time'),
-                              const SizedBox(height: 6),
-                              InkWell(
-                                borderRadius: BorderRadius.circular(8),
-                                onTap: () async {
-                                  final pickedTime = await showTimePicker(
-                                    context: context,
-                                    initialTime: _selectedExpiryTime,
-                                  );
-                                  if (pickedTime != null) {
-                                    setState(() {
-                                      _selectedExpiryTime = pickedTime;
-                                      _hasPickedExpiryTime = true;
-                                    });
-                                  }
-                                },
-                                child: Container(
-                                  height: 42,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white,
-                                    borderRadius: BorderRadius.circular(8),
-                                    border: Border.all(
-                                      color: _DealCreationBottomSheetState
-                                          ._fieldBorder,
+                                      ],
                                     ),
                                   ),
-                                  child: Row(
-                                    children: [
-                                      const Icon(
-                                        Icons.access_time,
-                                        color: Color(0xFF475569),
-                                        size: 17,
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                _buildLabel(_cfg.expiryTimeLabel),
+                                const SizedBox(height: 6),
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(8),
+                                  onTap: () async {
+                                    final pickedTime = await showTimePicker(
+                                      context: context,
+                                      initialTime: _selectedExpiryTime,
+                                    );
+                                    if (pickedTime != null) {
+                                      setState(() {
+                                        _selectedExpiryTime = pickedTime;
+                                        _hasPickedExpiryTime = true;
+                                      });
+                                    }
+                                  },
+                                  child: Container(
+                                    height: 42,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                        color: _DealCreationBottomSheetState
+                                            ._fieldBorder,
                                       ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Text(
-                                          '${_selectedExpiryTime.hour.toString().padLeft(2, '0')}:${_selectedExpiryTime.minute.toString().padLeft(2, '0')}',
-                                          style: TextStyle(
-                                            color: _hasPickedExpiryTime
-                                                ? const Color(0xFF0F172A)
-                                                : const Color(0xFF475569),
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w600,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        const Icon(
+                                          Icons.access_time,
+                                          color: Color(0xFF475569),
+                                          size: 17,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            '${_selectedExpiryTime.hour.toString().padLeft(2, '0')}:${_selectedExpiryTime.minute.toString().padLeft(2, '0')}',
+                                            style: TextStyle(
+                                              color: _hasPickedExpiryTime
+                                                  ? const Color(0xFF0F172A)
+                                                  : const Color(0xFF475569),
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w600,
+                                            ),
                                           ),
                                         ),
-                                      ),
-                                      const Icon(
-                                        Icons.keyboard_arrow_down,
-                                        color: Color(0xFF475569),
-                                        size: 18,
-                                      ),
-                                    ],
+                                        const Icon(
+                                          Icons.keyboard_arrow_down,
+                                          color: Color(0xFF475569),
+                                          size: 18,
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
+                        ],
+                      ),
+                    ],
 
                     if (inlineValidationError != null) ...[
                       const SizedBox(height: 12),
@@ -1596,181 +1586,140 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                 ),
               ),
 
-              const SizedBox(height: 20),
+              if (_cfg.showSwipeCountSection) ...[
+                const SizedBox(height: 20),
 
-              // Step 3: Deal Swipe Count
-              _buildStepHeader(
-                stepNumber: '3',
-                title: 'Deal Swipe Count',
-                subtitle:
-                    'How many times can each user swipe to claim this deal?',
-                showInfoIcon: true,
-              ),
-              const SizedBox(height: 12),
+                // Step 3: Deal Swipe Count
+                _buildStepHeader(
+                  stepNumber: '3',
+                  title: _cfg.step3Title,
+                  subtitle: _cfg.step3Subtitle,
+                  showInfoIcon: true,
+                ),
+                const SizedBox(height: 12),
 
-              Row(
-                children: [
-                  for (int i = 0; i < const [1, 2, 3, 5, 10].length; i++) ...[
-                    if (i > 0) const SizedBox(width: 6),
-                    Expanded(
-                      child: Builder(
-                        builder: (_) {
-                          final int countVal = const [1, 2, 3, 5, 10][i];
-                          final bool isSelected =
-                              _selectedSwipeLimit == countVal;
-                          return InkWell(
-                            borderRadius: BorderRadius.circular(8),
-                            onTap: () {
-                              setState(() {
-                                _selectedSwipeLimit = countVal;
-                                _swipeLimitController.text =
-                                    countVal.toString();
-                                _maxRedemptionsController.text =
-                                    countVal.toString();
-                              });
-                            },
-                            child: Container(
-                              height: 36,
-                              decoration: BoxDecoration(
-                                color: isSelected
-                                    ? _DealCreationBottomSheetState._darkGreen
-                                    : const Color(0xFFEEF3F0),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              alignment: Alignment.center,
-                              child: Text(
-                                countVal == 1 ? '1 Time' : '$countVal Times',
-                                style: TextStyle(
-                                  color: isSelected
-                                      ? Colors.white
-                                      : const Color(0xFF1E293B),
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
+                _buildSwipePresetsRow(),
+
+                if (_cfg.allowCustomSwipeCount) ...[
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Text(
+                        _cfg.customSwipeLabel,
+                        style: const TextStyle(
+                          color: Color(0xFF1E293B),
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Container(
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                            color: _DealCreationBottomSheetState._fieldBorder,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            InkWell(
+                              onTap: () {
+                                if (_selectedSwipeLimit > 1) {
+                                  setState(() {
+                                    _selectedSwipeLimit--;
+                                    _swipeLimitController.text =
+                                        _selectedSwipeLimit.toString();
+                                    _maxRedemptionsController.text =
+                                        _selectedSwipeLimit.toString();
+                                  });
+                                }
+                              },
+                              child: Container(
+                                width: 32,
+                                height: 32,
+                                decoration: const BoxDecoration(
+                                  color: Color(0xFFE6ECE9),
+                                  borderRadius: BorderRadius.horizontal(
+                                    left: Radius.circular(5),
+                                  ),
+                                ),
+                                child: const Icon(
+                                  Icons.remove,
+                                  size: 16,
+                                  color: Color(0xFF1E293B),
                                 ),
                               ),
                             ),
-                          );
-                        },
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-
-              const SizedBox(height: 12),
-
-              Row(
-                children: [
-                  const Text(
-                    'Custom swipe count:',
-                    style: TextStyle(
-                      color: Color(0xFF1E293B),
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Container(
-                    height: 32,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(
-                        color: _DealCreationBottomSheetState._fieldBorder,
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        InkWell(
-                          onTap: () {
-                            if (_selectedSwipeLimit > 1) {
-                              setState(() {
-                                _selectedSwipeLimit--;
-                                _swipeLimitController.text =
-                                    _selectedSwipeLimit.toString();
-                                _maxRedemptionsController.text =
-                                    _selectedSwipeLimit.toString();
-                              });
-                            }
-                          },
-                          child: Container(
-                            width: 32,
-                            height: 32,
-                            decoration: const BoxDecoration(
-                              color: Color(0xFFE6ECE9),
-                              borderRadius: BorderRadius.horizontal(
-                                left: Radius.circular(5),
+                            SizedBox(
+                              width: 52,
+                              height: 32,
+                              child: TextField(
+                                controller: _swipeLimitController,
+                                keyboardType: TextInputType.number,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: Color(0xFF0F172A),
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                                decoration: const InputDecoration(
+                                  border: InputBorder.none,
+                                  isDense: true,
+                                  contentPadding:
+                                      EdgeInsets.symmetric(vertical: 7),
+                                ),
+                                onChanged: (val) {
+                                  final parsed = int.tryParse(val.trim());
+                                  if (parsed != null && parsed >= 1) {
+                                    final clamped =
+                                        parsed.clamp(1, _cfg.maxSwipeCount);
+                                    setState(() {
+                                      _selectedSwipeLimit = clamped;
+                                      _maxRedemptionsController.text =
+                                          clamped.toString();
+                                    });
+                                  }
+                                },
                               ),
                             ),
-                            child: const Icon(
-                              Icons.remove,
-                              size: 16,
-                              color: Color(0xFF1E293B),
-                            ),
-                          ),
-                        ),
-                        SizedBox(
-                          width: 52,
-                          height: 32,
-                          child: TextField(
-                            controller: _swipeLimitController,
-                            keyboardType: TextInputType.number,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              color: Color(0xFF0F172A),
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                            ),
-                            decoration: const InputDecoration(
-                              border: InputBorder.none,
-                              isDense: true,
-                              contentPadding:
-                                  EdgeInsets.symmetric(vertical: 7),
-                            ),
-                            onChanged: (val) {
-                              final parsed = int.tryParse(val.trim());
-                              if (parsed != null && parsed >= 1) {
-                                setState(() {
-                                  _selectedSwipeLimit = parsed;
-                                  _maxRedemptionsController.text =
-                                      parsed.toString();
-                                });
-                              }
-                            },
-                          ),
-                        ),
-                        InkWell(
-                          onTap: () {
-                            setState(() {
-                              _selectedSwipeLimit++;
-                              _swipeLimitController.text =
-                                  _selectedSwipeLimit.toString();
-                              _maxRedemptionsController.text =
-                                  _selectedSwipeLimit.toString();
-                            });
-                          },
-                          child: Container(
-                            width: 32,
-                            height: 32,
-                            decoration: const BoxDecoration(
-                              color: Color(0xFFE6ECE9),
-                              borderRadius: BorderRadius.horizontal(
-                                right: Radius.circular(5),
+                            InkWell(
+                              onTap: () {
+                                if (_selectedSwipeLimit < _cfg.maxSwipeCount) {
+                                  setState(() {
+                                    _selectedSwipeLimit++;
+                                    _swipeLimitController.text =
+                                        _selectedSwipeLimit.toString();
+                                    _maxRedemptionsController.text =
+                                        _selectedSwipeLimit.toString();
+                                  });
+                                }
+                              },
+                              child: Container(
+                                width: 32,
+                                height: 32,
+                                decoration: const BoxDecoration(
+                                  color: Color(0xFFE6ECE9),
+                                  borderRadius: BorderRadius.horizontal(
+                                    right: Radius.circular(5),
+                                  ),
+                                ),
+                                child: const Icon(
+                                  Icons.add,
+                                  size: 16,
+                                  color: Color(0xFF1E293B),
+                                ),
                               ),
                             ),
-                            child: const Icon(
-                              Icons.add,
-                              size: 16,
-                              color: Color(0xFF1E293B),
-                            ),
-                          ),
+                          ],
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ],
-              ),
+              ],
 
               const SizedBox(height: 22),
 
@@ -1789,9 +1738,9 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                             borderRadius: BorderRadius.circular(10),
                           ),
                         ),
-                        child: const Text(
-                          'Cancel',
-                          style: TextStyle(
+                        child: Text(
+                          _cfg.cancelButtonText,
+                          style: const TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w800,
                           ),
@@ -1806,16 +1755,15 @@ extension _DealCreationBottomSheetUiPart on _DealCreationBottomSheetState {
                       child: ElevatedButton(
                         onPressed: _handleSave,
                         style: ElevatedButton.styleFrom(
-                          backgroundColor:
-                              _DealCreationBottomSheetState._darkGreen,
+                          backgroundColor: _accentPrimary,
                           elevation: 0,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(10),
                           ),
                         ),
-                        child: const Text(
-                          'Save deal',
-                          style: TextStyle(
+                        child: Text(
+                          _cfg.saveButtonText,
+                          style: const TextStyle(
                             color: Colors.white,
                             fontSize: 15,
                             fontWeight: FontWeight.w800,

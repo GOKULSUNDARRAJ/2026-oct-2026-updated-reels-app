@@ -52,6 +52,7 @@ class DealClaimBottomSheet extends StatefulWidget {
 class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
   bool _isClaimed = false;
   bool _isDragging = false;
+  bool _isOwnShopDeal = false;
   double _dragPosition = 0.0;
   int _usedSwipes = 0;
   final double _buttonWidth = 70.0;
@@ -88,13 +89,48 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
   Future<void> _checkAlreadyClaimed() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final currentUser = prefs.getString('userName') ?? 'guest';
+      final currentUser = (prefs.getString('userName') ?? prefs.getString('username') ?? 'guest').trim();
+      final currentUserId = prefs.getInt('userId')?.toString() ?? '';
+      final currentRole = (prefs.getString('userRole') ?? '').trim().toLowerCase();
+      final sourceItem = widget.dealData['sourceItem'] is Map<String, dynamic>
+          ? widget.dealData['sourceItem'] as Map<String, dynamic>
+          : null;
+      final dealOwnerName = (widget.dealData['username'] ??
+              widget.dealData['shopName'] ??
+              widget.dealData['brandName'] ??
+              sourceItem?['username'] ??
+              '')
+          .toString()
+          .trim();
+      final dealOwnerId = (widget.dealData['userId'] ?? sourceItem?['userId'] ?? '').toString().trim();
+
+      final bool isOwner = (SwipeTrackerService.isShopAdminApp) ||
+          currentRole == 'shopowner' ||
+          currentRole == 'shop' ||
+          currentRole == 'admin' ||
+          (currentUserId.isNotEmpty && dealOwnerId.isNotEmpty && currentUserId == dealOwnerId) ||
+          (currentUser.isNotEmpty &&
+              dealOwnerName.isNotEmpty &&
+              currentUser.toLowerCase() == dealOwnerName.toLowerCase());
+
+      if (isOwner) {
+        if (mounted) {
+          setState(() {
+            _isOwnShopDeal = true;
+            _usedSwipes = 0;
+            _isClaimed = false;
+          });
+        }
+        return;
+      }
+
       final claimedList = prefs.getStringList('claimed_deals_$currentUser') ?? [];
       final countKey = 'claimed_count_${currentUser}_$_dealUniqueKey';
       int used = prefs.getInt(countKey) ?? (claimedList.contains(_dealUniqueKey) ? _maxSwipes : 0);
       if (used > _maxSwipes) used = _maxSwipes;
       if (mounted) {
         setState(() {
+          _isOwnShopDeal = false;
           _usedSwipes = used;
           _isClaimed = _usedSwipes >= _maxSwipes;
         });
@@ -103,6 +139,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
   }
 
   Future<void> _markDealClaimed() async {
+    if (_isOwnShopDeal || SwipeTrackerService.isShopAdminApp) return;
     try {
       final prefs = await SharedPreferences.getInstance();
       final currentUser = prefs.getString('userName') ?? 'guest';
@@ -130,6 +167,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
   }
 
   Future<void> _confirmAndClaimDeal(BuildContext context, double maxDrag, String shopName) async {
+    if (_isOwnShopDeal || SwipeTrackerService.isShopAdminApp) return;
     HapticFeedback.mediumImpact();
     final int maxSwipes = _maxSwipes;
     final int nextSwipeNum = (_usedSwipes + 1).clamp(1, maxSwipes);
@@ -284,12 +322,10 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
         .toString();
     final originalPrice = (mergedDeal['originalPrice'] ?? '')
         .toString()
-        .trim()
-        .replaceAll('£', '₹');
+        .trim();
     final discount = (mergedDeal['discount'] ?? '')
         .toString()
-        .trim()
-        .replaceAll('£', '₹');
+        .trim();
     final extraDetail = (mergedDeal['extraDetail'] ?? '').toString().trim();
     final availableThrough = (mergedDeal['availableThrough'] ?? '').toString().trim();
     final description = mergedDeal['dealDescription']?.toString() ??
@@ -455,7 +491,9 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                                   border: Border.all(color: Colors.white30),
                                 ),
                                 child: Text(
-                                  'SWIPES: $_usedSwipes/$_maxSwipes',
+                                  _isOwnShopDeal
+                                      ? 'LIMIT: $_maxSwipes ${_maxSwipes == 1 ? 'SWIPE' : 'SWIPES'}'
+                                      : 'SWIPES: $_usedSwipes/$_maxSwipes',
                                   style: const TextStyle(
                                     color: Colors.white,
                                     fontSize: 10,
@@ -636,18 +674,26 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
                         decoration: BoxDecoration(
-                          color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFFECFDF5) : const Color(0xFFFFF0F2),
+                          color: _isOwnShopDeal
+                              ? const Color(0xFFEFF6FF)
+                              : ((_isClaimed || _usedSwipes > 0) ? const Color(0xFFECFDF5) : const Color(0xFFFFF0F2)),
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(
-                            color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFFA7F3D0) : const Color(0xFFFFB3C0),
+                            color: _isOwnShopDeal
+                                ? const Color(0xFFBFDBFE)
+                                : ((_isClaimed || _usedSwipes > 0) ? const Color(0xFFA7F3D0) : const Color(0xFFFFB3C0)),
                           ),
                         ),
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Icon(
-                              (_isClaimed || _usedSwipes > 0) ? Icons.verified_rounded : Icons.storefront_rounded,
-                              color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFF059669) : const Color(0xFFEF0028),
+                              _isOwnShopDeal
+                                  ? Icons.visibility_outlined
+                                  : ((_isClaimed || _usedSwipes > 0) ? Icons.verified_rounded : Icons.storefront_rounded),
+                              color: _isOwnShopDeal
+                                  ? const Color(0xFF1D4ED8)
+                                  : ((_isClaimed || _usedSwipes > 0) ? const Color(0xFF059669) : const Color(0xFFEF0028)),
                               size: 20,
                             ),
                             const SizedBox(width: 10),
@@ -656,26 +702,34 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    _isClaimed
-                                        ? 'Offer Redeemed ($_usedSwipes/$_maxSwipes Swipes Used)'
-                                        : (_usedSwipes > 0
-                                            ? 'Swiped $_usedSwipes/$_maxSwipes · ${_maxSwipes - _usedSwipes} Swipe(s) Left'
-                                            : 'Claim in Front of Shop Only · ${_maxSwipes == 1 ? '1-Time Swipe' : '$_maxSwipes Swipes Allowed'}'),
+                                    _isOwnShopDeal
+                                        ? 'Shop Deal Preview · ${_maxSwipes == 1 ? '1-Time Swipe' : '$_maxSwipes Swipes / User'}'
+                                        : (_isClaimed
+                                            ? 'Offer Redeemed ($_usedSwipes/$_maxSwipes Swipes Used)'
+                                            : (_usedSwipes > 0
+                                                ? 'Swiped $_usedSwipes/$_maxSwipes · ${_maxSwipes - _usedSwipes} Swipe(s) Left'
+                                                : 'Claim in Front of Shop Only · ${_maxSwipes == 1 ? '1-Time Swipe' : '$_maxSwipes Swipes Allowed'}')),
                                     style: TextStyle(
-                                      color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFF065F46) : const Color(0xFF99001A),
+                                      color: _isOwnShopDeal
+                                          ? const Color(0xFF1E3A8A)
+                                          : ((_isClaimed || _usedSwipes > 0) ? const Color(0xFF065F46) : const Color(0xFF99001A)),
                                       fontSize: 12.5,
                                       fontWeight: FontWeight.w800,
                                     ),
                                   ),
                                   const SizedBox(height: 3),
                                   Text(
-                                    _isClaimed
-                                        ? 'Show this screen to the shop staff. All $_maxSwipes allowed swipe(s) for this deal have been used.'
-                                        : (_usedSwipes > 0
-                                            ? 'Show this screen to the shop staff! You still have ${_maxSwipes - _usedSwipes} swipe(s) remaining on this deal.'
-                                            : 'Please swipe only in front of the shop staff at the counter. You can swipe to claim this offer up to $_maxSwipes time${_maxSwipes == 1 ? '' : 's'}!'),
+                                    _isOwnShopDeal
+                                        ? 'Only customers using the RedCherry app can swipe & claim this deal. Self-swipes from the shop account are disabled and not counted in analytics.'
+                                        : (_isClaimed
+                                            ? 'Show this screen to the shop staff. All $_maxSwipes allowed swipe(s) for this deal have been used.'
+                                            : (_usedSwipes > 0
+                                                ? 'Show this screen to the shop staff! You still have ${_maxSwipes - _usedSwipes} swipe(s) remaining on this deal.'
+                                                : 'Please swipe only in front of the shop staff at the counter. You can swipe to claim this offer up to $_maxSwipes time${_maxSwipes == 1 ? '' : 's'}!')),
                                     style: TextStyle(
-                                      color: (_isClaimed || _usedSwipes > 0) ? const Color(0xFF047857) : const Color(0xFFC40020),
+                                      color: _isOwnShopDeal
+                                          ? const Color(0xFF1D4ED8)
+                                          : ((_isClaimed || _usedSwipes > 0) ? const Color(0xFF047857) : const Color(0xFFC40020)),
                                       fontSize: 11.5,
                                       height: 1.35,
                                       fontWeight: FontWeight.w500,
@@ -698,7 +752,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
           // Live Swipe Warning Banner when user starts dragging the swipe handle
           AnimatedSize(
             duration: const Duration(milliseconds: 180),
-            child: (_isDragging && !_isClaimed)
+            child: (!_isOwnShopDeal && _isDragging && !_isClaimed)
                 ? Container(
                     margin: const EdgeInsets.only(bottom: 10),
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
@@ -729,7 +783,7 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
                 : const SizedBox.shrink(),
           ),
 
-          // Swipe to Claim Action Button
+          // Swipe to Claim Action Button (Preview Only for Shop Owners)
           _buildSwipeWidget(context, shopName),
         ],
       ),
@@ -738,6 +792,43 @@ class _DealClaimBottomSheetState extends State<DealClaimBottomSheet> {
 
   Widget _buildSwipeWidget(BuildContext context, String shopName) {
     final int maxSwipes = _maxSwipes;
+    if (_isOwnShopDeal || SwipeTrackerService.isShopAdminApp) {
+      return GestureDetector(
+        onTap: () {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              backgroundColor: const Color(0xFF1E293B),
+              behavior: SnackBarBehavior.floating,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              content: const Text(
+                'Preview only — customers swipe & claim this deal in RedCherry.',
+                style: TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600),
+              ),
+            ),
+          );
+        },
+        child: Container(
+          width: double.infinity,
+          height: _containerHeight,
+          decoration: BoxDecoration(
+            color: const Color(0xFFF1F5F9),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0xFFCBD5E1)),
+          ),
+          child: const Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.storefront_rounded, color: Color(0xFF475569), size: 20),
+              SizedBox(width: 8),
+              Text(
+                'Your Shop Deal · Preview Only',
+                style: TextStyle(color: Color(0xFF334155), fontSize: 14.5, fontWeight: FontWeight.w800),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     if (_isClaimed) {
       return GestureDetector(
         onTap: () {

@@ -186,6 +186,79 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
 
   final ImagePicker _picker = ImagePicker();
 
+  void _showComingNextVersionDialog(String featureName, {bool isInstagram = false}) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        contentPadding: const EdgeInsets.fromLTRB(24, 24, 24, 18),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 56,
+              height: 56,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(
+                  colors: isInstagram
+                      ? const [Color(0xFF833AB4), Color(0xFFFD1D1D), Color(0xFFFCB045)]
+                      : const [Color(0xFF7C3AED), Color(0xFFEF0028)],
+                ),
+              ),
+              child: Icon(
+                isInstagram ? Icons.camera_alt_rounded : Icons.auto_awesome,
+                color: Colors.white,
+                size: 28,
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              '$featureName — Coming Soon',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Color(0xFF0F172A),
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '$featureName will be released in the next version. Stay tuned!',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Color(0xFF475569),
+                fontSize: 14,
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              height: 44,
+              child: ElevatedButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF0F172A),
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                child: const Text(
+                  'OK',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _openAIGenerationPage({
     String? mediaPath,
     bool isVideo = false,
@@ -1081,7 +1154,7 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
                         Align(
                           alignment: Alignment.centerRight,
                           child: GestureDetector(
-                            onTap: () => _openAIGenerationPage(),
+                            onTap: () => _showComingNextVersionDialog('AI Edit'),
                             behavior: HitTestBehavior.opaque,
                             child: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -1121,7 +1194,7 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
                   ),
                 ),
 
-                // 2. Drafts, Templates & Instagram Row (Only visible in REEL mode)
+                // 2. Drafts & Instagram Row (Only visible in REEL mode)
                 if (_activeMode == 'REEL')
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -1141,33 +1214,13 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
                             ),
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: ElevatedButton.icon(
-                            onPressed: _showTemplatesSheet,
-                            icon: const Icon(Icons.copy_rounded, size: 17),
-                            label: const Text('Templates', overflow: TextOverflow.ellipsis),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFF1C1C1E),
-                              foregroundColor: Colors.white,
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                              padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 6),
-                              elevation: 0,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: 10),
                         Expanded(
                           child: ValueListenableBuilder<int>(
                             valueListenable: InstagramSyncService.instance.pendingCountNotifier,
                             builder: (context, igCount, _) {
                               return ElevatedButton.icon(
-                                onPressed: () {
-                                  Navigator.push(
-                                    context,
-                                    MaterialPageRoute(builder: (_) => const InstagramSyncScreen()),
-                                  );
-                                },
+                                onPressed: () => _showComingNextVersionDialog('Instagram Sync', isInstagram: true),
                                 icon: const Icon(Icons.camera_alt_rounded, size: 17, color: Color(0xFFFD1D1D)),
                                 label: Text(
                                   igCount > 0 ? 'IG ($igCount)' : 'Instagram',
@@ -1503,6 +1556,10 @@ class _NewMediaScreenState extends State<NewMediaScreen> {
     final bool isAiTab = mode == 'AI EDIT';
     return GestureDetector(
       onTap: () {
+        if (isAiTab) {
+          _showComingNextVersionDialog('AI Edit');
+          return;
+        }
         setState(() {
           _activeMode = mode;
           _selectedIndices.clear();

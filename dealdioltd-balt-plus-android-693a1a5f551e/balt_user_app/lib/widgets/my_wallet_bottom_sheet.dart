@@ -5,6 +5,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../mydd_auth_service.dart';
 import '../screens/invite_friends_screen.dart';
+import '../screens/location_picker_screen.dart';
 import '../screens/my_deals_screen.dart';
 import '../screens/product_detail_screen.dart';
 import 'my_dd_qr_bottom_sheet.dart';
@@ -530,10 +531,14 @@ class WalletStoreItem {
 
 class MyWalletBottomSheet extends StatefulWidget {
   final bool isEmbeddedInline;
+  final String? currentCity;
+  final ValueChanged<String>? onLocationChanged;
 
   const MyWalletBottomSheet({
     super.key,
     this.isEmbeddedInline = false,
+    this.currentCity,
+    this.onLocationChanged,
   });
 
   static List<WalletStoreItem> _cachedStores = [];
@@ -645,13 +650,38 @@ class MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
   void initState() {
     super.initState();
     _userQrData = MyWalletBottomSheet._cachedQrData;
+    if (widget.currentCity != null && widget.currentCity!.trim().isNotEmpty) {
+      _userCity = widget.currentCity!.trim();
+      MyWalletBottomSheet._cachedCity = _userCity;
+    }
     if (MyWalletBottomSheet._cachedStores.isNotEmpty) {
       _storeItems = List<WalletStoreItem>.from(MyWalletBottomSheet._cachedStores);
-      _userCity = MyWalletBottomSheet._cachedCity;
+      if (widget.currentCity == null || widget.currentCity!.trim().isEmpty) {
+        _userCity = MyWalletBottomSheet._cachedCity;
+      }
       _effectiveToken = MyWalletBottomSheet._cachedToken;
       _isLoading = false;
     }
     _loadWalletData(silent: _storeItems.isNotEmpty);
+  }
+
+  @override
+  void didUpdateWidget(covariant MyWalletBottomSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final nextCity = widget.currentCity?.trim() ?? '';
+    if (nextCity.isNotEmpty && nextCity != oldWidget.currentCity?.trim() && nextCity != _userCity) {
+      setState(() {
+        _userCity = nextCity;
+        MyWalletBottomSheet._cachedCity = nextCity;
+      });
+    }
+  }
+
+  String _formatLocationChipLabel(String raw, {int maxChars = 14}) {
+    final clean = raw.trim();
+    if (clean.isEmpty) return 'Location';
+    if (clean.length <= maxChars) return clean;
+    return '${clean.substring(0, maxChars).trimRight()}...';
   }
 
   Future<void> _loadWalletData({bool silent = false}) async {
@@ -970,48 +1000,61 @@ class MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                   'My Wallet',
                   style: TextStyle(
                     color: Color(0xFF1E1035),
-                    fontSize: 24,
+                    fontSize: 22,
                     fontWeight: FontWeight.w900,
                     letterSpacing: -0.3,
                   ),
                 ),
-                const Spacer(),
+                const SizedBox(width: 8),
 
-                // Show Location / Store Filter Chip (only show "All Stores" filter if multiple stores)
-                GestureDetector(
-                  onTap: storesToRender.length > 1 ? _showLocationPicker : null,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.03),
-                          blurRadius: 4,
-                          offset: const Offset(0, 1),
+                // Always-tappable Location / Store Filter Chip with length limit (never overlaps title or History)
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: GestureDetector(
+                      onTap: _showLocationPicker,
+                      child: Container(
+                        constraints: const BoxConstraints(maxWidth: 145),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withOpacity(0.03),
+                              blurRadius: 4,
+                              offset: const Offset(0, 1),
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.location_on_outlined, size: 14, color: Color(0xFF4C2A7C)),
-                        const SizedBox(width: 4),
-                        Text(
-                          storesToRender.length > 1 ? _selectedLocation : _userCity,
-                          style: const TextStyle(
-                            color: Color(0xFF1E1035),
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.location_on_outlined, size: 14, color: Color(0xFF4C2A7C)),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                _formatLocationChipLabel(
+                                  _selectedLocation != 'All Stores'
+                                      ? _selectedLocation
+                                      : (storesToRender.length > 1 ? _selectedLocation : _userCity),
+                                  maxChars: 14,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Color(0xFF1E1035),
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            const Icon(Icons.arrow_drop_down_rounded, size: 18, color: Color(0xFF64748B)),
+                          ],
                         ),
-                        if (storesToRender.length > 1) ...[
-                          const SizedBox(width: 2),
-                          const Icon(Icons.arrow_drop_down_rounded, size: 18, color: Color(0xFF64748B)),
-                        ],
-                      ],
+                      ),
                     ),
                   ),
                 ),
@@ -1123,18 +1166,20 @@ class MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
           // Main Content: inline vertical flow inside parent CustomScrollView,
           // or Expanded scrollable list inside modal bottom sheet.
           if (widget.isEmbeddedInline)
-            (displayedStores.isEmpty
-                ? emptyOrLoadingView
-                : Padding(
-                    padding: const EdgeInsets.only(bottom: 24),
-                    child: Column(
+            Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.of(context).padding.bottom + 120,
+              ),
+              child: displayedStores.isEmpty
+                  ? emptyOrLoadingView
+                  : Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         for (int index = 0; index < displayedStores.length; index++)
                           buildStoreCardItem(index),
                       ],
                     ),
-                  ))
+            )
           else
             Expanded(
               child: displayedStores.isEmpty
@@ -1144,7 +1189,9 @@ class MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                       onRefresh: _loadWalletData,
                       child: ListView.builder(
                         physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
-                        padding: const EdgeInsets.only(bottom: 24),
+                        padding: EdgeInsets.only(
+                          bottom: MediaQuery.of(context).padding.bottom + 32,
+                        ),
                         itemCount: displayedStores.length + 1,
                         itemBuilder: (context, index) => index == 0
                             ? _buildUserQrCard()
@@ -2558,16 +2605,6 @@ class MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                         size: 160.0,
                       ),
                     ),
-                    const SizedBox(height: 12),
-                    Text(
-                      card.giftCardUUID,
-                      style: const TextStyle(
-                        color: Color(0xFF64748B),
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 1.0,
-                      ),
-                    ),
                   ],
                 ),
               ),
@@ -3019,16 +3056,6 @@ class MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                         size: 160.0,
                       ),
                     ),
-                    const SizedBox(height: 12),
-                    Text(
-                      voucherCode,
-                      style: const TextStyle(
-                        color: Color(0xFF64748B),
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 1.0,
-                      ),
-                    ),
                   ],
                 ),
               ),
@@ -3105,6 +3132,28 @@ class MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
     );
   }
 
+  Future<void> _openMapLocationPicker() async {
+    final picked = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => BaltMapLocationPickerScreen(initialCity: _userCity),
+      ),
+    );
+    if (picked != null && picked.trim().isNotEmpty && mounted) {
+      final clean = picked.trim();
+      setState(() {
+        _userCity = clean;
+        _selectedLocation = 'All Stores';
+        _selectedStoreIndex = -1;
+        MyWalletBottomSheet._cachedCity = clean;
+      });
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('user_selected_city', clean);
+      widget.onLocationChanged?.call(clean);
+      _loadWalletData(silent: true);
+    }
+  }
+
   void _showLocationPicker() {
     showModalBottomSheet(
       context: context,
@@ -3147,7 +3196,57 @@ class MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                     fontWeight: FontWeight.bold,
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 12),
+                // Direct Map Picker option so user can always change pinned location
+                InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _openMapLocationPicker();
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF5F6),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFFFFC5CE)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.map_outlined, color: Color(0xFFEF0028), size: 20),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Pick Location on Map',
+                                style: TextStyle(
+                                  color: Color(0xFFEF0028),
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              if (_userCity.trim().isNotEmpty)
+                                Text(
+                                  'Current: $_userCity',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Color(0xFF64748B),
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        const Icon(Icons.chevron_right_rounded, color: Color(0xFFEF0028), size: 22),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
                 Flexible(
                   child: ListView(
                     shrinkWrap: true,

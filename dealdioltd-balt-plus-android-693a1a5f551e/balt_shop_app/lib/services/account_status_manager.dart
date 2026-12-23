@@ -7,6 +7,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import '../api_config.dart';
 import '../login_screen.dart';
 import '../widgets/reel_player.dart';
+import 'set_deal_config_service.dart';
 
 /// Centralized Global Account Status & Real-Time Event Manager.
 class AccountStatusManager with WidgetsBindingObserver {
@@ -164,6 +165,10 @@ class AccountStatusManager with WidgetsBindingObserver {
     debugPrint("LOGCAT_DEBUG: [AccountStatusManager] Received SSE event='$event', data='$rawData'");
     try {
       final Map<String, dynamic> data = jsonDecode(rawData);
+      if (event == 'set_deal_config_updated') {
+        SetDealConfigService.instance.applyRealtimePayload(data);
+        return;
+      }
       if (event == 'account_status_changed' || event == 'shop_status_changed' || data.containsKey('status')) {
         handleStatusChangeEvent(data);
       }

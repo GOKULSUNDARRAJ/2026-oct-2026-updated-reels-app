@@ -749,48 +749,62 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                   'My Wallet',
                   style: TextStyle(
                     color: Color(0xFF1E1035),
-                    fontSize: 24,
+                    fontSize: 22,
                     fontWeight: FontWeight.w900,
                     letterSpacing: -0.3,
                   ),
                 ),
-                const Spacer(),
+                const SizedBox(width: 8),
 
-                // Show Location / Store Filter Chip (only show "All Stores" filter if multiple stores)
-                GestureDetector(
-                  onTap: storesToRender.length > 1 ? _showLocationPicker : null,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.03),
-                          blurRadius: 4,
-                          offset: const Offset(0, 1),
+                // Always-tappable compact Location / Store Filter Chip with length limit
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: GestureDetector(
+                      onTap: _showLocationPicker,
+                      child: Container(
+                        constraints: const BoxConstraints(maxWidth: 145),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withOpacity(0.03),
+                              blurRadius: 4,
+                              offset: const Offset(0, 1),
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.location_on_outlined, size: 14, color: Color(0xFF4C2A7C)),
-                        const SizedBox(width: 4),
-                        Text(
-                          storesToRender.length > 1 ? _selectedLocation : _userCity,
-                          style: const TextStyle(
-                            color: Color(0xFF1E1035),
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.location_on_outlined, size: 14, color: Color(0xFF4C2A7C)),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                () {
+                                  final raw = (_selectedLocation != 'All Stores')
+                                      ? _selectedLocation
+                                      : (storesToRender.length > 1 ? _selectedLocation : _userCity);
+                                  final clean = raw.trim();
+                                  return clean.length > 14 ? '${clean.substring(0, 14)}...' : clean;
+                                }(),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Color(0xFF1E1035),
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            const Icon(Icons.arrow_drop_down_rounded, size: 18, color: Color(0xFF64748B)),
+                          ],
                         ),
-                        if (storesToRender.length > 1) ...[
-                          const SizedBox(width: 2),
-                          const Icon(Icons.arrow_drop_down_rounded, size: 18, color: Color(0xFF64748B)),
-                        ],
-                      ],
+                      ),
                     ),
                   ),
                 ),
@@ -2205,16 +2219,6 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                         size: 160.0,
                       ),
                     ),
-                    const SizedBox(height: 12),
-                    Text(
-                      card.giftCardUUID,
-                      style: const TextStyle(
-                        color: Color(0xFF64748B),
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 1.0,
-                      ),
-                    ),
                   ],
                 ),
               ),
@@ -2664,16 +2668,6 @@ class _MyWalletBottomSheetState extends State<MyWalletBottomSheet> {
                         data: voucherCode,
                         version: QrVersions.auto,
                         size: 160.0,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      voucherCode,
-                      style: const TextStyle(
-                        color: Color(0xFF64748B),
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 1.0,
                       ),
                     ),
                   ],

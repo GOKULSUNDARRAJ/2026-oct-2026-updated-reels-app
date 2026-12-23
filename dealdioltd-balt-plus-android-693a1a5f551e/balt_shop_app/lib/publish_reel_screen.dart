@@ -25,6 +25,7 @@ import 'services/reel_upload_manager.dart';
 import 'services/instagram_sync_service.dart';
 import 'widgets/reel_text_overlay.dart';
 import 'widgets/deal_creation_bottom_sheet.dart';
+import 'screens/location_picker_screen.dart';
 import 'audio_cache_manager.dart';
 
 part 'publish_reel_deal_modal_part.dart';
@@ -121,16 +122,58 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
   List<Map<String, dynamic>> _audioClipsData = [];
   List<AudioPlayer> _audioPlayersList = [];
 
-  final List<String> _suggestedLocations = [
-    'Chennai, India',
-    'Chennai, Tamilnadu',
-    'Kodambakkam',
-  ];
+  List<String> _suggestedLocations = <String>[];
+  bool _isLoadingLocations = true;
 
   Map<String, List<Map<String, String>>> _dynamicTemplatesByCategory = {};
   List<String> _dynamicMenuItems = [];
   bool _isLoadingAdminData = false;
   bool _hasFetchedAdminTemplates = false;
+
+  Future<void> _loadDynamicLocations() async {
+    try {
+      final list = await loadDynamicLocationSuggestions(
+        currentSelected: _selectedLocation,
+      );
+      if (!mounted) return;
+      setState(() {
+        _suggestedLocations = list;
+        _isLoadingLocations = false;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _isLoadingLocations = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _openLocationMapPicker() async {
+    final picked = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => BaltMapLocationPickerScreen(
+          initialCity: _selectedLocation ?? '',
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (picked != null && picked.trim().isNotEmpty) {
+      final clean = picked.trim();
+      setState(() {
+        _selectedLocation = clean;
+        _suggestedLocations.removeWhere(
+          (e) => e.toLowerCase() == clean.toLowerCase(),
+        );
+        _suggestedLocations.insert(0, clean);
+      });
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('last_selected_publish_location', clean);
+      } catch (_) {}
+    }
+  }
 
   @override
   void initState() {
@@ -196,6 +239,7 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
     debugPrint("LOGCAT_DEBUG_UPLOAD: exists = ${File(widget.mediaPath).existsSync()}");
     // Do NOT autoplay video or audio — keep static cover until user explicitly taps to preview!
     _fetchAdminTemplatesAndMenuData();
+    _loadDynamicLocations();
   }
 
   Future<void> _fetchAdminTemplatesAndMenuData() async {
@@ -1665,11 +1709,63 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
                       const SizedBox(height: 12),
                     ],
 
-                    // List Options (Add location)
-                    _buildOptionRow(
-                      icon: Icons.location_on_outlined,
-                      title: 'Add location',
-                      onTap: () {},
+                    // List Options (Add location -> opens Interactive Map Picker)
+                    Container(
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: (_selectedLocation != null && _selectedLocation!.trim().isNotEmpty)
+                              ? const Color(0xFF007AFF)
+                              : const Color(0xFFE2E8F0),
+                        ),
+                      ),
+                      child: Material(
+                        color: Colors.transparent,
+                        child: ListTile(
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+                          onTap: _openLocationMapPicker,
+                          leading: Icon(
+                            (_selectedLocation != null && _selectedLocation!.trim().isNotEmpty)
+                                ? Icons.location_on_rounded
+                                : Icons.location_on_outlined,
+                            color: (_selectedLocation != null && _selectedLocation!.trim().isNotEmpty)
+                                ? const Color(0xFFEF0028)
+                                : const Color(0xFF0F172A),
+                            size: 22,
+                          ),
+                          title: Text(
+                            (_selectedLocation != null && _selectedLocation!.trim().isNotEmpty)
+                                ? _selectedLocation!
+                                : 'Add location',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Color(0xFF0F172A),
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (_selectedLocation != null && _selectedLocation!.trim().isNotEmpty)
+                                GestureDetector(
+                                  onTap: () {
+                                    setState(() {
+                                      _selectedLocation = null;
+                                    });
+                                  },
+                                  child: const Padding(
+                                    padding: EdgeInsets.only(right: 6),
+                                    child: Icon(Icons.close_rounded, color: Color(0xFF64748B), size: 19),
+                                  ),
+                                ),
+                              const Icon(Icons.chevron_right, color: Color(0xFF64748B), size: 22),
+                            ],
+                          ),
+                        ),
+                      ),
                     ),
 
                     const SizedBox(height: 12),
@@ -2060,36 +2156,84 @@ class _PublishReelScreenState extends State<PublishReelScreen> {
 
                     const SizedBox(height: 12),
 
-                    // Suggested Location Chips
+                    // Dynamic Suggested Location Chips (GPS + Shop + Recent + Pick on Map)
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: Row(
-                        children: _suggestedLocations.map((loc) {
-                          final isSelected = _selectedLocation == loc;
-                          return Padding(
+                        children: [
+                          Padding(
                             padding: const EdgeInsets.only(right: 8),
-                            child: ChoiceChip(
-                              label: Text(loc),
-                              selected: isSelected,
-                              onSelected: (selected) {
-                                setState(() {
-                                  _selectedLocation = selected ? loc : null;
-                                });
-                              },
-                              backgroundColor: Colors.white,
-                              selectedColor: const Color(0xFF007AFF),
-                              labelStyle: TextStyle(
-                                color: isSelected ? Colors.white : const Color(0xFF334155),
+                            child: ActionChip(
+                              avatar: const Icon(Icons.map_outlined, size: 16, color: Color(0xFFEF0028)),
+                              label: const Text('Pick on Map'),
+                              onPressed: _openLocationMapPicker,
+                              backgroundColor: const Color(0xFFFFF5F6),
+                              labelStyle: const TextStyle(
+                                color: Color(0xFFEF0028),
                                 fontSize: 13,
-                                fontWeight: FontWeight.w600,
+                                fontWeight: FontWeight.w700,
                               ),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(10),
-                                side: BorderSide(color: isSelected ? const Color(0xFF007AFF) : const Color(0xFFE2E8F0)),
+                                side: const BorderSide(color: Color(0xFFFFC5CE)),
                               ),
                             ),
-                          );
-                        }).toList(),
+                          ),
+                          if (_isLoadingLocations && _suggestedLocations.isEmpty)
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: const Color(0xFFE2E8F0)),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  SizedBox(
+                                    width: 13,
+                                    height: 13,
+                                    child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF64748B)),
+                                  ),
+                                  SizedBox(width: 8),
+                                  Text(
+                                    'Detecting nearby locations...',
+                                    style: TextStyle(
+                                      color: Color(0xFF64748B),
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ..._suggestedLocations.map((loc) {
+                            final isSelected = _selectedLocation == loc;
+                            return Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: ChoiceChip(
+                                label: Text(loc),
+                                selected: isSelected,
+                                onSelected: (selected) {
+                                  setState(() {
+                                    _selectedLocation = selected ? loc : null;
+                                  });
+                                },
+                                backgroundColor: Colors.white,
+                                selectedColor: const Color(0xFF007AFF),
+                                labelStyle: TextStyle(
+                                  color: isSelected ? Colors.white : const Color(0xFF334155),
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                  side: BorderSide(color: isSelected ? const Color(0xFF007AFF) : const Color(0xFFE2E8F0)),
+                                ),
+                              ),
+                            );
+                          }),
+                        ],
                       ),
                     ),
 

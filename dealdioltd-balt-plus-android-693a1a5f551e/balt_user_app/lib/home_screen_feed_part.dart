@@ -2270,6 +2270,21 @@ extension _HomeScreenFeedPart on _HomeScreenState {
                         child: MyWalletBottomSheet(
                           key: _inlineWalletKey,
                           isEmbeddedInline: true,
+                          currentCity: _currentCity,
+                          onLocationChanged: (city) async {
+                            final clean = city.trim();
+                            if (clean.isEmpty || !mounted) return;
+                            _manualCitySelectedAt = DateTime.now();
+                            setState(() {
+                              _currentCity = clean;
+                            });
+                            final prefs = await SharedPreferences.getInstance();
+                            await prefs.setString('user_selected_city', clean);
+                            ReelsRecommendationService.instance.updateUserLocation(
+                              city: clean,
+                              permissionGranted: true,
+                            );
+                          },
                         ),
                       ),
                     )

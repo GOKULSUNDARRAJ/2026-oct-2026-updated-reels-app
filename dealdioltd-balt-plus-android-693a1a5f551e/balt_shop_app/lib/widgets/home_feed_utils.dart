@@ -1664,8 +1664,8 @@ class SwipeTrackerService {
     Map<String, dynamic>? sourceItem,
   }) async {
     try {
-      // Shop Admin App never increments swipe counts when browsing/viewing reels or posts
-      if (isShopAdminApp && !isDealClaimSwipe) {
+      // Shop Admin App NEVER increments swipe counts or records self-swipes (neither views nor own deal swipes)
+      if (isShopAdminApp) {
         return false;
       }
 
@@ -1674,7 +1674,14 @@ class SwipeTrackerService {
 
       final prefs = await SharedPreferences.getInstance();
       final userRole = (prefs.getString('userRole') ?? 'user').trim().toLowerCase();
-      if (!isDealClaimSwipe && isShopAdminApp && (userRole == 'shopowner' || userRole == 'shop' || userRole == 'admin')) {
+      if (userRole == 'shopowner' || userRole == 'shop' || userRole == 'admin') {
+        return false;
+      }
+
+      // Also block self-swipe if logged-in username matches the reel/post owner
+      final loggedInName = (prefs.getString('userName') ?? prefs.getString('username') ?? '').trim().toLowerCase();
+      final ownerName = (item['username'] ?? item['brandName'] ?? item['shopName'] ?? sourceItem?['username'] ?? '').toString().trim().toLowerCase();
+      if (loggedInName.isNotEmpty && ownerName.isNotEmpty && loggedInName == ownerName) {
         return false;
       }
 
@@ -1818,8 +1825,21 @@ class SwipeTrackerService {
         child: ValueListenableBuilder<int>(
           valueListenable: swipeUpdateNotifier,
           builder: (context, _, __) {
-            final int liveCount = getItemSwipeCountSync(item);
-            final List<Map<String, dynamic>> swipedUsers = getItemSwipedUsersSync(item);
+            final String itemOwnerLower = (item['username'] ?? item['brandName'] ?? item['shopName'] ?? '')
+                .toString()
+                .trim()
+                .toLowerCase();
+            final List<Map<String, dynamic>> swipedUsers = getItemSwipedUsersSync(item)
+                .where((u) {
+                  final uName = (u['username'] ?? '').toString().trim().toLowerCase();
+                  return itemOwnerLower.isEmpty || uName != itemOwnerLower;
+                })
+                .toList();
+            final int sumFromUsers = swipedUsers.fold<int>(
+              0,
+              (acc, u) => acc + (int.tryParse((u['swipeCount'] ?? '1').toString()) ?? 1),
+            );
+            final int liveCount = swipedUsers.isNotEmpty ? sumFromUsers : getItemSwipeCountSync(item);
             final int uniqueUsersCount = swipedUsers.isNotEmpty
                 ? swipedUsers.length
                 : (liveCount > 0 ? 1 : 0);

@@ -11,6 +11,7 @@ import 'splash_screen.dart';
 import 'audio_cache_manager.dart';
 import 'mydd_auth_service.dart';
 import 'services/account_status_manager.dart';
+import 'services/set_deal_config_service.dart';
 
 import 'package:visibility_detector/visibility_detector.dart';
 
@@ -125,10 +126,12 @@ void main() async {
 
   AccountStatusManager.instance.init();
   await MyDDAuthService.initConfiguredBaseUrl();
+  await SetDealConfigService.instance.initFromCache();
 
-  // Run background directory cleanup, live MyDD base URL sync, and audio preload asynchronously
+  // Run background directory cleanup, live MyDD base URL sync, Set Deal config sync, and audio preload asynchronously
   Future.microtask(() {
     MyDDAuthService.syncConfiguredBaseUrlFromAdmin();
+    SetDealConfigService.instance.fetchConfig(forceRefresh: true);
     _initNoMediaDirectories().catchError((e) => debugPrint("Error in _initNoMediaDirectories: $e"));
     AudioCacheManager.instance.initAndPreloadCatalog();
   });
@@ -160,6 +163,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       MyDDAuthService.syncConfiguredBaseUrlFromAdmin();
+      SetDealConfigService.instance.fetchConfig(forceRefresh: true);
     }
   }
 
