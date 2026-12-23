@@ -9,6 +9,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'home_screen.dart';
 import 'login_screen.dart';
 import 'api_config.dart';
+import 'services/app_update_service.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -61,6 +62,10 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
   Future<void> _checkAuthAndNavigate() async {
     if (_hasNavigated || !mounted) return;
     _hasNavigated = true;
+
+    // Check Admin Panel App Update policy (Hard Update = Update only; Soft Update = Update + Later)
+    final bool canProceed = await AppUpdateService.checkAndPromptOnSplash(context);
+    if (!canProceed || !mounted) return;
 
     try {
       final prefs = await SharedPreferences.getInstance();
