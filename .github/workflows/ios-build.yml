@@ -8,7 +8,7 @@ on:
 jobs:
   build_ios:
     name: Build RedCherry & CherryShop iOS IPAs
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
       - name: Checkout repository
