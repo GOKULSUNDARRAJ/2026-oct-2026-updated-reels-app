@@ -208,10 +208,10 @@ class MonetizationService {
   MonetizationService._();
   static final MonetizationService instance = MonetizationService._();
 
-  /// Matches `pubspec.yaml` build number (`1.0.0+5005`). Can be overridden via
-  /// `--dart-define=APP_BUILD_NUMBER=5006` for Release 2+.
+  /// Matches `pubspec.yaml` build number (`1.0.0+5003`). Can be overridden via
+  /// `--dart-define=APP_BUILD_NUMBER=5004` for Release 2+.
   static const int currentAppBuildNumber =
-      int.fromEnvironment('APP_BUILD_NUMBER', defaultValue: 5005);
+      int.fromEnvironment('APP_BUILD_NUMBER', defaultValue: 5003);
 
   static const String _pendingSessionPrefsKey = 'pending_stripe_checkout_session_id';
   static const String _rewardsEnabledPrefsKey = 'admin_rewards_enabled_flag_v1';
