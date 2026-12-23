@@ -61,20 +61,26 @@ class AppUpdateConfig {
       return s.isNotEmpty ? s : fallback;
     }
 
+    final bool isIos = !kIsWeb && Platform.isIOS;
+    final int fallbackBuild = AppUpdateService.fallbackBuildNumber;
+    final int parsedBuild = parseBuild(
+      json['latestBuild'] ?? (isIos ? json['latestIosBuild'] : json['latestAndroidBuild']),
+      fallbackBuild,
+    );
+    final String parsedStoreUrl = (json['storeUrl'] ??
+            (isIos ? json['appStoreUrl'] : json['playStoreUrl']) ??
+            '')
+        .toString()
+        .trim();
+
     return AppUpdateConfig(
       updateEnabled: json['updateEnabled'] == true,
       hardUpdate: json['hardUpdate'] == true,
-      latestAndroidBuild: parseBuild(
-        json['latestAndroidBuild'],
-        AppUpdateService.fallbackBuildNumber,
-      ),
-      latestIosBuild: parseBuild(
-        json['latestIosBuild'],
-        AppUpdateService.fallbackBuildNumber,
-      ),
+      latestAndroidBuild: isIos ? parseBuild(json['latestAndroidBuild'], parsedBuild) : parsedBuild,
+      latestIosBuild: isIos ? parsedBuild : parseBuild(json['latestIosBuild'], parsedBuild),
       latestVersionName: parseText(json['latestVersionName'], '1.0.0'),
-      playStoreUrl: (json['playStoreUrl'] ?? '').toString().trim(),
-      appStoreUrl: (json['appStoreUrl'] ?? '').toString().trim(),
+      playStoreUrl: isIos ? (json['playStoreUrl'] ?? '').toString().trim() : parsedStoreUrl,
+      appStoreUrl: isIos ? parsedStoreUrl : (json['appStoreUrl'] ?? '').toString().trim(),
       title: parseText(json['title'], 'Update Available'),
       message: parseText(
         json['message'],
@@ -119,8 +125,9 @@ class AppUpdateService {
 
   static Future<AppUpdateConfig?> fetchConfig() async {
     try {
+      final String platformKey = (!kIsWeb && Platform.isIOS) ? 'ios' : 'android';
       final uri = Uri.parse(
-        '${ApiConfig.baseUrl}/monetization/app-update-config?app=$appKey',
+        '${ApiConfig.baseUrl}/monetization/app-update-config?app=$appKey&platform=$platformKey',
       );
       final res = await http.get(uri).timeout(const Duration(seconds: 5));
       if (res.statusCode != 200) return null;
@@ -128,8 +135,11 @@ class AppUpdateService {
       if (decoded is! Map<String, dynamic>) return null;
       final dynamic rawAppCfg =
           decoded['appConfig'] ?? (decoded['config'] is Map ? decoded['config']['userApp'] : null);
-      if (rawAppCfg is! Map) return null;
-      return AppUpdateConfig.fromJson(Map<String, dynamic>.from(rawAppCfg));
+      final dynamic rawPlatformCfg = decoded['platformConfig'] ??
+          (rawAppCfg is Map ? rawAppCfg[platformKey] : null) ??
+          rawAppCfg;
+      if (rawPlatformCfg is! Map) return null;
+      return AppUpdateConfig.fromJson(Map<String, dynamic>.from(rawPlatformCfg));
     } catch (e) {
       debugPrint('LOGCAT_DEBUG: [AppUpdateService] check skipped/offline: $e');
       return null;
