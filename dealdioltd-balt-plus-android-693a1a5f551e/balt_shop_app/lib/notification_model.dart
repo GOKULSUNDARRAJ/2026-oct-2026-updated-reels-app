@@ -241,7 +241,7 @@ class NotificationStorage {
     // 2. Trigger local Android Heads-Up System Notification Banner ONLY if the logged-in user on this device IS the recipient
     if (currentUsername.isNotEmpty && toUsername.trim().toLowerCase() == currentUsername.trim().toLowerCase()) {
       try {
-        final title = fromUsername.isNotEmpty ? fromUsername : 'Cherry Shop';
+        final title = fromUsername.isNotEmpty ? fromUsername : 'RedCherry Shop';
         await NotificationService().showNotification(
           title: title,
           body: message,

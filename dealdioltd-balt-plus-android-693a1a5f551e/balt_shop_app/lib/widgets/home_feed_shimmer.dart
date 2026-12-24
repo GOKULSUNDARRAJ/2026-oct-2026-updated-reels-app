@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// Shared sweeping gradient shimmer wrapper (zero external dependencies)
+/// Shared sweeping diagonal gradient shimmer wrapper (zero external dependencies)
 class _ShimmerSweep extends StatefulWidget {
   final Widget child;
   const _ShimmerSweep({required this.child});
@@ -17,7 +17,7 @@ class _ShimmerSweepState extends State<_ShimmerSweep> with SingleTickerProviderS
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1250),
+      duration: const Duration(milliseconds: 1350),
     )..repeat();
   }
 
@@ -33,17 +33,17 @@ class _ShimmerSweepState extends State<_ShimmerSweep> with SingleTickerProviderS
       animation: _controller,
       child: widget.child,
       builder: (context, child) {
-        final slide = (_controller.value * 2.4) - 1.2;
+        final slide = (_controller.value * 2.6) - 1.3;
         return ShaderMask(
           blendMode: BlendMode.srcATop,
           shaderCallback: (bounds) {
             return LinearGradient(
-              begin: Alignment(-1.0 + slide, -0.2),
-              end: Alignment(1.0 + slide, 0.2),
+              begin: Alignment(-1.0 + slide, -0.35),
+              end: Alignment(1.0 + slide, 0.35),
               colors: const [
-                Color(0xFFECEEF2),
-                Color(0xFFF8F9FB),
-                Color(0xFFECEEF2),
+                Color(0xFFE7EAF0),
+                Color(0xFFF7F8FA),
+                Color(0xFFE7EAF0),
               ],
               stops: const [0.15, 0.5, 0.85],
             ).createShader(bounds);
@@ -57,13 +57,13 @@ class _ShimmerSweepState extends State<_ShimmerSweep> with SingleTickerProviderS
 
 class _ShimmerBox extends StatelessWidget {
   final double? width;
-  final double height;
+  final double? height;
   final double radius;
   final bool isCircle;
 
   const _ShimmerBox({
     this.width,
-    required this.height,
+    this.height,
     this.radius = 8,
     this.isCircle = false,
   });
@@ -74,10 +74,77 @@ class _ShimmerBox extends StatelessWidget {
       width: width,
       height: height,
       decoration: BoxDecoration(
-        color: const Color(0xFFE9EBEF),
+        color: const Color(0xFFE9ECF1),
         shape: isCircle ? BoxShape.circle : BoxShape.rectangle,
         borderRadius: isCircle ? null : BorderRadius.circular(radius),
       ),
+    );
+  }
+}
+
+/// Lightweight sweeping diagonal shimmer surface for media/video placeholders
+/// (avoids ShaderMask saveLayer overhead inside scrolling SliverList items).
+class FeedMediaShimmerBox extends StatefulWidget {
+  final double? width;
+  final double? height;
+  final double borderRadius;
+
+  const FeedMediaShimmerBox({
+    super.key,
+    this.width,
+    this.height,
+    this.borderRadius = 0,
+  });
+
+  @override
+  State<FeedMediaShimmerBox> createState() => _FeedMediaShimmerBoxState();
+}
+
+class _FeedMediaShimmerBoxState extends State<FeedMediaShimmerBox>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1350),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        final slide = (_controller.value * 2.6) - 1.3;
+        return Container(
+          width: widget.width,
+          height: widget.height,
+          decoration: BoxDecoration(
+            borderRadius: widget.borderRadius > 0
+                ? BorderRadius.circular(widget.borderRadius)
+                : null,
+            gradient: LinearGradient(
+              begin: Alignment(-1.0 + slide, -0.35),
+              end: Alignment(1.0 + slide, 0.35),
+              colors: const [
+                Color(0xFFE7EAF0),
+                Color(0xFFF7F8FA),
+                Color(0xFFE7EAF0),
+              ],
+              stops: const [0.15, 0.5, 0.85],
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -111,73 +178,81 @@ class HomeStoriesShimmer extends StatelessWidget {
   }
 }
 
-/// Full-width Reels / Deal feed card shimmer skeleton for Home & inline My Deals loading states
+/// Full-width Instagram-style feed card shimmer skeleton for Home initial load,
+/// pull-to-refresh, and pagination loading states.
 class HomeFeedCardShimmer extends StatelessWidget {
   final int count;
   const HomeFeedCardShimmer({super.key, this.count = 2});
 
   @override
   Widget build(BuildContext context) {
-    return _ShimmerSweep(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: List.generate(count, (i) => _buildSingleCard()),
+    return ColoredBox(
+      color: Colors.white,
+      child: _ShimmerSweep(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: List.generate(count, (_) => _buildSingleCard(context)),
+        ),
       ),
     );
   }
 
-  Widget _buildSingleCard() {
+  Widget _buildSingleCard(BuildContext context) {
+    final screenW = MediaQuery.of(context).size.width;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Card header: circular avatar + store name/subtitle + right pill
+        // Card header: circular avatar + 2 text lines + right pill button
         const Padding(
-          padding: EdgeInsets.fromLTRB(16, 12, 16, 10),
+          padding: EdgeInsets.fromLTRB(14, 14, 14, 12),
           child: Row(
             children: [
-              _ShimmerBox(width: 40, height: 40, isCircle: true),
+              _ShimmerBox(width: 44, height: 44, isCircle: true),
               SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _ShimmerBox(width: 145, height: 13, radius: 6),
-                    SizedBox(height: 6),
-                    _ShimmerBox(width: 95, height: 10, radius: 5),
+                    _ShimmerBox(width: 152, height: 12, radius: 6),
+                    SizedBox(height: 8),
+                    _ShimmerBox(width: 100, height: 10, radius: 5),
                   ],
                 ),
               ),
-              _ShimmerBox(width: 76, height: 28, radius: 14),
+              _ShimmerBox(width: 80, height: 28, radius: 14),
             ],
           ),
         ),
 
-        // Large hero media card placeholder
-        const _ShimmerBox(height: 295, radius: 0),
+        // Full-width square/tall media box placeholder
+        const AspectRatio(
+          aspectRatio: 0.96,
+          child: _ShimmerBox(width: double.infinity, radius: 0),
+        ),
 
-        // Action row placeholder (Like, Share, right pill)
+        // Action row: 2 left pills + wider right pill
         const Padding(
-          padding: EdgeInsets.fromLTRB(16, 12, 16, 14),
+          padding: EdgeInsets.fromLTRB(14, 14, 14, 10),
           child: Row(
             children: [
-              _ShimmerBox(width: 60, height: 16, radius: 8),
-              SizedBox(width: 18),
-              _ShimmerBox(width: 60, height: 16, radius: 8),
+              _ShimmerBox(width: 64, height: 15, radius: 7.5),
+              SizedBox(width: 14),
+              _ShimmerBox(width: 62, height: 15, radius: 7.5),
               Spacer(),
-              _ShimmerBox(width: 96, height: 26, radius: 13),
+              _ShimmerBox(width: 104, height: 26, radius: 13),
             ],
           ),
         ),
 
         // Caption lines placeholder
-        const Padding(
-          padding: EdgeInsets.fromLTRB(16, 0, 16, 14),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 4, 14, 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _ShimmerBox(width: 220, height: 12, radius: 6),
-              SizedBox(height: 7),
-              _ShimmerBox(width: 150, height: 10, radius: 5),
+              _ShimmerBox(width: (screenW * 0.62).clamp(180.0, 260.0), height: 11, radius: 5.5),
+              const SizedBox(height: 8),
+              _ShimmerBox(width: (screenW * 0.42).clamp(120.0, 185.0), height: 10, radius: 5),
             ],
           ),
         ),

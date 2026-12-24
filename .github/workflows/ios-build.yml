@@ -7,9 +7,9 @@ on:
 
 jobs:
   build_ios:
-    name: Build RedCherry & CherryShop iOS IPAs
+    name: Build RedCherry Shop iOS IPA
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -23,65 +23,11 @@ jobs:
       - name: Disable SwiftPM globally
         run: flutter config --no-enable-swift-package-manager
 
-      - name: Build RedCherry iOS IPA
-        working-directory: dealdioltd-balt-plus-android-693a1a5f551e/balt_user_app
-        env:
-          LANG: en_US.UTF-8
-          APP_NAME: RedCherry
-        run: |
-          rm -f ios/Podfile.lock
-          flutter pub get
-          (cd ios && pod install --repo-update)
-          flutter build ios --release --no-codesign --no-tree-shake-icons --obfuscate --split-debug-info=build/ios/symbols
-          rm -rf build/ios/ipa
-          mkdir -p build/ios/ipa/Payload
-          cp -r build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
-          set_plist() {
-            /usr/libexec/PlistBuddy -c "Set :$2 $3" "$1" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :$2 string $3" "$1" 2>/dev/null || true
-          }
-          MAIN_PLIST="build/ios/ipa/Payload/Runner.app/Info.plist"
-          set_plist "$MAIN_PLIST" MinimumOSVersion 15.5
-          set_plist "$MAIN_PLIST" DTPlatformVersion 26.0
-          set_plist "$MAIN_PLIST" DTSDKName iphoneos26.0
-          set_plist "$MAIN_PLIST" DTSDKBuild 23A339
-          set_plist "$MAIN_PLIST" DTPlatformBuild 23A339
-          set_plist "$MAIN_PLIST" DTXcode 2600
-          set_plist "$MAIN_PLIST" DTXcodeBuild 17A324
-          set_plist "$MAIN_PLIST" BuildMachineOSBuild 25A352
-          xcrun vtool -set-build-version ios 15.5 26.0 -tool ld 1221.4 -replace -output build/ios/ipa/Payload/Runner.app/Runner build/ios/ipa/Payload/Runner.app/Runner || true
-          for fw in build/ios/ipa/Payload/Runner.app/Frameworks/*; do
-            if [ -f "$fw/Info.plist" ]; then
-              set_plist "$fw/Info.plist" MinimumOSVersion 15.5
-              set_plist "$fw/Info.plist" DTPlatformVersion 26.0
-              set_plist "$fw/Info.plist" DTSDKName iphoneos26.0
-              set_plist "$fw/Info.plist" DTSDKBuild 23A339
-              set_plist "$fw/Info.plist" DTPlatformBuild 23A339
-              set_plist "$fw/Info.plist" DTXcode 2600
-              set_plist "$fw/Info.plist" DTXcodeBuild 17A324
-              set_plist "$fw/Info.plist" BuildMachineOSBuild 25A352
-              BIN_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$fw/Info.plist" 2>/dev/null || true)
-              if [ -n "$BIN_NAME" ] && [ -f "$fw/$BIN_NAME" ]; then
-                xcrun vtool -set-build-version ios 15.5 26.0 -tool ld 1221.4 -replace -output "$fw/$BIN_NAME" "$fw/$BIN_NAME" 2>/dev/null || true
-              fi
-            fi
-          done
-          cd build/ios/ipa
-          zip -r -y "${APP_NAME}-unsigned.ipa" Payload
-          ls -lh "${APP_NAME}-unsigned.ipa"
-
-      - name: Upload RedCherry Unsigned IPA Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: RedCherry-IPA-Artifact
-          path: "dealdioltd-balt-plus-android-693a1a5f551e/balt_user_app/build/ios/ipa/RedCherry-unsigned.ipa"
-          retention-days: 30
-          if-no-files-found: error
-
-      - name: Build CherryShop iOS IPA
+      - name: Build RedCherry Shop iOS IPA
         working-directory: dealdioltd-balt-plus-android-693a1a5f551e/balt_shop_app
         env:
           LANG: en_US.UTF-8
-          APP_NAME: CherryShop
+          APP_NAME: RedCherryShop
         run: |
           rm -f ios/Podfile.lock
           flutter pub get
@@ -119,14 +65,19 @@ jobs:
               fi
             fi
           done
+          echo "=== BUILT INFO.PLIST ==="
+          /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" "$MAIN_PLIST"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$MAIN_PLIST"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$MAIN_PLIST"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$MAIN_PLIST"
           cd build/ios/ipa
           zip -r -y "${APP_NAME}-unsigned.ipa" Payload
           ls -lh "${APP_NAME}-unsigned.ipa"
 
-      - name: Upload CherryShop Unsigned IPA Artifact
+      - name: Upload RedCherry Shop Unsigned IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CherryShop-IPA-Artifact
-          path: "dealdioltd-balt-plus-android-693a1a5f551e/balt_shop_app/build/ios/ipa/CherryShop-unsigned.ipa"
+          name: RedCherryShop-IPA-Artifact
+          path: "dealdioltd-balt-plus-android-693a1a5f551e/balt_shop_app/build/ios/ipa/RedCherryShop-unsigned.ipa"
           retention-days: 30
           if-no-files-found: error

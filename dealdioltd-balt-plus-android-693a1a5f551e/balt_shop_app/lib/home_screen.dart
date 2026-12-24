@@ -107,6 +107,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _isLoadingApi = true;
+  bool _isRefreshingHomeFeed = false;
   StreamSubscription<User?>? _authSubscription;
   bool _isSessionInitializing = false;
   Timer? _sessionWatchdogTimer;
@@ -765,8 +766,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         await _loadCachedFeedAndReels();
       }
 
-      // Immediately unblock Home UI if cached feed is present; fetch fresh recommendations in background
-      if (_homeFeedData.isNotEmpty || _reelsData.isNotEmpty) {
+      // Immediately unblock Home UI only if cached feed actually has visible items for this shop
+      final bool hasVisibleCachedHome = _isShopUser()
+          ? _homeFeedData.any((p) => _matchesCurrentShop(p))
+          : _homeFeedData.isNotEmpty;
+      if (hasVisibleCachedHome) {
         if (mounted) {
           setState(() {
             _isLoadingApi = false;

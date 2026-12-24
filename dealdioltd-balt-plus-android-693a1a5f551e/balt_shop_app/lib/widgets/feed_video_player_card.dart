@@ -9,6 +9,7 @@ import 'package:visibility_detector/visibility_detector.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../audio_cache_manager.dart';
 import '../services/reels_recommendation_service.dart';
+import 'home_feed_shimmer.dart';
 import 'home_feed_utils.dart';
 import 'reel_player.dart';
 import 'reel_text_overlay.dart';
@@ -304,26 +305,14 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
             height: hasLetterboxCrop ? renderImageHeight : displayHeight,
             fit: hasLetterboxCrop ? BoxFit.fill : BoxFit.fitWidth,
             memCacheWidth: 1080,
-            placeholder: (context, url) => SizedBox(
+            placeholder: (context, url) => FeedMediaShimmerBox(
               width: screenWidth,
               height: displayHeight ?? screenWidth,
-              child: Container(
-                color: Colors.black,
-                alignment: Alignment.center,
-                child: const SizedBox(
-                  width: 24,
-                  height: 24,
-                  child: CircularProgressIndicator(
-                    color: Color(0xFFFFD60A),
-                    strokeWidth: 2,
-                  ),
-                ),
-              ),
             ),
             errorWidget: (context, url, error) => SizedBox(
               width: screenWidth,
               height: displayHeight ?? screenWidth,
-              child: Container(color: Colors.black),
+              child: Container(color: const Color(0xFFE9ECF1)),
             ),
           );
         } else {
@@ -390,19 +379,11 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
         height: height,
         fit: BoxFit.fitWidth,
         memCacheWidth: 1080,
-        placeholder: (context, url) => Container(
-          color: Colors.black,
-          alignment: Alignment.center,
-          child: const SizedBox(
-            width: 24,
-            height: 24,
-            child: CircularProgressIndicator(
-              color: Color(0xFFFFD60A),
-              strokeWidth: 2,
-            ),
-          ),
+        placeholder: (context, url) => FeedMediaShimmerBox(
+          width: width,
+          height: height,
         ),
-        errorWidget: (context, url, error) => Container(color: Colors.black),
+        errorWidget: (context, url, error) => Container(color: const Color(0xFFE9ECF1)),
       );
     }
     return Container(color: Colors.black);
@@ -1731,24 +1712,27 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       } else {
         innerContent = Container(
           width: double.infinity,
-          color: Colors.black,
+          color: const Color(0xFFE9ECF1),
           child: Stack(
             alignment: Alignment.center,
             children: [
+              const Positioned.fill(
+                child: FeedMediaShimmerBox(),
+              ),
               if (imgUrl.isNotEmpty)
                 Positioned.fill(
                   child: hasLocal
                       ? Image.file(
                           File(cleanPath),
                           fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => Container(color: Colors.black),
+                          errorBuilder: (_, __, ___) => const FeedMediaShimmerBox(),
                         )
                       : CachedNetworkImage(
                           imageUrl: cleanPath,
                           fit: BoxFit.cover,
                           memCacheWidth: 720,
-                          placeholder: (context, url) => Container(color: const Color(0xFF14181F)),
-                          errorWidget: (context, url, error) => Container(color: const Color(0xFF14181F)),
+                          placeholder: (context, url) => const FeedMediaShimmerBox(),
+                          errorWidget: (context, url, error) => Container(color: const Color(0xFFE9ECF1)),
                         ),
                 ),
               if (_hasInitError)

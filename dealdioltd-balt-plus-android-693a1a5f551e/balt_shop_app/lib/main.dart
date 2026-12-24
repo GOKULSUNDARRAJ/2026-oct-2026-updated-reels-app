@@ -51,7 +51,7 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
     if (message.data.containsKey('status') || message.data['type'] == 'SHOP_STATUS_CHANGED' || message.data['type'] == 'ACCOUNT_STATUS_CHANGED') {
       AccountStatusManager.instance.handleStatusChangeEvent(message.data);
     }
-    final String rawTitle = (message.notification?.title ?? message.data['title'] ?? message.data['fromUsername'] ?? 'Cherry Shop').toString();
+    final String rawTitle = (message.notification?.title ?? message.data['title'] ?? message.data['fromUsername'] ?? 'RedCherry Shop').toString();
     final String rawBody = (message.notification?.body ?? message.data['body'] ?? message.data['messageText'] ?? message.data['message'] ?? '').toString();
     if (rawTitle.isNotEmpty && rawBody.isNotEmpty) {
       await NotificationService().showNotification(
@@ -191,7 +191,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
 
     return MaterialApp(
       navigatorKey: AccountStatusManager.navigatorKey,
-      title: 'Cherry Shop',
+      title: 'RedCherry Shop',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         brightness: Brightness.dark,

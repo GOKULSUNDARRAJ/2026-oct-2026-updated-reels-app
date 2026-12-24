@@ -819,7 +819,10 @@ extension _HomeScreenFeedPart on _HomeScreenState {
         _homeFeedData.addAll(_deduplicateMediaList(filteredLocal));
       }
 
-      if (_reelsData.isNotEmpty || _homeFeedData.isNotEmpty) {
+      final bool hasVisibleHomeItems = isShop
+          ? _homeFeedData.any((r) => matchesShop(r))
+          : _homeFeedData.isNotEmpty;
+      if (hasVisibleHomeItems) {
         ReelsRecommendationService.instance.metrics.recordCachedFeedRendered();
         if (mounted) {
           setState(() {
@@ -1957,7 +1960,20 @@ extension _HomeScreenFeedPart on _HomeScreenState {
                 _fetchFeedFromApi(loadMore: false, isRefresh: true),
             ]);
           } else {
-            await _fetchFeedFromApi(loadMore: false, isRefresh: true);
+            if (mounted) {
+              setState(() {
+                _isRefreshingHomeFeed = true;
+              });
+            }
+            try {
+              await _fetchFeedFromApi(loadMore: false, isRefresh: true);
+            } finally {
+              if (mounted) {
+                setState(() {
+                  _isRefreshingHomeFeed = false;
+                });
+              }
+            }
           }
         },
         child: NotificationListener<ScrollNotification>(
@@ -2425,7 +2441,7 @@ extension _HomeScreenFeedPart on _HomeScreenState {
                           ),
                         ),
                     ],
-                  ] else if (_isLoadingApi && effectiveFeed.isEmpty)
+                  ] else if (_isRefreshingHomeFeed || (_isLoadingApi && effectiveFeed.isEmpty))
                     const SliverToBoxAdapter(
                       child: HomeFeedCardShimmer(count: 2),
                     )
@@ -2468,19 +2484,10 @@ extension _HomeScreenFeedPart on _HomeScreenState {
                       ),
                     ),
 
-                  // Instagram-style circular pagination loader at the bottom of the Home feed
-                  if (_isFetchingMore && effectiveFeed.isNotEmpty)
+                  // Shimmer skeleton card at the bottom of the Home feed while loading next 10 items
+                  if (_isFetchingMore && !_isRefreshingHomeFeed && effectiveFeed.isNotEmpty)
                     const SliverToBoxAdapter(
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(vertical: 22),
-                        child: Center(
-                          child: InstagramPaginationLoader(
-                            size: 30,
-                            strokeWidth: 2.2,
-                            color: Color(0xFF8E8E93),
-                          ),
-                        ),
-                      ),
+                      child: HomeFeedCardShimmer(count: 1),
                     )
                   else if (_loadMoreFailed && _hasMoreReels && effectiveFeed.isNotEmpty)
                     SliverToBoxAdapter(

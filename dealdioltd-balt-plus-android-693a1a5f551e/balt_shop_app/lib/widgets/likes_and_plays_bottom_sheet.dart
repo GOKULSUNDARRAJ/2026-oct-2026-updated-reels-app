@@ -287,7 +287,7 @@ void showShareBottomSheet(BuildContext context, Map<String, dynamic> reelData) {
   final reelId = reelData['id']?.toString() ?? '1';
   final username = reelData['username']?.toString() ?? 'balt.user';
   final deepLinkUrl = '${ApiConfig.baseUrl}/reel/$reelId';
-  final shareMessage = 'Watch Reel by @$username on Cherry Shop! 🎬✨\n$deepLinkUrl';
+  final shareMessage = 'Watch Reel by @$username on RedCherry Shop! 🎬✨\n$deepLinkUrl';
 
   showModalBottomSheet(
     context: context,

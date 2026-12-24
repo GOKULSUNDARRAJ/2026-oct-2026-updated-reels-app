@@ -1607,7 +1607,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
   void _shareUserProfile() async {
     final prefs = await SharedPreferences.getInstance();
     final name = prefs.getString('userName') ?? prefs.getString('username') ?? _profileName;
-    final shareText = 'Check out @$name on Cherry Shop!\nhttps://baltreels.app/profile/$name';
+    final shareText = 'Check out @$name on RedCherry Shop!\nhttps://baltreels.app/profile/$name';
     try {
       await Share.share(shareText);
     } catch (_) {
@@ -2083,16 +2083,16 @@ extension _HomeScreenUiPart on _HomeScreenState {
             ),
             ListTile(
               leading: const Icon(Icons.info_outline, color: Color(0xFF162D4A)),
-              title: const Text('About Cherry Shop', style: TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
+              title: const Text('About RedCherry Shop', style: TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
               subtitle: const Text('Version 1.0.0', style: TextStyle(fontSize: 12, color: Colors.grey)),
               onTap: () => Navigator.pop(ctx),
             ),
             ListTile(
               leading: const Icon(Icons.share_outlined, color: Color(0xFF162D4A)),
-              title: const Text('Share Cherry Shop', style: TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
+              title: const Text('Share RedCherry Shop', style: TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
               onTap: () {
                 Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Sharing Cherry Shop...')));
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Sharing RedCherry Shop...')));
               },
             ),
           ],

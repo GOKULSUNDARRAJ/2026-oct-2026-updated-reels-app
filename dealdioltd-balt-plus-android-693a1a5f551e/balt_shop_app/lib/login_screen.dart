@@ -133,7 +133,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   // -------------------------------------------------------------
-  // LOGIN FLOW (Strictly for Registered Shop Owners in Cherry Shop)
+  // LOGIN FLOW (Strictly for Registered Shop Owners in RedCherry Shop)
   // -------------------------------------------------------------
   Future<void> _login() async {
     final String email = _emailController.text.trim();
@@ -335,7 +335,7 @@ class _LoginScreenState extends State<LoginScreen> {
       });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Access denied: Only registered Shop accounts can log in to Cherry Shop.'),
+          content: Text('Access denied: Only registered Shop accounts can log in to RedCherry Shop.'),
           backgroundColor: Colors.redAccent,
         ),
       );

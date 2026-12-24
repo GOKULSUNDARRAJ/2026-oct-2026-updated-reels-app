@@ -32,10 +32,10 @@ class AppUpdateConfig {
     this.appStoreUrl = '',
     this.title = 'Update Available',
     this.message =
-        'A new version of Cherry Shop is available with improved merchant tools and fixes.',
+        'A new version of RedCherry Shop is available with improved merchant tools and fixes.',
     this.hardUpdateTitle = 'Update Required',
     this.hardUpdateMessage =
-        'A critical update is required to continue using Cherry Shop. Please update now.',
+        'A critical update is required to continue using RedCherry Shop. Please update now.',
     this.updateButtonText = 'Update Now',
     this.laterButtonText = 'Later',
   });
@@ -84,12 +84,12 @@ class AppUpdateConfig {
       title: parseText(json['title'], 'Update Available'),
       message: parseText(
         json['message'],
-        'A new version of Cherry Shop is available with improved merchant tools and fixes.',
+        'A new version of RedCherry Shop is available with improved merchant tools and fixes.',
       ),
       hardUpdateTitle: parseText(json['hardUpdateTitle'], 'Update Required'),
       hardUpdateMessage: parseText(
         json['hardUpdateMessage'],
-        'A critical update is required to continue using Cherry Shop. Please update now.',
+        'A critical update is required to continue using RedCherry Shop. Please update now.',
       ),
       updateButtonText: parseText(json['updateButtonText'], 'Update Now'),
       laterButtonText: parseText(json['laterButtonText'], 'Later'),
@@ -99,7 +99,7 @@ class AppUpdateConfig {
 
 class AppUpdateService {
   static const String appKey = 'shop';
-  static const String appDisplayName = 'Cherry Shop';
+  static const String appDisplayName = 'RedCherry Shop';
   static const String androidPackageId = 'com.cherryshop.app';
   static const Color brandAccent = Color(0xFF0A5C36);
 
