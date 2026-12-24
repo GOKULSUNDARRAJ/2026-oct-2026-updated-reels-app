@@ -140,6 +140,7 @@ extension _HomeScreenUiPart on _HomeScreenState {
                       ? CachedNetworkImage(
                           imageUrl: resolvedPhoto,
                           fit: BoxFit.cover,
+                          memCacheWidth: 160,
                           placeholder: (_, __) => Image.asset(
                             'assets/icons/avatar_placeholder.png',
                             fit: BoxFit.cover,
@@ -300,7 +301,10 @@ extension _HomeScreenUiPart on _HomeScreenState {
                                   userPhoto.startsWith('http') &&
                                   !userPhoto.contains('photo-1568901346375'))
                               ? DecorationImage(
-                                  image: CachedNetworkImageProvider(userPhoto),
+                                  image: ResizeImage(
+                                    CachedNetworkImageProvider(userPhoto),
+                                    width: 120,
+                                  ),
                                   fit: BoxFit.cover,
                                 )
                               : const DecorationImage(

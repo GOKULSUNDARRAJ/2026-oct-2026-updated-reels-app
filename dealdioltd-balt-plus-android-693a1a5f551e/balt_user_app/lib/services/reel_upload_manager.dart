@@ -894,11 +894,28 @@ class ReelUploadManager {
               final c = Map<String, dynamic>.from(clip);
               c.remove('bytes');
               c.remove('waveform');
+              final String cUrl = (c['audioUrl'] ?? '').toString().trim();
+              final String cPath = (c['audioPath'] ?? '').toString().trim();
+              final String cLocal = (c['localPath'] ?? '').toString().trim();
+              if (cPath.isNotEmpty && !cPath.startsWith('http')) {
+                c['audioPath'] = cUrl.startsWith('http') ? cUrl : null;
+              }
+              if (cLocal.isNotEmpty && !cLocal.startsWith('http')) {
+                c.remove('localPath');
+              }
               return c;
             }
             return clip;
           }).toList();
         }
+        // Never persist private iOS/Android sandbox file paths (e.g. /var/mobile/Containers/...) in DB
+        final String rawPayloadAudioUrl = (backendPayload['audioUrl'] ?? '').toString().trim();
+        final String rawPayloadAudioPath = (backendPayload['audioPath'] ?? '').toString().trim();
+        final String? safeRemoteAudioUrl = rawPayloadAudioUrl.startsWith('http')
+            ? rawPayloadAudioUrl
+            : (rawPayloadAudioPath.startsWith('http') ? rawPayloadAudioPath : null);
+        backendPayload['audioUrl'] = safeRemoteAudioUrl;
+        backendPayload['audioPath'] = safeRemoteAudioUrl;
         backendPayload.remove('thumbnailBytes');
 
         final encodedBody = jsonEncode(backendPayload);
@@ -1638,16 +1655,17 @@ class ReelUploadManager {
   }
 
   Future<String> _compositeVideoWithMusic(UploadTaskInfo task, String rawVideoPath) async {
-    // If rawVideoPath is already the completed master render from RenderManager, it already has audio & text perfectly composited!
-    if (RenderManager.instance.isFinalReady &&
-        RenderManager.instance.preparedFinalPath != null &&
-        (rawVideoPath == RenderManager.instance.preparedFinalPath || rawVideoPath.contains('master_') || rawVideoPath.contains('final_prepared'))) {
-      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] rawVideoPath is already the master composite from RenderManager. Skipping re-mux.");
-      return rawVideoPath;
-    }
-
     final bool hasMusic = hasSelectedMusic(task);
     final bool isMuted = task.isMuted == true;
+
+    // Only skip re-muxing if RenderManager actually mixed all requested audio tracks
+    if (RenderManager.instance.isFinalReady &&
+        RenderManager.instance.preparedFinalPath != null &&
+        (!hasMusic || RenderManager.instance.finalIncludesMixedAudio) &&
+        (rawVideoPath == RenderManager.instance.preparedFinalPath || rawVideoPath.contains('master_') || rawVideoPath.contains('final_prepared'))) {
+      debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] rawVideoPath is already the master composite from RenderManager (mixedAudio=${RenderManager.instance.finalIncludesMixedAudio}). Skipping re-mux.");
+      return rawVideoPath;
+    }
 
     // If no custom audio was selected and video is not muted, return raw video directly
     if (!hasMusic && !isMuted) {
@@ -1720,7 +1738,7 @@ class ReelUploadManager {
 
       if (audioTracksToMix.isEmpty && isMuted) {
         final String compositedOutputFile = '${tempDir.path}/final_muted_${task.feedItemId}_${DateTime.now().millisecondsSinceEpoch}.mp4';
-        final muteCmd = '-y -i "$rawVideoPath" -an -c:v copy "$compositedOutputFile"';
+        final muteCmd = '-y -i "$rawVideoPath" -an -c:v copy -movflags +faststart "$compositedOutputFile"';
         final session = await FFmpegKit.execute(muteCmd);
         final returnCode = await session.getReturnCode();
         if (returnCode != null && returnCode.isValueSuccess() && File(compositedOutputFile).existsSync()) {
@@ -1738,6 +1756,8 @@ class ReelUploadManager {
       String inputs = '-i "$rawVideoPath"';
       String filterGraph = '';
       String mixInputs = '';
+      String musicOnlyFilterGraph = '';
+      String musicOnlyMixInputs = '';
       int totalMixInputs = 0;
 
       final bool hasOriginalAudio = videoVolume > 0.0;
@@ -1762,10 +1782,16 @@ class ReelUploadManager {
 
         final int inputIndex = validTrackCount + 1;
         final String delayFilter = delayMs > 0 ? 'adelay=$delayMs|$delayMs,' : '';
+        final String trackExpr = '[$inputIndex:a]${delayFilter}aformat=sample_rates=44100:channel_layouts=stereo,volume=$vol[a$inputIndex]';
 
         if (filterGraph.isNotEmpty) filterGraph += ';';
-        filterGraph += '[$inputIndex:a]${delayFilter}aformat=sample_rates=44100:channel_layouts=stereo,volume=$vol[a$inputIndex]';
+        filterGraph += trackExpr;
         mixInputs += '[a$inputIndex]';
+
+        if (musicOnlyFilterGraph.isNotEmpty) musicOnlyFilterGraph += ';';
+        musicOnlyFilterGraph += trackExpr;
+        musicOnlyMixInputs += '[a$inputIndex]';
+
         validTrackCount++;
         totalMixInputs++;
       }
@@ -1775,11 +1801,24 @@ class ReelUploadManager {
           ? '$filterGraph;$mixInputs amix=inputs=$totalMixInputs:duration=longest:dropout_transition=0[aout]'
           : '$filterGraph;$singleStream aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[aout]';
 
-      final ffmpegCmd = '-y $inputs -filter_complex "$finalFilterGraph" -map 0:v:0 -map "[aout]" -c:v copy -c:a aac -b:a 192k -ar 44100 -ac 2 -shortest "$compositedOutputFile"';
+      final ffmpegCmd = '-y $inputs -filter_complex "$finalFilterGraph" -map 0:v:0 -map "[aout]" -c:v copy -c:a aac -b:a 192k -ar 44100 -ac 2 -movflags +faststart -shortest "$compositedOutputFile"';
 
       debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] Executing FFmpeg command: $ffmpegCmd");
       var session = await FFmpegKit.execute(ffmpegCmd);
       var returnCode = await session.getReturnCode();
+
+      // Fallback when source video has no original audio track ([0:a] missing): mux selected music tracks directly
+      if ((returnCode == null || !returnCode.isValueSuccess() || !File(compositedOutputFile).existsSync() || File(compositedOutputFile).lengthSync() <= 1000) &&
+          hasOriginalAudio &&
+          validTrackCount > 0) {
+        final String musicOnlyFinalFilter = validTrackCount > 1
+            ? '$musicOnlyFilterGraph;$musicOnlyMixInputs amix=inputs=$validTrackCount:duration=longest:dropout_transition=0[aout]'
+            : '$musicOnlyFilterGraph;[a1]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[aout]';
+        final fallbackCmd = '-y $inputs -filter_complex "$musicOnlyFinalFilter" -map 0:v:0 -map "[aout]" -c:v copy -c:a aac -b:a 192k -ar 44100 -ac 2 -movflags +faststart -shortest "$compositedOutputFile"';
+        debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] Retrying music-only mux (source video has no audio stream): $fallbackCmd");
+        session = await FFmpegKit.execute(fallbackCmd);
+        returnCode = await session.getReturnCode();
+      }
 
       if (returnCode != null && returnCode.isValueSuccess() && File(compositedOutputFile).existsSync() && File(compositedOutputFile).lengthSync() > 1000) {
         debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelRender] Compositing succeeded: $compositedOutputFile (${File(compositedOutputFile).lengthSync()} bytes)");

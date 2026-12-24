@@ -2462,7 +2462,10 @@ class _VideoThumbnailTileState extends State<VideoThumbnailTile> {
             _cachedVideoFile = fileInfo.file;
           } else {
             debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Streaming frame over network: $vUrl");
-            _controller = VideoPlayerController.networkUrl(Uri.parse(vUrl));
+            _controller = VideoPlayerController.networkUrl(
+              Uri.parse(vUrl),
+              videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+            );
             ReelsCacheManager.instance.getSingleFile(vUrl).catchError((_) => null);
           }
         } else {

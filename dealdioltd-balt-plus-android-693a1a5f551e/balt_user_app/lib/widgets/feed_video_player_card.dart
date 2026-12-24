@@ -609,6 +609,9 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
 
   void _applyGlobalMuteState() {
     final bool muted = FeedVideoManager.isMuted;
+    if (!muted) {
+      unawaited(IosAudioSessionHelper.ensurePlayback());
+    }
     final post = widget.post ?? {};
     final bool isFinalComposited = checkIsFinalComposited(post, videoUrl: widget.videoUrl);
     final double videoVol = resolveVideoVolume(post);
@@ -727,6 +730,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
       }
     } else if (widget.isTabActive && _isVisible && _isInitialized) {
       FeedVideoManager.setActive(widget.videoUrl, _controller, audioPlayer: _bgAudioPlayer, multiAudioPlayers: _multiAudioPlayers);
+      _applyGlobalMuteState();
       _controller?.play();
       _bgAudioPlayer?.resume();
       if (_multiAudioPlayers.isNotEmpty) {
@@ -1249,6 +1253,9 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
 
           if (widget.isTabActive && _isVisible) {
             FeedVideoManager.setActive(widget.videoUrl, _controller, audioPlayer: _bgAudioPlayer, multiAudioPlayers: _multiAudioPlayers);
+            if (!FeedVideoManager.isMuted) {
+              unawaited(IosAudioSessionHelper.ensurePlayback());
+            }
             _controller?.play();
           }
         }
@@ -1312,7 +1319,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
         )).catchError((_) {});
         _multiAudioPlayers.add(player);
 
-        final String? soundSource = ac['localPath']?.toString() ?? ac['audioPath']?.toString() ?? ac['audioUrl']?.toString();
+        final String? soundSource = resolvePlayableAudioSource(post, clip: ac);
         if (soundSource != null && soundSource.trim().isNotEmpty) {
           final src = soundSource.trim();
           Source source;
@@ -1327,9 +1334,12 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
           } else if (File(src).existsSync()) {
             source = DeviceFileSource(src);
           } else {
-            source = UrlSource(src);
+            continue;
           }
 
+          if (!FeedVideoManager.isMuted) {
+            await IosAudioSessionHelper.ensurePlayback();
+          }
           await player.setSource(source);
           final double vol = (ac['volume'] as num?)?.toDouble() ?? musicVol;
           await player.setVolume(FeedVideoManager.isMuted ? 0.0 : vol);
@@ -1378,38 +1388,29 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
 
       _bgAudioPlayer = player;
 
-      String? soundSource;
-      if (rawClips is List && rawClips.isNotEmpty) {
-        final first = rawClips.first;
-        if (first is Map) {
-          final lp = first['localPath']?.toString() ?? first['audioPath']?.toString();
-          if (lp != null && lp.isNotEmpty && File(lp).existsSync()) {
-            soundSource = lp;
-          } else {
-            soundSource = first['audioUrl']?.toString() ?? first['path']?.toString();
-          }
-        }
-      }
-      if (soundSource == null || soundSource.isEmpty) {
-        final ap = post['audioPath']?.toString();
-        if (ap != null && ap.isNotEmpty && File(ap).existsSync()) {
-          soundSource = ap;
-        } else {
-          soundSource = post['audioUrl']?.toString() ?? post['soundUrl']?.toString();
-        }
-      }
+      final String? soundSource = resolvePlayableAudioSource(post);
 
       if (soundSource != null && soundSource.trim().isNotEmpty) {
         final src = soundSource.trim();
         Source source;
         if (src.startsWith('http')) {
-          source = UrlSource(src);
+          final cached = AudioCacheManager.instance.getCachedFilePathSync(src) ??
+              await AudioCacheManager.instance.getCachedFilePath(src);
+          if (cached != null && File(cached).existsSync() && File(cached).lengthSync() > 1000) {
+            source = DeviceFileSource(cached);
+          } else {
+            source = UrlSource(src);
+            AudioCacheManager.instance.preCacheTrack(src).catchError((_) {});
+          }
         } else if (File(src).existsSync()) {
           source = DeviceFileSource(src);
         } else {
-          source = UrlSource(src);
+          return;
         }
 
+        if (!FeedVideoManager.isMuted) {
+          await IosAudioSessionHelper.ensurePlayback();
+        }
         await player.setSource(source);
         await player.setVolume(FeedVideoManager.isMuted ? 0.0 : musicVol);
         await player.setReleaseMode(ReleaseMode.stop);
@@ -2023,6 +2024,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
             }
           } else if (_isInitialized && _controller != null) {
             FeedVideoManager.setActive(widget.videoUrl, _controller!, audioPlayer: _bgAudioPlayer, multiAudioPlayers: _multiAudioPlayers);
+            _applyGlobalMuteState();
             if (!_controller!.value.isPlaying) {
               _controller!.play();
               _bgAudioPlayer?.resume();
@@ -2030,6 +2032,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
             }
           } else if (_isPlayingWithExternalAudio && _bgAudioPlayer != null) {
             FeedVideoManager.setActive(widget.videoUrl, null, audioPlayer: _bgAudioPlayer);
+            _applyGlobalMuteState();
             _bgAudioPlayer?.resume();
           }
         } else if (visiblePercentage < 20 || !widget.isTabActive) {
@@ -2070,6 +2073,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
         onLongPressEnd: (_) {
           if (_controller != null && !_controller!.value.isPlaying && widget.isTabActive && _isVisible) {
             FeedVideoManager.setActive(widget.videoUrl, _controller!, audioPlayer: _bgAudioPlayer);
+            _applyGlobalMuteState();
             _controller!.play();
             _bgAudioPlayer?.resume();
             if (mounted) setState(() {});
@@ -2078,6 +2082,7 @@ class _FeedVideoPlayerCardState extends State<FeedVideoPlayerCard> {
         onLongPressUp: () {
           if (_controller != null && !_controller!.value.isPlaying && widget.isTabActive && _isVisible) {
             FeedVideoManager.setActive(widget.videoUrl, _controller!, audioPlayer: _bgAudioPlayer);
+            _applyGlobalMuteState();
             _controller!.play();
             _bgAudioPlayer?.resume();
             if (mounted) setState(() {});

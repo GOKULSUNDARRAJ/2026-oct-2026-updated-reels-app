@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
@@ -32,6 +33,95 @@ String optimizeMediaUrlForCdn(String? rawUrl, {bool isVideo = false}) {
     );
   }
   return clean;
+}
+
+/// Ensures iOS AVAudioSession is active in `.playback` + `.mixWithOthers`
+/// before playing reels/videos or music (even if the Ring/Silent switch is on
+/// or the session was deactivated after switching from another app).
+class IosAudioSessionHelper {
+  static const MethodChannel _channel = MethodChannel('com.balt.audio_session');
+  static int _lastEnsureMs = 0;
+
+  static Future<void> ensurePlayback({bool force = false}) async {
+    if (!Platform.isIOS) return;
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    if (!force && (now - _lastEnsureMs) < 250) return;
+    _lastEnsureMs = now;
+    try {
+      await _channel.invokeMethod('ensurePlayback');
+    } catch (_) {}
+  }
+}
+
+/// Resolves a playable audio source (existing local file or HTTP/HTTPS URL),
+/// safely skipping stale private sandbox paths from other apps/devices
+/// (e.g. `/var/mobile/Containers/...`) so playback falls back to `audioUrl`.
+String? resolvePlayableAudioSource(
+  Map<String, dynamic>? data, {
+  Map<String, dynamic>? clip,
+}) {
+  String? pickValid(dynamic candidate) {
+    if (candidate == null) return null;
+    String raw = candidate.toString().trim();
+    if (raw.isEmpty || raw == 'null') return null;
+    if (raw.startsWith('file://')) {
+      raw = raw.replaceFirst('file://', '');
+    }
+    if (raw.startsWith('http://') || raw.startsWith('https://')) {
+      return raw;
+    }
+    if (raw.startsWith('/uploads')) {
+      return optimizeMediaUrlForCdn(raw, isVideo: false);
+    }
+    try {
+      final f = File(raw);
+      if (f.existsSync() && f.lengthSync() > 100) {
+        return raw;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  if (clip != null) {
+    for (final c in [
+      clip['localPath'],
+      clip['audioPath'],
+      clip['audioUrl'],
+      clip['path'],
+      clip['url'],
+    ]) {
+      final valid = pickValid(c);
+      if (valid != null) return valid;
+    }
+  }
+
+  if (data != null) {
+    final rawClips = data['audioClips'];
+    if (rawClips is List && rawClips.isNotEmpty && rawClips.first is Map) {
+      final first = Map<String, dynamic>.from(rawClips.first as Map);
+      for (final c in [
+        first['localPath'],
+        first['audioPath'],
+        first['audioUrl'],
+        first['path'],
+        first['url'],
+      ]) {
+        final valid = pickValid(c);
+        if (valid != null) return valid;
+      }
+    }
+    for (final c in [
+      data['audioPath'],
+      data['audioUrl'],
+      data['soundUrl'],
+      data['musicUrl'],
+      data['audio'],
+    ]) {
+      final valid = pickValid(c);
+      if (valid != null) return valid;
+    }
+  }
+  return null;
 }
 
 class ReelAudioManager {
@@ -121,6 +211,43 @@ class FeedVideoManager {
   /// Global mute state for all reels on the Home page (default: true = muted on app launch)
   static final ValueNotifier<bool> isMutedNotifier = ValueNotifier<bool>(true);
   static bool get isMuted => isMutedNotifier.value;
+
+  /// Tracks whether the Home feed is actively scrolling/flinging so video cards
+  /// defer heavy native decoder initialization until scrolling settles.
+  static final ValueNotifier<bool> isHomeScrollingNotifier = ValueNotifier<bool>(false);
+  static Timer? _homeScrollSafetyTimer;
+  static bool get isHomeScrolling => isHomeScrollingNotifier.value;
+
+  static void setHomeScrolling(bool scrolling) {
+    _homeScrollSafetyTimer?.cancel();
+    _homeScrollSafetyTimer = null;
+    if (scrolling) {
+      // Safety net in case a modal/tab-switch interrupts a fling before ScrollEndNotification
+      _homeScrollSafetyTimer = Timer(const Duration(milliseconds: 900), () {
+        if (isHomeScrollingNotifier.value) {
+          isHomeScrollingNotifier.value = false;
+        }
+      });
+    }
+    if (isHomeScrollingNotifier.value != scrolling) {
+      isHomeScrollingNotifier.value = scrolling;
+    }
+  }
+
+  /// Tracks active Home feed video initialization count to avoid exhausting
+  /// hardware decoders during fast scrolling on slow networks.
+  static int _activeHomeVideoInits = 0;
+  static bool tryAcquireHomeVideoInitSlot() {
+    if (_activeHomeVideoInits >= 1) return false;
+    _activeHomeVideoInits++;
+    return true;
+  }
+
+  static void releaseHomeVideoInitSlot() {
+    if (_activeHomeVideoInits > 0) {
+      _activeHomeVideoInits--;
+    }
+  }
 
   static void setMuted(bool muted) {
     if (isMutedNotifier.value != muted) {
@@ -367,7 +494,12 @@ class FeedVideoManager {
             File(cleanLocal),
             videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
           );
-          await ctrl.initialize().timeout(const Duration(seconds: 4));
+          try {
+            await ctrl.initialize().timeout(const Duration(seconds: 4));
+          } catch (_) {
+            unawaited(ctrl.dispose().catchError((_) {}));
+            rethrow;
+          }
           if (token != _preloadGenerationToken) {
             await ctrl.dispose();
             return;
@@ -376,6 +508,10 @@ class FeedVideoManager {
           await ctrl.setVolume(0.0);
           parkPreparedController(normalizedUrl, ctrl, reelIndex: targetIdx);
         } else if (normalizedUrl.startsWith('http')) {
+          if (isSlowNetwork) {
+            // Avoid saturating slow connections with speculative full-MP4 preloads
+            continue;
+          }
           // Warm file cache in background and prepare controller
           unawaited(
             ReelsCacheManager.downloadAndVerifyReel(item)
@@ -386,7 +522,12 @@ class FeedVideoManager {
             Uri.parse(normalizedUrl),
             videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
           );
-          await ctrl.initialize().timeout(const Duration(seconds: 6));
+          try {
+            await ctrl.initialize().timeout(const Duration(seconds: 6));
+          } catch (_) {
+            unawaited(ctrl.dispose().catchError((_) {}));
+            rethrow;
+          }
           if (token != _preloadGenerationToken) {
             await ctrl.dispose();
             return;
@@ -399,7 +540,12 @@ class FeedVideoManager {
             File(normalizedUrl),
             videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
           );
-          await ctrl.initialize().timeout(const Duration(seconds: 4));
+          try {
+            await ctrl.initialize().timeout(const Duration(seconds: 4));
+          } catch (_) {
+            unawaited(ctrl.dispose().catchError((_) {}));
+            rethrow;
+          }
           if (token != _preloadGenerationToken) {
             await ctrl.dispose();
             return;
@@ -1500,6 +1646,8 @@ class SwipeTrackerService {
   static final Map<String, int> _itemSwipesCache = <String, int>{};
   static final Map<String, List<Map<String, dynamic>>> _itemSwipedUsersCache =
       <String, List<Map<String, dynamic>>>{};
+  static final Map<String, int> _itemSwipesLastFetchedMs = <String, int>{};
+  static final Set<String> _inFlightSwipeLoads = <String>{};
 
   static bool isPostItem(Map<String, dynamic> item) {
     final t = (item['type'] ?? '').toString().toUpperCase().trim();
@@ -1604,7 +1752,10 @@ class SwipeTrackerService {
   }
 
   /// Loads the latest per-item swipe count and user swipe breakdown from the backend.
-  static Future<int> loadItemSwipeCount(Map<String, dynamic> item) async {
+  static Future<int> loadItemSwipeCount(
+    Map<String, dynamic> item, {
+    bool force = false,
+  }) async {
     try {
       final itemId = resolveItemId(item);
       final fromMap = int.tryParse(
@@ -1623,31 +1774,46 @@ class SwipeTrackerService {
         _itemSwipedUsersCache[itemId] = existingUsers;
       }
 
+      if (!force && FeedVideoManager.isHomeScrolling) {
+        return current;
+      }
+
       final numericId = int.tryParse(item['serverId']?.toString() ?? item['id']?.toString() ?? '');
       if (numericId != null && numericId < 100000000000) {
-        final res = await http
-            .get(Uri.parse('${ApiConfig.baseUrl}/user/reels/$numericId/swipe'))
-            .timeout(const Duration(seconds: 4));
-        if (res.statusCode == 200) {
-          final decoded = jsonDecode(res.body);
-          final serverSwipes = int.tryParse(
-                (decoded['swipesCount'] ?? decoded['swipes'] ?? '0').toString(),
-              ) ??
-              0;
-          final serverUsers = _parseSwipedUsersList(decoded['swipedUsers']);
-          final prev = _itemSwipesCache[itemId];
-          final prevUsersLen = _itemSwipedUsersCache[itemId]?.length ?? -1;
-          _itemSwipesCache[itemId] = serverSwipes;
-          _itemSwipedUsersCache[itemId] = serverUsers;
-          item['swipedUsers'] = serverUsers;
-          final prefs = await SharedPreferences.getInstance();
-          await prefs.setInt('item_swipes_$itemId', serverSwipes);
-          item['swipes'] = serverSwipes.toString();
-          item['swipeCount'] = serverSwipes;
-          if (prev != serverSwipes || prevUsersLen != serverUsers.length) {
-            swipeUpdateNotifier.value++;
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        final lastFetched = _itemSwipesLastFetchedMs[itemId] ?? 0;
+        if (_inFlightSwipeLoads.contains(itemId) || (!force && (nowMs - lastFetched) < 15000)) {
+          return current;
+        }
+        _inFlightSwipeLoads.add(itemId);
+        try {
+          final res = await http
+              .get(Uri.parse('${ApiConfig.baseUrl}/user/reels/$numericId/swipe'))
+              .timeout(const Duration(seconds: 4));
+          _itemSwipesLastFetchedMs[itemId] = DateTime.now().millisecondsSinceEpoch;
+          if (res.statusCode == 200) {
+            final decoded = jsonDecode(res.body);
+            final serverSwipes = int.tryParse(
+                  (decoded['swipesCount'] ?? decoded['swipes'] ?? '0').toString(),
+                ) ??
+                0;
+            final serverUsers = _parseSwipedUsersList(decoded['swipedUsers']);
+            final prev = _itemSwipesCache[itemId];
+            final prevUsersLen = _itemSwipedUsersCache[itemId]?.length ?? -1;
+            _itemSwipesCache[itemId] = serverSwipes;
+            _itemSwipedUsersCache[itemId] = serverUsers;
+            item['swipedUsers'] = serverUsers;
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setInt('item_swipes_$itemId', serverSwipes);
+            item['swipes'] = serverSwipes.toString();
+            item['swipeCount'] = serverSwipes;
+            if (prev != serverSwipes || prevUsersLen != serverUsers.length) {
+              swipeUpdateNotifier.value++;
+            }
+            return serverSwipes;
           }
-          return serverSwipes;
+        } finally {
+          _inFlightSwipeLoads.remove(itemId);
         }
       }
       return current;
@@ -1803,7 +1969,7 @@ class SwipeTrackerService {
   /// Opens the Reel / Post Swipe Analytics bottom sheet showing total swipes, deal limit,
   /// and the list of users who swiped along with how many times each user swiped.
   static void showSwipeAnalyticsBottomSheet(BuildContext context, Map<String, dynamic> item) {
-    loadItemSwipeCount(item);
+    loadItemSwipeCount(item, force: true);
     stripExpiredDealFields(item);
     final bool isPost = isPostItem(item);
     final rawLimit = item['dealSwipeLimit'] ?? item['maxSwipes'];

@@ -1,4 +1,4 @@
-package com.example.balt_reels_app
+package com.redcherry.app
 
 import android.content.Context
 import android.net.Uri

@@ -1,4 +1,4 @@
-package com.example.balt_reels_app
+package com.cherryshop.app
 
 import android.content.Context
 import androidx.annotation.OptIn

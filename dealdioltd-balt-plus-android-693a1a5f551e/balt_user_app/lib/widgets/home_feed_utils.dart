@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
@@ -33,6 +34,95 @@ String optimizeMediaUrlForCdn(String? rawUrl, {bool isVideo = false}) {
     );
   }
   return clean;
+}
+
+/// Ensures iOS AVAudioSession is active in `.playback` + `.mixWithOthers`
+/// before playing reels/videos or music (even if the Ring/Silent switch is on
+/// or the session was deactivated after switching from another app).
+class IosAudioSessionHelper {
+  static const MethodChannel _channel = MethodChannel('com.balt.audio_session');
+  static int _lastEnsureMs = 0;
+
+  static Future<void> ensurePlayback({bool force = false}) async {
+    if (!Platform.isIOS) return;
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    if (!force && (now - _lastEnsureMs) < 250) return;
+    _lastEnsureMs = now;
+    try {
+      await _channel.invokeMethod('ensurePlayback');
+    } catch (_) {}
+  }
+}
+
+/// Resolves a playable audio source (existing local file or HTTP/HTTPS URL),
+/// safely skipping stale private sandbox paths from other apps/devices
+/// (e.g. `/var/mobile/Containers/...`) so playback falls back to `audioUrl`.
+String? resolvePlayableAudioSource(
+  Map<String, dynamic>? data, {
+  Map<String, dynamic>? clip,
+}) {
+  String? pickValid(dynamic candidate) {
+    if (candidate == null) return null;
+    String raw = candidate.toString().trim();
+    if (raw.isEmpty || raw == 'null') return null;
+    if (raw.startsWith('file://')) {
+      raw = raw.replaceFirst('file://', '');
+    }
+    if (raw.startsWith('http://') || raw.startsWith('https://')) {
+      return raw;
+    }
+    if (raw.startsWith('/uploads')) {
+      return optimizeMediaUrlForCdn(raw, isVideo: false);
+    }
+    try {
+      final f = File(raw);
+      if (f.existsSync() && f.lengthSync() > 100) {
+        return raw;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  if (clip != null) {
+    for (final c in [
+      clip['localPath'],
+      clip['audioPath'],
+      clip['audioUrl'],
+      clip['path'],
+      clip['url'],
+    ]) {
+      final valid = pickValid(c);
+      if (valid != null) return valid;
+    }
+  }
+
+  if (data != null) {
+    final rawClips = data['audioClips'];
+    if (rawClips is List && rawClips.isNotEmpty && rawClips.first is Map) {
+      final first = Map<String, dynamic>.from(rawClips.first as Map);
+      for (final c in [
+        first['localPath'],
+        first['audioPath'],
+        first['audioUrl'],
+        first['path'],
+        first['url'],
+      ]) {
+        final valid = pickValid(c);
+        if (valid != null) return valid;
+      }
+    }
+    for (final c in [
+      data['audioPath'],
+      data['audioUrl'],
+      data['soundUrl'],
+      data['musicUrl'],
+      data['audio'],
+    ]) {
+      final valid = pickValid(c);
+      if (valid != null) return valid;
+    }
+  }
+  return null;
 }
 
 class ReelAudioManager {

@@ -732,16 +732,17 @@ extension _HomeScreenFeedPart on _HomeScreenState {
           reelsList.retainWhere((r) => matchesShop(r));
         }
         final dedupedCached = _deduplicateMediaList(reelsList);
-        for (final item in dedupedCached) {
+        final initialCachedReels = isShop ? dedupedCached.take(10).toList() : dedupedCached;
+        for (final item in initialCachedReels) {
           await ReelsCacheManager.checkCachedReelReady(item);
         }
         _reelsData.clear();
         if (isShop) {
-          _reelsData.addAll(dedupedCached);
+          _reelsData.addAll(initialCachedReels);
         } else {
           final partitioned =
               ReelsRecommendationService.instance.partitionRankedReelsByReadiness(
-            dedupedCached,
+            initialCachedReels,
             extraFollowedShops: _getFollowedShopNamesSet(),
             deletedIds: deletedIds,
             suspendedShopNames: _getSuspendedShopNamesSet(),
@@ -776,7 +777,15 @@ extension _HomeScreenFeedPart on _HomeScreenState {
           }
         }
         for (final l in localReels) {
-          if (!isDeletedItem(l)) {
+          final lSid = (l['serverId'] ?? '').toString().trim();
+          final lId = (l['id'] ?? '').toString().trim();
+          final lVid = (l['videoUrl'] ?? '').toString().trim();
+          final bool isPending = l['isLocal'] == true &&
+              !RegExp(r'^\d+$').hasMatch(lSid) &&
+              !RegExp(r'^\d+$').hasMatch(lId) &&
+              !lVid.startsWith('http://') &&
+              !lVid.startsWith('https://');
+          if (!isDeletedItem(l) && isPending) {
             if (!feedList.any((r) => _isSamePost(r, l))) {
               feedList.insert(0, l);
             }
@@ -786,16 +795,17 @@ extension _HomeScreenFeedPart on _HomeScreenState {
           feedList.retainWhere((r) => matchesShop(r));
         }
         final dedupedFeedCached = _deduplicateMediaList(feedList);
-        for (final item in dedupedFeedCached) {
+        final initialCachedFeed = isShop ? dedupedFeedCached.take(10).toList() : dedupedFeedCached;
+        for (final item in initialCachedFeed) {
           await ReelsCacheManager.checkCachedReelReady(item);
         }
         _homeFeedData.clear();
         if (isShop) {
-          _homeFeedData.addAll(dedupedFeedCached);
+          _homeFeedData.addAll(initialCachedFeed);
         } else {
           final partitionedFeed =
               ReelsRecommendationService.instance.partitionRankedReelsByReadiness(
-            dedupedFeedCached,
+            initialCachedFeed,
             extraFollowedShops: _getFollowedShopNamesSet(),
             deletedIds: deletedIds,
             suspendedShopNames: _getSuspendedShopNamesSet(),
@@ -816,8 +826,9 @@ extension _HomeScreenFeedPart on _HomeScreenState {
             _isLoadingApi = false;
           });
         }
-        // Pre-warm adjacent video controllers & thumbnails in background
-        if (_reelsData.isNotEmpty) {
+        // Only speculatively preload adjacent videos when actually viewing the Reels tab
+        // and not on a slow network, avoiding decoder/bandwidth contention on Home scroll.
+        if (_reelsData.isNotEmpty && _activeNavIndex == 1 && !FeedVideoManager.isSlowNetwork) {
           unawaited(FeedVideoManager.preloadAdjacentReels(_reelsData, _focusedReelIndex));
         }
       } else if (_followingRestaurants.isNotEmpty && mounted) {
@@ -958,12 +969,22 @@ extension _HomeScreenFeedPart on _HomeScreenState {
     int requestToken;
     if (loadMore) {
       if (!_hasMoreReels || _isFetchingMore) return;
+      if (_lastLoadMoreFailAt != null &&
+          DateTime.now().difference(_lastLoadMoreFailAt!).inMilliseconds < 3000) {
+        return;
+      }
       _isFetchingMore = true;
+      _loadMoreFailed = false;
       requestToken = _feedFetchRequestToken;
+      if (mounted) {
+        setState(() {});
+      }
     } else {
       // Cancel any stale in-flight feed or pagination requests
       requestToken = ++_feedFetchRequestToken;
       _isFetchingMore = false;
+      _loadMoreFailed = false;
+      _lastLoadMoreFailAt = null;
       _reelsOffset = 0;
       _nextFeedCursor = null;
       _hasMoreReels = true;
@@ -1003,24 +1024,52 @@ extension _HomeScreenFeedPart on _HomeScreenState {
         return;
       }
 
-      // Fetch shared reels from the Node server endpoint
-      const int feedPageSize = 20;
+      // Fetch shared reels from the Node server endpoint (10 by 10 pagination)
+      const int feedPageSize = 10;
       List<dynamic> backendReels = [];
       String? responseNextCursor;
       bool? responseHasMore;
       final int apiStartMs = DateTime.now().millisecondsSinceEpoch;
       try {
         if (isShop && myShopName.isNotEmpty) {
-          final shopUrl = '${ApiConfig.baseUrl}/user/reels?limit=100&offset=$_reelsOffset&username=${Uri.encodeComponent(myShopName)}';
-          debugPrint("LOGCAT_DEBUG: [HomeScreen] GET shop specific reels: $shopUrl");
-          final shopResponse = await http.get(Uri.parse(shopUrl)).timeout(const Duration(seconds: 8));
-          ReelsRecommendationService.instance.metrics.recordApiLatency(
-            DateTime.now().millisecondsSinceEpoch - apiStartMs,
+          final token = prefs.getString('jwtToken') ?? prefs.getString('auth_token') ?? prefs.getString('jwt_token');
+          final shopUri = Uri.parse('${ApiConfig.baseUrl}/user/reels').replace(
+            queryParameters: {
+              'limit': '$feedPageSize',
+              'offset': '$_reelsOffset',
+              'username': myShopName,
+              if (myUid != null && myUid.isNotEmpty) 'viewerId': myUid,
+              if (myShopName.isNotEmpty) 'viewerUsername': myShopName,
+            },
           );
+          debugPrint("LOGCAT_DEBUG: [HomeScreen] GET shop specific reels (10-by-10): $shopUri");
+          final shopResponse = await http.get(
+            shopUri,
+            headers: {
+              if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+            },
+          ).timeout(const Duration(seconds: 10));
+          final int latencyMs = DateTime.now().millisecondsSinceEpoch - apiStartMs;
+          ReelsRecommendationService.instance.metrics.recordApiLatency(latencyMs);
+          FeedVideoManager.isSlowNetwork = latencyMs > 1200;
           if (shopResponse.statusCode == 200) {
-            backendReels = jsonDecode(shopResponse.body);
+            final decodedBody = jsonDecode(shopResponse.body);
+            if (decodedBody is List) {
+              backendReels = decodedBody;
+            } else if (decodedBody is Map) {
+              backendReels = (decodedBody['items'] ?? decodedBody['reels'] ?? []) as List<dynamic>;
+              responseNextCursor = decodedBody['nextCursor']?.toString();
+              if (decodedBody['hasMore'] is bool) {
+                responseHasMore = decodedBody['hasMore'] as bool;
+              }
+            }
+            responseNextCursor ??= shopResponse.headers['x-next-cursor'];
+            final hdrHasMore = shopResponse.headers['x-has-more'];
+            if (hdrHasMore != null) {
+              responseHasMore ??= hdrHasMore.toLowerCase() == 'true';
+            }
             networkSucceeded = true;
-            debugPrint("LOGCAT_DEBUG: [HomeScreen] Fetched ${backendReels.length} shop reels from server.");
+            debugPrint("LOGCAT_DEBUG: [HomeScreen] Fetched ${backendReels.length} shop reels from server (offset=$_reelsOffset, ${latencyMs}ms).");
           }
         } else {
           // Sync latest followed shops before building server-side recommendation query
@@ -1048,7 +1097,7 @@ extension _HomeScreenFeedPart on _HomeScreenState {
             if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
           };
           debugPrint("LOGCAT_DEBUG: [HomeScreen] GET smart feed request to: $globalUri");
-          final globalResponse = await http.get(globalUri, headers: headers).timeout(const Duration(seconds: 8));
+          final globalResponse = await http.get(globalUri, headers: headers).timeout(const Duration(seconds: 10));
           final int latencyMs = DateTime.now().millisecondsSinceEpoch - apiStartMs;
           ReelsRecommendationService.instance.metrics.recordApiLatency(latencyMs);
           FeedVideoManager.isSlowNetwork = latencyMs > 1200;
@@ -1090,10 +1139,16 @@ extension _HomeScreenFeedPart on _HomeScreenState {
       if (!networkSucceeded || (backendReels.isEmpty && (_reelsData.isNotEmpty || _homeFeedData.isNotEmpty))) {
         if (networkSucceeded && backendReels.isEmpty) {
           _hasMoreReels = false;
+          _loadMoreFailed = false;
+          _lastLoadMoreFailAt = null;
           ReelsRecommendationService.instance.updatePaginationCursor(
             nextCursor: '',
             hasMore: false,
           );
+        } else if (!networkSucceeded && loadMore) {
+          FeedVideoManager.isSlowNetwork = true;
+          _lastLoadMoreFailAt = DateTime.now();
+          _loadMoreFailed = true;
         }
         if (mounted) {
           setState(() {
@@ -1104,12 +1159,14 @@ extension _HomeScreenFeedPart on _HomeScreenState {
         return;
       }
 
+      _lastLoadMoreFailAt = null;
+      _loadMoreFailed = false;
       _nextFeedCursor = (responseNextCursor != null && responseNextCursor.isNotEmpty)
           ? responseNextCursor
           : null;
       if (responseHasMore != null) {
         _hasMoreReels = responseHasMore;
-      } else if (backendReels.length < (isShop ? 100 : feedPageSize)) {
+      } else if (backendReels.length < feedPageSize) {
         _hasMoreReels = false;
       }
       ReelsRecommendationService.instance.updatePaginationCursor(
@@ -1128,6 +1185,10 @@ extension _HomeScreenFeedPart on _HomeScreenState {
       _reelsOffset += backendReels.length;
     } catch (e) {
       debugPrint('Error parsing API feed: $e');
+      if (loadMore) {
+        _lastLoadMoreFailAt = DateTime.now();
+        _loadMoreFailed = true;
+      }
     }
 
     if (mounted && requestToken == _feedFetchRequestToken) {
@@ -1141,7 +1202,9 @@ extension _HomeScreenFeedPart on _HomeScreenState {
         _isFetchingMore = false;
       });
     }
-    _fetchFollowingRestaurants();
+    if (!loadMore) {
+      _fetchFollowingRestaurants();
+    }
   }
 
   Future<void> _parseBaltApiResponse(Map<String, dynamic> decoded, {bool loadMore = false}) async {
@@ -1367,7 +1430,10 @@ extension _HomeScreenFeedPart on _HomeScreenState {
           }
 
           if (loadMore) {
-            final Set<String> existingIds = _reelsData.map((e) => e['id']?.toString() ?? '').toSet();
+            final Set<String> existingIds = {
+              ..._reelsData.map((e) => e['id']?.toString() ?? ''),
+              ..._homeFeedData.map((e) => e['id']?.toString() ?? ''),
+            };
             final List<Map<String, dynamic>> newReelsBatch = [];
             for (final item in apiItems) {
               if (isShop && !matchesShop(item)) continue;
@@ -1572,39 +1638,79 @@ extension _HomeScreenFeedPart on _HomeScreenState {
               pendingBackgroundReels = partitioned['pending']!;
             }
 
-            // Merge ready ranked results with existing results without duplicate IDs or unnecessary playback resets
-            final String? activeReelId = (_activeNavIndex == 1 &&
-                    _focusedReelIndex >= 0 &&
-                    _focusedReelIndex < _reelsData.length)
-                ? (_reelsData[_focusedReelIndex]['id'] ?? _reelsData[_focusedReelIndex]['serverId'])?.toString()
-                : null;
+            if (isShop) {
+              // Replace cleanly with the fresh 10-item page 1 while updating matching
+              // existing map instances in-place to avoid unnecessary widget resets.
+              List<Map<String, dynamic>> buildFreshShopPage(List<Map<String, dynamic>> existing) {
+                final existingById = <String, Map<String, dynamic>>{};
+                for (final e in existing) {
+                  final id = (e['id'] ?? e['serverId'] ?? '').toString().trim();
+                  if (id.isNotEmpty) existingById[id] = e;
+                }
+                final fresh = <Map<String, dynamic>>[];
+                final seen = <String>{};
+                for (final item in readyRankedReels) {
+                  final id = (item['id'] ?? item['serverId'] ?? '').toString().trim();
+                  if (id.isNotEmpty) {
+                    if (seen.contains(id)) continue;
+                    seen.add(id);
+                    if (existingById.containsKey(id)) {
+                      final existingMap = existingById[id]!;
+                      existingMap.addAll(item);
+                      fresh.add(existingMap);
+                      continue;
+                    }
+                  }
+                  fresh.add(item);
+                }
+                return fresh;
+              }
 
-            final mergedReelsFeed = ReelsRecommendationService.instance.mergeAndDeduplicateFeeds(
-              existingFeed: _reelsData,
-              incomingReels: readyRankedReels,
-              activePlayingReelId: activeReelId,
-              isLoadMore: false,
-            );
-            final mergedHomeFeed = ReelsRecommendationService.instance.mergeAndDeduplicateFeeds(
-              existingFeed: _homeFeedData,
-              incomingReels: readyRankedReels,
-              isLoadMore: false,
-            );
+              final freshReels = buildFreshShopPage(_reelsData);
+              final freshHome = buildFreshShopPage(_homeFeedData);
+              _reelsData
+                ..clear()
+                ..addAll(freshReels);
+              _homeFeedData
+                ..clear()
+                ..addAll(freshHome);
+            } else {
+              // Merge ready ranked results with existing results without duplicate IDs or unnecessary playback resets
+              final String? activeReelId = (_activeNavIndex == 1 &&
+                      _focusedReelIndex >= 0 &&
+                      _focusedReelIndex < _reelsData.length)
+                  ? (_reelsData[_focusedReelIndex]['id'] ?? _reelsData[_focusedReelIndex]['serverId'])?.toString()
+                  : null;
 
-            _reelsData
-              ..clear()
-              ..addAll(mergedReelsFeed);
-            _homeFeedData
-              ..clear()
-              ..addAll(mergedHomeFeed);
+              final mergedReelsFeed = ReelsRecommendationService.instance.mergeAndDeduplicateFeeds(
+                existingFeed: _reelsData,
+                incomingReels: readyRankedReels,
+                activePlayingReelId: activeReelId,
+                isLoadMore: false,
+              );
+              final mergedHomeFeed = ReelsRecommendationService.instance.mergeAndDeduplicateFeeds(
+                existingFeed: _homeFeedData,
+                incomingReels: readyRankedReels,
+                isLoadMore: false,
+              );
+
+              _reelsData
+                ..clear()
+                ..addAll(mergedReelsFeed);
+              _homeFeedData
+                ..clear()
+                ..addAll(mergedHomeFeed);
+            }
           }
         });
 
-        if (_reelsData.isNotEmpty) {
+        // Only speculatively preload adjacent videos when actually viewing the Reels tab
+        // and not on a slow network, avoiding decoder/bandwidth contention on Home scroll.
+        if (_reelsData.isNotEmpty && _activeNavIndex == 1 && !FeedVideoManager.isSlowNetwork) {
           unawaited(FeedVideoManager.preloadAdjacentReels(_reelsData, _focusedReelIndex));
         }
 
-        if (pendingBackgroundReels.isNotEmpty) {
+        if (pendingBackgroundReels.isNotEmpty && !FeedVideoManager.isSlowNetwork) {
           unawaited(
             _preparePendingReelsInBackground(
               _feedFetchRequestToken,
@@ -1613,19 +1719,22 @@ extension _HomeScreenFeedPart on _HomeScreenState {
           );
         }
 
-        // Save to user-scoped SharedPreferences for instant local loading per user
-        try {
-          final userScope = ReelsRecommendationService.instance.activeUserKey;
-          final cleanReels = jsonEncode(_reelsData.take(100).map((e) => _cleanItemForJson(e)).toList());
-          final cleanHomeFeed = jsonEncode(_homeFeedData.take(100).map((e) => _cleanItemForJson(e)).toList());
-          final nowMs = DateTime.now().millisecondsSinceEpoch;
-          prefs.setString('cached_reels_json_$userScope', cleanReels);
-          prefs.setString('cached_home_feed_json_$userScope', cleanHomeFeed);
-          prefs.setInt('cached_feed_ts_$userScope', nowMs);
-          prefs.setString('cached_reels_json', cleanReels);
-          prefs.setString('cached_home_feed_json', cleanHomeFeed);
-        } catch (e) {
-          debugPrint("Error saving reels cache: $e");
+        // Save first-page snapshot to SharedPreferences without blocking scroll pagination
+        if (!loadMore) {
+          try {
+            final userScope = ReelsRecommendationService.instance.activeUserKey;
+            final int snapshotLimit = _isShopUser() ? 10 : 30;
+            final cleanReels = jsonEncode(_reelsData.take(snapshotLimit).map((e) => _cleanItemForJson(e)).toList());
+            final cleanHomeFeed = jsonEncode(_homeFeedData.take(snapshotLimit).map((e) => _cleanItemForJson(e)).toList());
+            final nowMs = DateTime.now().millisecondsSinceEpoch;
+            prefs.setString('cached_reels_json_$userScope', cleanReels);
+            prefs.setString('cached_home_feed_json_$userScope', cleanHomeFeed);
+            prefs.setInt('cached_feed_ts_$userScope', nowMs);
+            prefs.setString('cached_reels_json', cleanReels);
+            prefs.setString('cached_home_feed_json', cleanHomeFeed);
+          } catch (e) {
+            debugPrint("Error saving reels cache: $e");
+          }
         }
       }
       // Note: If no new content is available (apiItems is empty), we retain the existing feed!
@@ -1853,11 +1962,19 @@ extension _HomeScreenFeedPart on _HomeScreenState {
         },
         child: NotificationListener<ScrollNotification>(
           onNotification: (ScrollNotification notification) {
+            if (notification.metrics.axis != Axis.vertical) {
+              return false;
+            }
+            if (notification is ScrollStartNotification || notification is ScrollUpdateNotification) {
+              FeedVideoManager.setHomeScrolling(true);
+            } else if (notification is ScrollEndNotification) {
+              FeedVideoManager.setHomeScrolling(false);
+            }
             if (!_isFetchingMore &&
                 _hasMoreReels &&
                 notification.metrics.maxScrollExtent > 0 &&
                 notification.metrics.pixels >=
-                    notification.metrics.maxScrollExtent - 600) {
+                    notification.metrics.maxScrollExtent - 350) {
               _fetchFeedFromApi(loadMore: true);
             }
             return false;
@@ -1874,7 +1991,7 @@ extension _HomeScreenFeedPart on _HomeScreenState {
               return CustomScrollView(
                 key: const PageStorageKey<String>('home_feed_scroll_key'),
                 controller: _homeFeedScrollController,
-                cacheExtent: 500,
+                cacheExtent: 250,
                 physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
                 slivers: [
                   // 1. Header Row (My Deals Pill, IG Sync & Modern Notification Button)
@@ -2261,9 +2378,13 @@ extension _HomeScreenFeedPart on _HomeScreenState {
                       if (showReelsBelowDeals)
                         SliverList.builder(
                           itemCount: effectiveFeed.length,
+                          addAutomaticKeepAlives: false,
                           itemBuilder: (context, index) {
+                            final item = effectiveFeed[index];
+                            final itemKey = (item['id'] ?? item['serverId'] ?? index).toString();
                             return RepaintBoundary(
-                              child: _buildDynamicFeedPost(effectiveFeed[index]),
+                              key: ValueKey('home_deals_feed_card_$itemKey'),
+                              child: _buildDynamicFeedPost(item),
                             );
                           },
                         )
@@ -2311,9 +2432,13 @@ extension _HomeScreenFeedPart on _HomeScreenState {
                   else if (effectiveFeed.isNotEmpty)
                     SliverList.builder(
                       itemCount: effectiveFeed.length,
+                      addAutomaticKeepAlives: false,
                       itemBuilder: (context, index) {
+                        final item = effectiveFeed[index];
+                        final itemKey = (item['id'] ?? item['serverId'] ?? index).toString();
                         return RepaintBoundary(
-                          child: _buildDynamicFeedPost(effectiveFeed[index]),
+                          key: ValueKey('home_feed_card_$itemKey'),
+                          child: _buildDynamicFeedPost(item),
                         );
                       },
                     )
@@ -2339,6 +2464,44 @@ extension _HomeScreenFeedPart on _HomeScreenState {
                               style: const TextStyle(color: Colors.black38, fontSize: 13),
                             ),
                           ],
+                        ),
+                      ),
+                    ),
+
+                  // Instagram-style circular pagination loader at the bottom of the Home feed
+                  if (_isFetchingMore && effectiveFeed.isNotEmpty)
+                    const SliverToBoxAdapter(
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(vertical: 22),
+                        child: Center(
+                          child: InstagramPaginationLoader(
+                            size: 30,
+                            strokeWidth: 2.2,
+                            color: Color(0xFF8E8E93),
+                          ),
+                        ),
+                      ),
+                    )
+                  else if (_loadMoreFailed && _hasMoreReels && effectiveFeed.isNotEmpty)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        child: Center(
+                          child: TextButton.icon(
+                            onPressed: () {
+                              _lastLoadMoreFailAt = null;
+                              _fetchFeedFromApi(loadMore: true);
+                            },
+                            icon: const Icon(Icons.refresh_rounded, size: 18, color: Color(0xFF8E8E93)),
+                            label: const Text(
+                              'Slow connection · Tap to load more',
+                              style: TextStyle(
+                                color: Color(0xFF8E8E93),
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
                         ),
                       ),
                     ),

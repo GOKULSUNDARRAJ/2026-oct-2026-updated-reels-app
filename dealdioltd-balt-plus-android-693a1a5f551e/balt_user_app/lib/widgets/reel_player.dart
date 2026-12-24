@@ -144,6 +144,8 @@ class _ReelPlayerState extends State<ReelPlayer> {
     final reelId = widget.reelData['id']?.toString() ?? widget.key?.toString() ?? 'reel';
 
     if (widget.isFocused && !_userPaused && mounted) {
+      // Ensure iOS AVAudioSession is active in .playback + .mixWithOthers
+      unawaited(IosAudioSessionHelper.ensurePlayback());
       // 1. Set this reel as the single global active reel (mutes/pauses all others)
       ReelAudioManager.setActiveReel(
         reelId,
@@ -716,15 +718,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
         ),
       ));
 
-      String? soundSource;
-      final rawClips = widget.reelData['audioClips'];
-      if (rawClips is List && rawClips.isNotEmpty) {
-        final first = rawClips.first;
-        if (first is Map) {
-          soundSource = first['localPath']?.toString() ?? first['audioPath']?.toString() ?? first['audioUrl']?.toString();
-        }
-      }
-      soundSource ??= widget.reelData['audioPath']?.toString() ?? widget.reelData['audioUrl']?.toString();
+      final String? soundSource = resolvePlayableAudioSource(widget.reelData);
 
       if (soundSource != null && soundSource.trim().isNotEmpty) {
         final src = soundSource.trim();
@@ -741,9 +735,10 @@ class _ReelPlayerState extends State<ReelPlayer> {
         } else if (File(src).existsSync()) {
           source = DeviceFileSource(src);
         } else {
-          source = UrlSource(src);
+          return;
         }
 
+        await IosAudioSessionHelper.ensurePlayback();
         await player.setSource(source);
         await player.setVolume(musicVol);
         await player.setReleaseMode(ReleaseMode.stop);
@@ -875,7 +870,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
         )).catchError((_) {});
         _multiAudioPlayers.add(player);
 
-        final String? soundSource = ac['localPath']?.toString() ?? ac['audioPath']?.toString() ?? ac['audioUrl']?.toString();
+        final String? soundSource = resolvePlayableAudioSource(widget.reelData, clip: ac);
         if (soundSource != null && soundSource.trim().isNotEmpty) {
           final src = soundSource.trim();
           Source source;
@@ -890,9 +885,10 @@ class _ReelPlayerState extends State<ReelPlayer> {
           } else if (File(src).existsSync()) {
             source = DeviceFileSource(src);
           } else {
-            source = UrlSource(src);
+            continue;
           }
 
+          await IosAudioSessionHelper.ensurePlayback();
           await player.setSource(source);
           final double vol = (ac['volume'] as num?)?.toDouble() ?? musicVol;
           await player.setVolume(vol);
@@ -940,14 +936,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
         ),
       )).catchError((_) {});
 
-      String? soundSource;
-      if (rawClips is List && rawClips.isNotEmpty) {
-        final first = rawClips.first;
-        if (first is Map) {
-          soundSource = first['localPath']?.toString() ?? first['audioPath']?.toString() ?? first['audioUrl']?.toString();
-        }
-      }
-      soundSource ??= widget.reelData['audioPath']?.toString() ?? widget.reelData['audioUrl']?.toString();
+      final String? soundSource = resolvePlayableAudioSource(widget.reelData);
 
       if (soundSource != null && soundSource.trim().isNotEmpty) {
         final src = soundSource.trim();
@@ -964,9 +953,10 @@ class _ReelPlayerState extends State<ReelPlayer> {
         } else if (File(src).existsSync()) {
           source = DeviceFileSource(src);
         } else {
-          source = UrlSource(src);
+          return;
         }
 
+        await IosAudioSessionHelper.ensurePlayback();
         await player.setSource(source);
         debugPrint("LOGCAT_DEBUG_UPLOAD: [ReelMusicTrim] Audio source loaded");
         await player.setVolume(musicVol);
@@ -1342,6 +1332,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
       }
 
       if (widget.isFocused && mounted && !_userPaused) {
+        await IosAudioSessionHelper.ensurePlayback();
         await _controller!.play();
       }
 
@@ -1842,8 +1833,7 @@ class _ReelPlayerState extends State<ReelPlayer> {
         _showPlayOverlay = false;
         _userPaused = false;
       });
-      _controller!.play();
-      _bgAudioPlayer?.resume();
+      _syncPlaybackState();
     }
   }
 
@@ -2339,10 +2329,10 @@ class _ReelPlayerState extends State<ReelPlayer> {
         },
         onLongPressUp: () {
           if (_controller != null && !_controller!.value.isPlaying) {
-            _controller!.play();
-            _bgAudioPlayer?.resume();
+            _syncPlaybackState();
             if (mounted) setState(() {});
           } else if (isPost && _bgAudioPlayer != null && !_userPaused) {
+            unawaited(IosAudioSessionHelper.ensurePlayback());
             _bgAudioPlayer?.resume();
             if (mounted) setState(() {});
           }

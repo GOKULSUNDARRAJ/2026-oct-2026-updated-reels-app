@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:audioplayers/audioplayers.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -109,6 +110,9 @@ Future<void> _initNoMediaDirectories() async {
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Keep decoded shop logos and recent thumbnails pinned in RAM across tab switches
+  PaintingBinding.instance.imageCache.maximumSize = 600;
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 150 * 1024 * 1024;
   VisibilityDetectorController.instance.updateInterval = Duration.zero;
   
   // Catch any unhandled asynchronous errors globally (e.g. from third-party plugins)
@@ -130,6 +134,17 @@ void main() async {
 
   // Run background directory cleanup, live MyDD base URL sync, Set Deal config sync, and audio preload asynchronously
   Future.microtask(() {
+    AudioPlayer.global.setAudioContext(AudioContext(
+      android: const AudioContextAndroid(
+        contentType: AndroidContentType.music,
+        usageType: AndroidUsageType.media,
+        audioFocus: AndroidAudioFocus.none,
+      ),
+      iOS: AudioContextIOS(
+        category: AVAudioSessionCategory.playback,
+        options: const {AVAudioSessionOptions.mixWithOthers},
+      ),
+    )).catchError((_) {});
     MyDDAuthService.syncConfiguredBaseUrlFromAdmin();
     SetDealConfigService.instance.fetchConfig(forceRefresh: true);
     _initNoMediaDirectories().catchError((e) => debugPrint("Error in _initNoMediaDirectories: $e"));

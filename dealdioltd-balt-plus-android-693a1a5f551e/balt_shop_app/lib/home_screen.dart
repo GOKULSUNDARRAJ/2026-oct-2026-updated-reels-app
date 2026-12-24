@@ -130,6 +130,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (currentOffset <= 2) return;
 
     FeedVideoManager.stopAll();
+    FeedVideoManager.setHomeScrolling(true);
     try {
       if (currentOffset > 2400) {
         _homeFeedScrollController.jumpTo(1200);
@@ -140,7 +141,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         duration: const Duration(milliseconds: 300),
         curve: Curves.easeOutCubic,
       );
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      FeedVideoManager.setHomeScrolling(false);
+    }
   }
 
   void _switchTab(int index) {
@@ -237,6 +241,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _feedFetchRequestToken = 0;
   bool _hasMoreReels = true;
   bool _isFetchingMore = false;
+  bool _loadMoreFailed = false;
+  DateTime? _lastLoadMoreFailAt;
   List<Map<String, dynamic>> _profileReels = [];
   List<Map<String, dynamic>> _profilePosts = [];
   List<Map<String, dynamic>> _savedReelsData = [];
@@ -1510,6 +1516,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _feedPageController.dispose();
     _restaurantSearchController.dispose();
     _inlineDealsController.dispose();
+    FeedVideoManager.setHomeScrolling(false);
     FeedVideoManager.disposeAllPooledControllers();
     super.dispose();
   }

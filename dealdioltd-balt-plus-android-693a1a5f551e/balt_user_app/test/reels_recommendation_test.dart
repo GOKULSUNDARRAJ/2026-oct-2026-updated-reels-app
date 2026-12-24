@@ -1004,5 +1004,144 @@ void main() {
         expect(service.currentCachedVideoBytes, 0);
       },
     );
+
+    test(
+      '15. Followed shop newly posted reels/posts show FIRST on Home, then revert to previous logic after refresh until a newer post arrives',
+      () async {
+        await service.setActiveUser(userId: '999', username: 'home_follow_tester');
+        service.syncFollowedShops(['Makkal Kadai', 'Vithusan Convenience']);
+
+        final now = DateTime.utc(2026, 12, 23, 18, 0, 0);
+        // Simulate previous logic ranking where Vithusan (nearby/high engagement) ranked ahead of Makkal Kadai's brand-new reel #412
+        final rankedByPreviousLogic = <Map<String, dynamic>>[
+          {
+            'id': '405',
+            'type': 'POST',
+            'username': 'Vithusan Convenience',
+            'imageUrl': 'https://example.com/405.jpg',
+            'isFollowedShop': true,
+            'createdAt': now.subtract(const Duration(days: 2)).toIso8601String(),
+          },
+          {
+            'id': '375',
+            'type': 'REEL',
+            'username': 'kfc',
+            'videoUrl': 'https://example.com/375.mp4',
+            'isFollowedShop': false,
+            'createdAt': now.subtract(const Duration(days: 5)).toIso8601String(),
+          },
+          {
+            'id': '412',
+            'type': 'REEL',
+            'username': 'Makkal Kadai',
+            'videoUrl': 'https://example.com/412.mp4',
+            'isFollowedShop': true,
+            'isFreshFollowedPriority': true,
+            'createdAt': now.subtract(const Duration(minutes: 5)).toIso8601String(),
+          },
+        ];
+
+        // 1. Initial Home load before refresh: Makkal Kadai's new reel #412 is shown FIRST
+        service.updateObservedFeedWatermarks(
+          maxFollowedReelId: 412,
+          maxFeedReelId: 412,
+          items: rankedByPreviousLogic,
+        );
+        final initialHome = service.prioritizeFreshFollowedForHome(
+          rankedByPreviousLogic,
+          now: now,
+        );
+        expect(initialHome.map((e) => e['id']).toList(), ['412', '405', '375']);
+
+        // 2. User pulls to refresh Home: watermark advances to 412 -> reverts to exact previous logic
+        service.prepareForHomeRefresh(
+          visibleTopReels: initialHome.take(3),
+          homeFeedItems: initialHome,
+          isHomeRefresh: true,
+        );
+        final refreshQuery = service.buildFeedQueryParameters(
+          limit: 7,
+          offset: 0,
+          isRefresh: true,
+        );
+        expect(refreshQuery['followedHomeRefreshed'], 'true');
+        expect(refreshQuery['followedWatermarkId'], '412');
+
+        final afterRefreshPreviousLogic = <Map<String, dynamic>>[
+          {
+            'id': '405',
+            'type': 'POST',
+            'username': 'Vithusan Convenience',
+            'imageUrl': 'https://example.com/405.jpg',
+            'isFollowedShop': true,
+            'createdAt': now.subtract(const Duration(days: 2)).toIso8601String(),
+          },
+          {
+            'id': '375',
+            'type': 'REEL',
+            'username': 'kfc',
+            'videoUrl': 'https://example.com/375.mp4',
+            'isFollowedShop': false,
+            'createdAt': now.subtract(const Duration(days: 5)).toIso8601String(),
+          },
+          {
+            'id': '412',
+            'type': 'REEL',
+            'username': 'Makkal Kadai',
+            'videoUrl': 'https://example.com/412.mp4',
+            'isFollowedShop': true,
+            'createdAt': now.subtract(const Duration(minutes: 5)).toIso8601String(),
+          },
+        ];
+        final homeAfterRefresh = service.prioritizeFreshFollowedForHome(
+          afterRefreshPreviousLogic,
+          now: now,
+        );
+        expect(homeAfterRefresh.map((e) => e['id']).toList(), ['405', '375', '412']);
+
+        // 3. Followed shop publishes a brand-new POST #413 (> watermark 412): shows FIRST again!
+        final withNewFollowedPost = <Map<String, dynamic>>[
+          ...afterRefreshPreviousLogic,
+          {
+            'id': '413',
+            'type': 'POST',
+            'username': 'Makkal Kadai',
+            'imageUrl': 'https://example.com/413.jpg',
+            'isFollowedShop': true,
+            'isFreshFollowedPriority': true,
+            'createdAt': now.add(const Duration(minutes: 2)).toIso8601String(),
+          },
+        ];
+        final homeWithNewPost = service.prioritizeFreshFollowedForHome(
+          withNewFollowedPost,
+          now: now.add(const Duration(minutes: 3)),
+        );
+        expect(homeWithNewPost.first['id'], '413');
+        expect(homeWithNewPost.map((e) => e['id']).toList(), ['413', '405', '375', '412']);
+
+        // 4. User refreshes again: #413 acknowledged -> back to exact previous logic
+        service.prepareForHomeRefresh(
+          visibleTopReels: homeWithNewPost.take(3),
+          homeFeedItems: homeWithNewPost,
+          isHomeRefresh: true,
+        );
+        final afterSecondRefresh = service.prioritizeFreshFollowedForHome(
+          [
+            afterRefreshPreviousLogic[0],
+            afterRefreshPreviousLogic[1],
+            {
+              'id': '413',
+              'type': 'POST',
+              'username': 'Makkal Kadai',
+              'imageUrl': 'https://example.com/413.jpg',
+              'isFollowedShop': true,
+              'createdAt': now.add(const Duration(minutes: 2)).toIso8601String(),
+            },
+          ],
+          now: now.add(const Duration(minutes: 4)),
+        );
+        expect(afterSecondRefresh.map((e) => e['id']).toList(), ['405', '375', '413']);
+      },
+    );
   });
 }

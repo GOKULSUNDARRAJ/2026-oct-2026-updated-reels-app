@@ -7,6 +7,25 @@
   "client": [
     {
       "client_info": {
+        "mobilesdk_app_id": "1:602608475232:android:9e10da40f8cc808d477705",
+        "android_client_info": {
+          "package_name": "com.cherryshop.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAf67826QyjtzP-OQGv2pmlzPuDXtqb4-c"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
         "mobilesdk_app_id": "1:602608475232:android:9b31e98c3355c11c477705",
         "android_client_info": {
           "package_name": "com.example.balt_reels_app"
@@ -48,6 +67,25 @@
         "mobilesdk_app_id": "1:602608475232:android:d4276fd7a5a61acd477705",
         "android_client_info": {
           "package_name": "com.example.balt_user_app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAf67826QyjtzP-OQGv2pmlzPuDXtqb4-c"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:602608475232:android:29f6cccfa89e80c8477705",
+        "android_client_info": {
+          "package_name": "com.redcherry.app"
         }
       },
       "oauth_client": [],

@@ -1,4 +1,4 @@
-package com.example.balt_reels_app
+package com.redcherry.app
 
 import android.Manifest
 import android.content.Context
@@ -16,6 +16,7 @@ import android.os.Looper
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.embedding.engine.renderer.FlutterRenderer
 import io.flutter.plugin.common.MethodChannel
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -367,9 +368,31 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // Bypass ImageReader/AHardwareBuffer stride corruption on Xiaomi/Redmi/MediaTek GPUs
+        // by routing video_player SurfaceProducer through OpenGL ES SurfaceTexture.
+        FlutterRenderer.debugForceSurfaceProducerGlTextures = true
+        super.onCreate(savedInstanceState)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        FlutterRenderer.debugForceSurfaceProducerGlTextures = true
         super.configureFlutterEngine(flutterEngine)
         musicPlayer = MusicPlayer(this)
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "balt_app_info").setMethodCallHandler { call, result ->
+            if (call.method == "getBuildNumber") {
+                try {
+                    val info = packageManager.getPackageInfo(packageName, 0)
+                    val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
+                    result.success(code.toInt())
+                } catch (_: Exception) {
+                    result.success(null)
+                }
+            } else {
+                result.notImplemented()
+            }
+        }
 
         locationChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, LOCATION_CHANNEL)
         locationChannel?.setMethodCallHandler { call, result ->

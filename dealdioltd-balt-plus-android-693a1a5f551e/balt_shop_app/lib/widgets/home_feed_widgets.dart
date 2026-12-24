@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1082,7 +1083,10 @@ class _VideoThumbnailTileState extends State<VideoThumbnailTile> {
           _cachedVideoFile = fileInfo.file;
         } else {
           debugPrint("LOGCAT_DEBUG: [VideoThumbnailTile] Streaming frame over network: $vUrl");
-          _controller = VideoPlayerController.networkUrl(Uri.parse(vUrl));
+          _controller = VideoPlayerController.networkUrl(
+            Uri.parse(vUrl),
+            videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+          );
           ReelsCacheManager.instance.getSingleFile(vUrl).catchError((_) => null);
         }
       } else {
@@ -1276,5 +1280,96 @@ class CurvedArrowPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// Instagram-style minimal rotating gradient arc pagination loader.
+class InstagramPaginationLoader extends StatefulWidget {
+  final double size;
+  final double strokeWidth;
+  final Color color;
+
+  const InstagramPaginationLoader({
+    Key? key,
+    this.size = 30.0,
+    this.strokeWidth = 2.2,
+    this.color = const Color(0xFF8E8E93),
+  }) : super(key: key);
+
+  @override
+  State<InstagramPaginationLoader> createState() => _InstagramPaginationLoaderState();
+}
+
+class _InstagramPaginationLoaderState extends State<InstagramPaginationLoader>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return RepaintBoundary(
+      child: RotationTransition(
+        turns: _controller,
+        child: CustomPaint(
+          size: Size.square(widget.size),
+          painter: _InstagramArcPainter(
+            strokeWidth: widget.strokeWidth,
+            color: widget.color,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _InstagramArcPainter extends CustomPainter {
+  final double strokeWidth;
+  final Color color;
+
+  const _InstagramArcPainter({
+    required this.strokeWidth,
+    required this.color,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final deflated = rect.deflate(strokeWidth / 2);
+    final sweep = SweepGradient(
+      startAngle: 0.0,
+      endAngle: math.pi * 2,
+      colors: [
+        color.withOpacity(0.0),
+        color.withOpacity(0.18),
+        color.withOpacity(0.65),
+        color,
+      ],
+      stops: const [0.0, 0.35, 0.78, 1.0],
+    );
+    final paint = Paint()
+      ..shader = sweep.createShader(rect)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round;
+
+    canvas.drawArc(deflated, 0.25, math.pi * 1.65, false, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _InstagramArcPainter oldDelegate) =>
+      oldDelegate.strokeWidth != strokeWidth || oldDelegate.color != color;
 }
 

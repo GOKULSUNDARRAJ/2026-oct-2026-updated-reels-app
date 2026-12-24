@@ -4,6 +4,8 @@ import 'dart:math' as math;
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import '../audio_cache_manager.dart';
 import 'render_cache.dart';
 import 'render_job.dart';
 import 'render_queue.dart';
@@ -238,8 +240,11 @@ class RenderManager {
   final ValueNotifier<int> totalExpectedSegmentsNotifier = ValueNotifier<int>(0);
   final List<String?> _readySegmentsList = [];
 
+  bool _finalIncludesMixedAudio = false;
+
   RenderStatus get status => statusNotifier.value;
   bool get isFinalReady => status.isReady && _cache.isValidCachedFile(status.finalPreparedPath);
+  bool get finalIncludesMixedAudio => isFinalReady && _finalIncludesMixedAudio;
   String? get preparedFinalPath => isFinalReady ? status.finalPreparedPath : null;
   List<String?> get readySegments => readySegmentsNotifier.value;
   int get totalExpectedSegments => totalExpectedSegmentsNotifier.value;
@@ -292,6 +297,7 @@ class RenderManager {
     _activeProject = project;
 
     // Reset ready state if project changed
+    _finalIncludesMixedAudio = false;
     statusNotifier.value = RenderStatus(
       isReady: false,
       overallProgress: 0.0,
@@ -507,6 +513,7 @@ class RenderManager {
         await File(finalAudioVideoPath).copy(finalPath);
       }
 
+      _finalIncludesMixedAudio = hasAudio;
       statusNotifier.value = statusNotifier.value.copyWith(
         isProcessing: false,
         isReady: true,
@@ -515,7 +522,7 @@ class RenderManager {
         finalPreparedPath: finalPath,
       );
 
-      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] ✅ Final video ready at: $finalPath');
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] ✅ Final video ready at: $finalPath (mixedAudio=$_finalIncludesMixedAudio)');
 
       if (_finalRenderCompleter != null && !_finalRenderCompleter!.isCompleted) {
         _finalRenderCompleter!.complete(finalPath);
@@ -523,6 +530,7 @@ class RenderManager {
       }
     } catch (e, s) {
       debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] Pipeline Error: $e\n$s');
+      _finalIncludesMixedAudio = false;
       statusNotifier.value = statusNotifier.value.copyWith(
         isProcessing: false,
         isReady: false,
@@ -943,6 +951,8 @@ class RenderManager {
     String inputs = '-i "$baseVideoPath"';
     String filterGraph = '';
     String mixInputs = '';
+    String musicOnlyFilterGraph = '';
+    String musicOnlyMixInputs = '';
     int totalMixInputs = 0;
 
     final double vidVol = !isMuted && videoClips.any((c) => c.isVideo) ? videoClips.firstWhere((c) => c.isVideo).volume : 1.0;
@@ -956,22 +966,62 @@ class RenderManager {
     int validTrackCount = 0;
     for (int i = 0; i < audioClips.length; i++) {
       final clip = audioClips[i];
-      if (clip.path.isEmpty || !File(clip.path).existsSync()) continue;
+      String rawPath = clip.path.trim();
+      if (rawPath.startsWith('file://')) {
+        rawPath = rawPath.replaceFirst('file://', '');
+      }
+      if (rawPath.isEmpty) continue;
+
+      String? resolvedAudioPath;
+      if (rawPath.startsWith('http://') || rawPath.startsWith('https://')) {
+        final cached = await AudioCacheManager.instance.getCachedFilePath(rawPath);
+        if (cached != null && File(cached).existsSync() && File(cached).lengthSync() > 100) {
+          resolvedAudioPath = cached;
+        } else {
+          try {
+            final resp = await http.get(Uri.parse(rawPath)).timeout(const Duration(seconds: 25));
+            if (resp.statusCode == 200 && resp.bodyBytes.length > 100) {
+              final dlFile = File('${File(outputPath).parent.path}/rm_audio_${clip.id.hashCode}_${DateTime.now().millisecondsSinceEpoch}.mp3');
+              await dlFile.writeAsBytes(resp.bodyBytes);
+              resolvedAudioPath = dlFile.path;
+            }
+          } catch (e) {
+            debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] Failed to download remote audio $rawPath: $e');
+          }
+        }
+      } else if (File(rawPath).existsSync() && File(rawPath).lengthSync() > 100) {
+        resolvedAudioPath = rawPath;
+      }
+
+      if (resolvedAudioPath == null || !File(resolvedAudioPath).existsSync()) continue;
 
       final double trimStartSec = clip.trimStart.inMilliseconds / 1000.0;
       final double durationSec = clip.duration.inMilliseconds / 1000.0;
       final double vol = clip.volume;
       final int delayMs = clip.startTime.inMilliseconds;
 
-      inputs += ' -ss $trimStartSec -t $durationSec -i "${clip.path}"';
+      final String durArg = durationSec > 0 ? ' -t $durationSec' : '';
+      inputs += ' -ss $trimStartSec$durArg -i "$resolvedAudioPath"';
       final int inputIndex = validTrackCount + 1;
       final String delayFilter = delayMs > 0 ? 'adelay=$delayMs|$delayMs,' : '';
+      final String trackExpr = '[$inputIndex:a]${delayFilter}volume=$vol,aresample=async=1[a$inputIndex]';
 
       if (filterGraph.isNotEmpty) filterGraph += ';';
-      filterGraph += '[$inputIndex:a]${delayFilter}volume=$vol,aresample=async=1[a$inputIndex]';
+      filterGraph += trackExpr;
       mixInputs += '[a$inputIndex]';
+
+      if (musicOnlyFilterGraph.isNotEmpty) musicOnlyFilterGraph += ';';
+      musicOnlyFilterGraph += trackExpr;
+      musicOnlyMixInputs += '[a$inputIndex]';
+
       validTrackCount++;
       totalMixInputs++;
+    }
+
+    // Never silently produce a music-less final video when audio tracks were requested
+    if (audioClips.isNotEmpty && validTrackCount == 0) {
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] No valid audio tracks resolved for ${audioClips.length} clip(s); aborting audioMix so ReelUploadManager can mix.');
+      return false;
     }
 
     if (validTrackCount == 0 && isMuted) {
@@ -994,10 +1044,26 @@ class RenderManager {
         ? '$filterGraph;$mixInputs amix=inputs=$totalMixInputs:duration=longest:dropout_transition=0[a]'
         : '$filterGraph;$singleStream aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]';
 
-    final mixCmd = '$inputs -filter_complex "$finalFilterGraph" -map 0:v -map "[a]" -c:v copy -c:a aac -b:a 128k -ar 44100 -ac 2 -avoid_negative_ts make_zero -movflags +faststart -preset superfast -y "$tempOutputPath"';
-    final session = await FFmpegKit.execute(mixCmd);
+    final mixCmd = '$inputs -filter_complex "$finalFilterGraph" -map 0:v -map "[a]" -c:v copy -c:a aac -b:a 128k -ar 44100 -ac 2 -avoid_negative_ts make_zero -movflags +faststart -shortest -preset superfast -y "$tempOutputPath"';
+    var session = await FFmpegKit.execute(mixCmd);
     job.sessionId = session.getSessionId();
-    final code = await session.getReturnCode();
+    var code = await session.getReturnCode();
+
+    // Fallback when source video has no original audio track ([0:a] missing): mix selected music tracks directly
+    if (!job.isCancelled &&
+        (!ReturnCode.isSuccess(code) || !File(tempOutputPath).existsSync() || File(tempOutputPath).lengthSync() <= 1000) &&
+        hasOriginalAudio &&
+        validTrackCount > 0) {
+      final String musicOnlyFinalFilter = validTrackCount > 1
+          ? '$musicOnlyFilterGraph;$musicOnlyMixInputs amix=inputs=$validTrackCount:duration=longest:dropout_transition=0[a]'
+          : '$musicOnlyFilterGraph;[a1]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a]';
+      final fallbackCmd = '$inputs -filter_complex "$musicOnlyFinalFilter" -map 0:v -map "[a]" -c:v copy -c:a aac -b:a 128k -ar 44100 -ac 2 -avoid_negative_ts make_zero -movflags +faststart -shortest -preset superfast -y "$tempOutputPath"';
+      debugPrint('LOGCAT_DEBUG_FOR_EDIT: [RenderManager] Retrying music-only mix (source video has no audio stream)');
+      session = await FFmpegKit.execute(fallbackCmd);
+      job.sessionId = session.getSessionId();
+      code = await session.getReturnCode();
+    }
+
     if (!job.isCancelled && ReturnCode.isSuccess(code) && File(tempOutputPath).existsSync() && File(tempOutputPath).lengthSync() > 1000) {
       if (File(outputPath).existsSync()) File(outputPath).deleteSync();
       await File(tempOutputPath).rename(outputPath);
@@ -1130,6 +1196,7 @@ class RenderManager {
   /// Cancel all jobs when closing editor
   void dispose() {
     _debounceTimer?.cancel();
+    _finalIncludesMixedAudio = false;
     if (_activeProject != null) {
       _queue.cancelAll(_activeProject!.projectId);
     }

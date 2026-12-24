@@ -109,7 +109,10 @@ class SegmentPlaybackManager {
 
     try {
       debugPrint('[ReelPreviewLogcat] ⚡ Preloading next segment $nextIndex (trimStartMs: $effectiveTrimStart): $path');
-      final ctrl = VideoPlayerController.file(File(path));
+      final ctrl = VideoPlayerController.file(
+        File(path),
+        videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+      );
       await ctrl.initialize();
       await ctrl.setVolume(computeEffectiveVol(path));
       await ctrl.setLooping(false);
@@ -218,7 +221,10 @@ class SegmentPlaybackManager {
     if (_isDisposed || !File(masterPath).existsSync()) return;
     try {
       debugPrint('[ReelPreviewLogcat] 🎬 Switching to Master Video with transitions: $masterPath');
-      final ctrl = VideoPlayerController.file(File(masterPath));
+      final ctrl = VideoPlayerController.file(
+        File(masterPath),
+        videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+      );
       await ctrl.initialize();
       await ctrl.setVolume(computeEffectiveVol(masterPath));
       await ctrl.setLooping(true);
@@ -302,7 +308,10 @@ class SegmentPlaybackManager {
       _preloadedSegmentIndex = -1;
     } else {
       debugPrint('[ReelPreviewLogcat] Initializing on-demand controller for segment $segmentIndex: $path');
-      ctrl = VideoPlayerController.file(File(path));
+      ctrl = VideoPlayerController.file(
+        File(path),
+        videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+      );
       await ctrl.initialize();
       await ctrl.setVolume(computeEffectiveVol(path));
       final bool shouldLoop = _totalExpectedSegments <= 1 || _segments.length <= 1;
